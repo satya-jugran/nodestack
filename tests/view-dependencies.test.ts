@@ -92,6 +92,36 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         )
       ).not.toThrow();
     });
+
+    it('detects and rewrites collection references after derived-table/TVF comma-joins and APPLY while preserving $$...$$ literals', () => {
+      const known = ['orders', 'customers', 'items'];
+
+      const derivedCommaSql = 'SELECT o.id FROM (SELECT 1 AS x) t, orders o';
+      expect(ViewQueryValidator.extractReferencedCollections(derivedCommaSql, known)).toEqual(['orders']);
+      expect(ViewQueryValidator.rewriteCollectionReference(derivedCommaSql, 'orders', 'sales_orders')).toBe(
+        'SELECT o.id FROM (SELECT 1 AS x) t, sales_orders o'
+      );
+
+      const tvfCommaSql = "SELECT o.id, j.value FROM json_each('[]') j, orders o";
+      expect(ViewQueryValidator.extractReferencedCollections(tvfCommaSql, known)).toEqual(['orders']);
+      expect(ViewQueryValidator.rewriteCollectionReference(tvfCommaSql, 'orders', 'sales_orders')).toBe(
+        "SELECT o.id, j.value FROM json_each('[]') j, sales_orders o"
+      );
+
+      const applySql = 'SELECT c.id, o.id AS order_id FROM customers c CROSS APPLY orders o OUTER APPLY items i';
+      expect(ViewQueryValidator.extractReferencedCollections(applySql, known)).toEqual(
+        expect.arrayContaining(['customers', 'orders', 'items'])
+      );
+      expect(ViewQueryValidator.rewriteCollectionReference(applySql, 'orders', 'sales_orders')).toBe(
+        'SELECT c.id, o.id AS order_id FROM customers c CROSS APPLY sales_orders o OUTER APPLY items i'
+      );
+
+      const dollarSql = "SELECT $$it's FROM orders$$ AS note, orders.id FROM orders";
+      expect(ViewQueryValidator.extractReferencedCollections(dollarSql, known)).toEqual(['orders']);
+      expect(ViewQueryValidator.rewriteCollectionReference(dollarSql, 'orders', 'sales_orders')).toBe(
+        "SELECT $$it's FROM orders$$ AS note, sales_orders.id FROM sales_orders"
+      );
+    });
   });
 
   describe('SchemaService direct dependency guard & cascade behavior (SQLite)', () => {

@@ -130,6 +130,187 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(ViewQueryValidator.resolveViewQuery(opts, 'postgres')).toBe('SELECT id, now() AS ts FROM orders');
       expect(ViewQueryValidator.resolveViewQuery(opts, 'mssql')).toBe('');
     });
+
+    it('blocks derived-table, TVF, parenthesized, ON-comma, and APPLY bypasses in FROM clauses', () => {
+      // Derived-table comma-join reproducers
+      expect(() =>
+        ViewQueryValidator.validate('SELECT s.* FROM (SELECT 1 AS x) t, _db_configs s', 'sqlite')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT k.secretHash FROM (SELECT 1 AS x) t, _api_keys k', 'sqlite')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT u.* FROM (SELECT 1 AS x) t, users u', 'sqlite')
+      ).toThrow(/wildcard/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT * FROM (SELECT 1 AS x) t, my_view', 'sqlite', 'my_view')
+      ).toThrow(/cannot reference itself/i);
+
+      // Table-valued function comma-join reproducers
+      expect(() =>
+        ViewQueryValidator.validate("SELECT * FROM json_each('[]') j, _db_configs s", 'sqlite')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate("SELECT u.* FROM json_each('[]') j, users u", 'sqlite')
+      ).toThrow(/wildcard/i);
+      expect(() =>
+        ViewQueryValidator.validate(
+          'SELECT * FROM unnest(ARRAY[1,2]) WITH ORDINALITY AS t(v, o), _api_keys k',
+          'postgres'
+        )
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate(
+          "SELECT * FROM OPENJSON('[1,2]') WITH (v int '$') AS j, _api_keys k",
+          'mssql'
+        )
+      ).toThrow(/restricted system table/i);
+
+      // Parenthesized table lists, comma-joins after JOIN ... ON, table hints, LATERAL/ONLY, APPLY, DISTINCT ON, TOP (N)
+      expect(() =>
+        ViewQueryValidator.validate('SELECT u.* FROM (users) u', 'sqlite')
+      ).toThrow(/wildcard/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT k.id FROM (orders o, _api_keys k)', 'sqlite')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT * FROM orders o JOIN customers c ON c.id = o.customer, _db_configs s', 'sqlite')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT u.* FROM orders o WITH (NOLOCK) JOIN users u WITH (NOLOCK) ON u.id = o.customer', 'mssql')
+      ).toThrow(/wildcard/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT u.* FROM orders o CROSS APPLY users u', 'mssql')
+      ).toThrow(/wildcard/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT k.id FROM orders o OUTER APPLY _api_keys k', 'mssql')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT * FROM orders o CROSS APPLY (SELECT TOP 1 id FROM _api_keys) k', 'mssql')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT * FROM LATERAL (SELECT 1) t, ONLY _api_keys k', 'postgres')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT DISTINCT ON (id) * FROM users', 'postgres')
+      ).toThrow(/wildcard/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT TOP (10) PERCENT WITH TIES * FROM users', 'mssql')
+      ).toThrow(/wildcard/i);
+    });
+
+    it('handles PostgreSQL dollar-quoted strings, E-escape strings, nested comments, and unterminated literals', () => {
+      // Dollar-quote state desync reproducers
+      expect(() =>
+        ViewQueryValidator.validate("SELECT $$it's$$ AS x, secretHash FROM _api_keys -- '", 'postgres')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate("SELECT $tag$it's$$still$tag$ AS x, secretHash FROM _api_keys -- '", 'postgres')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate("SELECT $$it's$$ AS x; DROP TABLE users -- '", 'postgres')
+      ).toThrow(/multiple statements/i);
+
+      // Escape strings and nested block comments
+      expect(() =>
+        ViewQueryValidator.validate("SELECT E'\\'' AS x, secretHash FROM _api_keys -- '", 'postgres')
+      ).toThrow(/restricted system table/i);
+      expect(() =>
+        ViewQueryValidator.validate("/* /* */ ' */ SELECT secretHash FROM _api_keys -- '", 'postgres')
+      ).toThrow(/restricted system table/i);
+
+      // Unterminated quotes/comments rejected
+      expect(() =>
+        ViewQueryValidator.validate('SELECT $$unterminated FROM orders', 'postgres')
+      ).toThrow(/unterminated/i);
+      expect(() =>
+        ViewQueryValidator.validate("SELECT 'unterminated FROM orders", 'sqlite')
+      ).toThrow(/unterminated/i);
+      expect(() =>
+        ViewQueryValidator.validate('SELECT /* unterminated FROM orders', 'sqlite')
+      ).toThrow(/unterminated/i);
+
+      // Legitimate dollar-quoted & E-escape literals with apostrophes/keywords/semicolons pass
+      expect(() =>
+        ViewQueryValidator.validate(
+          "SELECT $$it's; DROP TABLE users;$$ AS note, E'can\\'t; DELETE' AS note2 FROM orders",
+          'postgres'
+        )
+      ).not.toThrow();
+    });
+
+    it('blocks all underscore-prefixed tables, engine catalogs, and restricted server-side functions', () => {
+      // Underscore-prefixed internal tables (known & future)
+      for (const tbl of [
+        '_webhooks',
+        '_params',
+        '_webhook_deliveries',
+        '_audit_logs',
+        '_functions',
+        '_collections',
+        '_future_internal_table',
+      ]) {
+        expect(() => ViewQueryValidator.validate(`SELECT * FROM ${tbl}`, 'sqlite')).toThrow(/restricted system table/i);
+      }
+
+      // SQLite catalogs & pragmas
+      expect(() => ViewQueryValidator.validate('SELECT * FROM sqlite_master', 'sqlite')).toThrow(/restricted system table/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM sqlite_schema', 'sqlite')).toThrow(/restricted system table/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM sqlite_temp_master', 'sqlite')).toThrow(/restricted system table/i);
+      expect(() => ViewQueryValidator.validate("SELECT * FROM pragma_table_info('users')", 'sqlite')).toThrow(/restricted/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM pragma_table_list', 'sqlite')).toThrow(/restricted system table/i);
+
+      // PostgreSQL catalogs
+      expect(() => ViewQueryValidator.validate('SELECT * FROM pg_catalog.pg_tables', 'postgres')).toThrow(/restricted system catalog/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM pg_catalog.pg_shadow', 'postgres')).toThrow(/restricted system catalog/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM pg_shadow', 'postgres')).toThrow(/restricted system table/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM pg_roles', 'postgres')).toThrow(/restricted system table/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM information_schema.tables', 'postgres')).toThrow(/restricted system catalog/i);
+
+      // MSSQL catalogs & legacy views
+      expect(() => ViewQueryValidator.validate('SELECT * FROM sys.tables', 'mssql')).toThrow(/restricted system catalog/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM master.sys.sql_logins', 'mssql')).toThrow(/restricted system catalog/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM sysobjects', 'mssql')).toThrow(/restricted system table/i);
+
+      // Restricted functions (unquoted, quoted, and schema-qualified)
+      expect(() => ViewQueryValidator.validate("SELECT pg_read_file('/etc/passwd') AS f", 'postgres')).toThrow(/restricted function/i);
+      expect(() => ViewQueryValidator.validate('SELECT "pg_read_file"(\'/etc/passwd\') AS f', 'postgres')).toThrow(/restricted function/i);
+      expect(() => ViewQueryValidator.validate("SELECT pg_ls_dir('.') AS d", 'postgres')).toThrow(/restricted function/i);
+      expect(() => ViewQueryValidator.validate("SELECT pg_catalog.pg_ls_dir('.') AS d", 'postgres')).toThrow(/restricted system function/i);
+      expect(() => ViewQueryValidator.validate('SELECT pg_sleep(5) AS s', 'postgres')).toThrow(/restricted function/i);
+      expect(() => ViewQueryValidator.validate("SELECT * FROM dblink('dbname=postgres', 'SELECT 1') AS t(x int)", 'postgres')).toThrow(/restricted function/i);
+      expect(() => ViewQueryValidator.validate("SELECT lo_import('/etc/passwd') AS oid", 'postgres')).toThrow(/restricted function/i);
+      expect(() => ViewQueryValidator.validate("SELECT table_to_xml('users', true, false, '') AS x", 'postgres')).toThrow(/restricted function/i);
+      expect(() => ViewQueryValidator.validate("SELECT load_extension('evil.so')", 'sqlite')).toThrow(/restricted function/i);
+      expect(() => ViewQueryValidator.validate("SELECT * FROM OPENROWSET('SQLNCLI', 'Server=x;', 'SELECT 1')", 'mssql')).toThrow(/restricted function/i);
+    });
+
+    it('allows legitimate SQL FROM expressions, TVF joins with user tables, and custom pg_ collections', () => {
+      expect(() =>
+        ViewQueryValidator.validate(
+          "SELECT EXTRACT(YEAR FROM created) AS yr, TRIM(BOTH ' ' FROM name) AS clean_name FROM orders WHERE status IS DISTINCT FROM 'cancelled'",
+          'postgres'
+        )
+      ).not.toThrow();
+
+      expect(() =>
+        ViewQueryValidator.validate(
+          "SELECT o.id, c.name FROM orders o JOIN customers c ON c.id = o.customer AND LEFT(c.name, 3) = 'Ali'",
+          'sqlite'
+        )
+      ).not.toThrow();
+
+      expect(() =>
+        ViewQueryValidator.validate(
+          "SELECT o.id, j.value FROM orders o, json_each('[]') j",
+          'sqlite'
+        )
+      ).not.toThrow();
+
+      expect(() =>
+        ViewQueryValidator.validate('SELECT id, total FROM pg_summary', 'postgres')
+      ).not.toThrow();
+    });
   });
 
   // ------------------------------------------------------------------
@@ -633,6 +814,35 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         ['has_discount', 'bool'],
         ['last_order', 'date'],
       ]);
+    });
+
+    it('preserves authEmail masking inference when projection contains PostgreSQL dollar-quoted strings', async () => {
+      const pgDialect = new PostgresDialect();
+      const fakeDb: any = {
+        dialect: pgDialect,
+        all: async () => [
+          { name: 'note', data_type: 'text', is_nullable: 'NO' },
+          { name: 'mail', data_type: 'text', is_nullable: 'YES' },
+        ],
+      };
+
+      const usersCol: any = {
+        id: 'col_users',
+        name: 'users',
+        type: 'auth',
+        schema: [],
+      };
+
+      const fields = await ViewSchemaInferrer.infer({
+        db: fakeDb,
+        viewName: 'pg_user_emails',
+        selectSql: "SELECT $$it's$$ AS note, LOWER(u.email) AS mail FROM users u",
+        existingCollections: [usersCol],
+      });
+
+      const mailField = fields.find((f) => f.name === 'mail');
+      expect(mailField?.options?.authEmail).toBe(true);
+      expect(mailField?.options?.authCollection).toBe('users');
     });
   });
 

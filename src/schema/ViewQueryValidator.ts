@@ -1,61 +1,30 @@
 import { ValidationError } from '../core/errors/AppError';
 import { CollectionOptions, ViewDialect } from './models/Collection';
+import {
+  FORBIDDEN_KEYWORDS,
+  RESTRICTED_AUTH_COLUMNS,
+  isRestrictedCatalogSchema,
+  isRestrictedFunction,
+  isRestrictedSystemTable,
+} from './view/ViewQuerySecurityRules';
+import {
+  IDENT_PART,
+  extractIdentifierParts,
+  matchDollarQuoteTag,
+  stripCommentsAndLiterals,
+  stripCommentsAndStringLiteralsOnly,
+  unquoteIdentifier,
+} from './view/ViewQueryLexer';
+import {
+  ExtractedTableReference,
+  extractCteNames,
+  extractReferencedCollections,
+  extractTableReferences,
+} from './view/ViewQueryReferenceExtractor';
+import { rewriteCollectionReference } from './view/ViewQueryRewriter';
 
-const FORBIDDEN_KEYWORDS = new Set([
-  'INSERT',
-  'UPDATE',
-  'DELETE',
-  'DROP',
-  'ALTER',
-  'CREATE',
-  'TRUNCATE',
-  'REPLACE',
-  'MERGE',
-  'ATTACH',
-  'DETACH',
-  'PRAGMA',
-  'VACUUM',
-  'EXEC',
-  'EXECUTE',
-  'GRANT',
-  'REVOKE',
-  'CALL',
-  'COPY',
-  'LOAD',
-  'OUTFILE',
-  'DUMPFILE',
-]);
-
-const RESTRICTED_SYSTEM_TABLES = new Set([
-  '_admins',
-  '_api_keys',
-  '_db_configs',
-  '_plugin_settings',
-  '_external_auths',
-  '_cron_schedules',
-  '_cron_runs',
-]);
-
-export const RESTRICTED_AUTH_COLUMNS = new Set([
-  'passwordhash',
-  'password_hash',
-  'tokenkey',
-  'token_key',
-  'totpsecret',
-  'totp_secret',
-  'twofactorsecret',
-  'two_factor_secret',
-  'backupcodes',
-  'backup_codes',
-  'recoverycodes',
-  'recovery_codes',
-  'resettoken',
-  'reset_token',
-  'verificationtoken',
-  'verification_token',
-  'securityanswers',
-  'security_answers',
-]);
+export { RESTRICTED_AUTH_COLUMNS };
+export type { ExtractedTableReference };
 
 export class ViewQueryValidator {
   /**
@@ -89,8 +58,8 @@ export class ViewQueryValidator {
       throw new ValidationError('View query cannot be empty');
     }
 
-    const stripped = this.stripCommentsAndLiterals(trimmed);
-    const noStringSql = this.stripCommentsAndStringLiteralsOnly(trimmed);
+    const stripped = stripCommentsAndLiterals(trimmed, dialectName, true);
+    const noStringSql = stripCommentsAndStringLiteralsOnly(trimmed, dialectName, true);
 
     if (stripped.includes(';')) {
       throw new ValidationError('View query must be a single SQL SELECT statement (multiple statements are not allowed)');
@@ -111,17 +80,39 @@ export class ViewQueryValidator {
       }
     }
 
-    // Check restricted auth columns across both unquoted and quoted ("...", [...]) identifiers
-    const identRegex = /"((?:[^"]|"")+)"|\[((?:[^\]]|\]\])+)\]|([a-zA-Z_][a-zA-Z0-9_]*)/g;
+    // Check restricted auth columns across both unquoted and quoted ("...", [...], `...`) identifiers
+    const identRegex = /"((?:[^"]|"")+)"|\[((?:[^\]]|\]\])+)\]|`((?:[^`]|``)+)`|([a-zA-Z_][a-zA-Z0-9_]*)/g;
     let identMatch: RegExpExecArray | null;
     while ((identMatch = identRegex.exec(noStringSql)) !== null) {
       const ident = identMatch[1] !== undefined
         ? identMatch[1].replace(/""/g, '"')
         : identMatch[2] !== undefined
           ? identMatch[2].replace(/\]\]/g, ']')
-          : identMatch[3];
+          : identMatch[3] !== undefined
+            ? identMatch[3].replace(/``/g, '`')
+            : identMatch[4];
       if (ident && RESTRICTED_AUTH_COLUMNS.has(ident.toLowerCase())) {
         throw new ValidationError(`View query cannot reference restricted column '${ident}'`);
+      }
+    }
+
+    // Check restricted server-side functions across unquoted and quoted identifiers
+    const funcCallRe = new RegExp(`(${IDENT_PART}(?:\\s*\\.\\s*${IDENT_PART})*)\\s*\\(`, 'g');
+    let funcMatch: RegExpExecArray | null;
+    while ((funcMatch = funcCallRe.exec(noStringSql)) !== null) {
+      const parts = extractIdentifierParts(funcMatch[1]);
+      if (parts.length === 0) continue;
+      const funcName = parts[parts.length - 1];
+      const qualifiers = parts.slice(0, -1);
+      for (const qualifier of qualifiers) {
+        if (isRestrictedCatalogSchema(qualifier)) {
+          throw new ValidationError(
+            `View query cannot invoke restricted system function '${qualifier}.${funcName}'`
+          );
+        }
+      }
+      if (isRestrictedFunction(funcName)) {
+        throw new ValidationError(`View query cannot invoke restricted function '${funcName}'`);
       }
     }
 
@@ -129,7 +120,7 @@ export class ViewQueryValidator {
       throw new ValidationError('View query cannot contain row-locking clauses (FOR UPDATE / FOR SHARE)');
     }
 
-    // Check FROM / JOIN table references (including schema/catalog-qualified names like main._admins, dbo._admins)
+    // Check FROM / JOIN / APPLY table references (including schema/catalog-qualified names and comma-joins)
     const cleanViewName = viewName ? viewName.trim().toLowerCase() : undefined;
     const authNames = new Set<string>(['users']);
     if (authCollections) {
@@ -138,15 +129,22 @@ export class ViewQueryValidator {
       }
     }
     const referencedAuthAliases = new Map<string, string>();
-    for (const ref of ViewQueryValidator.extractTableReferences(noStringSql)) {
+    for (const ref of extractTableReferences(noStringSql)) {
       const tableName = ref.tableName;
-      if (RESTRICTED_SYSTEM_TABLES.has(tableName)) {
+      for (const qualifier of ref.qualifiers || []) {
+        if (isRestrictedCatalogSchema(qualifier)) {
+          throw new ValidationError(
+            `View query cannot reference restricted system catalog '${qualifier}.${tableName}'`
+          );
+        }
+      }
+      if (isRestrictedSystemTable(tableName)) {
         throw new ValidationError(`View query cannot reference restricted system table '${tableName}'`);
       }
-      if (cleanViewName && tableName === cleanViewName) {
+      if (!ref.isFunction && cleanViewName && tableName === cleanViewName) {
         throw new ValidationError(`View query cannot reference itself ('${cleanViewName}')`);
       }
-      if (authNames.has(tableName)) {
+      if (!ref.isFunction && authNames.has(tableName)) {
         referencedAuthAliases.set(tableName, tableName);
         if (ref.alias) {
           referencedAuthAliases.set(ref.alias, tableName);
@@ -170,381 +168,42 @@ export class ViewQueryValidator {
     return trimmed;
   }
 
-  private static readonly IDENT_PART =
-    '(?:"(?:[^"]|"")+"|\\[(?:[^\\]]|\\]\\])+\\]|`(?:[^`]|``)+`|[a-zA-Z_][a-zA-Z0-9_]*)';
-
-  private static unquoteIdentifier(raw: string): string {
-    const t = raw.trim();
-    if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
-      return t.slice(1, -1).replace(/""/g, '"').toLowerCase();
-    }
-    if (t.startsWith('[') && t.endsWith(']') && t.length >= 2) {
-      return t.slice(1, -1).replace(/\]\]/g, ']').toLowerCase();
-    }
-    if (t.startsWith('`') && t.endsWith('`') && t.length >= 2) {
-      return t.slice(1, -1).replace(/``/g, '`').toLowerCase();
-    }
-    return t.toLowerCase();
+  /**
+   * Matches a PostgreSQL dollar-quote delimiter ($$ or $tag$) at `index`.
+   */
+  public static matchDollarQuoteTag(sql: string, index: number): string | null {
+    return matchDollarQuoteTag(sql, index);
   }
 
   /**
-   * Extracts referenced tables (resolving schema/catalog-qualified names such as main._admins or [dbo].[users]
-   * to their final object name) and optional aliases from FROM and JOIN clauses.
+   * Extracts referenced tables and table-valued functions (resolving schema/catalog-qualified names
+   * such as main._admins, [dbo].[users], or pg_catalog.pg_tables) and optional aliases across
+   * FROM, JOIN, CROSS/OUTER APPLY, parenthesized joins, and comma-joins after derived tables/TVFs.
    */
-  public static extractTableReferences(noStringSql: string): Array<{ tableName: string; alias?: string }> {
-    const refs: Array<{ tableName: string; alias?: string }> = [];
-    const sqlKeywords = new Set([
-      'WHERE', 'ON', 'USING', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL',
-      'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'OFFSET', 'FETCH', 'UNION', 'EXCEPT', 'INTERSECT', 'SET',
-      'AS', 'VALUES', 'WITH', 'INTO', 'FOR',
-    ]);
-    const identPart = this.IDENT_PART;
-    const qualifiedIdent = `(${identPart}(?:\\s*\\.\\s*${identPart})*)`;
-    const tableItemRegex = new RegExp(`^\\s*${qualifiedIdent}(?:\\s+(?:AS\\s+)?(${identPart}))?`, 'i');
-    const clauseKeywordRegex = /\b(?:FROM|JOIN)\b/gi;
-
-    const extractLastPart = (qualified: string): string => {
-      const partRe = new RegExp(identPart, 'g');
-      let last = '';
-      let pm: RegExpExecArray | null;
-      while ((pm = partRe.exec(qualified)) !== null) {
-        last = this.unquoteIdentifier(pm[0]);
-      }
-      return last;
-    };
-
-    let cm: RegExpExecArray | null;
-    while ((cm = clauseKeywordRegex.exec(noStringSql)) !== null) {
-      let cursor = cm.index + cm[0].length;
-      const isFrom = cm[0].toUpperCase() === 'FROM';
-
-      while (cursor < noStringSql.length) {
-        const slice = noStringSql.slice(cursor);
-        const ws = slice.match(/^\s*/)?.[0] || '';
-        cursor += ws.length;
-        const rest = noStringSql.slice(cursor);
-        if (!rest || rest.startsWith('(') || rest.startsWith(')')) break;
-
-        const m = tableItemRegex.exec(rest);
-        if (!m) break;
-
-        const firstWord = m[1].trim().split(/[\s.]+/)[0].toUpperCase();
-        if (sqlKeywords.has(firstWord)) break;
-
-        const tableName = extractLastPart(m[1]);
-        let alias: string | undefined;
-        let consumed = m[1].length;
-        if (m[2]) {
-          const cand = this.unquoteIdentifier(m[2]);
-          if (!sqlKeywords.has(cand.toUpperCase())) {
-            alias = cand;
-            consumed = m[0].length;
-          }
-        }
-
-        if (tableName) {
-          refs.push({ tableName, ...(alias ? { alias } : {}) });
-        }
-
-        cursor += consumed;
-        if (!isFrom) break;
-
-        const afterMatch = noStringSql.slice(cursor).match(/^\s*,/);
-        if (!afterMatch) break;
-        cursor += afterMatch[0].length;
-      }
-    }
-
-    return refs;
+  public static extractTableReferences(sql: string): ExtractedTableReference[] {
+    return extractTableReferences(sql);
   }
 
   /**
    * Extracts CTE names declared in WITH ... clauses so they are not treated as physical tables/views.
    */
   public static extractCteNames(noStringSql: string): Set<string> {
-    const cteNames = new Set<string>();
-    const withRe = /\bWITH\b(?:\s+RECURSIVE\b)?/gi;
-    let wm: RegExpExecArray | null;
-    while ((wm = withRe.exec(noStringSql)) !== null) {
-      let cursor = wm.index + wm[0].length;
-      while (cursor < noStringSql.length) {
-        const rest = noStringSql.slice(cursor);
-        const nameMatch = rest.match(new RegExp(`^\\s*(${this.IDENT_PART})\\s*(?:\\([^)]*\\)\\s*)?AS\\s*\\(`, 'i'));
-        if (!nameMatch) break;
-
-        cteNames.add(this.unquoteIdentifier(nameMatch[1]));
-        cursor += nameMatch[0].length;
-
-        // Walk balanced parentheses for the CTE body
-        let depth = 1;
-        while (cursor < noStringSql.length && depth > 0) {
-          const ch = noStringSql[cursor];
-          if (ch === '(') depth++;
-          else if (ch === ')') depth--;
-          cursor++;
-        }
-
-        const commaMatch = noStringSql.slice(cursor).match(/^\s*,/);
-        if (!commaMatch) break;
-        cursor += commaMatch[0].length;
-      }
-    }
-
-    return cteNames;
+    return extractCteNames(noStringSql);
   }
 
   /**
    * Extracts referenced collection names from a SQL query, excluding CTE aliases and comments/literals.
    */
   public static extractReferencedCollections(rawQuery: string, knownCollections: Iterable<string>): string[] {
-    if (typeof rawQuery !== 'string' || !rawQuery.trim()) {
-      return [];
-    }
-    const knownSet = new Set(
-      Array.from(knownCollections, (name) => String(name).trim().toLowerCase())
-    );
-    const noStringSql = this.stripCommentsAndStringLiteralsOnly(rawQuery);
-    const cteNames = this.extractCteNames(noStringSql);
-    const refs = this.extractTableReferences(noStringSql);
-    const found = new Set<string>();
-
-    for (const ref of refs) {
-      if (!cteNames.has(ref.tableName) && knownSet.has(ref.tableName)) {
-        found.add(ref.tableName);
-      }
-    }
-    return Array.from(found);
+    return extractReferencedCollections(rawQuery, knownCollections);
   }
 
   /**
-   * Rewrites references to a renamed collection (`oldName` -> `newName`) in FROM/JOIN table positions
+   * Rewrites references to a renamed collection (`oldName` -> `newName`) in FROM/JOIN/APPLY table positions
    * and unaliased `oldName.column` qualifiers while preserving string literals, comments, and CTEs.
    */
   public static rewriteCollectionReference(rawQuery: string, oldName: string, newName: string): string {
-    if (typeof rawQuery !== 'string' || !rawQuery.trim()) return rawQuery;
-    const oldLower = oldName.trim().toLowerCase();
-    const cleanNew = newName.trim();
-    if (!oldLower || !cleanNew || oldLower === cleanNew.toLowerCase()) return rawQuery;
-
-    const noStringSql = this.stripCommentsAndStringLiteralsOnly(rawQuery);
-    const cteNames = this.extractCteNames(noStringSql);
-    if (cteNames.has(oldLower)) {
-      // If a CTE shadows oldName, avoid rewriting CTE references indiscriminately
-      // Only rewrite if a FROM/JOIN explicitly schema-qualifies or doesn't shadow; skip qualifier rewrite
-    }
-
-    const refs = this.extractTableReferences(noStringSql);
-    const hasShadowingAlias = refs.some(
-      (r) => r.alias === oldLower && r.tableName !== oldLower
-    );
-    const shouldRewriteQualifier = !cteNames.has(oldLower) && !hasShadowingAlias;
-
-    const formatReplacement = (originalToken: string): string => {
-      if (originalToken.startsWith('"') && originalToken.endsWith('"')) {
-        return `"${cleanNew.replace(/"/g, '""')}"`;
-      }
-      if (originalToken.startsWith('[') && originalToken.endsWith(']')) {
-        return `[${cleanNew.replace(/\]/g, ']]')}]`;
-      }
-      if (originalToken.startsWith('`') && originalToken.endsWith('`')) {
-        return `\`${cleanNew.replace(/`/g, '``')}\``;
-      }
-      return cleanNew;
-    };
-
-    const unquote = (token: string): string => this.unquoteIdentifier(token);
-
-    // Tokenize SQL preserving whitespace, comments, and string literals verbatim
-    const tokens: Array<{ kind: 'verbatim' | 'ident' | 'punct' | 'ws'; text: string }> = [];
-    let i = 0;
-    while (i < rawQuery.length) {
-      const ch = rawQuery[i];
-      const next = rawQuery[i + 1];
-
-      // Line comment
-      if (ch === '-' && next === '-') {
-        let j = i + 2;
-        while (j < rawQuery.length && rawQuery[j] !== '\n') j++;
-        tokens.push({ kind: 'verbatim', text: rawQuery.slice(i, j) });
-        i = j;
-        continue;
-      }
-      // Block comment
-      if (ch === '/' && next === '*') {
-        let j = i + 2;
-        while (j < rawQuery.length && !(rawQuery[j] === '*' && rawQuery[j + 1] === '/')) j++;
-        j = Math.min(rawQuery.length, j + 2);
-        tokens.push({ kind: 'verbatim', text: rawQuery.slice(i, j) });
-        i = j;
-        continue;
-      }
-      // Single-quoted string literal
-      if (ch === "'") {
-        let j = i + 1;
-        while (j < rawQuery.length) {
-          if (rawQuery[j] === "'" && rawQuery[j + 1] === "'") {
-            j += 2;
-          } else if (rawQuery[j] === "'") {
-            j++;
-            break;
-          } else {
-            j++;
-          }
-        }
-        tokens.push({ kind: 'verbatim', text: rawQuery.slice(i, j) });
-        i = j;
-        continue;
-      }
-      // Double-quoted identifier
-      if (ch === '"') {
-        let j = i + 1;
-        while (j < rawQuery.length) {
-          if (rawQuery[j] === '"' && rawQuery[j + 1] === '"') {
-            j += 2;
-          } else if (rawQuery[j] === '"') {
-            j++;
-            break;
-          } else {
-            j++;
-          }
-        }
-        tokens.push({ kind: 'ident', text: rawQuery.slice(i, j) });
-        i = j;
-        continue;
-      }
-      // Bracketed identifier
-      if (ch === '[') {
-        let j = i + 1;
-        while (j < rawQuery.length) {
-          if (rawQuery[j] === ']' && rawQuery[j + 1] === ']') {
-            j += 2;
-          } else if (rawQuery[j] === ']') {
-            j++;
-            break;
-          } else {
-            j++;
-          }
-        }
-        tokens.push({ kind: 'ident', text: rawQuery.slice(i, j) });
-        i = j;
-        continue;
-      }
-      // Backtick-quoted identifier
-      if (ch === '`') {
-        let j = i + 1;
-        while (j < rawQuery.length) {
-          if (rawQuery[j] === '`' && rawQuery[j + 1] === '`') {
-            j += 2;
-          } else if (rawQuery[j] === '`') {
-            j++;
-            break;
-          } else {
-            j++;
-          }
-        }
-        tokens.push({ kind: 'ident', text: rawQuery.slice(i, j) });
-        i = j;
-        continue;
-      }
-      // Whitespace
-      if (/\s/.test(ch)) {
-        let j = i + 1;
-        while (j < rawQuery.length && /\s/.test(rawQuery[j])) j++;
-        tokens.push({ kind: 'ws', text: rawQuery.slice(i, j) });
-        i = j;
-        continue;
-      }
-      // Unquoted word / identifier
-      if (/[a-zA-Z_]/.test(ch)) {
-        let j = i + 1;
-        while (j < rawQuery.length && /[a-zA-Z0-9_]/.test(rawQuery[j])) j++;
-        tokens.push({ kind: 'ident', text: rawQuery.slice(i, j) });
-        i = j;
-        continue;
-      }
-      // Other punctuation / digits
-      tokens.push({ kind: 'punct', text: ch });
-      i++;
-    }
-
-    const nonWsIndices: number[] = [];
-    for (let idx = 0; idx < tokens.length; idx++) {
-      if (tokens[idx].kind !== 'ws' && tokens[idx].kind !== 'verbatim') {
-        nonWsIndices.push(idx);
-      }
-    }
-
-    const sqlKeywords = new Set([
-      'WHERE', 'ON', 'USING', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL',
-      'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'OFFSET', 'FETCH', 'UNION', 'EXCEPT', 'INTERSECT', 'SET',
-      'AS', 'VALUES', 'WITH', 'INTO', 'FOR', 'SELECT',
-    ]);
-
-    // 1. Rewrite FROM / JOIN table identifiers
-    for (let n = 0; n < nonWsIndices.length; n++) {
-      const tok = tokens[nonWsIndices[n]];
-      if (tok.kind !== 'ident') continue;
-      const upper = tok.text.toUpperCase();
-      if (upper !== 'FROM' && upper !== 'JOIN') continue;
-
-      let pos = n + 1;
-      const isFrom = upper === 'FROM';
-      while (pos < nonWsIndices.length) {
-        const firstTok = tokens[nonWsIndices[pos]];
-        if (firstTok.kind !== 'ident' || sqlKeywords.has(firstTok.text.toUpperCase())) break;
-
-        // Consume optional schema qualifiers: schema.table
-        let lastIdentPos = pos;
-        while (
-          lastIdentPos + 2 < nonWsIndices.length &&
-          tokens[nonWsIndices[lastIdentPos + 1]].text === '.' &&
-          tokens[nonWsIndices[lastIdentPos + 2]].kind === 'ident'
-        ) {
-          lastIdentPos += 2;
-        }
-
-        const tableTokIdx = nonWsIndices[lastIdentPos];
-        const tableTok = tokens[tableTokIdx];
-        const hasSchemaQualifier = lastIdentPos > pos;
-        if (unquote(tableTok.text) === oldLower && (hasSchemaQualifier || !cteNames.has(oldLower))) {
-          tokens[tableTokIdx] = { ...tableTok, text: formatReplacement(tableTok.text) };
-        }
-
-        pos = lastIdentPos + 1;
-        // Skip optional [AS] alias
-        if (pos < nonWsIndices.length && tokens[nonWsIndices[pos]].text.toUpperCase() === 'AS') {
-          pos += 2;
-        } else if (
-          pos < nonWsIndices.length &&
-          tokens[nonWsIndices[pos]].kind === 'ident' &&
-          !sqlKeywords.has(tokens[nonWsIndices[pos]].text.toUpperCase())
-        ) {
-          pos += 1;
-        }
-
-        if (!isFrom) break;
-        if (pos < nonWsIndices.length && tokens[nonWsIndices[pos]].text === ',') {
-          pos += 1;
-          continue;
-        }
-        break;
-      }
-    }
-
-    // 2. Rewrite unaliased `oldName.column` qualifiers
-    if (shouldRewriteQualifier) {
-      for (let n = 0; n + 1 < nonWsIndices.length; n++) {
-        const tokIdx = nonWsIndices[n];
-        const nextTokIdx = nonWsIndices[n + 1];
-        const tok = tokens[tokIdx];
-        const nextTok = tokens[nextTokIdx];
-        if (tok.kind === 'ident' && nextTok.text === '.' && unquote(tok.text) === oldLower) {
-          tokens[tokIdx] = { ...tok, text: formatReplacement(tok.text) };
-        }
-      }
-    }
-
-    return tokens.map((t) => t.text).join('');
+    return rewriteCollectionReference(rawQuery, oldName, newName);
   }
 
   private static assertNoAuthWildcardProjection(
@@ -555,10 +214,10 @@ export class ViewQueryValidator {
     const withoutCountStar = noStringSql.replace(/\bCOUNT\s*\(\s*(?:ALL\s+)?\*\s*\)/gi, 'COUNT(1)');
 
     // Check qualified wildcards: alias.*, "alias".*, [alias].*, or `alias`.*
-    const qualifiedWildcardRe = new RegExp(`(${this.IDENT_PART})\\s*\\.\\s*\\*`, 'g');
+    const qualifiedWildcardRe = new RegExp(`(${IDENT_PART})\\s*\\.\\s*\\*`, 'g');
     let qm: RegExpExecArray | null;
     while ((qm = qualifiedWildcardRe.exec(withoutCountStar)) !== null) {
-      const qualifier = this.unquoteIdentifier(qm[1] || '');
+      const qualifier = unquoteIdentifier(qm[1] || '');
       const authTable = referencedAuthAliases.get(qualifier);
       if (authTable) {
         throw new ValidationError(
@@ -568,12 +227,13 @@ export class ViewQueryValidator {
     }
 
     // Check bare SELECT * (or SELECT ..., * ...) in any SELECT projection clause
-    const selectClauseRe = /\bSELECT\s+(?:DISTINCT\s+|ALL\s+)?(?:TOP\s+\d+\s+)?([\s\S]*?)\bFROM\b/gi;
+    const selectClauseRe =
+      /\bSELECT\s+(?:DISTINCT(?:\s+ON\s*\([^)]*\))?\s+|ALL\s+)?(?:TOP\s+(?:\(\s*\d+\s*\)|\d+)(?:\s+PERCENT)?(?:\s+WITH\s+TIES)?\s+)?([\s\S]*?)\bFROM\b/gi;
     let sm: RegExpExecArray | null;
     while ((sm = selectClauseRe.exec(withoutCountStar)) !== null) {
       const clause = sm[1];
       // Remove any remaining safe qualified wildcards (e.g. orders.*, `orders`.*) before checking bare *
-      const strippedQualified = clause.replace(new RegExp(`${this.IDENT_PART}\\s*\\.\\s*\\*`, 'g'), '');
+      const strippedQualified = clause.replace(new RegExp(`${IDENT_PART}\\s*\\.\\s*\\*`, 'g'), '');
       // Split by top-level commas and check if any projection item is bare *
       let depth = 0;
       let item = '';
@@ -636,139 +296,6 @@ export class ViewQueryValidator {
         );
       }
     }
-  }
-
-  private static stripCommentsAndLiterals(sql: string): string {
-    return this.scanSql(sql, true);
-  }
-
-  private static stripCommentsAndStringLiteralsOnly(sql: string): string {
-    return this.scanSql(sql, false);
-  }
-
-  private static scanSql(sql: string, stripQuotedIdentifiers: boolean): string {
-    let out = '';
-    let inSingle = false;
-    let inDouble = false;
-    let inBracket = false;
-    let inBacktick = false;
-    let inLineComment = false;
-    let inBlockComment = false;
-
-    for (let i = 0; i < sql.length; i++) {
-      const ch = sql[i];
-      const next = sql[i + 1];
-
-      if (inLineComment) {
-        if (ch === '\n') {
-          inLineComment = false;
-          out += '\n';
-        } else {
-          out += ' ';
-        }
-        continue;
-      }
-
-      if (inBlockComment) {
-        if (ch === '*' && next === '/') {
-          inBlockComment = false;
-          out += '  ';
-          i++;
-        } else {
-          out += ' ';
-        }
-        continue;
-      }
-
-      if (inSingle) {
-        if (ch === "'" && next === "'") {
-          out += '  ';
-          i++;
-        } else if (ch === "'") {
-          inSingle = false;
-          out += ' ';
-        } else {
-          out += ' ';
-        }
-        continue;
-      }
-
-      if (inDouble) {
-        if (ch === '"' && next === '"') {
-          out += stripQuotedIdentifiers ? '  ' : '""';
-          i++;
-        } else if (ch === '"') {
-          inDouble = false;
-          out += stripQuotedIdentifiers ? ' ' : '"';
-        } else {
-          out += stripQuotedIdentifiers ? ' ' : ch;
-        }
-        continue;
-      }
-
-      if (inBracket) {
-        if (ch === ']' && next === ']') {
-          out += stripQuotedIdentifiers ? '  ' : ']]';
-          i++;
-        } else if (ch === ']') {
-          inBracket = false;
-          out += stripQuotedIdentifiers ? ' ' : ']';
-        } else {
-          out += stripQuotedIdentifiers ? ' ' : ch;
-        }
-        continue;
-      }
-
-      if (inBacktick) {
-        if (ch === '`' && next === '`') {
-          out += stripQuotedIdentifiers ? '  ' : '``';
-          i++;
-        } else if (ch === '`') {
-          inBacktick = false;
-          out += stripQuotedIdentifiers ? ' ' : '`';
-        } else {
-          out += stripQuotedIdentifiers ? ' ' : ch;
-        }
-        continue;
-      }
-
-      if (ch === '-' && next === '-') {
-        inLineComment = true;
-        out += '  ';
-        i++;
-        continue;
-      }
-      if (ch === '/' && next === '*') {
-        inBlockComment = true;
-        out += '  ';
-        i++;
-        continue;
-      }
-      if (ch === "'") {
-        inSingle = true;
-        out += ' ';
-        continue;
-      }
-      if (ch === '"') {
-        inDouble = true;
-        out += stripQuotedIdentifiers ? ' ' : '"';
-        continue;
-      }
-      if (ch === '[') {
-        inBracket = true;
-        out += stripQuotedIdentifiers ? ' ' : '[';
-        continue;
-      }
-      if (ch === '`') {
-        inBacktick = true;
-        out += stripQuotedIdentifiers ? ' ' : '`';
-        continue;
-      }
-
-      out += ch;
-    }
-
-    return out;
   }
 
   private static hasBareTopLevelOrderBy(strippedSql: string): boolean {

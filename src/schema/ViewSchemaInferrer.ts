@@ -393,6 +393,7 @@ export class ViewSchemaInferrer {
   private static extractTableAliases(selectSql: string): Map<string, string> {
     const map = new Map<string, string>();
     for (const ref of ViewQueryValidator.extractTableReferences(selectSql)) {
+      if (ref.isFunction) continue;
       map.set(ref.tableName, ref.tableName);
       if (ref.alias) {
         map.set(ref.alias, ref.tableName);
@@ -454,46 +455,156 @@ export class ViewSchemaInferrer {
     return hints;
   }
 
+  private static advanceSqlLiteralOrComment(sql: string, i: number): number | null {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    // Line comment
+    if (ch === '-' && next === '-') {
+      let j = i + 2;
+      while (j < sql.length && sql[j] !== '\n') j++;
+      return j;
+    }
+    // Block comment
+    if (ch === '/' && next === '*') {
+      let j = i + 2;
+      while (j < sql.length && !(sql[j] === '*' && sql[j + 1] === '/')) j++;
+      return Math.min(sql.length, j + 2);
+    }
+    // PostgreSQL escape string literal E'...' / e'...'
+    if ((ch === 'E' || ch === 'e') && next === "'" && (i === 0 || !/[a-zA-Z0-9_]/.test(sql[i - 1]))) {
+      let j = i + 2;
+      while (j < sql.length) {
+        if (sql[j] === '\\' && j + 1 < sql.length) j += 2;
+        else if (sql[j] === "'" && sql[j + 1] === "'") j += 2;
+        else if (sql[j] === "'") return j + 1;
+        else j++;
+      }
+      return sql.length;
+    }
+    // PostgreSQL dollar-quoted string literal $$...$$ / $tag$...$tag$
+    if (ch === '$') {
+      const tag = ViewQueryValidator.matchDollarQuoteTag(sql, i);
+      if (tag) {
+        const closeIdx = sql.indexOf(tag, i + tag.length);
+        return closeIdx === -1 ? sql.length : closeIdx + tag.length;
+      }
+    }
+    // Single-quoted string literal
+    if (ch === "'") {
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === "'" && sql[j + 1] === "'") j += 2;
+        else if (sql[j] === "'") return j + 1;
+        else j++;
+      }
+      return sql.length;
+    }
+    // Double-quoted identifier
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === '"' && sql[j + 1] === '"') j += 2;
+        else if (sql[j] === '"') return j + 1;
+        else j++;
+      }
+      return sql.length;
+    }
+    // Bracketed identifier
+    if (ch === '[') {
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === ']' && sql[j + 1] === ']') j += 2;
+        else if (sql[j] === ']') return j + 1;
+        else j++;
+      }
+      return sql.length;
+    }
+    // Backtick-quoted identifier
+    if (ch === '`') {
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === '`' && sql[j + 1] === '`') j += 2;
+        else if (sql[j] === '`') return j + 1;
+        else j++;
+      }
+      return sql.length;
+    }
+
+    return null;
+  }
+
   private static extractOuterSelectClause(sql: string): string {
     const trimmed = sql.trim();
     let startIdx = 0;
 
+    // Skip leading comments/whitespace before checking WITH
+    let leadIdx = 0;
+    while (leadIdx < trimmed.length) {
+      if (/\s/.test(trimmed[leadIdx])) {
+        leadIdx++;
+        continue;
+      }
+      if (
+        (trimmed[leadIdx] === '-' && trimmed[leadIdx + 1] === '-') ||
+        (trimmed[leadIdx] === '/' && trimmed[leadIdx + 1] === '*')
+      ) {
+        const nextIdx = this.advanceSqlLiteralOrComment(trimmed, leadIdx);
+        if (nextIdx !== null) {
+          leadIdx = nextIdx;
+          continue;
+        }
+      }
+      break;
+    }
+
     // Skip leading CTEs: WITH ... SELECT ...
-    if (/^WITH\b/i.test(trimmed)) {
+    if (/^WITH\b/i.test(trimmed.slice(leadIdx))) {
       let depth = 0;
-      let inSingle = false;
-      for (let i = 0; i < trimmed.length; i++) {
+      let i = leadIdx;
+      while (i < trimmed.length) {
+        const nextIdx = this.advanceSqlLiteralOrComment(trimmed, i);
+        if (nextIdx !== null) {
+          i = nextIdx;
+          continue;
+        }
         const ch = trimmed[i];
-        if (ch === "'") inSingle = !inSingle;
-        if (inSingle) continue;
         if (ch === '(') depth++;
         else if (ch === ')' && depth > 0) depth--;
-        else if (depth === 0 && /^SELECT\b/i.test(trimmed.slice(i))) {
+        else if (
+          depth === 0 &&
+          (i === 0 || !/[a-zA-Z0-9_]/.test(trimmed[i - 1])) &&
+          /^SELECT\b/i.test(trimmed.slice(i))
+        ) {
           startIdx = i;
           break;
         }
+        i++;
       }
+    } else {
+      startIdx = leadIdx;
     }
 
-    const afterSelect = trimmed.slice(startIdx).replace(/^SELECT\s+(?:DISTINCT\s+|ALL\s+)?(?:TOP\s+\d+\s+)?/i, '');
+    const afterSelect = trimmed.slice(startIdx).replace(/^SELECT\s+(?:DISTINCT(?:\s+ON\s*\([^)]*\))?\s+|ALL\s+)?(?:TOP\s+(?:\(\s*\d+\s*\)|\d+)(?:\s+PERCENT)?(?:\s+WITH\s+TIES)?\s+)?/i, '');
     let depth = 0;
-    let inSingle = false;
-    let inDouble = false;
+    let i = 0;
 
-    for (let i = 0; i < afterSelect.length; i++) {
+    while (i < afterSelect.length) {
+      const nextIdx = this.advanceSqlLiteralOrComment(afterSelect, i);
+      if (nextIdx !== null) {
+        i = nextIdx;
+        continue;
+      }
       const ch = afterSelect[i];
-      if (ch === "'" && !inDouble) inSingle = !inSingle;
-      else if (ch === '"' && !inSingle) inDouble = !inDouble;
-      if (inSingle || inDouble) continue;
-
       if (ch === '(') depth++;
       else if (ch === ')' && depth > 0) depth--;
-      else if (depth === 0 && /^\bFROM\b/i.test(afterSelect.slice(i))) {
+      else if (depth === 0 && /^FROM\b/i.test(afterSelect.slice(i))) {
         const prev = i > 0 ? afterSelect[i - 1] : ' ';
-        if (/\s/.test(prev)) {
+        if (/\s/.test(prev) || prev === ')') {
           return afterSelect.slice(0, i).trim();
         }
       }
+      i++;
     }
 
     return afterSelect.trim();
@@ -503,24 +614,26 @@ export class ViewSchemaInferrer {
     const parts: string[] = [];
     let current = '';
     let depth = 0;
-    let inSingle = false;
-    let inDouble = false;
+    let i = 0;
 
-    for (let i = 0; i < clause.length; i++) {
+    while (i < clause.length) {
+      const nextIdx = this.advanceSqlLiteralOrComment(clause, i);
+      if (nextIdx !== null) {
+        current += clause.slice(i, nextIdx);
+        i = nextIdx;
+        continue;
+      }
       const ch = clause[i];
-      if (ch === "'" && !inDouble) inSingle = !inSingle;
-      else if (ch === '"' && !inSingle) inDouble = !inDouble;
-
-      if (!inSingle && !inDouble) {
-        if (ch === '(') depth++;
-        else if (ch === ')' && depth > 0) depth--;
-        else if (ch === ',' && depth === 0) {
-          parts.push(current);
-          current = '';
-          continue;
-        }
+      if (ch === '(') depth++;
+      else if (ch === ')' && depth > 0) depth--;
+      else if (ch === ',' && depth === 0) {
+        parts.push(current);
+        current = '';
+        i++;
+        continue;
       }
       current += ch;
+      i++;
     }
     if (current.trim()) parts.push(current);
     return parts;
