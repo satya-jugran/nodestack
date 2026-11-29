@@ -42,7 +42,7 @@ export interface ISqlDialect {
 
   createTableIfNotExists(table: string, columnsSql: string): string;
   createViewSql(viewName: string, selectSql: string): string;
-  dropViewIfExists(viewName: string): string;
+  dropViewIfExists(viewName: string, cascade?: boolean): string;
   renameViewSql?(oldName: string, newName: string): string;
   createIndexIfNotExists(
     indexName: string,
@@ -50,7 +50,7 @@ export interface ISqlDialect {
     columnsSql: string,
     isUnique?: boolean
   ): string;
-  dropTableIfExists(table: string): string;
+  dropTableIfExists(table: string, cascade?: boolean): string;
   dropIndexIfExists(indexName: string, tableName?: string): string;
 
   renameTableSql(oldName: string, newName: string): string;

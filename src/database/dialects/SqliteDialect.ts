@@ -105,7 +105,7 @@ export class SqliteDialect implements ISqlDialect {
     return `CREATE VIEW ${this.quoteIdentifier(viewName)} AS ${selectSql}`;
   }
 
-  public dropViewIfExists(viewName: string): string {
+  public dropViewIfExists(viewName: string, _cascade?: boolean): string {
     return `DROP VIEW IF EXISTS ${this.quoteIdentifier(viewName)}`;
   }
 
@@ -119,7 +119,7 @@ export class SqliteDialect implements ISqlDialect {
     return `CREATE ${unique}INDEX IF NOT EXISTS ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${columnsSql})`;
   }
 
-  public dropTableIfExists(table: string): string {
+  public dropTableIfExists(table: string, _cascade?: boolean): string {
     return `DROP TABLE IF EXISTS ${this.quoteIdentifier(table)}`;
   }
 

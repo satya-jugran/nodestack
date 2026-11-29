@@ -130,7 +130,7 @@ export class MssqlDialect implements ISqlDialect {
     return `CREATE VIEW ${this.quoteIdentifier(viewName)} AS ${selectSql}`;
   }
 
-  public dropViewIfExists(viewName: string): string {
+  public dropViewIfExists(viewName: string, _cascade?: boolean): string {
     return `IF OBJECT_ID('${viewName.replace(/'/g, "''")}', 'V') IS NOT NULL DROP VIEW ${this.quoteIdentifier(viewName)}`;
   }
 
@@ -149,7 +149,7 @@ export class MssqlDialect implements ISqlDialect {
             CREATE ${unique}INDEX ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${columnsSql})`;
   }
 
-  public dropTableIfExists(table: string): string {
+  public dropTableIfExists(table: string, _cascade?: boolean): string {
     return `IF OBJECT_ID('${table.replace(/'/g, "''")}', 'U') IS NOT NULL DROP TABLE ${this.quoteIdentifier(table)}`;
   }
 

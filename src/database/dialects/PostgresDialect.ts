@@ -310,8 +310,8 @@ export class PostgresDialect implements ISqlDialect {
     return `CREATE OR REPLACE VIEW ${this.quoteIdentifier(viewName)} AS ${selectSql}`;
   }
 
-  public dropViewIfExists(viewName: string): string {
-    return `DROP VIEW IF EXISTS ${this.quoteIdentifier(viewName)}`;
+  public dropViewIfExists(viewName: string, cascade = false): string {
+    return `DROP VIEW IF EXISTS ${this.quoteIdentifier(viewName)}${cascade ? ' CASCADE' : ''}`;
   }
 
   public renameViewSql(oldName: string, newName: string): string {
@@ -405,8 +405,8 @@ export class PostgresDialect implements ISqlDialect {
     return `CREATE ${unique}INDEX IF NOT EXISTS ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${quotedCols})`;
   }
 
-  public dropTableIfExists(table: string): string {
-    return `DROP TABLE IF EXISTS ${this.quoteIdentifier(table)} CASCADE`;
+  public dropTableIfExists(table: string, cascade = false): string {
+    return `DROP TABLE IF EXISTS ${this.quoteIdentifier(table)}${cascade ? ' CASCADE' : ''}`;
   }
 
   public dropIndexIfExists(indexName: string, _tableName?: string): string {

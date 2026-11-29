@@ -185,7 +185,7 @@ export class SchemaService {
           const existingCols = await this.getAllCollections();
           const authCols = this.getAuthCollectionNames(existingCols);
           const viewSql = this.validateViewQueriesForOptions(options, this.db.dialect?.name, cleanName, authCols);
-          await this.recreateSqlViewAsync(cleanName, cleanName, viewSql);
+          await this.recreateSqlViewAsync(cleanName, cleanName, viewSql, { inTransaction: true });
           finalSchema = await ViewSchemaInferrer.infer({
             db: this.db,
             viewName: cleanName,
@@ -335,20 +335,30 @@ export class SchemaService {
     if (this.isAsyncDriver() || (colRes && typeof (colRes as any).then === 'function')) {
       return (async () => {
         const col = colRes && typeof (colRes as any).then === 'function' ? await colRes : colRes;
-        if (force) return;
+        if (force && !(operation === 'delete' && !cascade && this.db.dialect?.name === 'postgres')) {
+          return;
+        }
         const allCols = await this.getAllCollections();
         const dependents = this.computeDependentViews(allCols, col.name);
         if (dependents.length > 0) {
-          throw this.buildViewDependencyConflict(col.name, operation, dependents);
+          if (!force) {
+            throw this.buildViewDependencyConflict(col.name, operation, dependents);
+          }
+          throw this.buildPostgresCascadeRequiredConflict(col.name, 'delete', dependents);
         }
       })();
     }
     const col = colRes as CollectionModel;
-    if (force) return;
+    if (force && !(operation === 'delete' && !cascade && this.db.dialect?.name === 'postgres')) {
+      return;
+    }
     const allCols = this.getAllCollections();
     const dependents = this.computeDependentViews(allCols, col.name);
     if (dependents.length > 0) {
-      throw this.buildViewDependencyConflict(col.name, operation, dependents);
+      if (!force) {
+        throw this.buildViewDependencyConflict(col.name, operation, dependents);
+      }
+      throw this.buildPostgresCascadeRequiredConflict(col.name, 'delete', dependents);
     }
   }
 
@@ -439,7 +449,12 @@ export class SchemaService {
             const allCols = await this.getAllCollections();
             const authCols = this.getAuthCollectionNames(allCols);
             const viewSql = this.validateViewQueriesForOptions(optionsVal, this.db.dialect?.name, cleanNewName || current.name, authCols);
-            await this.recreateSqlViewAsync(current.name, targetName, viewSql);
+            await this.recreateSqlViewAsync(current.name, targetName, viewSql, {
+              inTransaction: true,
+              dependents,
+              allowDropOnIncompatibleReplace: !(dependents.length > 0 && !cascade),
+              skipReplaceIfRenameOnly: isRename && !isViewQueryEdit,
+            });
             newSchema = await ViewSchemaInferrer.infer({
               db: this.db,
               viewName: targetName,
@@ -496,6 +511,19 @@ export class SchemaService {
 
           if (depOperation && dependents.length > 0 && force && cascade) {
             await this.replayDependentViewsAsync(dependents, current.name, targetName, isRename, now);
+          } else if (
+            this.db.dialect?.name === 'postgres' &&
+            isRename &&
+            dependents.length > 0 &&
+            force &&
+            !cascade
+          ) {
+            await this.syncPostgresDependentViewQueriesOnRenameAsync(
+              dependents,
+              current.name,
+              targetName,
+              now
+            );
           }
 
           return updated;
@@ -686,9 +714,16 @@ export class SchemaService {
           await this.ftsService.dropCollectionFts(current.name);
         }
         const dropSql = current.type === 'view'
-          ? this.db.dialect.dropViewIfExists(current.name)
-          : this.db.dialect.dropTableIfExists(current.name);
-        await this.db.exec(dropSql);
+          ? this.db.dialect.dropViewIfExists(current.name, cascade)
+          : this.db.dialect.dropTableIfExists(current.name, cascade);
+        try {
+          await this.db.exec(dropSql);
+        } catch (err: any) {
+          if (this.db.dialect?.name === 'postgres' && err?.code === '2BP01') {
+            throw this.buildPostgresCascadeRequiredConflict(current.name, 'delete', dependents);
+          }
+          throw err;
+        }
         await this.db.prepare('DELETE FROM _collections WHERE id = ?').run(current.id);
       });
     };
@@ -701,9 +736,7 @@ export class SchemaService {
         }
         const allCols = await Promise.resolve(this.getAllCollections());
         const dependents = this.computeDependentViews(allCols, current.name);
-        if (dependents.length > 0 && !force) {
-          throw this.buildViewDependencyConflict(current.name, 'delete', dependents);
-        }
+        this.assertDeletableDependents(current, dependents, force, cascade);
 
         if (options?.beforeDrop) {
           await options.beforeDrop(current, dependents);
@@ -726,9 +759,7 @@ export class SchemaService {
         }
         const allCols = await Promise.resolve(this.getAllCollections());
         const dependents = this.computeDependentViews(allCols, current.name);
-        if (dependents.length > 0 && !force) {
-          throw this.buildViewDependencyConflict(current.name, 'delete', dependents);
-        }
+        this.assertDeletableDependents(current, dependents, force, cascade);
         await dropSchemaAsync(current, dependents);
       });
     }
@@ -739,9 +770,7 @@ export class SchemaService {
     }
     const allCols = this.getAllCollections();
     const dependents = this.computeDependentViews(allCols, current.name);
-    if (dependents.length > 0 && !force) {
-      throw this.buildViewDependencyConflict(current.name, 'delete', dependents);
-    }
+    this.assertDeletableDependents(current, dependents, force, cascade);
     return dropSchemaSync(current, dependents);
   }
 
@@ -1002,8 +1031,23 @@ export class SchemaService {
     this.db.prepareSync(verifySql).all();
   }
 
-  private async recreateSqlViewAsync(oldName: string, targetName: string, selectSql: string): Promise<void> {
+  private async recreateSqlViewAsync(
+    oldName: string,
+    targetName: string,
+    selectSql: string,
+    options?: {
+      inTransaction?: boolean;
+      dependents?: CollectionModel[];
+      allowDropOnIncompatibleReplace?: boolean;
+      skipReplaceIfRenameOnly?: boolean;
+    }
+  ): Promise<void> {
     const dialect = this.db.dialect;
+    if (dialect?.name === 'postgres') {
+      await this.recreatePostgresSqlViewAsync(oldName, targetName, selectSql, options);
+      return;
+    }
+
     await this.db.exec(dialect.dropViewIfExists(oldName));
     if (oldName !== targetName) {
       await this.db.exec(dialect.dropViewIfExists(targetName));
@@ -1012,6 +1056,89 @@ export class SchemaService {
     await this.db.exec(dialect.createViewSql(targetName, selectSql));
     // Force engine to resolve tables, columns, and functions at save time
     await this.db.all(`SELECT * FROM ${dialect.quoteIdentifier(targetName)} WHERE 1 = 0`);
+  }
+
+  private async recreatePostgresSqlViewAsync(
+    oldName: string,
+    targetName: string,
+    selectSql: string,
+    options?: {
+      inTransaction?: boolean;
+      dependents?: CollectionModel[];
+      allowDropOnIncompatibleReplace?: boolean;
+      skipReplaceIfRenameOnly?: boolean;
+    }
+  ): Promise<void> {
+    const dialect = this.db.dialect;
+    const isRename = oldName !== targetName;
+
+    if (isRename) {
+      if (typeof dialect.renameViewSql === 'function') {
+        await this.db.exec(dialect.renameViewSql(oldName, targetName));
+      } else {
+        await this.db.exec(dialect.dropViewIfExists(oldName));
+        await this.db.exec(dialect.dropViewIfExists(targetName));
+      }
+    }
+
+    if (!(isRename && options?.skipReplaceIfRenameOnly)) {
+      if (options?.inTransaction) {
+        await this.replacePostgresViewInSavepoint(oldName, targetName, selectSql, options);
+      } else {
+        await this.db.exec(dialect.createViewSql(targetName, selectSql));
+      }
+    }
+
+    // Force engine to resolve tables, columns, and functions at save time
+    await this.db.all(`SELECT * FROM ${dialect.quoteIdentifier(targetName)} WHERE 1 = 0`);
+  }
+
+  private async replacePostgresViewInSavepoint(
+    oldName: string,
+    targetName: string,
+    selectSql: string,
+    options?: {
+      dependents?: CollectionModel[];
+      allowDropOnIncompatibleReplace?: boolean;
+    }
+  ): Promise<void> {
+    const dialect = this.db.dialect;
+    await this.db.exec('SAVEPOINT nodestack_view_replace');
+    try {
+      await this.db.exec(dialect.createViewSql(targetName, selectSql));
+      await this.db.exec('RELEASE SAVEPOINT nodestack_view_replace');
+      return;
+    } catch (err: any) {
+      await this.db.exec('ROLLBACK TO SAVEPOINT nodestack_view_replace');
+      await this.db.exec('RELEASE SAVEPOINT nodestack_view_replace');
+      if (err?.code !== '42P16') {
+        throw err;
+      }
+    }
+
+    if (options?.allowDropOnIncompatibleReplace === false) {
+      throw this.buildPostgresCascadeRequiredConflict(
+        oldName,
+        'modify',
+        options?.dependents || [],
+        `Cannot modify existing columns of PostgreSQL view '${oldName}' in-place while dependent SQL view(s) exist without cascade=true`
+      );
+    }
+
+    try {
+      await this.db.exec(dialect.dropViewIfExists(targetName));
+    } catch (dropErr: any) {
+      if (dropErr?.code === '2BP01') {
+        throw this.buildPostgresCascadeRequiredConflict(
+          oldName,
+          'modify',
+          options?.dependents || [],
+          `Cannot drop and recreate PostgreSQL view '${oldName}' while dependent SQL view(s) exist without cascade=true`
+        );
+      }
+      throw dropErr;
+    }
+    await this.db.exec(dialect.createViewSql(targetName, selectSql));
   }
 
   private createSqlTable(name: string, type: string, schema: SchemaField[]): any {
@@ -1146,6 +1273,78 @@ export class SchemaService {
         supportsCascade: true,
       }
     );
+  }
+
+  private buildPostgresCascadeRequiredConflict(
+    targetName: string,
+    operation: 'delete' | 'modify',
+    dependents: CollectionModel[],
+    reason?: string
+  ): ConflictError {
+    const depNames = dependents.map((d) => d.name);
+    const depSuffix = depNames.length > 0 ? `: ${depNames.join(', ')}` : '';
+    const detail =
+      reason ||
+      `Cannot ${operation} '${targetName}' on PostgreSQL without cascade=true because dependent SQL view(s) exist${depSuffix}`;
+    return new ConflictError(
+      `${detail}. Pass force=true and cascade=true to cascade-update or delete dependent views.`,
+      {
+        code: 'VIEW_DEPENDENCY_CASCADE_REQUIRED',
+        operation,
+        target: targetName,
+        dependentViews: depNames,
+        requiresForce: true,
+        requiresCascade: true,
+        supportsCascade: true,
+        dialect: 'postgres',
+      }
+    );
+  }
+
+  private assertDeletableDependents(
+    current: CollectionModel,
+    dependents: CollectionModel[],
+    force: boolean,
+    cascade: boolean
+  ): void {
+    if (dependents.length === 0) return;
+    if (!force) {
+      throw this.buildViewDependencyConflict(current.name, 'delete', dependents);
+    }
+    if (!cascade && this.db.dialect?.name === 'postgres') {
+      throw this.buildPostgresCascadeRequiredConflict(current.name, 'delete', dependents);
+    }
+  }
+
+  private async syncPostgresDependentViewQueriesOnRenameAsync(
+    dependents: CollectionModel[],
+    oldTargetName: string,
+    newTargetName: string,
+    now: string
+  ): Promise<void> {
+    for (const dep of dependents) {
+      const pgSql = dep.options?.viewQueries?.postgres;
+      if (typeof pgSql !== 'string' || !pgSql.trim()) continue;
+
+      const rewrittenPgSql = ViewQueryValidator.rewriteCollectionReference(
+        pgSql,
+        oldTargetName,
+        newTargetName
+      );
+      if (rewrittenPgSql === pgSql) continue;
+
+      const nextOptions: CollectionOptions = {
+        ...(dep.options || {}),
+        viewQueries: {
+          ...(dep.options?.viewQueries || {}),
+          postgres: rewrittenPgSql,
+        },
+      };
+
+      await this.db
+        .prepare('UPDATE _collections SET options = ?, updated = ? WHERE id = ?')
+        .run(JSON.stringify(nextOptions), now, dep.id);
+    }
   }
 
   private hasViewQueriesChanged(
@@ -1288,7 +1487,10 @@ export class SchemaService {
 
   private computeDependentViews(allCols: CollectionModel[], targetName: string): CollectionModel[] {
     const cleanTarget = targetName.trim().toLowerCase();
-    const { viewByName, directDepsOf, parentsOf } = SchemaService.buildViewDependencyGraph(allCols);
+    const { viewByName, directDepsOf, parentsOf } = SchemaService.buildViewDependencyGraph(
+      allCols,
+      this.db.dialect?.name
+    );
 
     const reachable = new Set<string>();
     const bfsQueue = Array.from(directDepsOf.get(cleanTarget) || []).sort();
@@ -1516,7 +1718,7 @@ export class SchemaService {
           dep.name,
           authCols
         );
-        await this.recreateSqlViewAsync(dep.name, dep.name, viewSql);
+        await this.recreateSqlViewAsync(dep.name, dep.name, viewSql, { inTransaction: true });
         const nextSchema = await ViewSchemaInferrer.infer({
           db: this.db,
           viewName: dep.name,

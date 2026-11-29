@@ -17,6 +17,7 @@ import { ViewSchemaInferrer } from '../src/schema/ViewSchemaInferrer';
 import { OpenApiGenerator } from '../src/schema/OpenApiGenerator';
 import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
 import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
+import { PostgresDialect } from '../src/database/dialects/PostgresDialect';
 import { DatabaseMigrationService } from '../src/database/migration/DatabaseMigrationService';
 import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
 import { LogicalSnapshotDriver } from '../src/snapshots/drivers/LogicalSnapshotDriver';
@@ -1537,6 +1538,615 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         if (fs.existsSync(tempDir)) {
           fs.rmSync(tempDir, { recursive: true, force: true });
         }
+      }
+    });
+  });
+
+  describe('PostgreSQL force=true (without cascade=true) view dependency semantics', () => {
+    function createPostgresSchemaHarness() {
+      const backing = new NodeSqliteDriver(':memory:');
+      // Create _collections using SQLite dialect, then operate through a PostgresDriver + PostgresDialect
+      backing.execSync(`
+        CREATE TABLE IF NOT EXISTS _collections (
+          id TEXT PRIMARY KEY,
+          name TEXT UNIQUE NOT NULL,
+          type TEXT NOT NULL DEFAULT 'base',
+          system INTEGER NOT NULL DEFAULT 0,
+          schema TEXT NOT NULL,
+          indexes TEXT NOT NULL DEFAULT '[]',
+          listRule TEXT,
+          viewRule TEXT,
+          createRule TEXT,
+          updateRule TEXT,
+          deleteRule TEXT,
+          options TEXT NOT NULL DEFAULT '{}',
+          created TEXT NOT NULL,
+          updated TEXT NOT NULL
+        );
+      `);
+
+      const pgDialect = new PostgresDialect();
+      const executedSql: string[] = [];
+      let inTx = false;
+      let aborted = false;
+
+      // Track Postgres view catalog state (name -> { columns: string[]; sql: string; deps: Set<string> })
+      // and table names so we faithfully enforce 2BP01, 42P16, 25P02, CASCADE, and OID-bound renames.
+      type ViewMeta = { columns: string[]; sql: string; deps: Set<string> };
+      let tables = new Set<string>(['_collections']);
+      let views = new Map<string, ViewMeta>();
+      let preTxTables = new Set<string>(tables);
+      let preTxViews = new Map<string, ViewMeta>();
+      const savepointStack: Array<{ name: string; tables: Set<string>; views: Map<string, ViewMeta> }> = [];
+
+      const cloneViews = (src: Map<string, ViewMeta>) => {
+        const next = new Map<string, ViewMeta>();
+        for (const [k, v] of src.entries()) {
+          next.set(k, { columns: [...v.columns], sql: v.sql, deps: new Set(v.deps) });
+        }
+        return next;
+      };
+
+      const makePgErr = (message: string, code: string) => {
+        const err: any = new Error(message);
+        err.code = code;
+        return err;
+      };
+
+      const inferColsFromSelect = (selectSql: string): string[] => {
+        const match = selectSql.match(/^\s*SELECT\s+([\s\S]+?)\s+FROM\b/i);
+        if (!match) return ['id'];
+        return match[1]
+          .split(',')
+          .map((part) => {
+            const p = part.trim();
+            const asMatch = p.match(/\bAS\s+"?([a-zA-Z0-9_]+)"?\s*$/i);
+            if (asMatch) return asMatch[1];
+            const dotParts = p.split('.');
+            return dotParts[dotParts.length - 1].replace(/"/g, '').trim();
+          })
+          .filter(Boolean);
+      };
+
+      const extractDirectDeps = (selectSql: string): Set<string> => {
+        const known = [...tables, ...views.keys()];
+        return new Set(ViewQueryValidator.extractReferencedCollections(selectSql, known));
+      };
+
+      const getDirectDependentViews = (target: string): string[] => {
+        const out: string[] = [];
+        for (const [vName, meta] of views.entries()) {
+          if (meta.deps.has(target)) out.push(vName);
+        }
+        return out;
+      };
+
+      const dropCascadeFromCatalog = (target: string, isView: boolean) => {
+        const children = getDirectDependentViews(target);
+        for (const child of children) {
+          dropCascadeFromCatalog(child, true);
+          try {
+            backing.execSync(`DROP VIEW IF EXISTS "${child}"`);
+          } catch {}
+        }
+        if (isView) {
+          views.delete(target);
+          try {
+            backing.execSync(`DROP VIEW IF EXISTS "${target}"`);
+          } catch {}
+        } else {
+          tables.delete(target);
+          try {
+            backing.execSync(`DROP TABLE IF EXISTS "${target}"`);
+          } catch {}
+        }
+      };
+
+      const rewritePgPlaceholdersToQ = (sql: string): string => {
+        return sql.replace(/\$(\d+)\b/g, '?');
+      };
+
+      const runBackingQuery = (rawSql: string, params?: any[]) => {
+        const qSql = rewritePgPlaceholdersToQ(rawSql);
+        const trimmed = qSql.trim();
+        if (/^(SELECT|WITH|PRAGMA)\b/i.test(trimmed)) {
+          const rows = backing.prepareSync(qSql).all(...(params || []));
+          return { rows, rowCount: rows.length };
+        }
+        const info = backing.prepareSync(qSql).run(...(params || []));
+        return { rows: [], rowCount: info.changes };
+      };
+
+      const mockClient = {
+        query: async (sql: string, params?: any[]) => {
+          const trimmed = sql.trim();
+          executedSql.push(trimmed);
+
+          if (/^BEGIN;?$/i.test(trimmed)) {
+            inTx = true;
+            aborted = false;
+            preTxTables = new Set(tables);
+            preTxViews = cloneViews(views);
+            savepointStack.length = 0;
+            backing.execSync('BEGIN');
+            return { rows: [] };
+          }
+          if (/^SET\s+(?:LOCAL\s+)?search_path/i.test(trimmed)) {
+            return { rows: [] };
+          }
+          if (/^COMMIT;?$/i.test(trimmed)) {
+            inTx = false;
+            aborted = false;
+            savepointStack.length = 0;
+            backing.execSync('COMMIT');
+            return { rows: [] };
+          }
+          if (/^ROLLBACK;?$/i.test(trimmed)) {
+            inTx = false;
+            aborted = false;
+            tables = new Set(preTxTables);
+            views = cloneViews(preTxViews);
+            savepointStack.length = 0;
+            try {
+              backing.execSync('ROLLBACK');
+            } catch {}
+            return { rows: [] };
+          }
+
+          const spMatch = trimmed.match(/^SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (spMatch) {
+            if (inTx && aborted) {
+              throw makePgErr('current transaction is aborted, commands ignored until end of transaction block', '25P02');
+            }
+            savepointStack.push({ name: spMatch[1], tables: new Set(tables), views: cloneViews(views) });
+            backing.execSync(`SAVEPOINT ${spMatch[1]}`);
+            return { rows: [] };
+          }
+
+          const rollbackSpMatch = trimmed.match(/^ROLLBACK\s+TO\s+SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (rollbackSpMatch) {
+            const idx = savepointStack.map((s) => s.name).lastIndexOf(rollbackSpMatch[1]);
+            if (idx === -1) throw makePgErr(`savepoint "${rollbackSpMatch[1]}" does not exist`, '3B001');
+            tables = new Set(savepointStack[idx].tables);
+            views = cloneViews(savepointStack[idx].views);
+            savepointStack.length = idx + 1;
+            aborted = false;
+            backing.execSync(`ROLLBACK TO SAVEPOINT ${rollbackSpMatch[1]}`);
+            return { rows: [] };
+          }
+
+          const releaseSpMatch = trimmed.match(/^RELEASE\s+SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (releaseSpMatch) {
+            if (inTx && aborted) {
+              throw makePgErr('current transaction is aborted, commands ignored until end of transaction block', '25P02');
+            }
+            const idx = savepointStack.map((s) => s.name).lastIndexOf(releaseSpMatch[1]);
+            if (idx === -1) throw makePgErr(`savepoint "${releaseSpMatch[1]}" does not exist`, '3B001');
+            savepointStack.length = idx;
+            backing.execSync(`RELEASE SAVEPOINT ${releaseSpMatch[1]}`);
+            return { rows: [] };
+          }
+
+          if (inTx && aborted) {
+            throw makePgErr('current transaction is aborted, commands ignored until end of transaction block', '25P02');
+          }
+
+          // CREATE TABLE IF NOT EXISTS "..." (...)
+          const createTblMatch = trimmed.match(/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"([^"]+)"/i);
+          if (createTblMatch) {
+            tables.add(createTblMatch[1]);
+            backing.execSync(trimmed.replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL').replace(/\bJSONB\b/gi, 'TEXT').replace(/\bBOOLEAN\b/gi, 'INTEGER'));
+            return { rows: [] };
+          }
+
+          // DROP TABLE IF EXISTS "..." [CASCADE]
+          const dropTblMatch = trimmed.match(/^DROP\s+TABLE\s+IF\s+EXISTS\s+"([^"]+)"(\s+CASCADE)?/i);
+          if (dropTblMatch) {
+            const tbl = dropTblMatch[1];
+            const isCascade = Boolean(dropTblMatch[2]);
+            const deps = getDirectDependentViews(tbl);
+            if (deps.length > 0 && !isCascade) {
+              if (inTx) aborted = true;
+              throw makePgErr(`cannot drop table ${tbl} because other objects depend on it`, '2BP01');
+            }
+            if (isCascade) {
+              dropCascadeFromCatalog(tbl, false);
+            } else {
+              tables.delete(tbl);
+              backing.execSync(`DROP TABLE IF EXISTS "${tbl}"`);
+            }
+            return { rows: [] };
+          }
+
+          // DROP VIEW IF EXISTS "..." [CASCADE]
+          const dropViewMatch = trimmed.match(/^DROP\s+VIEW\s+IF\s+EXISTS\s+"([^"]+)"(\s+CASCADE)?/i);
+          if (dropViewMatch) {
+            const vName = dropViewMatch[1];
+            const isCascade = Boolean(dropViewMatch[2]);
+            const deps = getDirectDependentViews(vName);
+            if (deps.length > 0 && !isCascade) {
+              if (inTx) aborted = true;
+              throw makePgErr(`cannot drop view ${vName} because other objects depend on it`, '2BP01');
+            }
+            if (isCascade) {
+              dropCascadeFromCatalog(vName, true);
+            } else {
+              views.delete(vName);
+              backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
+            }
+            return { rows: [] };
+          }
+
+          // ALTER TABLE "old" RENAME TO "new"
+          const renameTblMatch = trimmed.match(/^ALTER\s+TABLE\s+"([^"]+)"\s+RENAME\s+TO\s+"([^"]+)"/i);
+          if (renameTblMatch) {
+            const [, oldName, newName] = renameTblMatch;
+            tables.delete(oldName);
+            tables.add(newName);
+            for (const [, meta] of views.entries()) {
+              if (meta.deps.has(oldName)) {
+                meta.deps.delete(oldName);
+                meta.deps.add(newName);
+                meta.sql = ViewQueryValidator.rewriteCollectionReference(meta.sql, oldName, newName);
+              }
+            }
+            backing.execSync(trimmed);
+            return { rows: [] };
+          }
+
+          // ALTER VIEW "old" RENAME TO "new"
+          const renameViewMatch = trimmed.match(/^ALTER\s+VIEW\s+"([^"]+)"\s+RENAME\s+TO\s+"([^"]+)"/i);
+          if (renameViewMatch) {
+            const [, oldName, newName] = renameViewMatch;
+            const existingMeta = views.get(oldName);
+            if (!existingMeta) {
+              if (inTx) aborted = true;
+              throw makePgErr(`relation "${oldName}" does not exist`, '42P01');
+            }
+            views.delete(oldName);
+            views.set(newName, existingMeta);
+            for (const [, meta] of views.entries()) {
+              if (meta.deps.has(oldName)) {
+                meta.deps.delete(oldName);
+                meta.deps.add(newName);
+                meta.sql = ViewQueryValidator.rewriteCollectionReference(meta.sql, oldName, newName);
+              }
+            }
+            // SQLite has no ALTER VIEW RENAME, so recreate view in SQLite backing store
+            backing.execSync(`DROP VIEW IF EXISTS "${oldName}"`);
+            backing.execSync(`CREATE VIEW "${newName}" AS ${existingMeta.sql}`);
+            // Also refresh any dependent views in SQLite backing store to match Postgres OID rewrite
+            for (const [vName, meta] of views.entries()) {
+              if (vName !== newName && meta.deps.has(newName)) {
+                backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
+                backing.execSync(`CREATE VIEW "${vName}" AS ${meta.sql}`);
+              }
+            }
+            return { rows: [] };
+          }
+
+          // CREATE OR REPLACE VIEW "name" AS ...
+          const createViewMatch = trimmed.match(/^CREATE\s+OR\s+REPLACE\s+VIEW\s+"([^"]+)"\s+AS\s+([\s\S]+)$/i);
+          if (createViewMatch) {
+            const [, vName, selectSql] = createViewMatch;
+            const newCols = inferColsFromSelect(selectSql);
+            const existing = views.get(vName);
+            if (existing) {
+              // Enforce Postgres 42P16 rule: existing columns must match in prefix order & name
+              const prefixMismatch =
+                newCols.length < existing.columns.length ||
+                existing.columns.some((col, idx) => newCols[idx]?.toLowerCase() !== col.toLowerCase());
+              if (prefixMismatch) {
+                if (inTx) aborted = true;
+                throw makePgErr(`cannot drop columns from view "${vName}"`, '42P16');
+              }
+            }
+            const deps = extractDirectDeps(selectSql);
+            for (const d of deps) {
+              if (!tables.has(d) && !views.has(d)) {
+                if (inTx) aborted = true;
+                throw makePgErr(`relation "${d}" does not exist`, '42P01');
+              }
+            }
+            backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
+            backing.execSync(`CREATE VIEW "${vName}" AS ${selectSql}`);
+            views.set(vName, { columns: newCols, sql: selectSql, deps });
+            return { rows: [] };
+          }
+
+          // information_schema.columns query for getViewColumnsSql
+          if (/information_schema\.columns/i.test(trimmed)) {
+            const vName = String(params?.[0] || '');
+            if (!views.has(vName) && !tables.has(vName)) return { rows: [] };
+            const pragmaRows = backing.prepareSync(`PRAGMA table_info("${vName}")`).all() as any[];
+            return {
+              rows: pragmaRows.map((r) => ({
+                name: r.name,
+                type: r.type || 'text',
+                is_nullable: r.notnull ? 'NO' : 'YES',
+                default_value: r.dflt_value ?? null,
+              })),
+            };
+          }
+
+          try {
+            return runBackingQuery(trimmed, params);
+          } catch (err) {
+            if (inTx) aborted = true;
+            throw err;
+          }
+        },
+        release: () => {},
+      };
+
+      const mockPool = {
+        connect: async () => mockClient,
+        query: async (sql: string, params?: any[]) => mockClient.query(sql, params),
+        end: async () => {},
+      };
+
+      const pgDriver = new PostgresDriver({ pool: mockPool as any, schemaName: 'public' });
+      const db = new DatabaseService(new ConfigService({ dataDir: '.' }), pgDriver);
+      const schema = new SchemaService(db);
+
+      return {
+        db,
+        schema,
+        pgDialect,
+        executedSql,
+        hasSqlTable: (name: string) => tables.has(name),
+        hasSqlView: (name: string) => views.has(name),
+        getSqlViewDef: (name: string) => views.get(name)?.sql,
+        close: async () => {
+          await pgDriver.close();
+          await backing.close();
+        },
+      };
+    }
+
+    it('rejects force=true without cascade=true on base table & parent view delete with 409 without dropping views', async () => {
+      const h = createPostgresSchemaHarness();
+      try {
+        await h.schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [
+            { id: 'f1', name: 'customer', type: 'text', required: true },
+            { id: 'f2', name: 'total', type: 'number', required: true },
+          ],
+          listRule: '',
+        });
+        await h.schema.createCollection({
+          name: 'view_a',
+          type: 'view',
+          options: { viewQueries: { postgres: 'SELECT id, customer, total FROM orders' } },
+          listRule: '',
+        });
+        await h.schema.createCollection({
+          name: 'view_b',
+          type: 'view',
+          options: { viewQueries: { postgres: 'SELECT id, customer FROM view_a WHERE total >= 100' } },
+          listRule: '',
+        });
+
+        let beforeDropCalled = false;
+        // 1. Delete base table with force=true, cascade=false -> 409 (must NOT drop view_a / view_b via CASCADE)
+        let baseErr: any;
+        try {
+          await h.schema.deleteCollection('orders', {
+            force: true,
+            cascade: false,
+            beforeDrop: () => {
+              beforeDropCalled = true;
+            },
+          });
+        } catch (err) {
+          baseErr = err;
+        }
+        expect(baseErr?.statusCode).toBe(409);
+        expect(baseErr?.data?.code).toBe('VIEW_DEPENDENCY_CASCADE_REQUIRED');
+        expect(beforeDropCalled).toBe(false);
+        expect(h.hasSqlTable('orders')).toBe(true);
+        expect(h.hasSqlView('view_a')).toBe(true);
+        expect(h.hasSqlView('view_b')).toBe(true);
+        expect(await h.schema.getCollection('view_a')).toBeDefined();
+        expect(await h.schema.getCollection('view_b')).toBeDefined();
+        expect(h.executedSql.some((s) => /DROP\s+TABLE\s+IF\s+EXISTS\s+"orders"\s+CASCADE/i.test(s))).toBe(false);
+
+        // 2. Delete parent view with force=true, cascade=false -> 409 (not 500 2BP01)
+        let viewErr: any;
+        try {
+          await h.schema.deleteCollection('view_a', {
+            force: true,
+            cascade: false,
+            beforeDrop: () => {
+              beforeDropCalled = true;
+            },
+          });
+        } catch (err) {
+          viewErr = err;
+        }
+        expect(viewErr?.statusCode).toBe(409);
+        expect(viewErr?.data?.code).toBe('VIEW_DEPENDENCY_CASCADE_REQUIRED');
+        expect(beforeDropCalled).toBe(false);
+        expect(h.hasSqlView('view_a')).toBe(true);
+        expect(h.hasSqlView('view_b')).toBe(true);
+        expect(await h.schema.getCollection('view_a')).toBeDefined();
+        expect(await h.schema.getCollection('view_b')).toBeDefined();
+
+        // 3. Delete with force=true, cascade=true -> deletes view_b, view_a, and orders cleanly
+        await h.schema.deleteCollection('orders', { force: true, cascade: true });
+        expect(h.hasSqlTable('orders')).toBe(false);
+        expect(h.hasSqlView('view_a')).toBe(false);
+        expect(h.hasSqlView('view_b')).toBe(false);
+        expect(await h.schema.getCollection('orders')).toBeUndefined();
+        expect(await h.schema.getCollection('view_a')).toBeUndefined();
+        expect(await h.schema.getCollection('view_b')).toBeUndefined();
+      } finally {
+        await h.close();
+      }
+    });
+
+    it('renames base tables and parent views with force=true without cascade=true, keeping SQL catalog and _collections.options.viewQueries.postgres in sync', async () => {
+      const h = createPostgresSchemaHarness();
+      try {
+        await h.schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [
+            { id: 'f1', name: 'customer', type: 'text', required: true },
+            { id: 'f2', name: 'total', type: 'number', required: true },
+          ],
+          listRule: '',
+        });
+        await h.schema.createCollection({
+          name: 'view_a',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, customer, total FROM orders',
+              postgres: 'SELECT id, customer, total FROM orders',
+            },
+          },
+          listRule: '',
+        });
+        await h.schema.createCollection({
+          name: 'view_b',
+          type: 'view',
+          options: {
+            viewQueries: {
+              postgres: 'SELECT id, customer FROM view_a WHERE total >= 100',
+            },
+          },
+          listRule: '',
+        });
+
+        // 1. Rename base table with force=true, cascade=false
+        const renamedOrders = await h.schema.updateCollection(
+          'orders',
+          { name: 'orders_v2' },
+          { force: true, cascade: false }
+        );
+        expect(renamedOrders.name).toBe('orders_v2');
+        expect(h.hasSqlTable('orders_v2')).toBe(true);
+        expect(h.getSqlViewDef('view_a')).toContain('orders_v2');
+
+        // _collections.options.viewQueries.postgres must be synced to orders_v2
+        const viewACol = await h.schema.getCollection('view_a');
+        expect(viewACol?.options?.viewQueries?.postgres).toContain('FROM orders_v2');
+        // Non-postgres dialect entry remains untouched when cascade=false
+        expect(viewACol?.options?.viewQueries?.sqlite).toContain('FROM orders');
+
+        // Active-dialect dependency checks follow orders_v2 (not phantom orders)
+        const depsOfNew = await h.schema.findDependentViews('orders_v2');
+        expect(depsOfNew.map((d) => d.name)).toEqual(['view_a', 'view_b']);
+
+        // 2. Rename parent view with force=true, cascade=false -> uses ALTER VIEW RENAME TO without 2BP01
+        const renamedViewA = await h.schema.updateCollection(
+          'view_a',
+          { name: 'view_a_v2' },
+          { force: true, cascade: false }
+        );
+        expect(renamedViewA.name).toBe('view_a_v2');
+        expect(h.executedSql.some((s) => /ALTER\s+VIEW\s+"view_a"\s+RENAME\s+TO\s+"view_a_v2"/i.test(s))).toBe(true);
+        expect(h.hasSqlView('view_a_v2')).toBe(true);
+        expect(h.hasSqlView('view_b')).toBe(true);
+        expect(h.getSqlViewDef('view_b')).toContain('view_a_v2');
+
+        const viewBCol = await h.schema.getCollection('view_b');
+        expect(viewBCol?.options?.viewQueries?.postgres).toContain('FROM view_a_v2');
+      } finally {
+        await h.close();
+      }
+    });
+
+    it('edits parent views in-place via CREATE OR REPLACE VIEW when force=true without cascade=true, and rejects column-breaking 42P16 edits cleanly with 409', async () => {
+      const h = createPostgresSchemaHarness();
+      try {
+        await h.schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [
+            { id: 'f1', name: 'customer', type: 'text', required: true },
+            { id: 'f2', name: 'total', type: 'number', required: true },
+          ],
+          listRule: '',
+        });
+        await h.schema.createCollection({
+          name: 'view_a',
+          type: 'view',
+          options: { viewQueries: { postgres: 'SELECT id, customer, total FROM orders' } },
+          listRule: '',
+        });
+        await h.schema.createCollection({
+          name: 'view_b',
+          type: 'view',
+          options: { viewQueries: { postgres: 'SELECT id, customer FROM view_a WHERE total >= 100' } },
+          listRule: '',
+        });
+
+        // 1. Rule-only edit on parent view (no force needed) succeeds without 2BP01
+        const ruleUpdated = await h.schema.updateCollection('view_a', { listRule: '@request.auth.id != ""' });
+        expect(ruleUpdated.listRule).toBe('@request.auth.id != ""');
+
+        // 2. Compatible query edit (adds filter & trailing column) with force=true, cascade=false succeeds via CREATE OR REPLACE VIEW
+        const compatUpdated = await h.schema.updateCollection(
+          'view_a',
+          {
+            options: {
+              viewQueries: {
+                postgres: 'SELECT id, customer, total, total * 2 AS doubled FROM orders WHERE total > 0',
+              },
+            },
+          },
+          { force: true, cascade: false }
+        );
+        expect(compatUpdated.schema.some((f) => f.name === 'doubled')).toBe(true);
+        expect(h.hasSqlView('view_b')).toBe(true);
+        expect(await h.schema.getCollection('view_b')).toBeDefined();
+
+        // 3. Incompatible column-dropping edit (42P16) with force=true, cascade=false -> 409 (not 500 2BP01/42P16/25P02), rolls back cleanly
+        let incompatErr: any;
+        try {
+          await h.schema.updateCollection(
+            'view_a',
+            {
+              options: {
+                viewQueries: {
+                  postgres: 'SELECT id, customer FROM orders',
+                },
+              },
+            },
+            { force: true, cascade: false }
+          );
+        } catch (err) {
+          incompatErr = err;
+        }
+        expect(incompatErr?.statusCode).toBe(409);
+        expect(incompatErr?.data?.code).toBe('VIEW_DEPENDENCY_CASCADE_REQUIRED');
+        expect(h.hasSqlView('view_a')).toBe(true);
+        expect(h.hasSqlView('view_b')).toBe(true);
+        const stillViewA = await h.schema.getCollection('view_a');
+        expect(stillViewA?.options?.viewQueries?.postgres).toContain('doubled');
+
+        // 4. Same column-dropping edit with force=true, cascade=true -> drops view_b, recreates view_a, cleans up incompatible view_b
+        const cascaded = await h.schema.updateCollection(
+          'view_a',
+          {
+            options: {
+              viewQueries: {
+                postgres: 'SELECT id, customer FROM orders',
+              },
+            },
+          },
+          { force: true, cascade: true }
+        );
+        expect(cascaded.schema.map((f) => f.name)).toEqual(['id', 'customer']);
+        expect(h.hasSqlView('view_a')).toBe(true);
+        expect(h.hasSqlView('view_b')).toBe(false);
+        expect(await h.schema.getCollection('view_b')).toBeUndefined();
+      } finally {
+        await h.close();
       }
     });
   });
