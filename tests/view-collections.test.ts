@@ -23,6 +23,7 @@ import { AnalyticsService } from '../src/analytics/AnalyticsService';
 import { RealtimeService } from '../src/realtime/RealtimeService';
 import { MockDataService } from '../src/records/MockDataService';
 import { FileStorageService } from '../src/files/FileStorageService';
+import { ForbiddenError } from '../src/core/errors/AppError';
 
 describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
   const testDir = path.resolve(__dirname, `../.test_view_collections_${Date.now()}`);
@@ -753,6 +754,127 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       });
       expect(previewLeak.valid).toBe(false);
       expect(previewLeak.error).toMatch(/wildcard/i);
+    });
+
+    it('enforces row-level listRules on authEmail view columns and auth email columns while still blocking client filter probing', async () => {
+      await schema.createCollection({
+        name: 'auth_customers',
+        type: 'auth',
+        schema: [{ id: 'f_nick', name: 'nickname', type: 'text' }],
+        listRule: 'email = @request.auth.email',
+        viewRule: 'email = @request.auth.email',
+      });
+
+      const alice = await records.create('auth_customers', {
+        id: 'cust_alice',
+        email: 'alice@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+        nickname: 'Alice',
+      }, { isAdmin: true });
+
+      const bob = await records.create('auth_customers', {
+        id: 'cust_bob',
+        email: 'bob@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+        nickname: 'Bob',
+      }, { isAdmin: true });
+
+      const banned = await records.create('auth_customers', {
+        id: 'cust_banned',
+        email: 'banned@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+        nickname: 'Banned',
+      }, { isAdmin: true });
+
+      await schema.createCollection({
+        name: 'auth_customer_orders_view',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id AS uid, nickname, email AS customer_email FROM auth_customers',
+          },
+        },
+        listRule: 'customer_email = @request.auth.email',
+        viewRule: 'customer_email = @request.auth.email',
+      });
+
+      const aliceAuth = { id: alice.id, email: 'alice@example.com' };
+
+      // 1. View ownership listRule: Alice gets only her row (not 403), both in getList and exportRecords
+      const aliceViewList = await records.getList('auth_customer_orders_view', {}, aliceAuth);
+      expect(aliceViewList.totalItems).toBe(1);
+      expect(aliceViewList.items.map((r) => r.uid)).toEqual([alice.id]);
+
+      const aliceViewExport = await records.exportRecords('auth_customer_orders_view', 'json', {}, aliceAuth);
+      const aliceExportItems = JSON.parse(aliceViewExport.data);
+      expect(aliceExportItems.map((r: any) => r.uid)).toEqual([alice.id]);
+
+      // Valid client filter composes with authEmail listRule
+      const aliceFilteredView = await records.getList('auth_customer_orders_view', { filter: "nickname = 'Alice'" }, aliceAuth);
+      expect(aliceFilteredView.totalItems).toBe(1);
+      expect(aliceFilteredView.items[0].uid).toBe(alice.id);
+
+      // Non-admin client filter probing on authEmail view column is still rejected (400)
+      await expect(
+        records.getList('auth_customer_orders_view', { filter: "customer_email = 'bob@example.com'" }, aliceAuth)
+      ).rejects.toThrow(/Invalid filter field/i);
+
+      // Unauthenticated guest is denied with 403 Forbidden
+      await expect(records.getList('auth_customer_orders_view')).rejects.toThrow(ForbiddenError);
+
+      // Admin sees all rows and can filter by customer_email
+      const adminViewList = await records.getList(
+        'auth_customer_orders_view',
+        { filter: "customer_email = 'bob@example.com'" },
+        { isAdmin: true }
+      );
+      expect(adminViewList.totalItems).toBe(1);
+      expect(adminViewList.items[0].uid).toBe(bob.id);
+
+      // 2. View negative listRule on authEmail column must filter out banned row (never fail-open)
+      await schema.updateCollection('auth_customer_orders_view', {
+        listRule: 'customer_email != "banned@example.com"',
+      });
+
+      const nonAdminNegView = await records.getList('auth_customer_orders_view', { sort: 'nickname' }, aliceAuth);
+      expect(nonAdminNegView.items.map((r) => r.uid)).toEqual([alice.id, bob.id]);
+      expect(nonAdminNegView.items.some((r) => r.uid === banned.id)).toBe(false);
+
+      const negExport = await records.exportRecords('auth_customer_orders_view', 'json', { sort: 'nickname' }, aliceAuth);
+      const negExportItems = JSON.parse(negExport.data);
+      expect(negExportItems.map((r: any) => r.uid)).toEqual([alice.id, bob.id]);
+
+      await expect(
+        records.getList('auth_customer_orders_view', { filter: "customer_email = 'banned@example.com'" }, aliceAuth)
+      ).rejects.toThrow(/Invalid filter field/i);
+
+      // 3. Auth collection listRules on 'email' (ownership + negative) work for non-admins while blocking ?filter=email
+      const aliceAuthList = await records.getList('auth_customers', {}, aliceAuth);
+      expect(aliceAuthList.items.map((r) => r.id)).toEqual([alice.id]);
+
+      const aliceAuthExport = await records.exportRecords('auth_customers', 'json', {}, aliceAuth);
+      expect(JSON.parse(aliceAuthExport.data).map((r: any) => r.id)).toEqual([alice.id]);
+
+      await expect(
+        records.getList('auth_customers', { filter: "email = 'bob@example.com'" }, aliceAuth)
+      ).rejects.toThrow(/Invalid filter field 'email'/i);
+
+      await schema.updateCollection('auth_customers', {
+        listRule: 'email != "banned@example.com"',
+      });
+
+      const nonAdminNegAuth = await records.getList('auth_customers', { sort: 'nickname' }, aliceAuth);
+      expect(nonAdminNegAuth.items.map((r) => r.id)).toEqual([alice.id, bob.id]);
+
+      const nonAdminNegAuthExport = await records.exportRecords('auth_customers', 'json', { sort: 'nickname' }, aliceAuth);
+      expect(JSON.parse(nonAdminNegAuthExport.data).map((r: any) => r.id)).toEqual([alice.id, bob.id]);
+
+      await expect(
+        records.getList('auth_customers', { filter: "email = 'banned@example.com'" }, aliceAuth)
+      ).rejects.toThrow(/Invalid filter field 'email'/i);
     });
   });
 

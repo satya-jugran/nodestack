@@ -261,6 +261,28 @@ describe('RuleEngine', () => {
       expect(resGuest.allowed).toBe(true);
       expect(resGuest.filter).toBe('status = "published"');
     });
+
+    it('should fail closed when comparison references unknown or unlisted field identifiers', () => {
+      expect(
+        engine.buildListFilter('unknownField != "banned@example.com"', { auth: { id: 'usr_1' } }, fields)
+      ).toEqual({ allowed: false });
+      expect(
+        engine.buildListFilter('unknownField !~ "secret"', { auth: { id: 'usr_1' } }, fields)
+      ).toEqual({ allowed: false });
+      expect(
+        engine.buildListFilter('"banned@example.com" != unknownField', { auth: { id: 'usr_1' } }, fields)
+      ).toEqual({ allowed: false });
+      expect(
+        engine.buildListFilter('unknownObj.tier != "vip"', { auth: { id: 'usr_1' } }, fields)
+      ).toEqual({ allowed: false });
+    });
+
+    it('should compile row-level filter for dotted JSON field when base field is in schemaFields', () => {
+      const fieldsWithJson = new Set([...fields, 'metadata']);
+      const res = engine.buildListFilter('metadata.tier = "vip"', { auth: { id: 'usr_1' } }, fieldsWithJson);
+      expect(res.allowed).toBe(true);
+      expect(res.filter).toBe('metadata.tier = "vip"');
+    });
   });
 
   describe('Owner-Scoped Access Rules & Privacy Boundaries End-to-End', () => {

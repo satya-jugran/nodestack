@@ -170,9 +170,15 @@ export class RuleEngine {
         const leftExpr = trimmed.substring(0, idx).trim();
         const rightExpr = trimmed.substring(idx + op.length).trim();
 
-        const hasRecordField = schemaFields.has(leftExpr) || schemaFields.has(rightExpr);
+        const hasRecordField =
+          this.isSchemaField(leftExpr, schemaFields) || this.isSchemaField(rightExpr, schemaFields);
 
         if (!hasRecordField) {
+          // Fail closed if either side references an unknown/unlisted field identifier
+          // rather than evaluating undefined against a literal (e.g. != "banned").
+          if (!this.isRequestOrLiteralToken(leftExpr) || !this.isRequestOrLiteralToken(rightExpr)) {
+            return { allowed: false };
+          }
           // Pure request-level check (e.g. @request.auth.id != "")
           const passes = this.evaluateComparison(trimmed, context);
           return { allowed: passes };
@@ -248,6 +254,26 @@ export class RuleEngine {
       return false;
     }
     return this.isMissingRequestValue(trimmed, val);
+  }
+
+  private isRequestOrLiteralToken(token: string): boolean {
+    const trimmed = token.trim();
+    return trimmed.startsWith('@request.') || this.isLiteralToken(trimmed);
+  }
+
+  private isSchemaField(token: string, schemaFields: Set<string>): boolean {
+    const trimmed = token.trim();
+    if (!trimmed || trimmed.startsWith('@request.') || this.isLiteralToken(trimmed)) {
+      return false;
+    }
+    if (schemaFields.has(trimmed)) {
+      return true;
+    }
+    if (trimmed.includes('.')) {
+      const base = trimmed.split('.')[0];
+      return schemaFields.has(base);
+    }
+    return false;
   }
 
   private isLiteralToken(token: string): boolean {

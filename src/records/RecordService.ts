@@ -16,6 +16,7 @@ import { hasScope } from '../auth/ApiKeyService';
 import { validatePasswordStrength } from '../auth/AuthService';
 import { RecordValidator } from './RecordValidator';
 import { RecordSanitizer } from './RecordSanitizer';
+import { ISqlDialect } from '../database/dialects/ISqlDialect';
 
 export interface ListResult<T = any> {
   page: number;
@@ -120,19 +121,13 @@ export class RecordService {
       }
     }
 
-    const allowedFields = this.buildAllowedFields(col, auth);
+    const ruleAllowedFields = this.buildRuleAllowedFields(col);
+    const clientFilterAllowedFields = this.buildClientFilterAllowedFields(col, auth);
 
     // Rule check: listRule & row-level scope extraction
-    const listRuleResult = this.ruleEngine.buildListFilter(col.listRule, { auth, query: options }, allowedFields);
+    const listRuleResult = this.ruleEngine.buildListFilter(col.listRule, { auth, query: options }, ruleAllowedFields);
     if (!listRuleResult.allowed) {
       throw new ForbiddenError(`You are not allowed to list records in '${collectionName}'`);
-    }
-
-    let effectiveFilter = options.filter;
-    if (listRuleResult.filter) {
-      effectiveFilter = effectiveFilter && effectiveFilter.trim()
-        ? `(${listRuleResult.filter}) && (${effectiveFilter})`
-        : listRuleResult.filter;
     }
 
     const searchTerm = typeof options.search === 'string' ? options.search.trim() : '';
@@ -160,24 +155,17 @@ export class RecordService {
         { ftsLanguage: col.options?.ftsLanguage }
       );
 
-      const whereConditions: string[] = [matchClause];
-      const queryParams: any[] = [...matchParams];
-
-      if (effectiveFilter && effectiveFilter.trim()) {
-        const { clause: filterClause, params: filterParams } = QueryFilterParser.parseFilter(
-          effectiveFilter,
-          allowedFields,
-          't',
-          dialect
-        );
-        if (filterClause) {
-          const innerClause = filterClause.replace(/^WHERE\s+/i, '');
-          whereConditions.push(`(${innerClause})`);
-          queryParams.push(...filterParams);
-        }
-      }
-
-      const whereClause = `WHERE ${whereConditions.join(' AND ')}`;
+      const { clause: whereClause, params: queryParams } = this.buildCombinedWhereClause({
+        initialConditions: [matchClause],
+        initialParams: matchParams,
+        ruleFilter: listRuleResult.filter,
+        clientFilter: options.filter,
+        ruleAllowedFields,
+        clientFilterAllowedFields,
+        tablePrefix: 't',
+        dialect,
+        allowSystemFields: col.type !== 'view',
+      });
 
       let orderClause: string;
       if (options.sort && options.sort.trim()) {
@@ -186,13 +174,13 @@ export class RecordService {
           cleanSort === '-_score' ||
           cleanSort === '_score' ||
           cleanSort === '+_score' ||
-          (cleanSort === 'rank' && !allowedFields.has('rank'))
+          (cleanSort === 'rank' && !clientFilterAllowedFields.has('rank'))
         ) {
           orderClause = dialect.name === 'sqlite' ? 'ORDER BY fts.rank ASC' : 'ORDER BY t.created DESC';
-        } else if (cleanSort === '-rank' && !allowedFields.has('rank')) {
+        } else if (cleanSort === '-rank' && !clientFilterAllowedFields.has('rank')) {
           orderClause = dialect.name === 'sqlite' ? 'ORDER BY fts.rank DESC' : 'ORDER BY t.created ASC';
         } else {
-          orderClause = QueryFilterParser.parseSort(options.sort, allowedFields, 't', dialect);
+          orderClause = QueryFilterParser.parseSort(options.sort, clientFilterAllowedFields, 't', dialect);
         }
       } else {
         orderClause = dialect.name === 'sqlite' ? 'ORDER BY fts.rank ASC' : 'ORDER BY t.created DESC';
@@ -239,6 +227,7 @@ export class RecordService {
     }
 
     // Fallback if search was passed but no FTS table is available
+    let searchFilter: string | undefined;
     if (searchTerm && !hasFts) {
       const textFields = col.schema.filter(
         (f) =>
@@ -255,20 +244,21 @@ export class RecordService {
         };
       }
       const encoded = QueryFilterParser.encodeFilterString(searchTerm);
-      const searchFilter = textFields.map((f) => `${f.name} ~ ${encoded}`).join(' || ');
-      effectiveFilter = effectiveFilter ? `(${effectiveFilter}) && (${searchFilter})` : searchFilter;
+      searchFilter = textFields.map((f) => `${f.name} ~ ${encoded}`).join(' || ');
     }
 
-    const { clause: whereClause, params: filterParams } = QueryFilterParser.parseFilter(
-      effectiveFilter,
-      allowedFields,
-      undefined,
+    const { clause: whereClause, params: filterParams } = this.buildCombinedWhereClause({
+      ruleFilter: listRuleResult.filter,
+      clientFilter: options.filter,
+      searchFilter,
+      ruleAllowedFields,
+      clientFilterAllowedFields,
       dialect,
-      col.type !== 'view'
-    );
+      allowSystemFields: col.type !== 'view',
+    });
     const orderClause = QueryFilterParser.parseSort(
       options.sort,
-      allowedFields,
+      clientFilterAllowedFields,
       undefined,
       dialect,
       col.type !== 'view'
@@ -712,26 +702,21 @@ export class RecordService {
       }
     }
 
-    const allowedFields = this.buildAllowedFields(col, auth);
+    const ruleAllowedFields = this.buildRuleAllowedFields(col);
+    const clientFilterAllowedFields = this.buildClientFilterAllowedFields(col, auth);
 
     // Rule check: listRule & row-level scope extraction
-    const listRuleResult = this.ruleEngine.buildListFilter(col.listRule, { auth, query: options }, allowedFields);
+    const listRuleResult = this.ruleEngine.buildListFilter(col.listRule, { auth, query: options }, ruleAllowedFields);
     if (!listRuleResult.allowed) {
       throw new ForbiddenError(`You are not allowed to export records from '${collectionName}'`);
     }
 
-    let effectiveFilter = options.filter;
-    if (listRuleResult.filter) {
-      effectiveFilter = effectiveFilter && effectiveFilter.trim()
-        ? `(${listRuleResult.filter}) && (${effectiveFilter})`
-        : listRuleResult.filter;
-    }
     const searchTerm = typeof options.search === 'string' ? options.search.trim() : '';
     const ftsFields = this.ftsService.getFtsFields(col);
     const hasFtsIndex = col.type !== 'view' && (await this.ftsService.hasFtsIndex(col.name));
     const hasFts = Boolean(searchTerm && ftsFields.length > 0 && hasFtsIndex);
 
-    let rawItems: any[];
+    let rawItems: any[] = [];
     if (hasFts) {
       const sanitizedQuery = this.ftsService.sanitizeQuery(searchTerm);
       if (!sanitizedQuery) {
@@ -744,24 +729,18 @@ export class RecordService {
           searchTerm,
           { ftsLanguage: col.options?.ftsLanguage }
         );
-        const whereConditions: string[] = [matchClause];
-        const queryParams: any[] = [...matchParams];
 
-        if (effectiveFilter && effectiveFilter.trim()) {
-          const { clause: filterClause, params: filterParams } = QueryFilterParser.parseFilter(
-            effectiveFilter,
-            allowedFields,
-            't',
-            dialect
-          );
-          if (filterClause) {
-            const innerClause = filterClause.replace(/^WHERE\s+/i, '');
-            whereConditions.push(`(${innerClause})`);
-            queryParams.push(...filterParams);
-          }
-        }
-
-        const whereClause = `WHERE ${whereConditions.join(' AND ')}`;
+        const { clause: whereClause, params: queryParams } = this.buildCombinedWhereClause({
+          initialConditions: [matchClause],
+          initialParams: matchParams,
+          ruleFilter: listRuleResult.filter,
+          clientFilter: options.filter,
+          ruleAllowedFields,
+          clientFilterAllowedFields,
+          tablePrefix: 't',
+          dialect,
+          allowSystemFields: col.type !== 'view',
+        });
 
         let orderClause: string;
         if (options.sort && options.sort.trim()) {
@@ -770,13 +749,13 @@ export class RecordService {
             cleanSort === '-_score' ||
             cleanSort === '_score' ||
             cleanSort === '+_score' ||
-            (cleanSort === 'rank' && !allowedFields.has('rank'))
+            (cleanSort === 'rank' && !clientFilterAllowedFields.has('rank'))
           ) {
             orderClause = dialect.name === 'sqlite' ? 'ORDER BY fts.rank ASC' : 'ORDER BY t.created DESC';
-          } else if (cleanSort === '-rank' && !allowedFields.has('rank')) {
+          } else if (cleanSort === '-rank' && !clientFilterAllowedFields.has('rank')) {
             orderClause = dialect.name === 'sqlite' ? 'ORDER BY fts.rank DESC' : 'ORDER BY t.created ASC';
           } else {
-            orderClause = QueryFilterParser.parseSort(options.sort, allowedFields, 't', dialect);
+            orderClause = QueryFilterParser.parseSort(options.sort, clientFilterAllowedFields, 't', dialect);
           }
         } else {
           orderClause = dialect.name === 'sqlite' ? 'ORDER BY fts.rank ASC' : 'ORDER BY t.created DESC';
@@ -785,6 +764,8 @@ export class RecordService {
         rawItems = await this.db.all<any>(querySql, ...queryParams);
       }
     } else {
+      let searchFilter: string | undefined;
+      let skipQuery = false;
       if (searchTerm && !hasFts) {
         const textFields = col.schema.filter(
           (f) =>
@@ -793,30 +774,29 @@ export class RecordService {
         );
         if (textFields.length === 0) {
           rawItems = [];
+          skipQuery = true;
         } else {
           const encoded = QueryFilterParser.encodeFilterString(searchTerm);
-          const searchFilter = textFields.map((f) => `${f.name} ~ ${encoded}`).join(' || ');
-          effectiveFilter = effectiveFilter ? `(${effectiveFilter}) && (${searchFilter})` : searchFilter;
-          const { clause: whereClause, params: filterParams } = QueryFilterParser.parseFilter(
-            effectiveFilter,
-            allowedFields,
-            undefined,
-            dialect,
-            col.type !== 'view'
-          );
-          const orderClause = QueryFilterParser.parseSort(options.sort, allowedFields, undefined, dialect, col.type !== 'view');
-          const querySql = `SELECT * FROM ${dialect.quoteIdentifier(col.name)} ${whereClause} ${orderClause}`;
-          rawItems = await this.db.all<any>(querySql, ...filterParams);
+          searchFilter = textFields.map((f) => `${f.name} ~ ${encoded}`).join(' || ');
         }
-      } else {
-        const { clause: whereClause, params: filterParams } = QueryFilterParser.parseFilter(
-          effectiveFilter,
-          allowedFields,
+      }
+      if (!skipQuery) {
+        const { clause: whereClause, params: filterParams } = this.buildCombinedWhereClause({
+          ruleFilter: listRuleResult.filter,
+          clientFilter: options.filter,
+          searchFilter,
+          ruleAllowedFields,
+          clientFilterAllowedFields,
+          dialect,
+          allowSystemFields: col.type !== 'view',
+        });
+        const orderClause = QueryFilterParser.parseSort(
+          options.sort,
+          clientFilterAllowedFields,
           undefined,
           dialect,
           col.type !== 'view'
         );
-        const orderClause = QueryFilterParser.parseSort(options.sort, allowedFields, undefined, dialect, col.type !== 'view');
         const querySql = `SELECT * FROM ${dialect.quoteIdentifier(col.name)} ${whereClause} ${orderClause}`;
         rawItems = await this.db.all<any>(querySql, ...filterParams);
       }
@@ -1028,18 +1008,41 @@ export class RecordService {
     };
   }
 
-  private buildAllowedFields(col: CollectionModel, auth?: any): Set<string> {
+  /**
+   * Builds the full set of collection fields available to server-side listRule compilation,
+   * including authEmail / auth email columns so row-level rules can scope against them.
+   */
+  private buildRuleAllowedFields(col: CollectionModel): Set<string> {
     if (col.type === 'view') {
-      const allowedFields = new Set<string>();
-      for (const f of col.schema) {
-        if (f.options?.authEmail && !auth?.isAdmin) {
-          continue;
-        }
-        allowedFields.add(f.name);
-      }
-      return allowedFields;
+      return new Set(col.schema.map((f) => f.name));
     }
     const allowedFields = new Set(col.schema.map((f) => f.name));
+    allowedFields.add('id');
+    allowedFields.add('created');
+    allowedFields.add('updated');
+    if (col.type === 'auth') {
+      allowedFields.add('email');
+      allowedFields.add('emailVisibility');
+      allowedFields.add('verified');
+    }
+    return allowedFields;
+  }
+
+  /**
+   * Builds the field allowlist for client-supplied query filters and sorts,
+   * excluding authEmail / auth email columns for non-admins to prevent email enumeration.
+   */
+  private buildClientFilterAllowedFields(col: CollectionModel, auth?: any): Set<string> {
+    const allowedFields = new Set<string>();
+    for (const f of col.schema) {
+      if (f.options?.authEmail && !auth?.isAdmin) {
+        continue;
+      }
+      allowedFields.add(f.name);
+    }
+    if (col.type === 'view') {
+      return allowedFields;
+    }
     allowedFields.add('id');
     allowedFields.add('created');
     allowedFields.add('updated');
@@ -1051,6 +1054,55 @@ export class RecordService {
       allowedFields.add('verified');
     }
     return allowedFields;
+  }
+
+  /**
+   * Parses rule, client, and search filters separately against their respective field allowlists
+   * and combines them into a single parameterized SQL WHERE clause.
+   */
+  private buildCombinedWhereClause(params: {
+    ruleFilter?: string;
+    clientFilter?: string;
+    searchFilter?: string;
+    ruleAllowedFields: Set<string>;
+    clientFilterAllowedFields: Set<string>;
+    tablePrefix?: string;
+    dialect: ISqlDialect;
+    allowSystemFields: boolean;
+    initialConditions?: string[];
+    initialParams?: any[];
+  }): { clause: string; params: any[] } {
+    const conditions = [...(params.initialConditions ?? [])];
+    const queryParams = [...(params.initialParams ?? [])];
+
+    const stages: Array<[string | undefined, Set<string>]> = [
+      [params.ruleFilter, params.ruleAllowedFields],
+      [params.clientFilter, params.clientFilterAllowedFields],
+      [params.searchFilter, params.clientFilterAllowedFields],
+    ];
+
+    for (const [filterExpr, allowedFields] of stages) {
+      if (!filterExpr || !filterExpr.trim()) {
+        continue;
+      }
+      const parsed = QueryFilterParser.parseFilter(
+        filterExpr,
+        allowedFields,
+        params.tablePrefix,
+        params.dialect,
+        params.allowSystemFields
+      );
+      if (parsed.clause) {
+        const innerClause = parsed.clause.replace(/^WHERE\s+/i, '');
+        conditions.push(`(${innerClause})`);
+        queryParams.push(...parsed.params);
+      }
+    }
+
+    return {
+      clause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
+      params: queryParams,
+    };
   }
 
   private validateField(field: SchemaField, value: any): void {
