@@ -27,6 +27,16 @@ const SENSITIVE_AUTH_FIELDS = new Set([
 ]);
 
 export class RecordSanitizer {
+  private static isTruthyVisibility(val: any): boolean {
+    if (typeof val === 'boolean') return val;
+    if (typeof val === 'number') return val === 1;
+    if (typeof val === 'string') {
+      const normalized = val.trim().toLowerCase();
+      return normalized === '1' || normalized === 'true';
+    }
+    return false;
+  }
+
   public static sanitize(
     raw: Record<string, any>,
     col: CollectionModel,
@@ -63,7 +73,11 @@ export class RecordSanitizer {
       clean.emailVisibility = Boolean(clean.emailVisibility);
 
       // If emailVisibility is false and not owner or admin, mask email
-      const isRecordOwner = isOwner || Boolean(auth?.id && clean.id && auth.id === clean.id);
+      const isSameCollection =
+        !auth?.isApiKey &&
+        (!auth?.collection || String(auth.collection).toLowerCase() === col.name.toLowerCase());
+      const isRecordOwner =
+        isOwner || Boolean(auth?.id && clean.id && auth.id === clean.id && isSameCollection);
       const isAdmin = Boolean(auth?.isAdmin);
 
       if (!clean.emailVisibility && !isRecordOwner && !isAdmin) {
@@ -77,9 +91,15 @@ export class RecordSanitizer {
       for (const field of col.schema || []) {
         if (field.options?.authEmail) {
           const visField = field.options.authEmailVisibilityField;
-          const isEmailVisible = visField ? Boolean(clean[visField]) : false;
+          const isEmailVisible = visField ? this.isTruthyVisibility(clean[visField]) : false;
           const idField = field.options.authIdField;
-          const isRecordOwner = isOwner || Boolean(auth?.id && idField && clean[idField] === auth.id);
+          const authCol = field.options.authCollection;
+          const isSameCollection =
+            !auth?.isApiKey &&
+            Boolean(authCol) &&
+            (!auth?.collection || String(auth.collection).toLowerCase() === String(authCol).toLowerCase());
+          const isRecordOwner =
+            isOwner || Boolean(auth?.id && idField && clean[idField] === auth.id && isSameCollection);
           if (!isEmailVisible && !isRecordOwner && !isAdmin) {
             delete clean[field.name];
           }

@@ -5,15 +5,8 @@ import { AppError } from '../core/errors/AppError';
 import { CollectionModel } from './models/Collection';
 import { FieldType, SchemaField } from './models/Field';
 import { inferFieldType } from './SchemaInferenceService';
-import { RESTRICTED_AUTH_COLUMNS, ViewQueryValidator } from './ViewQueryValidator';
-
-interface ProjectedColumnHint {
-  outputName: string;
-  sourceTableOrAlias?: string;
-  sourceColumn?: string;
-  rawExpr: string;
-  isWildcard?: boolean;
-}
+import { RESTRICTED_AUTH_COLUMNS } from './ViewQueryValidator';
+import { AnalyzedColumn, AnalyzedRelation, analyzeViewQueryLineage } from './view/ViewQueryLineageAnalyzer';
 
 export interface ViewInferenceParams {
   db: DatabaseService | { dialect: any; all: <T = any>(sql: string, ...params: any[]) => Promise<T[]> };
@@ -49,13 +42,7 @@ export class ViewSchemaInferrer {
       rootDriver &&
       typeof (rootDriver as any).prepareSync === 'function';
 
-    const colLookup = new Map<string, CollectionModel>();
-    for (const c of existingCollections) {
-      colLookup.set(c.name.toLowerCase(), c);
-    }
-
-    const aliasMap = this.extractTableAliases(selectSql);
-    const projections = this.parseTopLevelSelectProjections(selectSql);
+    const analyzedRelation = analyzeViewQueryLineage(selectSql, existingCollections);
 
     if (isSyncSqlite) {
       const metaQuery = dialect.getViewColumnsSql(viewName);
@@ -82,9 +69,7 @@ export class ViewSchemaInferrer {
         columns,
         stmtCols,
         sampleRow,
-        projections,
-        aliasMap,
-        colLookup,
+        analyzedRelation,
         dialectName: dialect.name,
         overrides,
       });
@@ -99,9 +84,7 @@ export class ViewSchemaInferrer {
         columns,
         stmtCols: [],
         sampleRow: undefined,
-        projections,
-        aliasMap,
-        colLookup,
+        analyzedRelation,
         dialectName: dialect.name,
         overrides,
       });
@@ -112,13 +95,11 @@ export class ViewSchemaInferrer {
     columns: ColumnMetadata[];
     stmtCols: Array<{ name: string; type: string | null }>;
     sampleRow?: Record<string, any>;
-    projections: ProjectedColumnHint[];
-    aliasMap: Map<string, string>;
-    colLookup: Map<string, CollectionModel>;
+    analyzedRelation: AnalyzedRelation;
     dialectName: string;
     overrides?: SchemaField[];
   }): SchemaField[] {
-    const { columns, stmtCols, sampleRow, projections, aliasMap, colLookup, dialectName, overrides } = ctx;
+    const { columns, stmtCols, sampleRow, analyzedRelation, dialectName, overrides } = ctx;
 
     const stmtTypeByCol = new Map<string, string>();
     for (const sc of stmtCols) {
@@ -127,11 +108,9 @@ export class ViewSchemaInferrer {
       }
     }
 
-    const projectionByName = new Map<string, ProjectedColumnHint>();
-    for (const p of projections) {
-      if (!p.isWildcard && p.outputName) {
-        projectionByName.set(p.outputName.toLowerCase(), p);
-      }
+    const dbColNameByLower = new Map<string, string>();
+    for (const c of columns) {
+      dbColNameByLower.set(c.name.toLowerCase(), c.name);
     }
 
     const overrideMap = new Map<string, SchemaField>();
@@ -148,36 +127,39 @@ export class ViewSchemaInferrer {
     }
 
     const fields: SchemaField[] = [];
-    const authVisibilityColByCollection = new Map<string, string>();
-    const authIdColByCollection = new Map<string, string>();
 
-    for (const col of columns) {
+    for (let colIdx = 0; colIdx < columns.length; colIdx++) {
+      const col = columns[colIdx];
       const lowerName = col.name.toLowerCase();
       if (RESTRICTED_AUTH_COLUMNS.has(lowerName)) {
         throw new AppError(`View query cannot project restricted auth column '${col.name}'`, 400);
       }
-      const proj = projectionByName.get(lowerName);
-      const resolved = this.resolveSourceField(col.name, proj, aliasMap, colLookup);
-      const sourceField = resolved?.field;
-      const sourceCol = resolved?.sourceCol;
 
-      if (sourceCol?.type === 'auth' && sourceField) {
-        const srcName = (proj?.sourceColumn || col.name).toLowerCase();
-        if (srcName === 'emailvisibility' && !authVisibilityColByCollection.has(sourceCol.name)) {
-          authVisibilityColByCollection.set(sourceCol.name, col.name);
-        }
-        if (srcName === 'id' && !authIdColByCollection.has(sourceCol.name)) {
-          authIdColByCollection.set(sourceCol.name, col.name);
-        }
-      }
+      const analyzed: AnalyzedColumn | undefined =
+        analyzedRelation.columnByLower.get(lowerName) ??
+        (!analyzedRelation.hasUnexpandedWildcard && analyzedRelation.columns.length === columns.length
+          ? analyzedRelation.columns[colIdx]
+          : undefined);
+      const sourceField = analyzed?.sourceField;
 
       let fieldType: FieldType;
       let fieldOptions: Record<string, any> | undefined;
 
       if (sourceField) {
         fieldType = sourceField.type;
-        fieldOptions = sourceField.options ? { ...sourceField.options } : undefined;
-        if ((sourceField as any).hidden || (sourceField as any).private) {
+        if (sourceField.options) {
+          const {
+            authEmail: _ae,
+            authCollection: _ac,
+            authIdField: _aid,
+            authEmailVisibilityField: _avis,
+            ...restOpts
+          } = sourceField.options;
+          if (Object.keys(restOpts).length > 0) {
+            fieldOptions = restOpts;
+          }
+        }
+        if (analyzed?.hidden || (sourceField as any).hidden || (sourceField as any).private) {
           fieldOptions = { ...(fieldOptions || {}), hidden: true };
         }
       } else {
@@ -185,29 +167,61 @@ export class ViewSchemaInferrer {
         const mappedFromSql = this.mapSqlTypeToFieldType(declaredType, dialectName);
         if (mappedFromSql) {
           fieldType = mappedFromSql;
-        } else if (proj) {
-          fieldType = this.inferFromExpressionOrSample(proj.rawExpr, sampleRow?.[col.name]);
+        } else if (analyzed?.rawExpr) {
+          fieldType = this.inferFromExpressionOrSample(analyzed.rawExpr, sampleRow?.[col.name]);
         } else if (sampleRow && sampleRow[col.name] !== undefined && sampleRow[col.name] !== null) {
           fieldType = inferFieldType([sampleRow[col.name]]);
         } else {
           fieldType = 'text';
         }
-
-        // Detect expressions referencing an auth collection's email (e.g. LOWER(u.email))
-        const authEmailCol = proj ? this.findReferencedAuthEmailCollection(proj.rawExpr, aliasMap, colLookup) : undefined;
-        if (authEmailCol) {
-          fieldOptions = { ...(fieldOptions || {}), authEmail: true, authCollection: authEmailCol.name };
+        if (analyzed?.hidden) {
+          fieldOptions = { ...(fieldOptions || {}), hidden: true };
         }
+      }
+
+      // Apply authEmail tagging and alias-scoped linkage unconditionally (including compound branches)
+      if (analyzed?.authEmail) {
+        const authOpts: Record<string, any> = { authEmail: true };
+        if (analyzed.authCollection) {
+          authOpts.authCollection = analyzed.authCollection;
+        }
+        if (analyzed.authIdField) {
+          const dbIdCol = dbColNameByLower.get(analyzed.authIdField.toLowerCase());
+          if (dbIdCol) {
+            authOpts.authIdField = dbIdCol;
+          }
+        }
+        if (analyzed.authEmailVisibilityField) {
+          const dbVisCol = dbColNameByLower.get(analyzed.authEmailVisibilityField.toLowerCase());
+          if (dbVisCol) {
+            authOpts.authEmailVisibilityField = dbVisCol;
+          }
+        }
+        fieldOptions = { ...(fieldOptions || {}), ...authOpts };
       }
 
       const ov = overrideMap.get(lowerName);
       if (ov) {
         if (ov.type) fieldType = ov.type;
         if (ov.options) {
-          const preservedAuth = fieldOptions?.authEmail
-            ? { authEmail: true, authCollection: fieldOptions.authCollection }
+          const {
+            authEmail: _ae,
+            authCollection: _ac,
+            authIdField: _aid,
+            authEmailVisibilityField: _avis,
+            ...safeOverrideOpts
+          } = ov.options;
+          const preservedAuth: Record<string, any> = fieldOptions?.authEmail
+            ? {
+                authEmail: true,
+                ...(fieldOptions.authCollection ? { authCollection: fieldOptions.authCollection } : {}),
+                ...(fieldOptions.authIdField ? { authIdField: fieldOptions.authIdField } : {}),
+                ...(fieldOptions.authEmailVisibilityField
+                  ? { authEmailVisibilityField: fieldOptions.authEmailVisibilityField }
+                  : {}),
+              }
             : {};
-          fieldOptions = { ...(fieldOptions || {}), ...ov.options, ...preservedAuth };
+          fieldOptions = { ...(fieldOptions || {}), ...safeOverrideOpts, ...preservedAuth };
         }
       }
 
@@ -224,105 +238,7 @@ export class ViewSchemaInferrer {
       });
     }
 
-    // Link authEmail fields to projected emailVisibility / id columns from the same auth collection
-    for (const f of fields) {
-      if (f.options?.authEmail && f.options.authCollection) {
-        const visCol = authVisibilityColByCollection.get(f.options.authCollection);
-        const idCol = authIdColByCollection.get(f.options.authCollection);
-        if (visCol) f.options.authEmailVisibilityField = visCol;
-        if (idCol) f.options.authIdField = idCol;
-      }
-    }
-
     return fields;
-  }
-
-  private static resolveSourceField(
-    outputColName: string,
-    proj: ProjectedColumnHint | undefined,
-    aliasMap: Map<string, string>,
-    colLookup: Map<string, CollectionModel>
-  ): { field: SchemaField; sourceCol: CollectionModel } | undefined {
-    const candidateColName = (proj?.sourceColumn || outputColName).toLowerCase();
-
-    const lookupInCollection = (col: CollectionModel): SchemaField | undefined => {
-      if (candidateColName === 'id') {
-        return { id: 'id', name: 'id', type: 'text', required: true };
-      }
-      if (candidateColName === 'created' || candidateColName === 'updated') {
-        return { id: candidateColName, name: candidateColName, type: 'date', required: true };
-      }
-      if (col.type === 'auth') {
-        if (candidateColName === 'email') {
-          return {
-            id: 'email',
-            name: 'email',
-            type: 'email',
-            required: true,
-            options: { authEmail: true, authCollection: col.name },
-          };
-        }
-        if (candidateColName === 'emailvisibility' || candidateColName === 'verified') {
-          return { id: candidateColName, name: candidateColName, type: 'bool', required: true };
-        }
-      }
-      return col.schema.find((f) => f.name.toLowerCase() === candidateColName);
-    };
-
-    if (proj?.sourceTableOrAlias) {
-      const resolvedTable = aliasMap.get(proj.sourceTableOrAlias.toLowerCase()) || proj.sourceTableOrAlias.toLowerCase();
-      const sourceCol = colLookup.get(resolvedTable);
-      if (sourceCol) {
-        const field = lookupInCollection(sourceCol);
-        return field ? { field, sourceCol } : undefined;
-      }
-      return undefined;
-    }
-
-    // Unqualified column or wildcard: search referenced collections if unambiguous
-    if (aliasMap.size > 0) {
-      const matches: Array<{ field: SchemaField; sourceCol: CollectionModel }> = [];
-      const seenTables = new Set(aliasMap.values());
-      for (const tableName of seenTables) {
-        const sourceCol = colLookup.get(tableName);
-        if (!sourceCol) continue;
-        const found = lookupInCollection(sourceCol);
-        if (found) matches.push({ field: found, sourceCol });
-      }
-      if (matches.length === 1) {
-        return matches[0];
-      }
-    }
-
-    return undefined;
-  }
-
-  private static findReferencedAuthEmailCollection(
-    rawExpr: string,
-    aliasMap: Map<string, string>,
-    colLookup: Map<string, CollectionModel>
-  ): CollectionModel | undefined {
-    if (!rawExpr) return undefined;
-    const authCols: CollectionModel[] = [];
-    for (const tableName of new Set(aliasMap.values())) {
-      const c = colLookup.get(tableName);
-      if (c?.type === 'auth') authCols.push(c);
-    }
-    if (authCols.length === 0) return undefined;
-
-    for (const [aliasOrTable, tableName] of aliasMap.entries()) {
-      const c = colLookup.get(tableName);
-      if (c?.type !== 'auth') continue;
-      const qualifiedRe = new RegExp(`\\b${aliasOrTable}\\s*\\.\\s*email\\b`, 'i');
-      if (qualifiedRe.test(rawExpr)) {
-        return c;
-      }
-    }
-
-    if (/\bemail\b/i.test(rawExpr) && authCols.length === 1) {
-      return authCols[0];
-    }
-    return undefined;
   }
 
   public static mapSqlTypeToFieldType(sqlType: string, dialectName: string): FieldType | null {
@@ -388,255 +304,6 @@ export class ViewSchemaInferrer {
       return 'number';
     }
     return 'text';
-  }
-
-  private static extractTableAliases(selectSql: string): Map<string, string> {
-    const map = new Map<string, string>();
-    for (const ref of ViewQueryValidator.extractTableReferences(selectSql)) {
-      if (ref.isFunction) continue;
-      map.set(ref.tableName, ref.tableName);
-      if (ref.alias) {
-        map.set(ref.alias, ref.tableName);
-      }
-    }
-    return map;
-  }
-
-  private static parseTopLevelSelectProjections(selectSql: string): ProjectedColumnHint[] {
-    const selectClause = this.extractOuterSelectClause(selectSql);
-    if (!selectClause) return [];
-
-    const items = this.splitTopLevelCommas(selectClause);
-    const hints: ProjectedColumnHint[] = [];
-
-    for (const rawItem of items) {
-      const item = rawItem.trim();
-      if (!item) continue;
-      if (item === '*' || /^[a-zA-Z_][a-zA-Z0-9_]*\.\*$/.test(item)) {
-        hints.push({ outputName: '*', rawExpr: item, isWildcard: true });
-        continue;
-      }
-
-      // Check for explicit AS alias at the end
-      const asMatch = item.match(/^([\s\S]+?)\s+AS\s+(?:"([^"]+)"|\[([^\]]+)\]|([a-zA-Z_][a-zA-Z0-9_]*))$/i);
-      let expr = item;
-      let outputName = '';
-
-      if (asMatch) {
-        expr = asMatch[1].trim();
-        outputName = (asMatch[2] || asMatch[3] || asMatch[4] || '').trim();
-      } else {
-        // Check implicit space alias: e.g. "COUNT(*) total" or "u.email user_email"
-        const implicitMatch = item.match(/^([\s\S]+?\)|[a-zA-Z_][a-zA-Z0-9_.]*)\s+(?:"([^"]+)"|\[([^\]]+)\]|([a-zA-Z_][a-zA-Z0-9_]*))$/);
-        if (implicitMatch) {
-          expr = implicitMatch[1].trim();
-          outputName = (implicitMatch[2] || implicitMatch[3] || implicitMatch[4] || '').trim();
-        }
-      }
-
-      const colRefMatch = expr.match(/^(?:(?:"([^"]+)"|\[([^\]]+)\]|([a-zA-Z_][a-zA-Z0-9_]*))\.)?(?:"([^"]+)"|\[([^\]]+)\]|([a-zA-Z_][a-zA-Z0-9_]*))$/);
-      if (colRefMatch) {
-        const sourceTableOrAlias = (colRefMatch[1] || colRefMatch[2] || colRefMatch[3] || '').trim() || undefined;
-        const sourceColumn = (colRefMatch[4] || colRefMatch[5] || colRefMatch[6] || '').trim();
-        hints.push({
-          outputName: outputName || sourceColumn,
-          sourceTableOrAlias,
-          sourceColumn,
-          rawExpr: expr,
-        });
-      } else if (outputName) {
-        hints.push({
-          outputName,
-          rawExpr: expr,
-        });
-      }
-    }
-
-    return hints;
-  }
-
-  private static advanceSqlLiteralOrComment(sql: string, i: number): number | null {
-    const ch = sql[i];
-    const next = sql[i + 1];
-
-    // Line comment
-    if (ch === '-' && next === '-') {
-      let j = i + 2;
-      while (j < sql.length && sql[j] !== '\n') j++;
-      return j;
-    }
-    // Block comment
-    if (ch === '/' && next === '*') {
-      let j = i + 2;
-      while (j < sql.length && !(sql[j] === '*' && sql[j + 1] === '/')) j++;
-      return Math.min(sql.length, j + 2);
-    }
-    // PostgreSQL escape string literal E'...' / e'...'
-    if ((ch === 'E' || ch === 'e') && next === "'" && (i === 0 || !/[a-zA-Z0-9_]/.test(sql[i - 1]))) {
-      let j = i + 2;
-      while (j < sql.length) {
-        if (sql[j] === '\\' && j + 1 < sql.length) j += 2;
-        else if (sql[j] === "'" && sql[j + 1] === "'") j += 2;
-        else if (sql[j] === "'") return j + 1;
-        else j++;
-      }
-      return sql.length;
-    }
-    // PostgreSQL dollar-quoted string literal $$...$$ / $tag$...$tag$
-    if (ch === '$') {
-      const tag = ViewQueryValidator.matchDollarQuoteTag(sql, i);
-      if (tag) {
-        const closeIdx = sql.indexOf(tag, i + tag.length);
-        return closeIdx === -1 ? sql.length : closeIdx + tag.length;
-      }
-    }
-    // Single-quoted string literal
-    if (ch === "'") {
-      let j = i + 1;
-      while (j < sql.length) {
-        if (sql[j] === "'" && sql[j + 1] === "'") j += 2;
-        else if (sql[j] === "'") return j + 1;
-        else j++;
-      }
-      return sql.length;
-    }
-    // Double-quoted identifier
-    if (ch === '"') {
-      let j = i + 1;
-      while (j < sql.length) {
-        if (sql[j] === '"' && sql[j + 1] === '"') j += 2;
-        else if (sql[j] === '"') return j + 1;
-        else j++;
-      }
-      return sql.length;
-    }
-    // Bracketed identifier
-    if (ch === '[') {
-      let j = i + 1;
-      while (j < sql.length) {
-        if (sql[j] === ']' && sql[j + 1] === ']') j += 2;
-        else if (sql[j] === ']') return j + 1;
-        else j++;
-      }
-      return sql.length;
-    }
-    // Backtick-quoted identifier
-    if (ch === '`') {
-      let j = i + 1;
-      while (j < sql.length) {
-        if (sql[j] === '`' && sql[j + 1] === '`') j += 2;
-        else if (sql[j] === '`') return j + 1;
-        else j++;
-      }
-      return sql.length;
-    }
-
-    return null;
-  }
-
-  private static extractOuterSelectClause(sql: string): string {
-    const trimmed = sql.trim();
-    let startIdx = 0;
-
-    // Skip leading comments/whitespace before checking WITH
-    let leadIdx = 0;
-    while (leadIdx < trimmed.length) {
-      if (/\s/.test(trimmed[leadIdx])) {
-        leadIdx++;
-        continue;
-      }
-      if (
-        (trimmed[leadIdx] === '-' && trimmed[leadIdx + 1] === '-') ||
-        (trimmed[leadIdx] === '/' && trimmed[leadIdx + 1] === '*')
-      ) {
-        const nextIdx = this.advanceSqlLiteralOrComment(trimmed, leadIdx);
-        if (nextIdx !== null) {
-          leadIdx = nextIdx;
-          continue;
-        }
-      }
-      break;
-    }
-
-    // Skip leading CTEs: WITH ... SELECT ...
-    if (/^WITH\b/i.test(trimmed.slice(leadIdx))) {
-      let depth = 0;
-      let i = leadIdx;
-      while (i < trimmed.length) {
-        const nextIdx = this.advanceSqlLiteralOrComment(trimmed, i);
-        if (nextIdx !== null) {
-          i = nextIdx;
-          continue;
-        }
-        const ch = trimmed[i];
-        if (ch === '(') depth++;
-        else if (ch === ')' && depth > 0) depth--;
-        else if (
-          depth === 0 &&
-          (i === 0 || !/[a-zA-Z0-9_]/.test(trimmed[i - 1])) &&
-          /^SELECT\b/i.test(trimmed.slice(i))
-        ) {
-          startIdx = i;
-          break;
-        }
-        i++;
-      }
-    } else {
-      startIdx = leadIdx;
-    }
-
-    const afterSelect = trimmed.slice(startIdx).replace(/^SELECT\s+(?:DISTINCT(?:\s+ON\s*\([^)]*\))?\s+|ALL\s+)?(?:TOP\s+(?:\(\s*\d+\s*\)|\d+)(?:\s+PERCENT)?(?:\s+WITH\s+TIES)?\s+)?/i, '');
-    let depth = 0;
-    let i = 0;
-
-    while (i < afterSelect.length) {
-      const nextIdx = this.advanceSqlLiteralOrComment(afterSelect, i);
-      if (nextIdx !== null) {
-        i = nextIdx;
-        continue;
-      }
-      const ch = afterSelect[i];
-      if (ch === '(') depth++;
-      else if (ch === ')' && depth > 0) depth--;
-      else if (depth === 0 && /^FROM\b/i.test(afterSelect.slice(i))) {
-        const prev = i > 0 ? afterSelect[i - 1] : ' ';
-        if (/\s/.test(prev) || prev === ')') {
-          return afterSelect.slice(0, i).trim();
-        }
-      }
-      i++;
-    }
-
-    return afterSelect.trim();
-  }
-
-  private static splitTopLevelCommas(clause: string): string[] {
-    const parts: string[] = [];
-    let current = '';
-    let depth = 0;
-    let i = 0;
-
-    while (i < clause.length) {
-      const nextIdx = this.advanceSqlLiteralOrComment(clause, i);
-      if (nextIdx !== null) {
-        current += clause.slice(i, nextIdx);
-        i = nextIdx;
-        continue;
-      }
-      const ch = clause[i];
-      if (ch === '(') depth++;
-      else if (ch === ')' && depth > 0) depth--;
-      else if (ch === ',' && depth === 0) {
-        parts.push(current);
-        current = '';
-        i++;
-        continue;
-      }
-      current += ch;
-      i++;
-    }
-    if (current.trim()) parts.push(current);
-    return parts;
   }
 
   /**

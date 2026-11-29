@@ -876,6 +876,433 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         records.getList('auth_customers', { filter: "email = 'banned@example.com'" }, aliceAuth)
       ).rejects.toThrow(/Invalid filter field 'email'/i);
     });
+
+    it('prevents cross-alias email leaks in self-join / multi-alias views', async () => {
+      await schema.createCollection({
+        name: 'market_users',
+        type: 'auth',
+        schema: [{ id: 'f_handle', name: 'handle', type: 'text' }],
+        listRule: '',
+      });
+      await schema.createCollection({
+        name: 'market_deals',
+        type: 'base',
+        schema: [
+          { id: 'f_buyer', name: 'buyer_id', type: 'text', required: true },
+          { id: 'f_seller', name: 'seller_id', type: 'text', required: true },
+        ],
+        listRule: '',
+      });
+
+      const buyer = await records.create('market_users', {
+        id: 'usr_buyer',
+        email: 'buyer@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+        handle: 'buyer',
+      }, { isAdmin: true });
+
+      const seller = await records.create('market_users', {
+        id: 'usr_seller',
+        email: 'seller@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+        handle: 'seller',
+      }, { isAdmin: true });
+
+      const pubBuyer = await records.create('market_users', {
+        id: 'usr_pub_buyer',
+        email: 'pub_buyer@example.com',
+        password: 'Password123!',
+        emailVisibility: true,
+        handle: 'pub_buyer',
+      }, { isAdmin: true });
+
+      await records.create('market_deals', { id: 'deal_priv', buyer_id: buyer.id, seller_id: seller.id }, { isAdmin: true });
+      await records.create('market_deals', { id: 'deal_mix', buyer_id: pubBuyer.id, seller_id: seller.id }, { isAdmin: true });
+
+      // 1. Self-join projecting both buyer & seller id/email/emailVisibility
+      const dealView = await schema.createCollection({
+        name: 'deal_participants',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              SELECT d.id AS deal_id,
+                     buyer.id AS buyer_id, buyer.email AS buyer_email, buyer.emailVisibility AS buyer_vis,
+                     seller.id AS seller_id, seller.email AS seller_email, seller.emailVisibility AS seller_vis
+              FROM market_deals d
+              JOIN market_users buyer ON buyer.id = d.buyer_id
+              JOIN market_users seller ON seller.id = d.seller_id
+            `,
+          },
+        },
+        listRule: '',
+      });
+
+      const buyerEmailField = dealView.schema.find((f) => f.name === 'buyer_email');
+      const sellerEmailField = dealView.schema.find((f) => f.name === 'seller_email');
+      expect(buyerEmailField?.options?.authEmail).toBe(true);
+      expect(buyerEmailField?.options?.authIdField).toBe('buyer_id');
+      expect(buyerEmailField?.options?.authEmailVisibilityField).toBe('buyer_vis');
+      expect(sellerEmailField?.options?.authEmail).toBe(true);
+      expect(sellerEmailField?.options?.authIdField).toBe('seller_id');
+      expect(sellerEmailField?.options?.authEmailVisibilityField).toBe('seller_vis');
+
+      // Buyer sees ONLY buyer_email, never private seller_email
+      const buyerView = await records.getList('deal_participants', {}, { id: buyer.id, collection: 'market_users' });
+      const buyerPrivRow = buyerView.items.find((r) => r.deal_id === 'deal_priv');
+      expect(buyerPrivRow?.buyer_email).toBe('buyer@example.com');
+      expect(buyerPrivRow?.seller_email).toBeUndefined();
+
+      // Seller sees ONLY seller_email, never private buyer_email
+      const sellerView = await records.getList('deal_participants', {}, { id: seller.id, collection: 'market_users' });
+      const sellerPrivRow = sellerView.items.find((r) => r.deal_id === 'deal_priv');
+      expect(sellerPrivRow?.seller_email).toBe('seller@example.com');
+      expect(sellerPrivRow?.buyer_email).toBeUndefined();
+
+      // Anonymous sees public buyer_email on deal_mix, never private seller_email
+      const anonView = await records.getList('deal_participants', {});
+      const anonMixRow = anonView.items.find((r) => r.deal_id === 'deal_mix');
+      expect(anonMixRow?.buyer_email).toBe('pub_buyer@example.com');
+      expect(anonMixRow?.seller_email).toBeUndefined();
+
+      // Admin sees both
+      const adminView = await records.getList('deal_participants', {}, { isAdmin: true });
+      const adminPrivRow = adminView.items.find((r) => r.deal_id === 'deal_priv');
+      expect(adminPrivRow?.buyer_email).toBe('buyer@example.com');
+      expect(adminPrivRow?.seller_email).toBe('seller@example.com');
+
+      // 2. Self-join omitting seller_id & seller_vis: seller_email must NOT link to buyer_id / buyer_vis
+      const partialView = await schema.createCollection({
+        name: 'deal_partial_participants',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              SELECT d.id AS deal_id,
+                     buyer.id AS buyer_id, buyer.email AS buyer_email, buyer.emailVisibility AS buyer_vis,
+                     seller.email AS seller_email
+              FROM market_deals d
+              JOIN market_users buyer ON buyer.id = d.buyer_id
+              JOIN market_users seller ON seller.id = d.seller_id
+            `,
+          },
+        },
+        listRule: '',
+      });
+      const partialSellerField = partialView.schema.find((f) => f.name === 'seller_email');
+      expect(partialSellerField?.options?.authEmail).toBe(true);
+      expect(partialSellerField?.options?.authIdField).toBeUndefined();
+      expect(partialSellerField?.options?.authEmailVisibilityField).toBeUndefined();
+
+      const buyerPartial = await records.getList('deal_partial_participants', {}, { id: buyer.id, collection: 'market_users' });
+      expect(buyerPartial.items.find((r) => r.deal_id === 'deal_priv')?.seller_email).toBeUndefined();
+      expect(buyerPartial.items.find((r) => r.deal_id === 'deal_mix')?.seller_email).toBeUndefined();
+
+      // 3. Cross-alias expression COALESCE(buyer.email, seller.email) fails closed (no authIdField/vis)
+      const coalescedView = await schema.createCollection({
+        name: 'deal_coalesced_contact',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              SELECT d.id AS deal_id,
+                     buyer.id AS buyer_id, buyer.emailVisibility AS buyer_vis,
+                     seller.id AS seller_id, seller.emailVisibility AS seller_vis,
+                     COALESCE(buyer.email, seller.email) AS contact
+              FROM market_deals d
+              JOIN market_users buyer ON buyer.id = d.buyer_id
+              JOIN market_users seller ON seller.id = d.seller_id
+            `,
+          },
+        },
+        listRule: '',
+      });
+      const coalescedField = coalescedView.schema.find((f) => f.name === 'contact');
+      expect(coalescedField?.options?.authEmail).toBe(true);
+      expect(coalescedField?.options?.authIdField).toBeUndefined();
+      expect(coalescedField?.options?.authEmailVisibilityField).toBeUndefined();
+
+      const buyerCoal = await records.getList('deal_coalesced_contact', {}, { id: buyer.id, collection: 'market_users' });
+      expect(buyerCoal.items.find((r) => r.deal_id === 'deal_priv')?.contact).toBeUndefined();
+      const adminCoal = await records.getList('deal_coalesced_contact', {}, { isAdmin: true });
+      expect(adminCoal.items.find((r) => r.deal_id === 'deal_priv')?.contact).toBe('buyer@example.com');
+      await expect(
+        records.getList('deal_coalesced_contact', { filter: "contact = 'buyer@example.com'" })
+      ).rejects.toThrow(/Invalid filter field/i);
+    });
+
+    it('tracks authEmail provenance through CTEs, derived tables, scalar subqueries, and nested views', async () => {
+      await schema.createCollection({
+        name: 'cte_users',
+        type: 'auth',
+        schema: [{ id: 'f_nick', name: 'nick', type: 'text' }],
+        listRule: '',
+      });
+      await schema.createCollection({
+        name: 'cte_orders',
+        type: 'base',
+        schema: [
+          { id: 'f_buyer', name: 'buyer_id', type: 'text', required: true },
+          { id: 'f_seller', name: 'seller_id', type: 'text', required: true },
+        ],
+        listRule: '',
+      });
+
+      const u1 = await records.create('cte_users', {
+        id: 'cte_u1',
+        email: 'cte1@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+        nick: 'U1',
+      }, { isAdmin: true });
+      const u2 = await records.create('cte_users', {
+        id: 'cte_u2',
+        email: 'cte2@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+        nick: 'U2',
+      }, { isAdmin: true });
+      await records.create('cte_orders', { id: 'co_1', buyer_id: u1.id, seller_id: u2.id }, { isAdmin: true });
+
+      // 1. Basic CTE
+      const cteBasic = await schema.createCollection({
+        name: 'v_cte_basic',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'WITH u AS (SELECT id, email AS contact FROM cte_users) SELECT id, contact FROM u',
+          },
+        },
+        listRule: '',
+      });
+      const cteContact = cteBasic.schema.find((f) => f.name === 'contact');
+      expect(cteContact?.options?.authEmail).toBe(true);
+      expect(cteContact?.options?.authIdField).toBe('id');
+      expect((await records.getList('v_cte_basic', {})).items.every((r) => r.contact === undefined)).toBe(true);
+      expect((await records.getList('v_cte_basic', {}, { id: u1.id, collection: 'cte_users' })).items.find((r) => r.id === u1.id)?.contact).toBe('cte1@example.com');
+      expect((await records.getList('v_cte_basic', {}, { id: u1.id, collection: 'cte_users' })).items.find((r) => r.id === u2.id)?.contact).toBeUndefined();
+      await expect(records.getList('v_cte_basic', { filter: "contact = 'cte1@example.com'" })).rejects.toThrow(/Invalid filter field/i);
+      expect((await records.getList('v_cte_basic', { search: 'cte1@example.com' })).totalItems).toBe(0);
+
+      // 2. CTE with explicit column aliases, chained CTE, self-joined CTE, and qualified wildcard u.*
+      const cteSelfJoin = await schema.createCollection({
+        name: 'v_cte_selfjoin',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              WITH u(uid, contact, vis) AS (SELECT id, email, emailVisibility FROM cte_users),
+                   u2 AS (SELECT u.* FROM u)
+              SELECT o.id AS oid, b.uid AS b_id, b.contact AS b_mail, s.uid AS s_id, s.contact AS s_mail
+              FROM cte_orders o
+              JOIN u2 b ON b.uid = o.buyer_id
+              JOIN u2 s ON s.uid = o.seller_id
+            `,
+          },
+        },
+        listRule: '',
+      });
+      expect(cteSelfJoin.schema.find((f) => f.name === 'b_mail')?.options?.authIdField).toBe('b_id');
+      expect(cteSelfJoin.schema.find((f) => f.name === 's_mail')?.options?.authIdField).toBe('s_id');
+      const u1Self = await records.getList('v_cte_selfjoin', {}, { id: u1.id, collection: 'cte_users' });
+      expect(u1Self.items[0].b_mail).toBe('cte1@example.com');
+      expect(u1Self.items[0].s_mail).toBeUndefined();
+
+      // 3. Derived table
+      await schema.createCollection({
+        name: 'v_derived_users',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT sub.id, sub.contact FROM (SELECT id, email AS contact FROM cte_users) sub',
+          },
+        },
+        listRule: '',
+      });
+      expect((await records.getList('v_derived_users', {})).items.every((r) => r.contact === undefined)).toBe(true);
+      await expect(records.getList('v_derived_users', { filter: "contact = 'cte1@example.com'" })).rejects.toThrow(/Invalid filter field/i);
+
+      // 4. Scalar subquery
+      const scalarView = await schema.createCollection({
+        name: 'v_scalar_subquery',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT o.id, (SELECT u.email FROM cte_users u WHERE u.id = o.buyer_id) AS buyer_email FROM cte_orders o',
+          },
+        },
+        listRule: '',
+      });
+      const scalarEmailField = scalarView.schema.find((f) => f.name === 'buyer_email');
+      expect(scalarEmailField?.options?.authEmail).toBe(true);
+      expect(scalarEmailField?.options?.authIdField).toBeUndefined();
+      expect((await records.getList('v_scalar_subquery', {}, { id: u1.id, collection: 'cte_users' })).items[0].buyer_email).toBeUndefined();
+      expect((await records.getList('v_scalar_subquery', {}, { isAdmin: true })).items[0].buyer_email).toBe('cte1@example.com');
+      await expect(records.getList('v_scalar_subquery', { filter: "buyer_email = 'cte1@example.com'" })).rejects.toThrow(/Invalid filter field/i);
+
+      // 5. Nested view (view-on-view): must not inherit stale authIdField pointing to another collection's id
+      const nestedView = await schema.createCollection({
+        name: 'v_nested_from_cte',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT o.id AS id, v.contact AS mail FROM cte_orders o JOIN v_cte_basic v ON v.id = o.seller_id',
+          },
+        },
+        listRule: '',
+      });
+      const nestedMail = nestedView.schema.find((f) => f.name === 'mail');
+      expect(nestedMail?.options?.authEmail).toBe(true);
+      expect(nestedMail?.options?.authIdField).toBeUndefined();
+      expect((await records.getList('v_nested_from_cte', {}, { id: 'co_1', collection: 'cte_users' })).items[0].mail).toBeUndefined();
+    });
+
+    it('propagates authEmail across UNION / UNION ALL branches and resists literal/override spoofing', async () => {
+      await schema.createCollection({
+        name: 'union_users',
+        type: 'auth',
+        schema: [],
+        listRule: '',
+      });
+      await schema.createCollection({
+        name: 'union_members',
+        type: 'auth',
+        schema: [],
+        listRule: '',
+      });
+      await schema.createCollection({
+        name: 'union_guests',
+        type: 'base',
+        schema: [{ id: 'f_gname', name: 'name', type: 'text', required: true }],
+        listRule: '',
+      });
+
+      const uu = await records.create('union_users', {
+        id: 'uu_1',
+        email: 'uu_secret@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+      const um = await records.create('union_members', {
+        id: 'um_1',
+        email: 'um_secret@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+      await records.create('union_guests', { id: 'ug_1', name: 'Guest One' }, { isAdmin: true });
+
+      // 1. Base collection UNION ALL auth collection
+      const unionView = await schema.createCollection({
+        name: 'v_union_contacts',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, name FROM union_guests UNION ALL SELECT id, email FROM union_users',
+          },
+        },
+        listRule: '',
+      });
+      const nameField = unionView.schema.find((f) => f.name === 'name');
+      expect(nameField?.options?.authEmail).toBe(true);
+      expect(nameField?.options?.authCollection).toBe('union_users');
+
+      const anonUnion = await records.getList('v_union_contacts', {});
+      expect(anonUnion.items.find((r) => r.id === uu.id)?.name).toBeUndefined();
+      expect((await records.getList('v_union_contacts', { search: 'uu_secret@example.com' })).totalItems).toBe(0);
+      await expect(records.getList('v_union_contacts', { filter: "name = 'uu_secret@example.com'" })).rejects.toThrow(/Invalid filter field/i);
+      const adminUnion = await records.getList('v_union_contacts', {}, { isAdmin: true });
+      expect(adminUnion.items.find((r) => r.id === uu.id)?.name).toBe('uu_secret@example.com');
+
+      // 2. Multi-auth-collection UNION clears authCollection & authIdField (prevents cross-collection unmasking)
+      const multiAuthUnion = await schema.createCollection({
+        name: 'v_union_two_auths',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, email FROM union_users UNION ALL SELECT id, email FROM union_members',
+          },
+        },
+        listRule: '',
+      });
+      const multiEmailField = multiAuthUnion.schema.find((f) => f.name === 'email');
+      expect(multiEmailField?.options?.authEmail).toBe(true);
+      expect(multiEmailField?.options?.authCollection).toBeUndefined();
+      expect(multiEmailField?.options?.authIdField).toBeUndefined();
+      expect((await records.getList('v_union_two_auths', {}, { id: um.id, collection: 'union_members' })).items.every((r) => r.email === undefined)).toBe(true);
+
+      // 3. Adversarial UNION spoofing 1 AS vis in one branch must fail closed on authEmailVisibilityField
+      const spoofVisUnion = await schema.createCollection({
+        name: 'v_union_spoof_vis',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, email, 1 AS vis FROM union_users UNION ALL SELECT id, email, emailVisibility AS vis FROM union_users',
+          },
+        },
+        listRule: '',
+      });
+      expect(spoofVisUnion.schema.find((f) => f.name === 'email')?.options?.authEmailVisibilityField).toBeUndefined();
+      expect((await records.getList('v_union_spoof_vis', {})).items.every((r) => r.email === undefined)).toBe(true);
+
+      // 4. Literal 1 AS emailVisibility in single SELECT must NOT link as authEmailVisibilityField
+      const spoofSingleVis = await schema.createCollection({
+        name: 'v_literal_vis',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, 1 AS emailVisibility, email FROM union_users',
+          },
+        },
+        listRule: '',
+      });
+      expect(spoofSingleVis.schema.find((f) => f.name === 'email')?.options?.authEmailVisibilityField).toBeUndefined();
+      expect((await records.getList('v_literal_vis', {})).items[0].email).toBeUndefined();
+
+      // 5. Overrides cannot strip authEmail or forge authIdField / authEmailVisibilityField
+      const overrideAttempt = await schema.createCollection({
+        name: 'v_override_hardened',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, 1 AS always_vis, email AS contact FROM union_users',
+          },
+        },
+        schema: [
+          {
+            id: 'f_contact',
+            name: 'contact',
+            type: 'email',
+            options: {
+              authEmail: false,
+              authIdField: 'always_vis',
+              authEmailVisibilityField: 'always_vis',
+            },
+          },
+        ],
+        listRule: '',
+      });
+      const contactOverride = overrideAttempt.schema.find((f) => f.name === 'contact');
+      expect(contactOverride?.options?.authEmail).toBe(true);
+      expect(contactOverride?.options?.authEmailVisibilityField).toBeUndefined();
+      expect(contactOverride?.options?.authIdField).toBe('id');
+
+      // 6. Unaliased expression LOWER(email) still receives authEmail: true
+      const unaliasedExpr = await schema.createCollection({
+        name: 'v_unaliased_expr',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, LOWER(email) FROM union_users',
+          },
+        },
+        listRule: '',
+      });
+      const exprCol = unaliasedExpr.schema.find((f) => f.name !== 'id');
+      expect(exprCol?.options?.authEmail).toBe(true);
+      expect((await records.getList('v_unaliased_expr', {})).items[0][exprCol!.name]).toBeUndefined();
+    });
   });
 
   // ------------------------------------------------------------------
@@ -965,6 +1392,545 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const mailField = fields.find((f) => f.name === 'mail');
       expect(mailField?.options?.authEmail).toBe(true);
       expect(mailField?.options?.authCollection).toBe('users');
+    });
+
+    it('preserves authEmail tagging and per-alias linkage in simulated Postgres CTE, UNION, and self-join views', async () => {
+      const pgDialect = new PostgresDialect();
+      const usersCol: any = { id: 'col_users', name: 'users', type: 'auth', schema: [] };
+      const guestsCol: any = {
+        id: 'col_guests',
+        name: 'guests',
+        type: 'base',
+        schema: [{ id: 'f_name', name: 'name', type: 'text' }],
+      };
+
+      const unionDb: any = {
+        dialect: pgDialect,
+        all: async () => [
+          { name: 'id', data_type: 'text', is_nullable: 'NO' },
+          { name: 'contact', data_type: 'text', is_nullable: 'YES' },
+        ],
+      };
+
+      const unionFields = await ViewSchemaInferrer.infer({
+        db: unionDb,
+        viewName: 'pg_cte_union',
+        selectSql: `
+          WITH u AS (SELECT "id", "email" AS "contact" FROM "users")
+          SELECT id, name AS contact FROM guests
+          UNION ALL
+          SELECT id, contact FROM u
+        `,
+        existingCollections: [usersCol, guestsCol],
+      });
+
+      const contactField = unionFields.find((f) => f.name === 'contact');
+      expect(contactField?.options?.authEmail).toBe(true);
+      expect(contactField?.options?.authCollection).toBe('users');
+
+      const mssqlDialect = new MssqlDialect();
+      const selfJoinDb: any = {
+        dialect: mssqlDialect,
+        all: async () => [
+          { name: 'buyer_id', type: 'nvarchar', IS_NULLABLE: 'NO' },
+          { name: 'buyer_email', type: 'nvarchar', IS_NULLABLE: 'NO' },
+          { name: 'seller_id', type: 'nvarchar', IS_NULLABLE: 'NO' },
+          { name: 'seller_email', type: 'nvarchar', IS_NULLABLE: 'NO' },
+        ],
+      };
+
+      const selfJoinFields = await ViewSchemaInferrer.infer({
+        db: selfJoinDb,
+        viewName: 'mssql_self_join',
+        selectSql:
+          'SELECT [buyer].[id] AS [buyer_id], [buyer].[email] AS [buyer_email], [seller].[id] AS [seller_id], [seller].[email] AS [seller_email] FROM [users] [buyer] JOIN [users] [seller] ON [buyer].[id] <> [seller].[id]',
+        existingCollections: [usersCol],
+      });
+
+      const buyerEmailField = selfJoinFields.find((f) => f.name === 'buyer_email');
+      const sellerEmailField = selfJoinFields.find((f) => f.name === 'seller_email');
+      expect(buyerEmailField?.options?.authEmail).toBe(true);
+      expect(buyerEmailField?.options?.authIdField).toBe('buyer_id');
+      expect(sellerEmailField?.options?.authEmail).toBe(true);
+      expect(sellerEmailField?.options?.authIdField).toBe('seller_id');
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // 4b. Auth Email Lineage Privacy (Self-Joins, CTEs, Subqueries, UNIONs)
+  // ------------------------------------------------------------------
+  describe('Auth Email Lineage Privacy (Self-Joins, CTEs, Subqueries, UNIONs)', () => {
+    it('isolates authIdField and authEmailVisibilityField per SQL alias in self-joins and multi-alias views', async () => {
+      const buyer = await records.create('users', {
+        id: 'usr_buyer_1',
+        email: 'buyer@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+
+      const seller = await records.create('users', {
+        id: 'usr_seller_1',
+        email: 'seller@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+
+      const publicSeller = await records.create('users', {
+        id: 'usr_seller_pub',
+        email: 'public-seller@example.com',
+        password: 'Password123!',
+        emailVisibility: true,
+      }, { isAdmin: true });
+
+      await schema.createCollection({
+        name: 'deals',
+        type: 'base',
+        schema: [
+          { id: 'f_buyer', name: 'buyer_ref', type: 'text', required: true },
+          { id: 'f_seller', name: 'seller_ref', type: 'text', required: true },
+        ],
+      });
+
+      await records.create('deals', { id: 'deal_priv', buyer_ref: buyer.id, seller_ref: seller.id }, { isAdmin: true });
+      await records.create('deals', { id: 'deal_pub_seller', buyer_ref: buyer.id, seller_ref: publicSeller.id }, { isAdmin: true });
+
+      // 1. Full self-join with buyer + seller id and emailVisibility columns
+      const dealsView = await schema.createCollection({
+        name: 'deal_contacts_view',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              SELECT
+                d.id AS deal_id,
+                buyer.id AS buyer_id,
+                buyer.email AS buyer_email,
+                buyer.emailVisibility AS buyer_vis,
+                seller.id AS seller_id,
+                seller.email AS seller_email,
+                seller.emailVisibility AS seller_vis
+              FROM deals d
+              JOIN users buyer ON buyer.id = d.buyer_ref
+              JOIN users seller ON seller.id = d.seller_ref
+            `,
+          },
+        },
+        listRule: '',
+      });
+
+      const buyerEmailSchema = dealsView.schema.find((f) => f.name === 'buyer_email');
+      const sellerEmailSchema = dealsView.schema.find((f) => f.name === 'seller_email');
+      expect(buyerEmailSchema?.options?.authEmail).toBe(true);
+      expect(buyerEmailSchema?.options?.authIdField).toBe('buyer_id');
+      expect(buyerEmailSchema?.options?.authEmailVisibilityField).toBe('buyer_vis');
+      expect(sellerEmailSchema?.options?.authEmail).toBe(true);
+      expect(sellerEmailSchema?.options?.authIdField).toBe('seller_id');
+      expect(sellerEmailSchema?.options?.authEmailVisibilityField).toBe('seller_vis');
+
+      // Buyer sees only buyer_email on deal_priv, NEVER private seller_email
+      const buyerRows = await records.getList('deal_contacts_view', {}, { id: buyer.id, collection: 'users' });
+      const buyerPriv = buyerRows.items.find((r) => r.deal_id === 'deal_priv');
+      const buyerPubSeller = buyerRows.items.find((r) => r.deal_id === 'deal_pub_seller');
+      expect(buyerPriv?.buyer_email).toBe('buyer@example.com');
+      expect(buyerPriv?.seller_email).toBeUndefined();
+      expect(buyerPubSeller?.buyer_email).toBe('buyer@example.com');
+      expect(buyerPubSeller?.seller_email).toBe('public-seller@example.com');
+
+      // Seller sees only seller_email, NEVER private buyer_email
+      const sellerRows = await records.getList('deal_contacts_view', {}, { id: seller.id, collection: 'users' });
+      const sellerPriv = sellerRows.items.find((r) => r.deal_id === 'deal_priv');
+      expect(sellerPriv?.seller_email).toBe('seller@example.com');
+      expect(sellerPriv?.buyer_email).toBeUndefined();
+
+      // Anonymous sees only public seller email
+      const anonRows = await records.getList('deal_contacts_view', {});
+      expect(anonRows.items.find((r) => r.deal_id === 'deal_priv')?.buyer_email).toBeUndefined();
+      expect(anonRows.items.find((r) => r.deal_id === 'deal_priv')?.seller_email).toBeUndefined();
+      expect(anonRows.items.find((r) => r.deal_id === 'deal_pub_seller')?.buyer_email).toBeUndefined();
+      expect(anonRows.items.find((r) => r.deal_id === 'deal_pub_seller')?.seller_email).toBe('public-seller@example.com');
+
+      // 2. Self-join omitting seller_id & seller_vis must fail closed on seller_email even when buyer fetches
+      const partialView = await schema.createCollection({
+        name: 'deal_partial_contacts_view',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              SELECT
+                d.id AS deal_id,
+                buyer.id AS buyer_id,
+                buyer.email AS buyer_email,
+                buyer.emailVisibility AS buyer_vis,
+                seller.email AS seller_email,
+                COALESCE(buyer.email, seller.email) AS either_email
+              FROM deals d
+              JOIN users buyer ON buyer.id = d.buyer_ref
+              JOIN users seller ON seller.id = d.seller_ref
+            `,
+          },
+        },
+        listRule: '',
+      });
+
+      const partialSellerField = partialView.schema.find((f) => f.name === 'seller_email');
+      const eitherField = partialView.schema.find((f) => f.name === 'either_email');
+      expect(partialSellerField?.options?.authEmail).toBe(true);
+      expect(partialSellerField?.options?.authIdField).toBeUndefined();
+      expect(partialSellerField?.options?.authEmailVisibilityField).toBeUndefined();
+      expect(eitherField?.options?.authEmail).toBe(true);
+      expect(eitherField?.options?.authIdField).toBeUndefined();
+      expect(eitherField?.options?.authEmailVisibilityField).toBeUndefined();
+
+      const buyerPartial = await records.getList('deal_partial_contacts_view', {}, { id: buyer.id, collection: 'users' });
+      const row = buyerPartial.items.find((r) => r.deal_id === 'deal_priv');
+      expect(row?.buyer_email).toBe('buyer@example.com');
+      expect(row?.seller_email).toBeUndefined();
+      expect(row?.either_email).toBeUndefined();
+
+      await expect(
+        records.getList('deal_partial_contacts_view', { filter: "either_email = 'seller@example.com'" }, { id: buyer.id, collection: 'users' })
+      ).rejects.toThrow(/Invalid filter field/i);
+    });
+
+    it('propagates authEmail masking and filter protection through CTEs, column-aliased CTEs, self-joined CTEs, and CTE wildcards', async () => {
+      const u1 = await records.create('users', {
+        id: 'usr_cte_1',
+        email: 'cte1@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+      const u2 = await records.create('users', {
+        id: 'usr_cte_2',
+        email: 'cte2@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+
+      // 1. Basic CTE renaming email -> contact
+      const cteView = await schema.createCollection({
+        name: 'cte_contacts',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'WITH u AS (SELECT id, email AS contact FROM users) SELECT id, contact FROM u',
+          },
+        },
+        listRule: '',
+      });
+
+      const cteField = cteView.schema.find((f) => f.name === 'contact');
+      expect(cteField?.options?.authEmail).toBe(true);
+      expect(cteField?.options?.authCollection).toBe('users');
+      expect(cteField?.options?.authIdField).toBe('id');
+
+      const anonCte = await records.getList('cte_contacts', {});
+      expect(anonCte.items.every((r) => r.contact === undefined)).toBe(true);
+
+      const u1Cte = await records.getList('cte_contacts', {}, { id: u1.id, collection: 'users' });
+      expect(u1Cte.items.find((r) => r.id === u1.id)?.contact).toBe('cte1@example.com');
+      expect(u1Cte.items.find((r) => r.id === u2.id)?.contact).toBeUndefined();
+
+      await expect(
+        records.getList('cte_contacts', { filter: "contact = 'cte2@example.com'" }, { id: u1.id, collection: 'users' })
+      ).rejects.toThrow(/Invalid filter field/i);
+      const searchCte = await records.getList('cte_contacts', { search: 'cte2@example.com' }, { id: u1.id, collection: 'users' });
+      expect(searchCte.totalItems).toBe(0);
+
+      // 2. Chained CTE with explicit column alias list + self-join + qualified wildcard
+      const chainedView = await schema.createCollection({
+        name: 'cte_self_join_and_wildcard',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              WITH base_u(uid, mail, vis) AS (SELECT id, email, emailVisibility FROM users),
+                   wrapped AS (SELECT base_u.* FROM base_u)
+              SELECT
+                b.uid AS buyer_id,
+                b.mail AS buyer_mail,
+                s.uid AS seller_id,
+                s.mail AS seller_mail
+              FROM wrapped b
+              JOIN wrapped s ON b.uid <> s.uid
+            `,
+          },
+        },
+        listRule: '',
+      });
+
+      const bMail = chainedView.schema.find((f) => f.name === 'buyer_mail');
+      const sMail = chainedView.schema.find((f) => f.name === 'seller_mail');
+      expect(bMail?.options?.authEmail).toBe(true);
+      expect(bMail?.options?.authIdField).toBe('buyer_id');
+      expect(sMail?.options?.authEmail).toBe(true);
+      expect(sMail?.options?.authIdField).toBe('seller_id');
+
+      const u1Self = await records.getList('cte_self_join_and_wildcard', {}, { id: u1.id, collection: 'users' });
+      const pair = u1Self.items.find((r) => r.buyer_id === u1.id && r.seller_id === u2.id);
+      expect(pair?.buyer_mail).toBe('cte1@example.com');
+      expect(pair?.seller_mail).toBeUndefined();
+    });
+
+    it('propagates authEmail masking through derived tables and scalar subqueries', async () => {
+      const u1 = await records.create('users', {
+        id: 'usr_sub_1',
+        email: 'sub1@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+
+      await schema.createCollection({
+        name: 'tickets',
+        type: 'base',
+        schema: [{ id: 'f_owner', name: 'owner_id', type: 'text', required: true }],
+      });
+      await records.create('tickets', { id: 't_1', owner_id: u1.id }, { isAdmin: true });
+
+      await schema.createCollection({
+        name: 'derived_and_scalar_view',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              SELECT
+                sub.uid,
+                sub.contact,
+                (SELECT u.email FROM users u WHERE u.id = t.owner_id) AS ticket_owner_email
+              FROM (SELECT id AS uid, email AS contact FROM users) sub
+              JOIN tickets t ON t.owner_id = sub.uid
+            `,
+          },
+        },
+        listRule: '',
+      });
+
+      const anonRes = await records.getList('derived_and_scalar_view', {});
+      expect(anonRes.totalItems).toBe(1);
+      expect(anonRes.items[0].contact).toBeUndefined();
+      expect(anonRes.items[0].ticket_owner_email).toBeUndefined();
+
+      // Scalar subquery has no unambiguous authIdField so stays masked even for u1; derived sub.contact links to sub.uid
+      const u1Res = await records.getList('derived_and_scalar_view', {}, { id: u1.id, collection: 'users' });
+      expect(u1Res.items[0].contact).toBe('sub1@example.com');
+      expect(u1Res.items[0].ticket_owner_email).toBeUndefined();
+
+      // Admin sees both
+      const adminRes = await records.getList('derived_and_scalar_view', {}, { isAdmin: true });
+      expect(adminRes.items[0].contact).toBe('sub1@example.com');
+      expect(adminRes.items[0].ticket_owner_email).toBe('sub1@example.com');
+
+      await expect(
+        records.getList('derived_and_scalar_view', { filter: "ticket_owner_email = 'sub1@example.com'" })
+      ).rejects.toThrow(/Invalid filter field/i);
+    });
+
+    it('tags UNION / UNION ALL columns with authEmail and blocks spoofed visibility or multi-auth ID linking', async () => {
+      await schema.createCollection({
+        name: 'guests',
+        type: 'base',
+        schema: [{ id: 'f_name', name: 'name', type: 'text', required: true }],
+      });
+      await schema.createCollection({
+        name: 'partners',
+        type: 'auth',
+        schema: [],
+      });
+
+      await records.create('guests', { id: 'g_1', name: 'Guest Name' }, { isAdmin: true });
+      const u1 = await records.create('users', {
+        id: 'usr_uni_1',
+        email: 'union-user@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+      const p1 = await records.create('partners', {
+        id: 'prt_uni_1',
+        email: 'union-partner@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+
+      // 1. Base table UNION ALL auth users
+      const unionView = await schema.createCollection({
+        name: 'guests_and_users',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, name FROM guests UNION ALL SELECT id, email FROM users',
+          },
+        },
+        listRule: '',
+      });
+
+      const nameField = unionView.schema.find((f) => f.name === 'name');
+      expect(nameField?.options?.authEmail).toBe(true);
+      expect(nameField?.options?.authCollection).toBe('users');
+
+      const anonUnion = await records.getList('guests_and_users', {});
+      const userRow = anonUnion.items.find((r) => r.id === u1.id);
+      expect(userRow?.name).toBeUndefined();
+
+      await expect(
+        records.getList('guests_and_users', { filter: "name = 'union-user@example.com'" })
+      ).rejects.toThrow(/Invalid filter field/i);
+      const searchUnion = await records.getList('guests_and_users', { search: 'union-user@example.com' });
+      expect(searchUnion.totalItems).toBe(0);
+
+      // 2. Spoofed literal visibility in one UNION branch must fail closed (no authEmailVisibilityField)
+      const spoofedUnion = await schema.createCollection({
+        name: 'spoofed_vis_union',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              SELECT id, email, 1 AS vis FROM users
+              UNION ALL
+              SELECT id, email, emailVisibility AS vis FROM users
+            `,
+          },
+        },
+        listRule: '',
+      });
+
+      const spoofMail = spoofedUnion.schema.find((f) => f.name === 'email');
+      expect(spoofMail?.options?.authEmail).toBe(true);
+      expect(spoofMail?.options?.authEmailVisibilityField).toBeUndefined();
+
+      const anonSpoof = await records.getList('spoofed_vis_union', {});
+      expect(anonSpoof.items.every((r) => r.email === undefined)).toBe(true);
+
+      // 3. Multi-auth-collection UNION drops authCollection & authIdField (never unmasks other auth collection)
+      const multiAuthUnion = await schema.createCollection({
+        name: 'multi_auth_union',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, email FROM users UNION ALL SELECT id, email FROM partners',
+          },
+        },
+        listRule: '',
+      });
+
+      const multiMail = multiAuthUnion.schema.find((f) => f.name === 'email');
+      expect(multiMail?.options?.authEmail).toBe(true);
+      expect(multiMail?.options?.authCollection).toBeUndefined();
+      expect(multiMail?.options?.authIdField).toBeUndefined();
+
+      const userFetchingMulti = await records.getList('multi_auth_union', {}, { id: p1.id, collection: 'partners' });
+      expect(userFetchingMulti.items.every((r) => r.email === undefined)).toBe(true);
+    });
+
+    it('blocks literal emailVisibility spoofing, override tampering, and stale nested-view authIdField inheritance', async () => {
+      const victim = await records.create('users', {
+        id: 'usr_spoof_v',
+        email: 'spoof-victim@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+
+      const attacker = await records.create('users', {
+        id: 'usr_spoof_a',
+        email: 'spoof-attacker@example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+
+      await schema.createCollection({
+        name: 'spoof_notes',
+        type: 'base',
+        schema: [{ id: 'f_uid', name: 'target_id', type: 'text', required: true }],
+      });
+      await records.create('spoof_notes', { id: 'sn_1', target_id: attacker.id }, { isAdmin: true });
+
+      // 1. Literal 1 AS emailVisibility + override tampering attempt
+      const litSpoofView = await schema.createCollection({
+        name: 'literal_vis_spoof',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, email, 1 AS emailVisibility FROM users',
+          },
+        },
+        schema: [
+          {
+            id: 'f_email_ov',
+            name: 'email',
+            type: 'email',
+            options: {
+              authEmail: false,
+              authEmailVisibilityField: 'emailVisibility',
+              authIdField: 'fake_id',
+            },
+          },
+        ],
+        listRule: '',
+      });
+
+      const litEmailField = litSpoofView.schema.find((f) => f.name === 'email');
+      expect(litEmailField?.options?.authEmail).toBe(true);
+      expect(litEmailField?.options?.authEmailVisibilityField).toBeUndefined();
+      expect(litEmailField?.options?.authIdField).toBe('id');
+
+      const anonLit = await records.getList('literal_vis_spoof', {});
+      expect(anonLit.items.every((r) => r.email === undefined)).toBe(true);
+
+      // 2. View-on-view: base view exposes (id, mail); outer view replaces id with attacker's target_id
+      await schema.createCollection({
+        name: 'inner_user_view',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, email AS mail FROM users',
+          },
+        },
+        listRule: '',
+      });
+
+      const validOuterView = await schema.createCollection({
+        name: 'outer_nested_view',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `SELECT sn.target_id AS id, iv.mail FROM inner_user_view iv JOIN spoof_notes sn ON iv.id = '${victim.id}'`,
+          },
+        },
+        listRule: '',
+      });
+
+      const outerMailField = validOuterView.schema.find((f) => f.name === 'mail');
+      expect(outerMailField?.options?.authEmail).toBe(true);
+      expect(outerMailField?.options?.authIdField).toBeUndefined();
+
+      // Attacker whose id matches sn.target_id ('id' column) MUST NOT unmask victim's mail
+      const attackerOuter = await records.getList('outer_nested_view', {}, { id: attacker.id, collection: 'users' });
+      expect(attackerOuter.totalItems).toBe(1);
+      expect(attackerOuter.items[0].mail).toBeUndefined();
+    });
+
+    it('tags unaliased expressions like LOWER(email) with authEmail', async () => {
+      await records.create('users', {
+        id: 'usr_unaliased',
+        email: 'UnAliased@Example.com',
+        password: 'Password123!',
+        emailVisibility: false,
+      }, { isAdmin: true });
+
+      const unaliasedView = await schema.createCollection({
+        name: 'unaliased_expr_view',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, LOWER(email) FROM users',
+          },
+        },
+        listRule: '',
+      });
+
+      const exprField = unaliasedView.schema.find((f) => f.name !== 'id');
+      expect(exprField?.options?.authEmail).toBe(true);
+
+      const anonRes = await records.getList('unaliased_expr_view', {});
+      expect(anonRes.items[0][exprField!.name]).toBeUndefined();
     });
   });
 

@@ -120,6 +120,97 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
       expect(sanitized.email).toBe('contact@example.com');
       expect(sanitized.title).toBe('Hello World');
     });
+
+    it('should prevent cross-collection ID collisions and non-admin API keys from unmasking auth or view emails', () => {
+      const wrongCollectionAuth = { id: 'usr_victim_123', collection: 'staff', isAdmin: false };
+      const apiKeyNonAdminAuth = { id: 'usr_victim_123', collection: '_api_keys', isApiKey: true, isAdmin: false };
+
+      expect(RecordSanitizer.sanitize(rawUserRecord, authCol, wrongCollectionAuth).email).toBeUndefined();
+      expect(RecordSanitizer.sanitize(rawUserRecord, authCol, apiKeyNonAdminAuth).email).toBeUndefined();
+
+      const viewCol: CollectionModel = {
+        id: 'col_view_deals',
+        name: 'view_deals',
+        type: 'view',
+        system: false,
+        schema: [
+          { name: 'buyer_id', type: 'text' },
+          {
+            name: 'buyer_email',
+            type: 'email',
+            options: {
+              authEmail: true,
+              authCollection: 'users',
+              authIdField: 'buyer_id',
+              authEmailVisibilityField: 'buyer_vis',
+            },
+          },
+          { name: 'buyer_vis', type: 'bool' },
+          { name: 'seller_id', type: 'text' },
+          {
+            name: 'seller_email',
+            type: 'email',
+            options: {
+              authEmail: true,
+              authCollection: 'users',
+              authIdField: 'seller_id',
+              authEmailVisibilityField: 'seller_vis',
+            },
+          },
+          { name: 'seller_vis', type: 'bool' },
+        ],
+        indexes: [],
+        listRule: '',
+        viewRule: '',
+        options: {},
+        created: new Date().toISOString(),
+        updated: new Date().toISOString(),
+      };
+
+      const rawViewRow = {
+        buyer_id: 'usr_victim_123',
+        buyer_email: 'buyer@example.com',
+        buyer_vis: 0,
+        seller_id: 'usr_seller_999',
+        seller_email: 'seller@example.com',
+        seller_vis: 0,
+      };
+
+      // Wrong collection & non-admin API key cannot unmask buyer_email even with matching ID
+      expect(RecordSanitizer.sanitize(rawViewRow, viewCol, wrongCollectionAuth).buyer_email).toBeUndefined();
+      expect(RecordSanitizer.sanitize(rawViewRow, viewCol, apiKeyNonAdminAuth).buyer_email).toBeUndefined();
+
+      // Matching collection owner unmasks ONLY buyer_email, never seller_email
+      const buyerAuth = { id: 'usr_victim_123', collection: 'users', isAdmin: false };
+      const buyerClean = RecordSanitizer.sanitize(rawViewRow, viewCol, buyerAuth);
+      expect(buyerClean.buyer_email).toBe('buyer@example.com');
+      expect(buyerClean.seller_email).toBeUndefined();
+
+      // String '0' / 'false' visibility values must not unmask
+      const stringVisCol: CollectionModel = {
+        ...viewCol,
+        schema: [
+          { name: 'buyer_id', type: 'text' },
+          {
+            name: 'buyer_email',
+            type: 'email',
+            options: {
+              authEmail: true,
+              authCollection: 'users',
+              authIdField: 'buyer_id',
+              authEmailVisibilityField: 'buyer_vis',
+            },
+          },
+          { name: 'buyer_vis', type: 'text' },
+        ],
+      };
+      expect(
+        RecordSanitizer.sanitize({ buyer_id: 'usr_victim_123', buyer_email: 'buyer@example.com', buyer_vis: '0' }, stringVisCol, undefined).buyer_email
+      ).toBeUndefined();
+      expect(
+        RecordSanitizer.sanitize({ buyer_id: 'usr_victim_123', buyer_email: 'buyer@example.com', buyer_vis: 'false' }, stringVisCol, undefined).buyer_email
+      ).toBeUndefined();
+    });
   });
 
   describe('Integration: Realtime SSE Broadcast to Subscribers', () => {
