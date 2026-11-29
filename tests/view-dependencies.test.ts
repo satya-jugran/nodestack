@@ -16,6 +16,10 @@ import { ViewQueryValidator } from '../src/schema/ViewQueryValidator';
 import { ViewSchemaInferrer } from '../src/schema/ViewSchemaInferrer';
 import { OpenApiGenerator } from '../src/schema/OpenApiGenerator';
 import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
+import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
+import { DatabaseMigrationService } from '../src/database/migration/DatabaseMigrationService';
+import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
+import { LogicalSnapshotDriver } from '../src/snapshots/drivers/LogicalSnapshotDriver';
 import { AdminUIBundler } from '../src/admin/AdminUIBundler';
 import { NodeStackClient, ClientResponseError, MemoryAuthStore } from '../packages/client/src';
 
@@ -1047,6 +1051,493 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       expect(
         calls.some((c) => c.method === 'PATCH' && c.url === '/api/collections/parent_view?force=true')
       ).toBe(true);
+    });
+  });
+
+  describe('Snapshot Restore & Cross-Engine Migration View Dependency Chains (25P02 Prevention)', () => {
+    function createStatefulPgMock(options?: {
+      initialViews?: string[];
+      viewDependencies?: Record<string, string[]>;
+      viewColumns?: Record<string, Array<{ column_name: string; data_type: string; is_nullable: string }>>;
+      existingCollectionNames?: string[];
+    }) {
+      const executedSql: string[] = [];
+      let inTx = false;
+      let aborted = false;
+      const createdViews = new Set<string>(options?.initialViews || []);
+      let preTxViews = new Set<string>(createdViews);
+      const replaceCreatedViews = (next: Set<string>) => {
+        createdViews.clear();
+        for (const v of next) createdViews.add(v);
+      };
+      const existingCols = new Set<string>(options?.existingCollectionNames || []);
+      const tableRowCounts = new Map<string, number>();
+      const storedCollections: any[] = [];
+      const savepointStack: Array<{ name: string; views: Set<string>; cols: Set<string> }> = [];
+      const viewDependencies = options?.viewDependencies || {};
+      const viewColumns = options?.viewColumns || {};
+
+      const makePgErr = (message: string, code: string) => {
+        const err: any = new Error(message);
+        err.code = code;
+        return err;
+      };
+
+      const mockClient = {
+        query: async (sql: string, params?: any[]) => {
+          const trimmed = sql.trim();
+          executedSql.push(trimmed);
+
+          if (/^BEGIN;?$/i.test(trimmed)) {
+            inTx = true;
+            aborted = false;
+            preTxViews = new Set(createdViews);
+            savepointStack.length = 0;
+            return { rows: [] };
+          }
+          if (/^COMMIT;?$/i.test(trimmed)) {
+            const wasAborted = aborted;
+            inTx = false;
+            aborted = false;
+            savepointStack.length = 0;
+            if (wasAborted) {
+              replaceCreatedViews(preTxViews);
+            }
+            return { rows: [] };
+          }
+          if (/^ROLLBACK;?$/i.test(trimmed)) {
+            inTx = false;
+            aborted = false;
+            replaceCreatedViews(preTxViews);
+            savepointStack.length = 0;
+            return { rows: [] };
+          }
+
+          const spMatch = trimmed.match(/^SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (spMatch) {
+            if (inTx && aborted) {
+              throw makePgErr('current transaction is aborted, commands ignored until end of transaction block', '25P02');
+            }
+            savepointStack.push({
+              name: spMatch[1],
+              views: new Set(createdViews),
+              cols: new Set(existingCols),
+            });
+            return { rows: [] };
+          }
+
+          const rollbackSpMatch = trimmed.match(/^ROLLBACK\s+TO\s+SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (rollbackSpMatch) {
+            const idx = savepointStack.map((s) => s.name).lastIndexOf(rollbackSpMatch[1]);
+            if (idx === -1) {
+              throw makePgErr(`savepoint "${rollbackSpMatch[1]}" does not exist`, '3B001');
+            }
+            const snap = savepointStack[idx];
+            replaceCreatedViews(snap.views);
+            existingCols.clear();
+            for (const c of snap.cols) existingCols.add(c);
+            savepointStack.length = idx + 1;
+            aborted = false;
+            return { rows: [] };
+          }
+
+          const releaseSpMatch = trimmed.match(/^RELEASE\s+SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (releaseSpMatch) {
+            if (inTx && aborted) {
+              throw makePgErr('current transaction is aborted, commands ignored until end of transaction block', '25P02');
+            }
+            const idx = savepointStack.map((s) => s.name).lastIndexOf(releaseSpMatch[1]);
+            if (idx === -1) {
+              throw makePgErr(`savepoint "${releaseSpMatch[1]}" does not exist`, '3B001');
+            }
+            savepointStack.length = idx;
+            return { rows: [] };
+          }
+
+          if (inTx && aborted) {
+            throw makePgErr('current transaction is aborted, commands ignored until end of transaction block', '25P02');
+          }
+
+          const dropMatch = trimmed.match(/^DROP\s+VIEW\s+IF\s+EXISTS\s+"([^"]+)"/i);
+          if (dropMatch) {
+            const target = dropMatch[1];
+            for (const [child, parents] of Object.entries(viewDependencies)) {
+              if (createdViews.has(child) && parents.includes(target)) {
+                if (inTx) aborted = true;
+                throw makePgErr(`cannot drop view ${target} because other objects depend on it`, '2BP01');
+              }
+            }
+            createdViews.delete(target);
+            return { rows: [] };
+          }
+
+          const createMatch = trimmed.match(/^CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+"([^"]+)"\s+AS\s+([\s\S]+)$/i);
+          if (createMatch) {
+            const viewName = createMatch[1];
+            const deps = viewDependencies[viewName] || [];
+            for (const dep of deps) {
+              if (!createdViews.has(dep)) {
+                if (inTx) aborted = true;
+                throw makePgErr(`relation "${dep}" does not exist`, '42P01');
+              }
+            }
+            createdViews.add(viewName);
+            return { rows: [] };
+          }
+
+          const selectViewCheck = trimmed.match(/^SELECT\s+\*\s+FROM\s+"([^"]+)"\s+WHERE\s+1\s*=\s*0/i);
+          if (selectViewCheck) {
+            const viewName = selectViewCheck[1];
+            if (!createdViews.has(viewName)) {
+              if (inTx) aborted = true;
+              throw makePgErr(`relation "${viewName}" does not exist`, '42P01');
+            }
+            return { rows: [] };
+          }
+
+          if (/information_schema\.columns/i.test(trimmed)) {
+            const viewName = String(params?.[0] || '');
+            return { rows: viewColumns[viewName] || [] };
+          }
+
+          if (/SELECT\s+\*\s+FROM\s+_collections/i.test(trimmed)) {
+            return { rows: [...storedCollections] };
+          }
+
+          if (/SELECT\s+id\s+FROM\s+_collections\s+WHERE\s+name\s*=/i.test(trimmed)) {
+            const name = String(params?.[0] || '');
+            return { rows: existingCols.has(name) ? [{ id: `id_${name}` }] : [] };
+          }
+
+          if (/INSERT\s+INTO\s+_collections/i.test(trimmed)) {
+            if (params?.[1]) {
+              existingCols.add(String(params[1]));
+              storedCollections.push({
+                id: params[0],
+                name: params[1],
+                type: params[2],
+                system: params[3],
+                schema: params[4],
+                indexes: params[5],
+                listRule: params[6],
+                viewRule: params[7],
+                createRule: params[8],
+                updateRule: params[9],
+                deleteRule: params[10],
+                options: params[11],
+                created: params[12],
+                updated: params[13],
+              });
+            }
+            return { rows: [], rowCount: 1 };
+          }
+
+          const deleteMatch = trimmed.match(/^DELETE\s+FROM\s+"([^"]+)"/i);
+          if (deleteMatch) {
+            tableRowCounts.set(deleteMatch[1], 0);
+            return { rows: [], rowCount: 0 };
+          }
+
+          const insertMatch = trimmed.match(/^INSERT\s+INTO\s+"([^"]+)"/i);
+          if (insertMatch) {
+            const tbl = insertMatch[1];
+            tableRowCounts.set(tbl, (tableRowCounts.get(tbl) || 0) + 1);
+            return { rows: [], rowCount: 1 };
+          }
+
+          const countMatch = trimmed.match(/SELECT\s+COUNT\(\*\)\s+AS\s+total\s+FROM\s+"([^"]+)"/i);
+          if (countMatch) {
+            return { rows: [{ total: tableRowCounts.get(countMatch[1]) || 0 }] };
+          }
+
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {},
+      };
+
+      const mockPool = {
+        connect: async () => mockClient,
+        query: async (sql: string, params?: any[]) => mockClient.query(sql, params),
+        end: async () => {},
+      };
+
+      const driver = new PostgresDriver({ pool: mockPool as any, schemaName: 'public' });
+      return { driver, executedSql, createdViews };
+    }
+
+    it('sorts view collections topologically (parent-before-child) via SchemaService.sortViewsTopologically', () => {
+      const views = [
+        {
+          id: 'v1',
+          name: 'view_early',
+          type: 'view',
+          options: JSON.stringify({
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM view_mid',
+              postgres: 'SELECT id, total FROM view_mid',
+            },
+          }),
+        },
+        {
+          id: 'v2',
+          name: 'view_mid',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM view_late',
+              postgres: 'SELECT id, total FROM view_late',
+            },
+          },
+        },
+        {
+          id: 'v3',
+          name: 'view_late',
+          type: 'view',
+          options: JSON.stringify({
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM orders',
+              postgres: 'SELECT id, total FROM orders',
+            },
+          }),
+        },
+      ];
+
+      const sorted = SchemaService.sortViewsTopologically(views, 'postgres');
+      expect(sorted.map((v) => v.name)).toEqual(['view_late', 'view_mid', 'view_early']);
+    });
+
+    it('restores a logical snapshot with out-of-order view dependency chain on SQLite and PostgreSQL without 25P02', async () => {
+      const snapDir = path.resolve(__dirname, `../.test_view_dep_snap_${Date.now()}`);
+      fs.mkdirSync(snapDir, { recursive: true });
+
+      const sourceDriver = new NodeSqliteDriver(':memory:');
+      const sourceDb = new DatabaseService(new ConfigService({ dataDir: snapDir }), sourceDriver);
+      sourceDb.initSync();
+
+      try {
+        const fts = new FtsService(sourceDb);
+        const schema = new SchemaService(sourceDb, fts);
+        const ruleEngine = new RuleEngine();
+        const realtime = new RealtimeService(ruleEngine, schema);
+        const records = new RecordService(sourceDb, schema, ruleEngine, new EventBus(), realtime, undefined, fts);
+
+        schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [{ id: 'f_total', name: 'total', type: 'number', required: true }],
+          listRule: '',
+        });
+        await records.create('orders', { id: 'o1', total: 150 }, { isAdmin: true });
+
+        // Created first (earlier `created` timestamp), initially pointing to orders
+        schema.createCollection({
+          name: 'view_early',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM orders',
+              postgres: 'SELECT id, total FROM orders',
+            },
+          },
+          listRule: '',
+        });
+
+        // Created later
+        schema.createCollection({
+          name: 'view_late',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM orders WHERE total >= 100',
+              postgres: 'SELECT id, total FROM orders WHERE total >= 100',
+            },
+          },
+          listRule: '',
+        });
+
+        // Edit view_early to depend on view_late (keeping view_early's earlier `created` timestamp)
+        schema.updateCollection('view_early', {
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM view_late',
+              postgres: 'SELECT id, total FROM view_late',
+            },
+          },
+        });
+
+        const snapDriver = new LogicalSnapshotDriver(sourceDb);
+        await snapDriver.captureSnapshot(snapDir);
+
+        // 1. SQLite restore succeeds
+        const sqliteTargetDriver = new NodeSqliteDriver(':memory:');
+        const sqliteTargetDb = new DatabaseService(new ConfigService({ dataDir: snapDir }), sqliteTargetDriver);
+        sqliteTargetDb.initSync();
+        await new LogicalSnapshotDriver(sqliteTargetDb).restoreSnapshot(snapDir);
+        const sqliteRows = sqliteTargetDriver.prepareSync('SELECT id, total FROM view_early').all();
+        expect(sqliteRows).toEqual([{ id: 'o1', total: 150 }]);
+        await sqliteTargetDb.close();
+
+        // 2. Stateful PostgreSQL restore (even with pre-existing dependent views) succeeds without 25P02
+        const pgMock = createStatefulPgMock({
+          initialViews: ['view_late', 'view_early'],
+          viewDependencies: { view_early: ['view_late'] },
+        });
+        const pgDb: any = {
+          dialect: pgMock.driver.dialect,
+          getRootDriver: () => pgMock.driver,
+        };
+        await new LogicalSnapshotDriver(pgDb).restoreSnapshot(snapDir);
+        expect(pgMock.createdViews.has('view_late')).toBe(true);
+        expect(pgMock.createdViews.has('view_early')).toBe(true);
+
+        const createLateIdx = pgMock.executedSql.findIndex((s) => /CREATE OR REPLACE VIEW "view_late"/i.test(s));
+        const createEarlyIdx = pgMock.executedSql.findIndex((s) => /CREATE OR REPLACE VIEW "view_early"/i.test(s));
+        expect(createLateIdx).toBeGreaterThan(-1);
+        expect(createEarlyIdx).toBeGreaterThan(createLateIdx);
+
+        // 3. Even if topological sort misses an edge and Pass 1 throws 42P01, SAVEPOINT recovery prevents 25P02
+        const sortSpy = vi
+          .spyOn(SchemaService, 'sortViewsTopologically')
+          .mockImplementationOnce((views) =>
+            [...views].sort((a, b) => a.name.localeCompare(b.name)) // puts view_early before view_late
+          );
+        const pgRetryMock = createStatefulPgMock({
+          viewDependencies: { view_early: ['view_late'] },
+        });
+        const pgRetryDb: any = {
+          dialect: pgRetryMock.driver.dialect,
+          getRootDriver: () => pgRetryMock.driver,
+        };
+        await new LogicalSnapshotDriver(pgRetryDb).restoreSnapshot(snapDir);
+        sortSpy.mockRestore();
+
+        expect(pgRetryMock.createdViews.has('view_late')).toBe(true);
+        expect(pgRetryMock.createdViews.has('view_early')).toBe(true);
+        expect(pgRetryMock.executedSql.some((s) => /SAVEPOINT nodestack_snapshot_view/i.test(s))).toBe(true);
+        expect(pgRetryMock.executedSql.some((s) => /ROLLBACK TO SAVEPOINT nodestack_snapshot_view/i.test(s))).toBe(true);
+
+        // 4. Genuine missing-relation failure rolls back outer transaction and throws original 42P01 (not 25P02)
+        const pgFailMock = createStatefulPgMock({
+          viewDependencies: { view_early: ['missing_relation'] },
+        });
+        const pgFailDb: any = {
+          dialect: pgFailMock.driver.dialect,
+          getRootDriver: () => pgFailMock.driver,
+        };
+        await expect(new LogicalSnapshotDriver(pgFailDb).restoreSnapshot(snapDir)).rejects.toThrow(
+          /relation "missing_relation" does not exist/i
+        );
+        expect(pgFailMock.executedSql).toContain('ROLLBACK;');
+      } finally {
+        await sourceDb.close();
+        if (fs.existsSync(snapDir)) {
+          fs.rmSync(snapDir, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it('migrates out-of-order view dependency chains in DatabaseMigrationService on SQLite and PostgreSQL without 25P02', async () => {
+      const tempDir = path.resolve(__dirname, `../.test_view_dep_mig_${Date.now()}`);
+      fs.mkdirSync(tempDir, { recursive: true });
+      const sourceDriver = new NodeSqliteDriver(':memory:');
+      const sourceDb = new DatabaseService(new ConfigService({ dataDir: tempDir }), sourceDriver);
+      sourceDb.initSync();
+
+      try {
+        const fts = new FtsService(sourceDb);
+        const schema = new SchemaService(sourceDb, fts);
+        const ruleEngine = new RuleEngine();
+        const realtime = new RealtimeService(ruleEngine, schema);
+        const records = new RecordService(sourceDb, schema, ruleEngine, new EventBus(), realtime, undefined, fts);
+
+        schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [{ id: 'f_total', name: 'total', type: 'number', required: true }],
+          listRule: '',
+        });
+        await records.create('orders', { id: 'o1', total: 200 }, { isAdmin: true });
+
+        schema.createCollection({
+          name: 'view_early',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM orders',
+              postgres: 'SELECT id, total FROM orders',
+            },
+          },
+          listRule: '',
+        });
+
+        schema.createCollection({
+          name: 'view_late',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM orders WHERE total >= 100',
+              postgres: 'SELECT id, total FROM orders WHERE total >= 100',
+            },
+          },
+          listRule: '',
+        });
+
+        // Edit view_early so it depends on view_late despite earlier `created` timestamp
+        schema.updateCollection('view_early', {
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM view_late',
+              postgres: 'SELECT id, total FROM view_late',
+            },
+          },
+        });
+
+        // 1. SQLite -> SQLite cross-db migration
+        const sqliteTarget = new NodeSqliteDriver(':memory:');
+        const migSummary = await DatabaseMigrationService.migrateAppScope(sourceDriver, sqliteTarget);
+        expect(migSummary.collectionsCount).toBe(4);
+        const migRows = sqliteTarget.prepareSync('SELECT id, total FROM view_early').all();
+        expect(migRows).toEqual([{ id: 'o1', total: 200 }]);
+        await sqliteTarget.close();
+
+        // 2. SQLite -> Stateful PostgreSQL migration (Pass 1 ordered parent-before-child)
+        const viewColsMeta = [
+          { name: 'id', type: 'text', is_nullable: 'NO' },
+          { name: 'total', type: 'double precision', is_nullable: 'YES' },
+        ];
+        const pgMock = createStatefulPgMock({
+          viewDependencies: { view_early: ['view_late'] },
+          viewColumns: { view_late: viewColsMeta, view_early: viewColsMeta },
+        });
+        const pgSummary = await DatabaseMigrationService.migrateAppScope(sourceDriver, pgMock.driver);
+        expect(pgSummary.collectionsCount).toBe(4);
+        expect(pgMock.createdViews.has('view_late')).toBe(true);
+        expect(pgMock.createdViews.has('view_early')).toBe(true);
+
+        // 3. Even if Pass 1 encounters 42P01 on view_early, SAVEPOINT recovery allows Pass 2 to succeed without 25P02
+        const sortSpy = vi
+          .spyOn(SchemaService, 'sortViewsTopologically')
+          .mockImplementationOnce((views) =>
+            [...views].sort((a, b) => a.name.localeCompare(b.name))
+          );
+        const pgRetryMock = createStatefulPgMock({
+          viewDependencies: { view_early: ['view_late'] },
+          viewColumns: { view_late: viewColsMeta, view_early: viewColsMeta },
+        });
+        const pgRetrySummary = await DatabaseMigrationService.migrateAppScope(sourceDriver, pgRetryMock.driver);
+        sortSpy.mockRestore();
+
+        expect(pgRetrySummary.collectionsCount).toBe(4);
+        expect(pgRetryMock.createdViews.has('view_late')).toBe(true);
+        expect(pgRetryMock.createdViews.has('view_early')).toBe(true);
+        expect(pgRetryMock.executedSql.some((s) => /SAVEPOINT nodestack_migrate_view/i.test(s))).toBe(true);
+        expect(pgRetryMock.executedSql.some((s) => /ROLLBACK TO SAVEPOINT nodestack_migrate_view/i.test(s))).toBe(true);
+      } finally {
+        await sourceDb.close();
+        if (fs.existsSync(tempDir)) {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }
     });
   });
 });

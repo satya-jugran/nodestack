@@ -3,6 +3,7 @@ import { IDatabaseDriver } from '../drivers/IDatabaseDriver';
 import { SystemMigrations } from '../migrations/SystemMigrations';
 import { ViewQueryValidator } from '../../schema/ViewQueryValidator';
 import { ViewSchemaInferrer } from '../../schema/ViewSchemaInferrer';
+import { SchemaService } from '../../schema/SchemaService';
 
 export interface MigrationSummary {
   appsCount: number;
@@ -663,69 +664,84 @@ export class DatabaseMigrationService {
           if (kc.type === 'auth' && kc.name) authColNames.add(kc.name.toLowerCase());
         }
 
-        let pendingViews = [...viewCollections];
+        const sortedViews = SchemaService.sortViewsTopologically(viewCollections, txDriver.dialect.name);
+        const preparedViews = sortedViews.map((col) => {
+          const opts = typeof col.options === 'string' ? JSON.parse(col.options || '{}') : (col.options || {});
+          const viewQuery = ViewQueryValidator.resolveViewQuery(opts, txDriver.dialect.name);
+          if (!viewQuery || !viewQuery.trim()) {
+            throw new Error(`View '${col.name}' has no SQL query defined for target dialect '${txDriver.dialect.name}'`);
+          }
+          const validatedSql = ViewQueryValidator.validate(viewQuery, txDriver.dialect.name, col.name, authColNames);
+          return { col, opts, validatedSql };
+        });
+
+        await DatabaseMigrationService.dropViewsInReverseOrder(
+          txDriver,
+          preparedViews.map((item) => item.col)
+        );
+
+        let pendingViews = [...preparedViews];
         let maxPasses = pendingViews.length + 1;
         let lastErr: any;
 
         while (pendingViews.length > 0 && maxPasses-- > 0) {
-          const nextPending: any[] = [];
-          for (const col of pendingViews) {
-            const opts = typeof col.options === 'string' ? JSON.parse(col.options || '{}') : (col.options || {});
-            const viewQuery = ViewQueryValidator.resolveViewQuery(opts, txDriver.dialect.name);
-            if (!viewQuery || !viewQuery.trim()) {
-              throw new Error(`View '${col.name}' has no SQL query defined for target dialect '${txDriver.dialect.name}'`);
-            }
-            const validatedSql = ViewQueryValidator.validate(viewQuery, txDriver.dialect.name, col.name, authColNames);
-
+          const nextPending: typeof preparedViews = [];
+          for (const { col, opts, validatedSql } of pendingViews) {
             try {
-              await txDriver.exec(txDriver.dialect.dropViewIfExists(col.name));
-              await txDriver.exec(txDriver.dialect.createViewSql(col.name, validatedSql));
-              await txDriver.prepare(`SELECT * FROM ${txDriver.dialect.quoteIdentifier(col.name)} WHERE 1 = 0`).all();
+              await DatabaseMigrationService.withPostgresSavepoint(
+                txDriver,
+                'nodestack_migrate_view',
+                async () => {
+                  await txDriver.exec(txDriver.dialect.dropViewIfExists(col.name));
+                  await txDriver.exec(txDriver.dialect.createViewSql(col.name, validatedSql));
+                  await txDriver.prepare(`SELECT * FROM ${txDriver.dialect.quoteIdentifier(col.name)} WHERE 1 = 0`).all();
 
-              const targetInferred = await ViewSchemaInferrer.infer({
-                db: dbAdapter,
-                viewName: col.name,
-                selectSql: validatedSql,
-                existingCollections: knownCols,
-              });
-              const sourceSchema = typeof col.schema === 'string' ? JSON.parse(col.schema || '[]') : (col.schema || []);
-              ViewSchemaInferrer.assertNoSchemaDrift(sourceSchema, targetInferred, col.name);
+                  const targetInferred = await ViewSchemaInferrer.infer({
+                    db: dbAdapter,
+                    viewName: col.name,
+                    selectSql: validatedSql,
+                    existingCollections: knownCols,
+                  });
+                  const sourceSchema = typeof col.schema === 'string' ? JSON.parse(col.schema || '[]') : (col.schema || []);
+                  ViewSchemaInferrer.assertNoSchemaDrift(sourceSchema, targetInferred, col.name);
 
-              const exists = await txDriver
-                .prepare('SELECT id FROM _collections WHERE name = ?')
-                .get(col.name);
+                  const exists = await txDriver
+                    .prepare('SELECT id FROM _collections WHERE name = ?')
+                    .get(col.name);
 
-              if (!exists) {
-                await txDriver.prepare(`
-                  INSERT INTO _collections (
-                    id, name, type, system, schema, indexes, listRule, viewRule,
-                    createRule, updateRule, deleteRule, options, created, updated
-                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                `).run(
-                  col.id,
-                  col.name,
-                  col.type,
-                  col.system ? 1 : 0,
-                  JSON.stringify(targetInferred),
-                  typeof col.indexes === 'string' ? col.indexes : JSON.stringify(col.indexes || []),
-                  col.listRule,
-                  col.viewRule,
-                  null,
-                  null,
-                  null,
-                  typeof col.options === 'string' ? col.options : JSON.stringify(col.options || {}),
-                  col.created,
-                  col.updated
-                );
-              }
-              knownCols.push({ ...col, schema: targetInferred, options: opts });
-              collectionsCount++;
+                  if (!exists) {
+                    await txDriver.prepare(`
+                      INSERT INTO _collections (
+                        id, name, type, system, schema, indexes, listRule, viewRule,
+                        createRule, updateRule, deleteRule, options, created, updated
+                      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    `).run(
+                      col.id,
+                      col.name,
+                      col.type,
+                      col.system ? 1 : 0,
+                      JSON.stringify(targetInferred),
+                      typeof col.indexes === 'string' ? col.indexes : JSON.stringify(col.indexes || []),
+                      col.listRule,
+                      col.viewRule,
+                      null,
+                      null,
+                      null,
+                      typeof col.options === 'string' ? col.options : JSON.stringify(col.options || {}),
+                      col.created,
+                      col.updated
+                    );
+                  }
+                  knownCols.push({ ...col, schema: targetInferred, options: opts });
+                  collectionsCount++;
+                }
+              );
             } catch (err: any) {
               lastErr = err;
               if (err?.statusCode === 400 && /Schema drift detected/i.test(err?.message || '')) {
                 throw err;
               }
-              nextPending.push(col);
+              nextPending.push({ col, opts, validatedSql });
             }
           }
 
@@ -795,6 +811,74 @@ export class DatabaseMigrationService {
     }
 
     return { collectionsCount, recordsCount };
+  }
+
+  /**
+   * Executes a callback inside a PostgreSQL SAVEPOINT when running on Postgres,
+   * rolling back to the savepoint on error so the outer transaction does not enter
+   * an aborted (25P02) state.
+   */
+  public static async withPostgresSavepoint<T>(
+    driver: IDatabaseDriver,
+    savepointName: string,
+    fn: () => Promise<T>,
+    dialectName: string | undefined = driver.dialect?.name
+  ): Promise<T> {
+    const usePgSavepoint = dialectName === 'postgres';
+    if (usePgSavepoint) {
+      await driver.exec(`SAVEPOINT ${savepointName}`);
+    }
+    try {
+      const result = await fn();
+      if (usePgSavepoint) {
+        await driver.exec(`RELEASE SAVEPOINT ${savepointName}`);
+      }
+      return result;
+    } catch (err) {
+      if (usePgSavepoint) {
+        await driver.exec(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+        await driver.exec(`RELEASE SAVEPOINT ${savepointName}`);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Drops views in reverse topological order (child-before-parent) with retry + PostgreSQL
+   * savepoint protection so pre-existing view dependency chains do not block parent drops.
+   */
+  public static async dropViewsInReverseOrder(
+    txDriver: IDatabaseDriver,
+    sortedViews: Array<{ name: string }>,
+    dialect = txDriver.dialect
+  ): Promise<void> {
+    let pendingDrops = [...sortedViews].reverse();
+    let maxPasses = pendingDrops.length + 1;
+    let lastErr: any;
+
+    while (pendingDrops.length > 0 && maxPasses-- > 0) {
+      const nextPending: Array<{ name: string }> = [];
+      for (const col of pendingDrops) {
+        try {
+          await DatabaseMigrationService.withPostgresSavepoint(
+            txDriver,
+            'nodestack_view_drop',
+            async () => {
+              await txDriver.exec(dialect.dropViewIfExists(col.name));
+            },
+            dialect?.name
+          );
+        } catch (err: any) {
+          lastErr = err;
+          nextPending.push(col);
+        }
+      }
+
+      if (nextPending.length > 0 && (nextPending.length === pendingDrops.length || maxPasses === 0)) {
+        throw lastErr || new Error('Failed to drop existing views before recreation');
+      }
+      pendingDrops = nextPending;
+    }
   }
 
   public static async ensurePhysicalCollectionTable(

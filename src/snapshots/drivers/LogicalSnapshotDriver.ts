@@ -4,6 +4,7 @@ import { DatabaseService } from '../../database/DatabaseService';
 import { ISnapshotDriver } from './ISnapshotDriver';
 import { DatabaseMigrationService } from '../../database/migration/DatabaseMigrationService';
 import { ViewQueryValidator } from '../../schema/ViewQueryValidator';
+import { SchemaService } from '../../schema/SchemaService';
 
 export class LogicalSnapshotDriver implements ISnapshotDriver {
   constructor(private db: DatabaseService) {}
@@ -98,15 +99,24 @@ export class LogicalSnapshotDriver implements ISnapshotDriver {
     }
 
     await driver.transaction(async (tx) => {
+      const dialect = tx.dialect || this.db.dialect;
+
       for (const [table, rows] of Object.entries(data)) {
         if (!Array.isArray(rows) || viewNames.has(table)) continue;
         try {
-          await tx.exec(`DELETE FROM ${this.db.dialect.quoteIdentifier(table)}`);
-          if (rows.length === 0) continue;
+          await DatabaseMigrationService.withPostgresSavepoint(
+            tx,
+            'nodestack_snapshot_table',
+            async () => {
+              await tx.exec(`DELETE FROM ${dialect.quoteIdentifier(table)}`);
+              if (rows.length === 0) return;
 
-          for (const row of rows) {
-            await DatabaseMigrationService.insertOrUpdateRecord(table, row, tx);
-          }
+              for (const row of rows) {
+                await DatabaseMigrationService.insertOrUpdateRecord(table, row, tx);
+              }
+            },
+            dialect?.name
+          );
         } catch {
           // ignore restore errors on secondary tables
         }
@@ -114,26 +124,44 @@ export class LogicalSnapshotDriver implements ISnapshotDriver {
 
       // 3. Recreate SQL views inside the same transaction so failures roll back _collections & data
       if (viewCols.length > 0) {
-        let pendingViews = [...viewCols];
+        const sortedViews = SchemaService.sortViewsTopologically(viewCols, dialect.name);
+        const preparedViews = sortedViews.map((col) => {
+          const opts = typeof col.options === 'string' ? JSON.parse(col.options || '{}') : (col.options || {});
+          const viewQuery = ViewQueryValidator.resolveViewQuery(opts, dialect.name);
+          if (!viewQuery || !viewQuery.trim()) {
+            throw new Error(`View '${col.name}' has no SQL query defined for dialect '${dialect.name}'`);
+          }
+          const validatedSql = ViewQueryValidator.validate(viewQuery, dialect.name, col.name, authColNames);
+          return { col, validatedSql };
+        });
+
+        await DatabaseMigrationService.dropViewsInReverseOrder(
+          tx,
+          preparedViews.map((item) => item.col),
+          dialect
+        );
+
+        let pendingViews = [...preparedViews];
         let maxPasses = pendingViews.length + 1;
         let lastErr: any;
 
         while (pendingViews.length > 0 && maxPasses-- > 0) {
-          const nextPending: any[] = [];
-          for (const col of pendingViews) {
-            const opts = typeof col.options === 'string' ? JSON.parse(col.options || '{}') : (col.options || {});
-            const viewQuery = ViewQueryValidator.resolveViewQuery(opts, this.db.dialect.name);
-            if (!viewQuery || !viewQuery.trim()) {
-              throw new Error(`View '${col.name}' has no SQL query defined for dialect '${this.db.dialect.name}'`);
-            }
-            const validatedSql = ViewQueryValidator.validate(viewQuery, this.db.dialect.name, col.name, authColNames);
+          const nextPending: typeof preparedViews = [];
+          for (const { col, validatedSql } of pendingViews) {
             try {
-              await tx.exec(this.db.dialect.dropViewIfExists(col.name));
-              await tx.exec(this.db.dialect.createViewSql(col.name, validatedSql));
-              await tx.prepare(`SELECT * FROM ${this.db.dialect.quoteIdentifier(col.name)} WHERE 1 = 0`).all();
+              await DatabaseMigrationService.withPostgresSavepoint(
+                tx,
+                'nodestack_snapshot_view',
+                async () => {
+                  await tx.exec(dialect.dropViewIfExists(col.name));
+                  await tx.exec(dialect.createViewSql(col.name, validatedSql));
+                  await tx.prepare(`SELECT * FROM ${dialect.quoteIdentifier(col.name)} WHERE 1 = 0`).all();
+                },
+                dialect?.name
+              );
             } catch (err: any) {
               lastErr = err;
-              nextPending.push(col);
+              nextPending.push({ col, validatedSql });
             }
           }
 

@@ -1161,32 +1161,134 @@ export class SchemaService {
     return false;
   }
 
-  private computeDependentViews(allCols: CollectionModel[], targetName: string): CollectionModel[] {
-    const cleanTarget = targetName.trim().toLowerCase();
-    const knownCollections = new Set(allCols.map((c) => c.name.toLowerCase()));
-    const viewByName = new Map<string, CollectionModel>();
+  private static parseCollectionOptions(rawOptions: any): CollectionOptions {
+    if (!rawOptions) return {};
+    if (typeof rawOptions === 'string') {
+      try {
+        const parsed = JSON.parse(rawOptions || '{}');
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+    return typeof rawOptions === 'object' ? rawOptions : {};
+  }
+
+  private static getViewQueryStrings(opts: CollectionOptions, dialectName?: string): string[] {
+    if (dialectName) {
+      const resolved = ViewQueryValidator.resolveViewQuery(opts, dialectName);
+      if (resolved && resolved.trim()) {
+        return [resolved];
+      }
+    }
+    const queries = opts?.viewQueries;
+    if (!queries || typeof queries !== 'object') return [];
+    return Object.values(queries).filter((sql): sql is string => typeof sql === 'string' && sql.trim().length > 0);
+  }
+
+  private static buildViewDependencyGraph<T extends { name: string; type?: string; options?: any }>(
+    collections: T[],
+    dialectName?: string
+  ): {
+    viewByName: Map<string, T>;
+    directDepsOf: Map<string, Set<string>>;
+    parentsOf: Map<string, Set<string>>;
+  } {
+    const knownCollections = new Set(
+      collections.map((c) => String(c.name || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const viewByName = new Map<string, T>();
     const directDepsOf = new Map<string, Set<string>>();
     const parentsOf = new Map<string, Set<string>>();
 
-    for (const col of allCols) {
-      if (col.type !== 'view') continue;
-      const vLower = col.name.toLowerCase();
+    for (const col of collections) {
+      if (col.type !== undefined && col.type !== 'view') continue;
+      const vLower = String(col.name || '').trim().toLowerCase();
+      if (!vLower) continue;
       viewByName.set(vLower, col);
       const vParents = new Set<string>();
-      const queries = col.options?.viewQueries;
-      if (queries && typeof queries === 'object') {
-        for (const sql of Object.values(queries)) {
-          if (typeof sql !== 'string' || !sql.trim()) continue;
-          for (const ref of ViewQueryValidator.extractReferencedCollections(sql, knownCollections)) {
-            if (ref === vLower) continue;
-            vParents.add(ref);
-            if (!directDepsOf.has(ref)) directDepsOf.set(ref, new Set<string>());
-            directDepsOf.get(ref)!.add(vLower);
-          }
+      const opts = SchemaService.parseCollectionOptions(col.options);
+      for (const sql of SchemaService.getViewQueryStrings(opts, dialectName)) {
+        for (const ref of ViewQueryValidator.extractReferencedCollections(sql, knownCollections)) {
+          if (ref === vLower) continue;
+          vParents.add(ref);
+          if (!directDepsOf.has(ref)) directDepsOf.set(ref, new Set<string>());
+          directDepsOf.get(ref)!.add(vLower);
         }
       }
       parentsOf.set(vLower, vParents);
     }
+
+    return { viewByName, directDepsOf, parentsOf };
+  }
+
+  private static kahnOrderSubgraph(
+    nodes: Set<string>,
+    parentsOf: Map<string, Set<string>>,
+    directDepsOf: Map<string, Set<string>>
+  ): string[] {
+    const inDegree = new Map<string, number>();
+    for (const node of nodes) {
+      let deg = 0;
+      for (const p of parentsOf.get(node) || []) {
+        if (nodes.has(p)) deg++;
+      }
+      inDegree.set(node, deg);
+    }
+
+    const ready = Array.from(nodes)
+      .filter((n) => (inDegree.get(n) || 0) === 0)
+      .sort();
+    const ordered: string[] = [];
+
+    while (ready.length > 0) {
+      const cur = ready.shift()!;
+      ordered.push(cur);
+      for (const child of Array.from(directDepsOf.get(cur) || []).sort()) {
+        if (!nodes.has(child)) continue;
+        const nextDeg = (inDegree.get(child) || 0) - 1;
+        inDegree.set(child, nextDeg);
+        if (nextDeg === 0) {
+          ready.push(child);
+          ready.sort();
+        }
+      }
+    }
+
+    if (ordered.length < nodes.size) {
+      for (const node of Array.from(nodes).sort()) {
+        if (!ordered.includes(node)) ordered.push(node);
+      }
+    }
+
+    return ordered;
+  }
+
+  /**
+   * Topologically sorts view collections (parent-before-child) using Kahn's algorithm
+   * so dependent views are created after the views they reference.
+   */
+  public static sortViewsTopologically<T extends { name: string; type?: string; options?: any }>(
+    views: T[],
+    dialectName?: string
+  ): T[] {
+    if (views.length <= 1) return [...views];
+    const { viewByName, directDepsOf, parentsOf } = SchemaService.buildViewDependencyGraph(views, dialectName);
+    const nodes = new Set(viewByName.keys());
+    const ordered = SchemaService.kahnOrderSubgraph(nodes, parentsOf, directDepsOf);
+    const result = ordered.map((name) => viewByName.get(name)!).filter(Boolean);
+    if (result.length < views.length) {
+      const seen = new Set(result);
+      for (const view of views) {
+        if (!seen.has(view)) result.push(view);
+      }
+    }
+    return result;
+  }
+
+  private computeDependentViews(allCols: CollectionModel[], targetName: string): CollectionModel[] {
+    const cleanTarget = targetName.trim().toLowerCase();
+    const { viewByName, directDepsOf, parentsOf } = SchemaService.buildViewDependencyGraph(allCols);
 
     const reachable = new Set<string>();
     const bfsQueue = Array.from(directDepsOf.get(cleanTarget) || []).sort();
@@ -1208,40 +1310,7 @@ export class SchemaService {
     if (reachable.size === 0) return [];
 
     // Topological sort (parent-before-child) via Kahn's algorithm on the reachable subgraph
-    const inDegree = new Map<string, number>();
-    for (const node of reachable) {
-      let deg = 0;
-      for (const p of parentsOf.get(node) || []) {
-        if (reachable.has(p)) deg++;
-      }
-      inDegree.set(node, deg);
-    }
-
-    const ready = Array.from(reachable)
-      .filter((n) => (inDegree.get(n) || 0) === 0)
-      .sort();
-    const ordered: string[] = [];
-
-    while (ready.length > 0) {
-      const cur = ready.shift()!;
-      ordered.push(cur);
-      for (const child of Array.from(directDepsOf.get(cur) || []).sort()) {
-        if (!reachable.has(child)) continue;
-        const nextDeg = (inDegree.get(child) || 0) - 1;
-        inDegree.set(child, nextDeg);
-        if (nextDeg === 0) {
-          ready.push(child);
-          ready.sort();
-        }
-      }
-    }
-
-    if (ordered.length < reachable.size) {
-      for (const node of Array.from(reachable).sort()) {
-        if (!ordered.includes(node)) ordered.push(node);
-      }
-    }
-
+    const ordered = SchemaService.kahnOrderSubgraph(reachable, parentsOf, directDepsOf);
     return ordered.map((name) => viewByName.get(name)!).filter(Boolean);
   }
 
