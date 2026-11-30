@@ -4,6 +4,7 @@ import { SystemMigrations } from '../migrations/SystemMigrations';
 import { ViewQueryValidator } from '../../schema/ViewQueryValidator';
 import { ViewSchemaInferrer } from '../../schema/ViewSchemaInferrer';
 import { SchemaService } from '../../schema/SchemaService';
+import { FieldType, SchemaField } from '../../schema/models/Field';
 
 export interface MigrationSummary {
   appsCount: number;
@@ -644,14 +645,16 @@ export class DatabaseMigrationService {
 
     // 2.5 Migrate SQL view collections inside a single atomic transaction (with execution & schema-drift verification)
     if (viewCollections.length > 0) {
+      const sourceKnownCols = (allCollections || []).map(DatabaseMigrationService.parseCollectionRecord);
+      const sourceDbAdapter: any = {
+        dialect: sourceDriver.dialect,
+        getRootDriver: () => sourceDriver,
+        all: <T = any>(sql: string, ...params: any[]) => sourceDriver.prepare(sql).all<T>(...params),
+      };
+
       const migrateViewsInTx = async (txDriver: IDatabaseDriver) => {
         const rawExistingCols = await txDriver.prepare('SELECT * FROM _collections').all<any>();
-        const knownCols = (rawExistingCols || []).map((c: any) => ({
-          ...c,
-          schema: typeof c.schema === 'string' ? JSON.parse(c.schema || '[]') : (c.schema || []),
-          indexes: typeof c.indexes === 'string' ? JSON.parse(c.indexes || '[]') : (c.indexes || []),
-          options: typeof c.options === 'string' ? JSON.parse(c.options || '{}') : (c.options || {}),
-        }));
+        const knownCols = (rawExistingCols || []).map(DatabaseMigrationService.parseCollectionRecord);
 
         const dbAdapter: any = {
           dialect: txDriver.dialect,
@@ -696,18 +699,37 @@ export class DatabaseMigrationService {
                   await txDriver.exec(txDriver.dialect.createViewSql(col.name, validatedSql));
                   await txDriver.prepare(`SELECT * FROM ${txDriver.dialect.quoteIdentifier(col.name)} WHERE 1 = 0`).all();
 
-                  const targetInferred = await ViewSchemaInferrer.infer({
+                  const sourceSchema: SchemaField[] =
+                    typeof col.schema === 'string' ? JSON.parse(col.schema || '[]') : (col.schema || []);
+                  const targetOtherCols = knownCols.filter(
+                    (kc: any) => kc.name?.toLowerCase() !== col.name.toLowerCase()
+                  );
+
+                  const rawTargetInferred = await ViewSchemaInferrer.infer({
                     db: dbAdapter,
                     viewName: col.name,
                     selectSql: validatedSql,
-                    existingCollections: knownCols,
+                    existingCollections: targetOtherCols,
                   });
-                  const sourceSchema = typeof col.schema === 'string' ? JSON.parse(col.schema || '[]') : (col.schema || []);
+
+                  const validatedOverrides = await DatabaseMigrationService.resolveValidViewOverrides({
+                    col,
+                    sourceSchema,
+                    rawTargetInferred,
+                    sourceDbAdapter,
+                    sourceKnownCols,
+                  });
+                  const targetInferred = ViewSchemaInferrer.applyOverrides(rawTargetInferred, validatedOverrides, true);
                   ViewSchemaInferrer.assertNoSchemaDrift(sourceSchema, targetInferred, col.name);
 
                   const exists = await txDriver
                     .prepare('SELECT id FROM _collections WHERE name = ?')
-                    .get(col.name);
+                    .get<{ id: string }>(col.name);
+
+                  const serializedIndexes =
+                    typeof col.indexes === 'string' ? col.indexes : JSON.stringify(col.indexes || []);
+                  const serializedOptions =
+                    typeof col.options === 'string' ? col.options : JSON.stringify(col.options || {});
 
                   if (!exists) {
                     await txDriver.prepare(`
@@ -721,18 +743,56 @@ export class DatabaseMigrationService {
                       col.type,
                       col.system ? 1 : 0,
                       JSON.stringify(targetInferred),
-                      typeof col.indexes === 'string' ? col.indexes : JSON.stringify(col.indexes || []),
+                      serializedIndexes,
                       col.listRule,
                       col.viewRule,
                       null,
                       null,
                       null,
-                      typeof col.options === 'string' ? col.options : JSON.stringify(col.options || {}),
+                      serializedOptions,
                       col.created,
                       col.updated
                     );
+                  } else {
+                    await txDriver.prepare(`
+                      UPDATE _collections SET
+                        type = ?,
+                        system = ?,
+                        schema = ?,
+                        indexes = ?,
+                        listRule = ?,
+                        viewRule = ?,
+                        createRule = ?,
+                        updateRule = ?,
+                        deleteRule = ?,
+                        options = ?,
+                        updated = ?
+                      WHERE id = ?
+                    `).run(
+                      col.type,
+                      col.system ? 1 : 0,
+                      JSON.stringify(targetInferred),
+                      serializedIndexes,
+                      col.listRule,
+                      col.viewRule,
+                      null,
+                      null,
+                      null,
+                      serializedOptions,
+                      col.updated || new Date().toISOString(),
+                      exists.id
+                    );
                   }
-                  knownCols.push({ ...col, schema: targetInferred, options: opts });
+
+                  const updatedKnownCol = { ...col, schema: targetInferred, options: opts };
+                  const knownIdx = knownCols.findIndex(
+                    (kc: any) => kc.name?.toLowerCase() === col.name.toLowerCase()
+                  );
+                  if (knownIdx >= 0) {
+                    knownCols[knownIdx] = updatedKnownCol;
+                  } else {
+                    knownCols.push(updatedKnownCol);
+                  }
                   collectionsCount++;
                 }
               );
@@ -811,6 +871,84 @@ export class DatabaseMigrationService {
     }
 
     return { collectionsCount, recordsCount };
+  }
+
+  private static parseCollectionRecord(c: any): any {
+    return {
+      ...c,
+      schema: typeof c.schema === 'string' ? JSON.parse(c.schema || '[]') : (c.schema || []),
+      indexes: typeof c.indexes === 'string' ? JSON.parse(c.indexes || '[]') : (c.indexes || []),
+      options: typeof c.options === 'string' ? JSON.parse(c.options || '{}') : (c.options || {}),
+    };
+  }
+
+  /**
+   * Filters source view schema overrides so legitimate string-backed field refinements
+   * (e.g., json/select/url/email/date over text columns) and custom field IDs/options
+   * are preserved across migration without masking genuine schema drift (e.g., number -> text
+   * or cross-dialect type divergence).
+   */
+  private static async resolveValidViewOverrides(params: {
+    col: any;
+    sourceSchema: SchemaField[];
+    rawTargetInferred: SchemaField[];
+    sourceDbAdapter: any;
+    sourceKnownCols: any[];
+  }): Promise<SchemaField[]> {
+    const { col, sourceSchema, rawTargetInferred, sourceDbAdapter, sourceKnownCols } = params;
+    if (!Array.isArray(sourceSchema) || sourceSchema.length === 0) {
+      return [];
+    }
+
+    const diff = ViewSchemaInferrer.diffSchemas(sourceSchema, rawTargetInferred);
+    if (diff.typeChanged.length === 0) {
+      return sourceSchema;
+    }
+
+    let sourceRawByLower: Map<string, FieldType> | null = null;
+    try {
+      const sourceOpts = typeof col.options === 'string' ? JSON.parse(col.options || '{}') : (col.options || {});
+      const sourceViewSql = ViewQueryValidator.resolveViewQuery(sourceOpts, sourceDbAdapter.dialect?.name);
+      if (sourceViewSql && sourceViewSql.trim()) {
+        const sourceOtherCols = sourceKnownCols.filter(
+          (kc: any) => kc.name?.toLowerCase() !== col.name.toLowerCase()
+        );
+        const sourceRaw = await ViewSchemaInferrer.infer({
+          db: sourceDbAdapter,
+          viewName: col.name,
+          selectSql: sourceViewSql,
+          existingCollections: sourceOtherCols,
+        });
+        sourceRawByLower = new Map(sourceRaw.map((f) => [f.name.toLowerCase(), f.type]));
+      }
+    } catch {
+      sourceRawByLower = null;
+    }
+
+    const rawTargetByLower = new Map(rawTargetInferred.map((f) => [f.name.toLowerCase(), f.type]));
+    const fallbackTextRefinements = new Set<FieldType>(['email', 'url', 'select', 'json', 'relation', 'file']);
+
+    return sourceSchema.map((srcField) => {
+      const lower = srcField.name?.trim().toLowerCase();
+      if (!lower) return srcField;
+      const targetRawType = rawTargetByLower.get(lower);
+      if (!targetRawType || targetRawType === srcField.type) {
+        return srcField;
+      }
+
+      const isCompatibleOverride = sourceRawByLower
+        ? targetRawType === 'text' && sourceRawByLower.get(lower) === 'text'
+        : targetRawType === 'text' && fallbackTextRefinements.has(srcField.type);
+
+      if (isCompatibleOverride) {
+        return srcField;
+      }
+
+      return {
+        ...srcField,
+        type: targetRawType,
+      };
+    });
   }
 
   /**

@@ -2325,4 +2325,528 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       }
     });
   });
+
+  describe('Cross-Dialect View Migration, Overrides & Re-Migration', () => {
+    function createSimulatedTargetDriver(opts: {
+      dialect: 'postgres' | 'mssql';
+      viewColumns: Record<string, Array<{ name: string; type: string; nullable?: boolean }>>;
+      sampleRows?: Record<string, Record<string, any>>;
+    }) {
+      const dialect = opts.dialect === 'postgres' ? new PostgresDialect() : new MssqlDialect();
+      const collections = new Map<string, any>();
+      const tableRows = new Map<string, any[]>();
+      const createdViews = new Map<string, string>();
+
+      const runSql = (sql: string, params: any[] = []) => {
+        const trimmed = sql.trim();
+
+        if (/^(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE\s+SAVEPOINT|ROLLBACK\s+TO\s+SAVEPOINT)/i.test(trimmed)) {
+          return { rows: [], rowCount: 0 };
+        }
+
+        const dropViewMatch = trimmed.match(/DROP\s+VIEW\s+(?:IF\s+EXISTS\s+)?["\[]?([a-zA-Z0-9_]+)["\]]?/i);
+        if (dropViewMatch) {
+          createdViews.delete(dropViewMatch[1]);
+          return { rows: [], rowCount: 0 };
+        }
+
+        const createViewMatch = trimmed.match(
+          /CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+["\[]?([a-zA-Z0-9_]+)["\]]?\s+AS\s+([\s\S]+)$/i
+        );
+        if (createViewMatch) {
+          createdViews.set(createViewMatch[1], createViewMatch[2].trim());
+          return { rows: [], rowCount: 0 };
+        }
+
+        const whereFalseMatch = trimmed.match(
+          /^SELECT\s+\*\s+FROM\s+["\[]?([a-zA-Z0-9_]+)["\]]?\s+WHERE\s+1\s*=\s*0/i
+        );
+        if (whereFalseMatch) {
+          return { rows: [], rowCount: 0 };
+        }
+
+        if (/information_schema\.columns/i.test(trimmed)) {
+          const viewName = String(params[0] || '');
+          const cols = opts.viewColumns[viewName] || [];
+          return {
+            rows: cols.map((c) =>
+              opts.dialect === 'postgres'
+                ? {
+                    name: c.name,
+                    type: c.type,
+                    udt_name: c.type,
+                    is_nullable: c.nullable === false ? 'NO' : 'YES',
+                    default_value: null,
+                  }
+                : {
+                    name: c.name,
+                    type: c.type,
+                    IS_NULLABLE: c.nullable === false ? 'NO' : 'YES',
+                    default_value: null,
+                  }
+            ),
+            rowCount: cols.length,
+          };
+        }
+
+        const sampleMatch = trimmed.match(
+          /^SELECT\s+(?:TOP\s+1\s+)?\*\s+FROM\s+["\[]?([a-zA-Z0-9_]+)["\]]?(?:\s+LIMIT\s+1)?$/i
+        );
+        if (sampleMatch) {
+          const viewName = sampleMatch[1];
+          const row = opts.sampleRows?.[viewName];
+          return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+        }
+
+        if (/^SELECT\s+\*\s+FROM\s+["\[]?_collections["\]]?/i.test(trimmed)) {
+          return { rows: Array.from(collections.values()), rowCount: collections.size };
+        }
+
+        if (/^SELECT\s+id\s+FROM\s+["\[]?_collections["\]]?\s+WHERE\s+["\[]?name["\]]?\s*=/i.test(trimmed)) {
+          const name = String(params[0] || '');
+          const existing = collections.get(name);
+          return { rows: existing ? [{ id: existing.id }] : [], rowCount: existing ? 1 : 0 };
+        }
+
+        if (/^INSERT\s+INTO\s+["\[]?_collections["\]]?/i.test(trimmed)) {
+          const rec = {
+            id: params[0],
+            name: params[1],
+            type: params[2],
+            system: params[3],
+            schema: params[4],
+            indexes: params[5],
+            listRule: params[6],
+            viewRule: params[7],
+            createRule: params[8],
+            updateRule: params[9],
+            deleteRule: params[10],
+            options: params[11],
+            created: params[12],
+            updated: params[13],
+          };
+          collections.set(String(rec.name), rec);
+          return { rows: [], rowCount: 1 };
+        }
+
+        if (/^UPDATE\s+["\[]?_collections["\]]?\s+SET/i.test(trimmed)) {
+          const targetId = params[11];
+          for (const [k, existing] of collections.entries()) {
+            if (existing.id === targetId) {
+              collections.set(k, {
+                ...existing,
+                type: params[0],
+                system: params[1],
+                schema: params[2],
+                indexes: params[3],
+                listRule: params[4],
+                viewRule: params[5],
+                createRule: params[6],
+                updateRule: params[7],
+                deleteRule: params[8],
+                options: params[9],
+                updated: params[10],
+              });
+            }
+          }
+          return { rows: [], rowCount: 1 };
+        }
+
+        const countMatch = trimmed.match(/SELECT\s+COUNT\(\*\)\s+AS\s+total\s+FROM\s+["\[]?([a-zA-Z0-9_]+)["\]]?/i);
+        if (countMatch) {
+          return { rows: [{ total: (tableRows.get(countMatch[1]) || []).length }] };
+        }
+
+        const mergeMatch = trimmed.match(/MERGE\s+INTO\s+["\[]?([a-zA-Z0-9_]+)["\]]?/i);
+        if (mergeMatch) {
+          const tbl = mergeMatch[1];
+          const arr = tableRows.get(tbl) || [];
+          arr.push(params);
+          tableRows.set(tbl, arr);
+          return { rows: [], rowCount: 1 };
+        }
+
+        const insertMatch = trimmed.match(/INSERT\s+INTO\s+["\[]?([a-zA-Z0-9_]+)["\]]?/i);
+        if (insertMatch) {
+          const tbl = insertMatch[1];
+          const arr = tableRows.get(tbl) || [];
+          arr.push(params);
+          tableRows.set(tbl, arr);
+          return { rows: [], rowCount: 1 };
+        }
+
+        return { rows: [], rowCount: 0 };
+      };
+
+      const driver: any = {
+        dialect,
+        isOpen: () => true,
+        close: async () => {},
+        exec: async (sql: string) => {
+          runSql(sql);
+        },
+        prepare: (sql: string) => ({
+          all: async (...params: any[]) => runSql(sql, params).rows,
+          get: async (...params: any[]) => runSql(sql, params).rows[0],
+          run: async (...params: any[]) => ({ changes: runSql(sql, params).rowCount || 0 }),
+        }),
+        transaction: async (fn: (tx: any) => Promise<any>) => fn(driver),
+      };
+
+      return { driver, collections, createdViews };
+    }
+
+    it('infers date for Postgres to_char() and MSSQL CONVERT(VARCHAR)/FORMAT() despite text/varchar catalog type', async () => {
+      const pgDb: any = {
+        dialect: new PostgresDialect(),
+        all: async (sql: string) => {
+          if (/information_schema\.columns/i.test(sql)) {
+            return [
+              { name: 'id', type: 'text', is_nullable: 'NO' },
+              { name: 'order_day', type: 'text', is_nullable: 'YES' },
+              { name: 'formatted_amt', type: 'text', is_nullable: 'YES' },
+              { name: 'iso_substr', type: 'text', is_nullable: 'YES' },
+              { name: 'zip_text', type: 'text', is_nullable: 'YES' },
+            ];
+          }
+          return [{ id: '1', order_day: '2026-10-01', formatted_amt: '120.50', iso_substr: '2026-10-01', zip_text: '90210' }];
+        },
+      };
+
+      const pgFields = await ViewSchemaInferrer.infer({
+        db: pgDb,
+        viewName: 'pg_date_exprs',
+        selectSql: `
+          SELECT
+            id,
+            to_char(created::timestamptz, 'YYYY-MM-DD') AS order_day,
+            to_char(amount, 'FM999,990.00') AS formatted_amt,
+            SUBSTR(created, 1, 10) AS iso_substr,
+            CAST(zip AS TEXT) AS zip_text
+          FROM orders
+        `,
+        existingCollections: [],
+      });
+
+      expect(pgFields.map((f) => [f.name, f.type])).toEqual([
+        ['id', 'text'],
+        ['order_day', 'date'],
+        ['formatted_amt', 'text'],
+        ['iso_substr', 'date'],
+        ['zip_text', 'text'],
+      ]);
+
+      const mssqlDb: any = {
+        dialect: new MssqlDialect(),
+        all: async (sql: string) => {
+          if (/INFORMATION_SCHEMA\.COLUMNS/i.test(sql)) {
+            return [
+              { name: 'id', type: 'nvarchar', IS_NULLABLE: 'NO' },
+              { name: 'conv_day', type: 'varchar', IS_NULLABLE: 'YES' },
+              { name: 'fmt_day', type: 'nvarchar', IS_NULLABLE: 'YES' },
+              { name: 'fmt_money', type: 'nvarchar', IS_NULLABLE: 'YES' },
+              { name: 'json_payload', type: 'nvarchar', IS_NULLABLE: 'YES' },
+            ];
+          }
+          return [];
+        },
+      };
+
+      const mssqlFields = await ViewSchemaInferrer.infer({
+        db: mssqlDb,
+        viewName: 'mssql_date_exprs',
+        selectSql: `
+          SELECT
+            id,
+            CONVERT(VARCHAR(10), TRY_CAST(created AS DATETIME2), 23) AS conv_day,
+            FORMAT(TRY_CAST(created AS DATETIME2), 'yyyy-MM-dd') AS fmt_day,
+            FORMAT(amount, 'N2') AS fmt_money,
+            JSON_QUERY(meta, '$.tags') AS json_payload
+          FROM orders
+        `,
+        existingCollections: [],
+      });
+
+      expect(mssqlFields.map((f) => [f.name, f.type])).toEqual([
+        ['id', 'text'],
+        ['conv_day', 'date'],
+        ['fmt_day', 'date'],
+        ['fmt_money', 'text'],
+        ['json_payload', 'json'],
+      ]);
+    });
+
+    it('migrates SQLite strftime/sample-date expressions and overridden view fields to Postgres and MSSQL without false-positive drift', async () => {
+      await schema.createCollection({
+        name: 'mig_events',
+        type: 'base',
+        schema: [
+          { id: 'f_payload', name: 'payload', type: 'text' },
+          { id: 'f_status', name: 'status', type: 'text' },
+          { id: 'f_link', name: 'homepage', type: 'text' },
+          { id: 'f_mail', name: 'contact_mail', type: 'text' },
+          { id: 'f_occurred', name: 'occurred_at', type: 'date' },
+        ],
+        listRule: '',
+      });
+      await records.create(
+        'mig_events',
+        {
+          id: 'ev_1',
+          payload: '{"ok":true}',
+          status: 'active',
+          homepage: 'https://example.com',
+          contact_mail: 'ops@example.com',
+          occurred_at: '2026-10-01T10:00:00.000Z',
+        },
+        { isAdmin: true }
+      );
+
+      await schema.createCollection({
+        name: 'event_rollups',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: `
+              SELECT
+                id,
+                strftime('%Y-%m-%d', occurred_at) AS event_day,
+                SUBSTR(occurred_at, 1, 10) AS sample_day,
+                payload,
+                status,
+                homepage,
+                contact_mail
+              FROM mig_events
+            `,
+            postgres: `
+              SELECT
+                id,
+                to_char(occurred_at::timestamptz, 'YYYY-MM-DD') AS event_day,
+                SUBSTR(occurred_at, 1, 10) AS sample_day,
+                payload,
+                status,
+                homepage,
+                contact_mail
+              FROM mig_events
+            `,
+            mssql: `
+              SELECT
+                id,
+                CONVERT(VARCHAR(10), TRY_CAST(occurred_at AS DATETIME2), 23) AS event_day,
+                LEFT(occurred_at, 10) AS sample_day,
+                payload,
+                status,
+                homepage,
+                contact_mail
+              FROM mig_events
+            `,
+          },
+        },
+        schema: [
+          { id: 'ov_payload', name: 'payload', type: 'json' },
+          { id: 'ov_status', name: 'status', type: 'select', options: { values: ['active', 'archived'] } },
+          { id: 'ov_link', name: 'homepage', type: 'url' },
+          { id: 'ov_mail', name: 'contact_mail', type: 'email', options: { hidden: true } },
+        ],
+        listRule: '',
+      });
+
+      const pgTarget = createSimulatedTargetDriver({
+        dialect: 'postgres',
+        viewColumns: {
+          event_rollups: [
+            { name: 'id', type: 'text', nullable: false },
+            { name: 'event_day', type: 'text' },
+            { name: 'sample_day', type: 'text' },
+            { name: 'payload', type: 'text' },
+            { name: 'status', type: 'text' },
+            { name: 'homepage', type: 'text' },
+            { name: 'contact_mail', type: 'text' },
+          ],
+        },
+        sampleRows: {
+          event_rollups: {
+            id: 'ev_1',
+            event_day: '2026-10-01',
+            sample_day: '2026-10-01',
+            payload: '{"ok":true}',
+            status: 'active',
+            homepage: 'https://example.com',
+            contact_mail: 'ops@example.com',
+          },
+        },
+      });
+
+      await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), pgTarget.driver);
+      const pgViewMeta = pgTarget.collections.get('event_rollups');
+      const pgSchema = JSON.parse(pgViewMeta.schema);
+      expect(pgSchema.find((f: any) => f.name === 'event_day')?.type).toBe('date');
+      expect(pgSchema.find((f: any) => f.name === 'sample_day')?.type).toBe('date');
+      expect(pgSchema.find((f: any) => f.name === 'payload')).toMatchObject({ id: 'ov_payload', type: 'json' });
+      expect(pgSchema.find((f: any) => f.name === 'status')).toMatchObject({
+        id: 'ov_status',
+        type: 'select',
+        options: { values: ['active', 'archived'] },
+      });
+      expect(pgSchema.find((f: any) => f.name === 'homepage')).toMatchObject({ id: 'ov_link', type: 'url' });
+      expect(pgSchema.find((f: any) => f.name === 'contact_mail')).toMatchObject({
+        id: 'ov_mail',
+        type: 'email',
+        options: { hidden: true },
+      });
+
+      const mssqlTarget = createSimulatedTargetDriver({
+        dialect: 'mssql',
+        viewColumns: {
+          event_rollups: [
+            { name: 'id', type: 'nvarchar', nullable: false },
+            { name: 'event_day', type: 'varchar' },
+            { name: 'sample_day', type: 'nvarchar' },
+            { name: 'payload', type: 'nvarchar' },
+            { name: 'status', type: 'nvarchar' },
+            { name: 'homepage', type: 'nvarchar' },
+            { name: 'contact_mail', type: 'nvarchar' },
+          ],
+        },
+        sampleRows: {
+          event_rollups: {
+            id: 'ev_1',
+            event_day: '2026-10-01',
+            sample_day: '2026-10-01',
+            payload: '{"ok":true}',
+            status: 'active',
+            homepage: 'https://example.com',
+            contact_mail: 'ops@example.com',
+          },
+        },
+      });
+
+      await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), mssqlTarget.driver);
+      const mssqlSchema = JSON.parse(mssqlTarget.collections.get('event_rollups').schema);
+      expect(mssqlSchema.find((f: any) => f.name === 'event_day')?.type).toBe('date');
+      expect(mssqlSchema.find((f: any) => f.name === 'sample_day')?.type).toBe('date');
+      expect(mssqlSchema.find((f: any) => f.name === 'payload')?.type).toBe('json');
+      expect(mssqlSchema.find((f: any) => f.name === 'homepage')?.type).toBe('url');
+      expect(mssqlSchema.find((f: any) => f.name === 'contact_mail')?.type).toBe('email');
+
+      // Genuine cross-dialect drift (date on SQLite -> plain text column on Postgres) still throws
+      await schema.createCollection({
+        name: 'drifted_date_view',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: "SELECT id, strftime('%Y-%m-%d', occurred_at) AS event_day FROM mig_events",
+            postgres: 'SELECT id, status AS event_day FROM mig_events',
+          },
+        },
+      });
+
+      const driftedPgTarget = createSimulatedTargetDriver({
+        dialect: 'postgres',
+        viewColumns: {
+          event_rollups: [
+            { name: 'id', type: 'text', nullable: false },
+            { name: 'event_day', type: 'text' },
+            { name: 'sample_day', type: 'text' },
+            { name: 'payload', type: 'text' },
+            { name: 'status', type: 'text' },
+            { name: 'homepage', type: 'text' },
+            { name: 'contact_mail', type: 'text' },
+          ],
+          drifted_date_view: [
+            { name: 'id', type: 'text', nullable: false },
+            { name: 'event_day', type: 'text' },
+          ],
+        },
+        sampleRows: {
+          event_rollups: {
+            id: 'ev_1',
+            event_day: '2026-10-01',
+            sample_day: '2026-10-01',
+            payload: '{"ok":true}',
+            status: 'active',
+            homepage: 'https://example.com',
+            contact_mail: 'ops@example.com',
+          },
+          drifted_date_view: { id: 'ev_1', event_day: 'active' },
+        },
+      });
+
+      await expect(
+        DatabaseMigrationService.migrateAppScope(db.getRootDriver(), driftedPgTarget.driver)
+      ).rejects.toThrow(/Schema drift detected for view 'drifted_date_view'.*event_day \(date -> text\)/i);
+    });
+
+    it('updates _collections (schema, options, listRule, viewRule) when re-migrating over an existing target view', async () => {
+      await schema.createCollection({
+        name: 'remig_items',
+        type: 'base',
+        schema: [
+          { id: 'f_title', name: 'title', type: 'text', required: true },
+          { id: 'f_price', name: 'price', type: 'number', required: true },
+        ],
+        listRule: '',
+      });
+      await records.create('remig_items', { id: 'r1', title: 'Item 1', price: 25 }, { isAdmin: true });
+
+      await schema.createCollection({
+        name: 'remig_view',
+        type: 'view',
+        options: {
+          customTag: 'v1',
+          viewQueries: { sqlite: 'SELECT id, title FROM remig_items' },
+        },
+        listRule: '',
+        viewRule: '',
+      });
+
+      const targetDriver = new NodeSqliteDriver(':memory:');
+      try {
+        await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), targetDriver);
+
+        const initialMeta = targetDriver
+          .prepareSync("SELECT schema, options, listRule, viewRule FROM _collections WHERE name = 'remig_view'")
+          .get<any>();
+        expect(JSON.parse(initialMeta.schema).map((f: any) => f.name)).toEqual(['id', 'title']);
+        expect(JSON.parse(initialMeta.options)).toMatchObject({ customTag: 'v1' });
+        expect(initialMeta.listRule).toBe('');
+        expect(initialMeta.viewRule).toBe('');
+
+        // Update source view SQL, schema override, options, and rules, then re-migrate onto same target
+        await schema.updateCollection('remig_view', {
+          options: {
+            customTag: 'v2',
+            viewQueries: { sqlite: 'SELECT id, title, price FROM remig_items' },
+          },
+          schema: [{ id: 'custom_title_id', name: 'title', type: 'url' }],
+          listRule: 'price > 0',
+          viewRule: '@request.auth.id != ""',
+        });
+
+        await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), targetDriver);
+
+        const updatedMeta = targetDriver
+          .prepareSync("SELECT schema, options, listRule, viewRule FROM _collections WHERE name = 'remig_view'")
+          .get<any>();
+        const updatedSchema = JSON.parse(updatedMeta.schema);
+        expect(updatedSchema.map((f: any) => [f.name, f.type])).toEqual([
+          ['id', 'text'],
+          ['title', 'url'],
+          ['price', 'number'],
+        ]);
+        expect(updatedSchema.find((f: any) => f.name === 'title')?.id).toBe('custom_title_id');
+        expect(JSON.parse(updatedMeta.options)).toMatchObject({
+          customTag: 'v2',
+          viewQueries: { sqlite: 'SELECT id, title, price FROM remig_items' },
+        });
+        expect(updatedMeta.listRule).toBe('price > 0');
+        expect(updatedMeta.viewRule).toBe('@request.auth.id != ""');
+
+        const targetRows = targetDriver.prepareSync('SELECT id, title, price FROM remig_view').all();
+        expect(targetRows).toEqual([{ id: 'r1', title: 'Item 1', price: 25 }]);
+      } finally {
+        await targetDriver.close();
+      }
+    });
+  });
 });
