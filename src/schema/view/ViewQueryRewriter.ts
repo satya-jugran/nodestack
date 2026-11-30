@@ -1,3 +1,4 @@
+import { ValidationError } from '../../core/errors/AppError';
 import {
   stripCommentsAndStringLiteralsOnly,
   tokenizeSql,
@@ -14,9 +15,12 @@ import {
  */
 export function rewriteCollectionReference(rawQuery: string, oldName: string, newName: string): string {
   if (typeof rawQuery !== 'string' || !rawQuery.trim()) return rawQuery;
-  const oldLower = oldName.trim().toLowerCase();
-  const cleanNew = newName.trim();
+  const oldLower = typeof oldName === 'string' ? oldName.trim().toLowerCase() : '';
+  const cleanNew = typeof newName === 'string' ? newName.trim() : '';
   if (!oldLower || !cleanNew || oldLower === cleanNew.toLowerCase()) return rawQuery;
+  if (!/^[a-zA-Z0-9_]+$/.test(cleanNew)) {
+    throw new ValidationError('Collection name must only contain alphanumeric characters and underscores');
+  }
 
   const noStringSql = stripCommentsAndStringLiteralsOnly(rawQuery);
   const cteNames = extractCteNames(noStringSql);
@@ -35,6 +39,9 @@ export function rewriteCollectionReference(rawQuery: string, oldName: string, ne
     }
     if (originalToken.startsWith('`') && originalToken.endsWith('`')) {
       return `\`${cleanNew.replace(/`/g, '``')}\``;
+    }
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanNew)) {
+      return `"${cleanNew}"`;
     }
     return cleanNew;
   };

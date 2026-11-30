@@ -127,6 +127,28 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         "SELECT $$it's FROM orders$$ AS note, sales_orders.id FROM sales_orders"
       );
     });
+
+    it('rejects unsafe target collection names in rewriteCollectionReference and quotes leading-digit identifiers', () => {
+      const sql = 'SELECT orders.id FROM orders JOIN items ON items.order_id = orders.id';
+      for (const unsafeName of [
+        'orders v2',
+        'orders; DROP TABLE users--',
+        'orders_v2 WHERE 1=1',
+        'orders-v2',
+        'orders" OR "1"="1',
+      ]) {
+        expect(() => ViewQueryValidator.rewriteCollectionReference(sql, 'orders', unsafeName)).toThrow(
+          /alphanumeric characters and underscores/i
+        );
+      }
+
+      expect(ViewQueryValidator.rewriteCollectionReference(sql, 'orders', '2026_orders')).toBe(
+        'SELECT "2026_orders".id FROM "2026_orders" JOIN items ON items.order_id = "2026_orders".id'
+      );
+      expect(ViewQueryValidator.rewriteCollectionReference('SELECT id FROM "orders"', 'orders', '2026_orders')).toBe(
+        'SELECT id FROM "2026_orders"'
+      );
+    });
   });
 
   describe('SchemaService direct dependency guard & cascade behavior (SQLite)', () => {
@@ -518,6 +540,102 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       }
     });
 
+    it('rejects invalid, underscore-prefixed, and SQL-token names on rename in both sync and async updateCollection', async () => {
+      // Sync path (SQLite): base collection & view collection
+      expect(() => schema.updateCollection('orders', { name: '_orders' })).toThrow(
+        /cannot start with underscore/i
+      );
+      expect(() => schema.updateCollection('order_summary', { name: '_summary' })).toThrow(
+        /cannot start with underscore/i
+      );
+
+      for (const badName of ['orders v2', 'orders; DROP TABLE users--', 'orders-v2', '', '   ']) {
+        expect(() =>
+          schema.updateCollection('orders', { name: badName }, { force: true, cascade: true })
+        ).toThrow(/alphanumeric characters and underscores/i);
+      }
+
+      // Dependent views remain untouched after rejected rename attempts
+      expect(schema.getCollection('orders')).toBeDefined();
+      expect(schema.getCollection('order_summary')?.options?.viewQueries?.sqlite).toBe(
+        'SELECT id, customer, total FROM orders'
+      );
+
+      // System collection update with unchanged name succeeds; renaming system collection fails
+      const sysCol = schema.registerSystemCollection({
+        name: '_sys_audit',
+        type: 'base',
+        schema: [{ id: 'f_msg', name: 'msg', type: 'text' }],
+      });
+      expect(() => schema.updateCollection(sysCol.id, { ...sysCol, name: ' _SYS_AUDIT ' })).not.toThrow();
+      expect(() => schema.updateCollection(sysCol.id, { name: 'accounts' })).toThrow(
+        /Cannot rename system collections/i
+      );
+
+      // Async path (non-sqlite dialect)
+      const innerDriver = new NodeSqliteDriver(':memory:');
+      const innerDialect = innerDriver.dialect;
+      const wrapPrepared = (sql: string) => {
+        const stmt = innerDriver.prepare(sql);
+        return {
+          all: async (...p: any[]) => stmt.all(...p),
+          get: async (...p: any[]) => stmt.get(...p),
+          run: async (...p: any[]) => stmt.run(...p),
+        };
+      };
+      const asyncDriver: any = {
+        dialect: Object.assign(Object.create(Object.getPrototypeOf(innerDialect)), innerDialect, {
+          name: 'mssql',
+          getViewColumnsSql: () => ({
+            sql: 'SELECT name, type FROM pragma_table_info(?)',
+            mapRow: (r: any) => ({ name: r.name, dataType: r.type || '' }),
+          }),
+        }),
+        isOpen: () => innerDriver.isOpen(),
+        close: () => innerDriver.close(),
+        exec: async (sql: string) => innerDriver.execSync(sql),
+        prepare: (sql: string) => wrapPrepared(sql),
+        transaction: async (fn: (tx: any) => Promise<any>) => innerDriver.transaction(async () => await fn(asyncDriver)),
+      };
+      const asyncDb = new DatabaseService(new ConfigService({ dataDir: testDir }), asyncDriver);
+      await asyncDb.init();
+      const asyncSchema = new SchemaService(asyncDb);
+      try {
+        await asyncSchema.createCollection({
+          name: 'async_orders',
+          type: 'base',
+          schema: [{ id: 'f1', name: 'title', type: 'text' }],
+        });
+        await asyncSchema.createCollection({
+          name: 'async_orders_view',
+          type: 'view',
+          options: { viewQueries: { mssql: 'SELECT id, title FROM async_orders' } },
+        });
+
+        await expect(asyncSchema.updateCollection('async_orders', { name: '_async_orders' })).rejects.toThrow(
+          /cannot start with underscore/i
+        );
+        await expect(asyncSchema.updateCollection('async_orders_view', { name: '_async_view' })).rejects.toThrow(
+          /cannot start with underscore/i
+        );
+        await expect(
+          asyncSchema.updateCollection(
+            'async_orders',
+            { name: 'async_orders UNION SELECT 1' },
+            { force: true, cascade: true }
+          )
+        ).rejects.toThrow(/alphanumeric characters and underscores/i);
+        await expect(asyncSchema.updateCollection('async_orders', { name: '   ' })).rejects.toThrow(
+          /alphanumeric characters and underscores/i
+        );
+
+        const unchangedView = await asyncSchema.getCollection('async_orders_view');
+        expect(unchangedView?.options?.viewQueries?.mssql).toBe('SELECT id, title FROM async_orders');
+      } finally {
+        await asyncDb.close();
+      }
+    });
+
     it('preserves dependent view schema overrides and custom options across sync and async cascade replays', async () => {
       // 1. Sync cascade replay (SQLite)
       schema.createCollection({
@@ -822,6 +940,36 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       const cols = await client.collections.getList();
       expect(cols.some((c) => c.name === 'catalog_items')).toBe(false);
       expect(cols.some((c) => c.name === 'item_titles')).toBe(false);
+    });
+
+    it('rejects underscore-prefixed and SQL-token collection renames over HTTP PATCH with 400', async () => {
+      await client.collections.create({
+        name: 'http_orders',
+        type: 'base',
+        schema: [{ id: 'f_title', name: 'title', type: 'text', required: true }],
+      });
+      await client.collections.create({
+        name: 'http_orders_view',
+        type: 'view',
+        options: { viewQueries: { sqlite: 'SELECT id, title FROM http_orders' } },
+      });
+
+      await expect(client.collections.update('http_orders', { name: '_http_orders' })).rejects.toMatchObject({
+        status: 400,
+      });
+      await expect(client.collections.update('http_orders_view', { name: '_http_view' })).rejects.toMatchObject({
+        status: 400,
+      });
+      await expect(
+        client.collections.update(
+          'http_orders',
+          { name: 'http_orders; DROP TABLE users--' },
+          { force: true, cascade: true }
+        )
+      ).rejects.toMatchObject({ status: 400 });
+
+      // Ensure collection remains intact and deletable
+      await client.collections.delete('http_orders', { force: true, cascade: true });
     });
 
     it('serializes dependency check, file cleanup, and schema drop against concurrent view creation', async () => {

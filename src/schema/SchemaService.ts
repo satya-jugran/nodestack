@@ -83,17 +83,42 @@ export class SchemaService {
     return col;
   }
 
-  public createCollection(dto: CreateCollectionDto): CollectionModel;
-  public createCollection(dto: CreateCollectionDto): Promise<CollectionModel>;
-  public createCollection(dto: CreateCollectionDto): any {
-    const cleanName = dto.name.trim().toLowerCase();
+  private validateCollectionName(rawName: unknown, isSystem = false): string {
+    if (typeof rawName !== 'string') {
+      throw new AppError('Collection name must only contain alphanumeric characters and underscores', 400);
+    }
+    const cleanName = rawName.trim().toLowerCase();
     if (!cleanName || !/^[a-zA-Z0-9_]+$/.test(cleanName)) {
       throw new AppError('Collection name must only contain alphanumeric characters and underscores', 400);
     }
-    const isSystem = Boolean(dto.system);
     if (!isSystem && cleanName.startsWith('_')) {
       throw new AppError('Custom collection names cannot start with underscore (_)', 400);
     }
+    return cleanName;
+  }
+
+  private resolveRenameTargetName(current: CollectionModel, rawName: unknown): string | undefined {
+    if (rawName === undefined) {
+      return undefined;
+    }
+    if (typeof rawName !== 'string') {
+      throw new AppError('Collection name must only contain alphanumeric characters and underscores', 400);
+    }
+    const normalizedName = rawName.trim().toLowerCase();
+    if (normalizedName === current.name) {
+      return undefined;
+    }
+    if (current.system) {
+      throw new AppError('Cannot rename system collections', 400);
+    }
+    return this.validateCollectionName(normalizedName, false);
+  }
+
+  public createCollection(dto: CreateCollectionDto): CollectionModel;
+  public createCollection(dto: CreateCollectionDto): Promise<CollectionModel>;
+  public createCollection(dto: CreateCollectionDto): any {
+    const isSystem = Boolean(dto.system);
+    const cleanName = this.validateCollectionName(dto.name, isSystem);
 
     if (dto.id !== undefined && dto.id !== null && String(dto.id).trim() !== '') {
       const cleanId = String(dto.id).trim();
@@ -251,10 +276,7 @@ export class SchemaService {
   public registerSystemCollection(dto: CreateCollectionDto): CollectionModel;
   public registerSystemCollection(dto: CreateCollectionDto): Promise<CollectionModel>;
   public registerSystemCollection(dto: CreateCollectionDto): any {
-    const cleanName = dto.name.trim().toLowerCase();
-    if (!cleanName || !/^[a-zA-Z0-9_]+$/.test(cleanName)) {
-      throw new AppError('Collection name must only contain alphanumeric characters and underscores', 400);
-    }
+    const cleanName = this.validateCollectionName(dto.name, true);
 
     const processExisting = (existing: CollectionModel | undefined) => {
       if (existing) {
@@ -390,12 +412,8 @@ export class SchemaService {
         let targetName = current.name;
         const now = new Date().toISOString();
 
-        let cleanNewName: string | undefined;
-        if (dto.name && dto.name.trim().toLowerCase() !== current.name) {
-          if (current.system) {
-            throw new AppError('Cannot rename system collections', 400);
-          }
-          cleanNewName = dto.name.trim().toLowerCase();
+        const cleanNewName = this.resolveRenameTargetName(current, dto.name);
+        if (cleanNewName) {
           const existing = await this.getCollection(cleanNewName);
           if (existing && existing.id !== current.id) {
             throw new ConflictError(`Collection '${cleanNewName}' already exists`);
@@ -537,12 +555,8 @@ export class SchemaService {
     const now = new Date().toISOString();
 
     return this.db.transactionSync(() => {
-      let cleanNewName: string | undefined;
-      if (dto.name && dto.name.trim().toLowerCase() !== current.name) {
-        if (current.system) {
-          throw new AppError('Cannot rename system collections', 400);
-        }
-        cleanNewName = dto.name.trim().toLowerCase();
+      const cleanNewName = this.resolveRenameTargetName(current, dto.name);
+      if (cleanNewName) {
         const existing = this.getCollection(cleanNewName);
         if (existing && existing.id !== current.id) {
           throw new ConflictError(`Collection '${cleanNewName}' already exists`);
