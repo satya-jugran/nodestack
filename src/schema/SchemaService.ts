@@ -513,21 +513,14 @@ export class SchemaService {
           targetName = cleanNewName;
         }
 
-        const isRename = Boolean(cleanNewName && cleanNewName !== current.name);
-        const isViewQueryEdit =
-          current.type === 'view' &&
-          this.hasViewQueriesChanged(current.options?.viewQueries, dto.options?.viewQueries);
-        const depOperation: 'rename' | 'modify' | null = isRename
-          ? 'rename'
-          : isViewQueryEdit
-            ? 'modify'
-            : null;
-
         const initialAllCols = this.getAllCollections();
-        const dependents = depOperation ? this.computeDependentViews(initialAllCols, current.name) : [];
-        if (depOperation && dependents.length > 0 && !force) {
-          throw this.buildViewDependencyConflict(current.name, depOperation, dependents);
-        }
+        const {
+          isRename,
+          dependents,
+          shouldRefreshDependents,
+          refreshableDependents,
+          deleteIncompatible,
+        } = this.resolveUpdateDependencyPlan(current, dto, cleanNewName, initialAllCols, force, cascade);
 
         const listRule = dto.listRule !== undefined ? dto.listRule : current.listRule;
         const viewRule = dto.viewRule !== undefined ? dto.viewRule : current.viewRule;
@@ -541,8 +534,8 @@ export class SchemaService {
           throw new AppError('View collections cannot define physical indexes', 400);
         }
 
-        if (depOperation && dependents.length > 0 && force && cascade) {
-          for (const dep of [...dependents].reverse()) {
+        if (shouldRefreshDependents && refreshableDependents.length > 0) {
+          for (const dep of [...refreshableDependents].reverse()) {
             this.db.execSync(this.db.dialect.dropViewIfExists(dep.name));
           }
         }
@@ -608,8 +601,10 @@ export class SchemaService {
           this.ftsService.syncCollection(updated);
         }
 
-        if (depOperation && dependents.length > 0 && force && cascade) {
-          this.replayDependentViewsSync(dependents, current.name, targetName, isRename, now);
+        if (shouldRefreshDependents && refreshableDependents.length > 0) {
+          this.replayDependentViewsSync(refreshableDependents, current.name, targetName, isRename, now, {
+            deleteIncompatible,
+          });
         }
 
         return updated;
@@ -637,21 +632,15 @@ export class SchemaService {
         }
       }
 
-      const isRename = Boolean(cleanNewName && cleanNewName !== current.name);
-      const isViewQueryEdit =
-        current.type === 'view' &&
-        this.hasViewQueriesChanged(current.options?.viewQueries, dto.options?.viewQueries);
-      const depOperation: 'rename' | 'modify' | null = isRename
-        ? 'rename'
-        : isViewQueryEdit
-          ? 'modify'
-          : null;
-
       const initialAllCols = await this.getAllCollections();
-      const dependents = depOperation ? this.computeDependentViews(initialAllCols, current.name) : [];
-      if (depOperation && dependents.length > 0 && !force) {
-        throw this.buildViewDependencyConflict(current.name, depOperation, dependents);
-      }
+      const {
+        isRename,
+        isViewQueryEdit,
+        dependents,
+        shouldRefreshDependents,
+        refreshableDependents,
+        deleteIncompatible,
+      } = this.resolveUpdateDependencyPlan(current, dto, cleanNewName, initialAllCols, force, cascade);
 
       let newSchema = dto.schema !== undefined ? dto.schema : current.schema;
       if (dto.schema && current.type !== 'view') {
@@ -671,8 +660,8 @@ export class SchemaService {
       }
 
       return this.db.transaction(async () => {
-        if (depOperation && dependents.length > 0 && force && cascade) {
-          for (const dep of [...dependents].reverse()) {
+        if (shouldRefreshDependents && refreshableDependents.length > 0) {
+          for (const dep of [...refreshableDependents].reverse()) {
             await this.db.exec(this.db.dialect.dropViewIfExists(dep.name));
           }
         }
@@ -745,8 +734,10 @@ export class SchemaService {
           await this.ftsService.syncCollection(updated);
         }
 
-        if (depOperation && dependents.length > 0 && force && cascade) {
-          await this.replayDependentViewsAsync(dependents, current.name, targetName, isRename, now);
+        if (shouldRefreshDependents && refreshableDependents.length > 0) {
+          await this.replayDependentViewsAsync(refreshableDependents, current.name, targetName, isRename, now, {
+            deleteIncompatible,
+          });
         } else if (
           this.db.dialect?.name === 'postgres' &&
           isRename &&
@@ -1553,6 +1544,97 @@ export class SchemaService {
     return false;
   }
 
+  private hasBaseSchemaChanges(oldSchema: SchemaField[], newSchema?: SchemaField[]): boolean {
+    if (!Array.isArray(newSchema)) return false;
+    const oldByLower = new Map<string, SchemaField>();
+    for (const f of oldSchema || []) {
+      if (f?.name) {
+        oldByLower.set(f.name.trim().toLowerCase(), f);
+      }
+    }
+    for (const f of newSchema) {
+      const clean = f?.name?.trim().toLowerCase();
+      if (!clean) continue;
+      const prev = oldByLower.get(clean);
+      if (!prev) {
+        return true;
+      }
+      const prevHidden = Boolean((prev as any).hidden || (prev as any).private || prev.options?.hidden || prev.options?.private);
+      const nextHidden = Boolean((f as any).hidden || (f as any).private || f.options?.hidden || f.options?.private);
+      if (prev.type !== f.type || prevHidden !== nextHidden) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private filterActiveDialectViews(dependents: CollectionModel[]): CollectionModel[] {
+    const dialectName = this.db.dialect?.name;
+    return dependents.filter((dep) =>
+      Boolean(ViewQueryValidator.resolveViewQuery(dep.options, dialectName).trim())
+    );
+  }
+
+  /**
+   * Computes view dependency handling for collection updates: renames and view-query edits
+   * require force=true when dependents exist, whereas additive base-schema changes automatically
+   * refresh active-dialect dependent views so SELECT * projections do not drift silently.
+   */
+  private resolveUpdateDependencyPlan(
+    current: CollectionModel,
+    dto: UpdateCollectionDto,
+    cleanNewName: string | undefined,
+    allCols: CollectionModel[],
+    force: boolean,
+    cascade: boolean
+  ): {
+    isRename: boolean;
+    isViewQueryEdit: boolean;
+    depOperation: 'rename' | 'modify' | null;
+    dependents: CollectionModel[];
+    shouldRefreshDependents: boolean;
+    refreshableDependents: CollectionModel[];
+    deleteIncompatible: boolean;
+  } {
+    const isRename = Boolean(cleanNewName && cleanNewName !== current.name);
+    const isViewQueryEdit =
+      current.type === 'view' &&
+      this.hasViewQueriesChanged(current.options?.viewQueries, dto.options?.viewQueries);
+    const isBaseSchemaChange =
+      current.type !== 'view' &&
+      this.hasBaseSchemaChanges(current.schema, dto.schema);
+    const depOperation: 'rename' | 'modify' | null = isRename
+      ? 'rename'
+      : isViewQueryEdit
+        ? 'modify'
+        : null;
+
+    const shouldRefreshDependents =
+      Boolean(depOperation && force && cascade) || (isBaseSchemaChange && !isRename);
+    const dependents =
+      depOperation || shouldRefreshDependents
+        ? this.computeDependentViews(allCols, current.name)
+        : [];
+    if (depOperation && dependents.length > 0 && !force) {
+      throw this.buildViewDependencyConflict(current.name, depOperation, dependents);
+    }
+
+    const deleteIncompatible = Boolean(depOperation && force && cascade);
+    const refreshableDependents = deleteIncompatible
+      ? dependents
+      : this.filterActiveDialectViews(dependents);
+
+    return {
+      isRename,
+      isViewQueryEdit,
+      depOperation,
+      dependents,
+      shouldRefreshDependents,
+      refreshableDependents,
+      deleteIncompatible,
+    };
+  }
+
   private static parseCollectionOptions(rawOptions: any): CollectionOptions {
     if (!rawOptions) return {};
     if (typeof rawOptions === 'string') {
@@ -1809,8 +1891,10 @@ export class SchemaService {
     oldTargetName: string,
     newTargetName: string,
     isRename: boolean,
-    now: string
+    now: string,
+    options?: { deleteIncompatible?: boolean }
   ): void {
+    const deleteIncompatible = options?.deleteIncompatible !== false;
     const removedSet = new Set<string>();
     const initialCols = (this.db.allSync<any>('SELECT * FROM _collections ORDER BY name ASC') || []).map(
       (r: any) => this.mapRowToCollection(r)
@@ -1861,7 +1945,7 @@ export class SchemaService {
           updated: now,
         });
       } catch (err) {
-        if (!this.isDependentViewIncompatibilityError(err)) {
+        if (!deleteIncompatible || !this.isDependentViewIncompatibilityError(err)) {
           throw err;
         }
         this.db.execSync(this.db.dialect.dropViewIfExists(dep.name));
@@ -1877,8 +1961,10 @@ export class SchemaService {
     oldTargetName: string,
     newTargetName: string,
     isRename: boolean,
-    now: string
+    now: string,
+    options?: { deleteIncompatible?: boolean }
   ): Promise<void> {
+    const deleteIncompatible = options?.deleteIncompatible !== false;
     const removedSet = new Set<string>();
     const initialCols = (await this.db.all<any>('SELECT * FROM _collections ORDER BY name ASC')).map(
       (r: any) => this.mapRowToCollection(r)
@@ -1940,7 +2026,7 @@ export class SchemaService {
           await this.db.exec('ROLLBACK TO SAVEPOINT nodestack_dep_replay');
           await this.db.exec('RELEASE SAVEPOINT nodestack_dep_replay');
         }
-        if (!this.isDependentViewIncompatibilityError(err)) {
+        if (!deleteIncompatible || !this.isDependentViewIncompatibilityError(err)) {
           throw err;
         }
         await this.db.exec(this.db.dialect.dropViewIfExists(dep.name));

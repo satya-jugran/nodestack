@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { NodeStack } from '../src/NodeStack';
 import { runCli } from '../src/cli/cli';
 import { ConfigService } from '../src/core/config/ConfigService';
+import { AppError } from '../src/core/errors/AppError';
 import { DatabaseService } from '../src/database/DatabaseService';
 import { SchemaService } from '../src/schema/SchemaService';
 import { FtsService } from '../src/records/FtsService';
@@ -2782,6 +2783,735 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         expect(await h.schema.getCollection('view_b')).toBeUndefined();
       } finally {
         await h.close();
+      }
+    });
+  });
+
+  describe('SELECT * dependent view refresh on base collection column additions', () => {
+    it('refreshes SELECT * / SELECT t.* dependent view schemas & RecordService sanitization on SQLite when columns are added', async () => {
+      const testDir = path.resolve(__dirname, `../.test_select_star_sqlite_${Date.now()}`);
+      fs.mkdirSync(testDir, { recursive: true });
+      const db = new DatabaseService(new ConfigService({ dataDir: testDir }), new NodeSqliteDriver(':memory:'));
+      db.initSync();
+      const fts = new FtsService(db);
+      const schema = new SchemaService(db, fts);
+      const ruleEngine = new RuleEngine();
+      const eventBus = new EventBus();
+      const realtime = new RealtimeService(ruleEngine, schema);
+      const records = new RecordService(db, schema, ruleEngine, eventBus, realtime, undefined, fts);
+
+      try {
+        const ordersCol = schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [
+            { id: 'f_customer', name: 'customer', type: 'text', required: true },
+            { id: 'f_total', name: 'total', type: 'number', required: true },
+          ],
+          listRule: '',
+          viewRule: '',
+          createRule: '',
+          updateRule: '',
+          deleteRule: '',
+        });
+
+        schema.createCollection({
+          name: 'orders_alias_star',
+          type: 'view',
+          options: { viewQueries: { sqlite: 'SELECT o.* FROM orders o' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        schema.createCollection({
+          name: 'orders_bare_star',
+          type: 'view',
+          options: { viewQueries: { sqlite: 'SELECT * FROM orders' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        schema.createCollection({
+          name: 'orders_chained_star',
+          type: 'view',
+          options: { viewQueries: { sqlite: 'SELECT v.*, v.total * 2 AS doubled FROM orders_alias_star v' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        schema.createCollection({
+          name: 'orders_explicit',
+          type: 'view',
+          options: { viewQueries: { sqlite: 'SELECT id, customer FROM orders' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        // Cross-dialect-only view (no sqlite query) must not break or be deleted when orders adds columns on sqlite
+        schema.createCollection({
+          name: 'orders_pg_only',
+          type: 'view',
+          options: { viewQueries: { sqlite: 'SELECT id FROM orders', postgres: 'SELECT o.* FROM orders o' } },
+          listRule: '',
+          viewRule: '',
+        });
+        // Simulate a view row in _collections with only a postgres query
+        db.prepareSync('UPDATE _collections SET options = ? WHERE name = ?').run(
+          JSON.stringify({ viewQueries: { postgres: 'SELECT o.* FROM orders o' } }),
+          'orders_pg_only'
+        );
+
+        // Add new columns (bool, json, hidden text, plain text) without force/cascade
+        schema.updateCollection('orders', {
+          schema: [
+            ...ordersCol.schema,
+            { id: 'f_vip', name: 'is_vip', type: 'bool', required: true },
+            { id: 'f_meta', name: 'meta', type: 'json' },
+            { id: 'f_secret', name: 'secret_note', type: 'text', options: { hidden: true } },
+            { id: 'f_notes', name: 'notes', type: 'text' },
+          ],
+        });
+
+        const rec = await records.create(
+          'orders',
+          {
+            customer: 'Alice',
+            total: 250,
+            is_vip: true,
+            meta: { tier: 'gold', points: 42 },
+            secret_note: 'classified',
+            notes: 'priority',
+          },
+          { isAdmin: true }
+        );
+
+        for (const viewName of ['orders_alias_star', 'orders_bare_star', 'orders_chained_star']) {
+          const viewCol = schema.getCollection(viewName)!;
+          expect(viewCol.schema.find((f) => f.name === 'is_vip')?.type).toBe('bool');
+          expect(viewCol.schema.find((f) => f.name === 'meta')?.type).toBe('json');
+          expect(viewCol.schema.find((f) => f.name === 'secret_note')).toMatchObject({
+            name: 'secret_note',
+            type: 'text',
+            options: { hidden: true },
+          });
+          expect(viewCol.schema.find((f) => f.name === 'notes')?.type).toBe('text');
+
+          const listRes = await records.getList(viewName, { filter: 'notes = "priority"' });
+          expect(listRes.items).toHaveLength(1);
+          expect(listRes.items[0].is_vip).toBe(true);
+          expect(typeof listRes.items[0].is_vip).toBe('boolean');
+          expect(listRes.items[0].meta).toEqual({ tier: 'gold', points: 42 });
+          expect(listRes.items[0].notes).toBe('priority');
+          expect(listRes.items[0]).not.toHaveProperty('secret_note');
+
+          const oneRes = await records.getOne(viewName, rec.id);
+          expect(oneRes.is_vip).toBe(true);
+          expect(oneRes.meta).toEqual({ tier: 'gold', points: 42 });
+          expect(oneRes).not.toHaveProperty('secret_note');
+        }
+
+        // Explicit-column view remains narrow
+        expect(schema.getCollection('orders_explicit')?.schema.map((f) => f.name)).toEqual(['id', 'customer']);
+        // Cross-dialect-only view remains intact
+        expect(schema.getCollection('orders_pg_only')).toBeDefined();
+
+        // Updating an existing base field to hidden:true propagates to dependent views
+        schema.updateCollection('orders', {
+          schema: schema.getCollection('orders')!.schema.map((f) =>
+            f.name === 'notes' ? { ...f, options: { ...(f.options || {}), hidden: true } } : f
+          ),
+        });
+        expect(schema.getCollection('orders_alias_star')?.schema.find((f) => f.name === 'notes')?.options?.hidden).toBe(
+          true
+        );
+        const afterHide = await records.getOne('orders_alias_star', rec.id);
+        expect(afterHide).not.toHaveProperty('notes');
+
+        // Renaming WITH column addition still requires force=true
+        expect(() =>
+          schema.updateCollection('orders', {
+            name: 'orders_renamed',
+            schema: [
+              ...schema.getCollection('orders')!.schema,
+              { id: 'f_tag', name: 'tag', type: 'text' },
+            ],
+          })
+        ).toThrow(/depend on it/);
+      } finally {
+        await db.close();
+        if (fs.existsSync(testDir)) {
+          fs.rmSync(testDir, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it('rolls back cleanly without deleting dependent views if refreshing a view fails with an incompatibility error on column addition', async () => {
+      const testDir = path.resolve(__dirname, `../.test_select_star_conflict_${Date.now()}`);
+      fs.mkdirSync(testDir, { recursive: true });
+      const db = new DatabaseService(new ConfigService({ dataDir: testDir }), new NodeSqliteDriver(':memory:'));
+      db.initSync();
+      const schema = new SchemaService(db);
+
+      try {
+        const ordersCol = schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [{ id: 'f_customer', name: 'customer', type: 'text' }],
+        });
+        schema.createCollection({
+          name: 'orders_star',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT o.* FROM orders o',
+            },
+          },
+        });
+
+        // Simulate an incompatibility error (4xx AppError, which isDependentViewIncompatibilityError treats as incompatible)
+        // during automatic base-column refresh; transaction must roll back rather than deleting orders_star!
+        const origInfer = ViewSchemaInferrer.infer.bind(ViewSchemaInferrer);
+        const inferSpy = vi.spyOn(ViewSchemaInferrer, 'infer').mockImplementation((params: any) => {
+          if (params.viewName === 'orders_star') {
+            throw new AppError('Duplicate column conflict during view refresh', 400);
+          }
+          return origInfer(params);
+        });
+
+        try {
+          expect(() =>
+            schema.updateCollection('orders', {
+              schema: [...ordersCol.schema, { id: 'f_notes', name: 'notes', type: 'text' }],
+            })
+          ).toThrow(/Duplicate column conflict/);
+        } finally {
+          inferSpy.mockRestore();
+        }
+
+        expect(schema.getCollection('orders_star')).toBeDefined();
+        expect(schema.getCollection('orders')?.schema.map((f) => f.name)).toEqual(['customer']);
+      } finally {
+        await db.close();
+        if (fs.existsSync(testDir)) {
+          fs.rmSync(testDir, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it('re-expands pinned PostgreSQL SELECT * / SELECT t.* views (including views with trailing columns) when columns are added', async () => {
+      const backing = new NodeSqliteDriver(':memory:');
+      backing.execSync(`
+        CREATE TABLE "_collections" (
+          id TEXT PRIMARY KEY,
+          name TEXT UNIQUE NOT NULL,
+          type TEXT NOT NULL,
+          system INTEGER DEFAULT 0,
+          schema TEXT DEFAULT '[]',
+          indexes TEXT DEFAULT '[]',
+          listRule TEXT,
+          viewRule TEXT,
+          createRule TEXT,
+          updateRule TEXT,
+          deleteRule TEXT,
+          options TEXT DEFAULT '{}',
+          created TEXT NOT NULL,
+          updated TEXT NOT NULL
+        );
+      `);
+
+      type PgViewMeta = { columns: string[]; sql: string; expandedSql: string; deps: Set<string> };
+      let tables = new Set<string>(['_collections']);
+      let views = new Map<string, PgViewMeta>();
+      let preTxTables = new Set<string>(tables);
+      let preTxViews = new Map<string, PgViewMeta>();
+      const executedSql: string[] = [];
+
+      const cloneViews = (src: Map<string, PgViewMeta>) => {
+        const next = new Map<string, PgViewMeta>();
+        for (const [k, v] of src.entries()) {
+          next.set(k, { columns: [...v.columns], sql: v.sql, expandedSql: v.expandedSql, deps: new Set(v.deps) });
+        }
+        return next;
+      };
+
+      const makePgErr = (message: string, code: string) => {
+        const err: any = new Error(message);
+        err.code = code;
+        return err;
+      };
+
+      const getRelationCols = (relName: string): string[] => {
+        if (views.has(relName)) return views.get(relName)!.columns;
+        const rows = backing.prepareSync(`PRAGMA table_info("${relName}")`).all() as any[];
+        return rows.map((r) => r.name);
+      };
+
+      // Simulate PostgreSQL compile-time * expansion so SQLite backing stays pinned until CREATE OR REPLACE VIEW
+      const expandSelectStarForPg = (selectSql: string): { expandedSql: string; columns: string[] } => {
+        const m = selectSql.match(/^\s*SELECT\s+([\s\S]+?)\s+FROM\s+("?)([a-zA-Z0-9_]+)\2(?:\s+(?:AS\s+)?([a-zA-Z0-9_]+))?([\s\S]*)$/i);
+        if (!m) {
+          throw new Error(`Unsupported test SQL in PG mock: ${selectSql}`);
+        }
+        const [, selectList, , relName, alias, rest] = m;
+        const relCols = getRelationCols(relName);
+        if (relCols.length === 0) {
+          throw makePgErr(`relation "${relName}" does not exist`, '42P01');
+        }
+        const qualifier = alias || relName;
+        const items = selectList.split(',').map((s) => s.trim()).filter(Boolean);
+        const expandedExprs: string[] = [];
+        const outCols: string[] = [];
+
+        for (const item of items) {
+          if (item === '*' || item === `${qualifier}.*` || item === `${relName}.*`) {
+            for (const c of relCols) {
+              expandedExprs.push(`"${qualifier}"."${c}"`);
+              outCols.push(c);
+            }
+          } else {
+            expandedExprs.push(item);
+            const asMatch = item.match(/\bAS\s+"?([a-zA-Z0-9_]+)"?\s*$/i);
+            if (asMatch) {
+              outCols.push(asMatch[1]);
+            } else {
+              const parts = item.split('.');
+              outCols.push(parts[parts.length - 1].replace(/"/g, '').trim());
+            }
+          }
+        }
+        const aliasClause = alias ? ` "${alias}"` : '';
+        return {
+          expandedSql: `SELECT ${expandedExprs.join(', ')} FROM "${relName}"${aliasClause}${rest || ''}`,
+          columns: outCols,
+        };
+      };
+
+      const savepointStack: Array<{ name: string; tables: Set<string>; views: Map<string, PgViewMeta> }> = [];
+      let inTx = false;
+      let aborted = false;
+
+      const mockClient = {
+        query: async (sql: string, params?: any[]) => {
+          const trimmed = sql.trim();
+          executedSql.push(trimmed);
+          if (/^BEGIN;?$/i.test(trimmed)) {
+            inTx = true;
+            aborted = false;
+            preTxTables = new Set(tables);
+            preTxViews = cloneViews(views);
+            savepointStack.length = 0;
+            backing.execSync('BEGIN');
+            return { rows: [] };
+          }
+          if (/^SET\s+(?:LOCAL\s+)?search_path/i.test(trimmed)) return { rows: [] };
+          if (/^COMMIT;?$/i.test(trimmed)) {
+            inTx = false;
+            aborted = false;
+            savepointStack.length = 0;
+            backing.execSync('COMMIT');
+            return { rows: [] };
+          }
+          if (/^ROLLBACK;?$/i.test(trimmed)) {
+            inTx = false;
+            aborted = false;
+            tables = new Set(preTxTables);
+            views = cloneViews(preTxViews);
+            savepointStack.length = 0;
+            try { backing.execSync('ROLLBACK'); } catch {}
+            return { rows: [] };
+          }
+          const spMatch = trimmed.match(/^SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (spMatch) {
+            if (inTx && aborted) throw makePgErr('current transaction is aborted', '25P02');
+            savepointStack.push({ name: spMatch[1], tables: new Set(tables), views: cloneViews(views) });
+            backing.execSync(`SAVEPOINT ${spMatch[1]}`);
+            return { rows: [] };
+          }
+          const rbSp = trimmed.match(/^ROLLBACK\s+TO\s+SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (rbSp) {
+            const idx = savepointStack.map((s) => s.name).lastIndexOf(rbSp[1]);
+            tables = new Set(savepointStack[idx].tables);
+            views = cloneViews(savepointStack[idx].views);
+            savepointStack.length = idx + 1;
+            aborted = false;
+            backing.execSync(`ROLLBACK TO SAVEPOINT ${rbSp[1]}`);
+            return { rows: [] };
+          }
+          const relSp = trimmed.match(/^RELEASE\s+SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
+          if (relSp) {
+            const idx = savepointStack.map((s) => s.name).lastIndexOf(relSp[1]);
+            savepointStack.length = idx;
+            backing.execSync(`RELEASE SAVEPOINT ${relSp[1]}`);
+            return { rows: [] };
+          }
+          if (inTx && aborted) throw makePgErr('current transaction is aborted', '25P02');
+
+          const createTblMatch = trimmed.match(/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"([^"]+)"/i);
+          if (createTblMatch) {
+            tables.add(createTblMatch[1]);
+            backing.execSync(trimmed.replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL').replace(/\bJSONB\b/gi, 'TEXT').replace(/\bBOOLEAN\b/gi, 'INTEGER'));
+            return { rows: [] };
+          }
+          const alterAddMatch = trimmed.match(/^ALTER\s+TABLE\s+"([^"]+)"\s+ADD\s+COLUMN\s+([\s\S]+)$/i);
+          if (alterAddMatch) {
+            backing.execSync(
+              trimmed
+                .replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL')
+                .replace(/\bJSONB\b/gi, 'TEXT')
+                .replace(/\bBOOLEAN\b/gi, 'INTEGER')
+                .replace(/\bDEFAULT\s+FALSE\b/gi, 'DEFAULT 0')
+                .replace(/\bDEFAULT\s+TRUE\b/gi, 'DEFAULT 1')
+            );
+            return { rows: [] };
+          }
+          const dropViewMatch = trimmed.match(/^DROP\s+VIEW\s+IF\s+EXISTS\s+"([^"]+)"/i);
+          if (dropViewMatch) {
+            const vName = dropViewMatch[1];
+            for (const [, meta] of views.entries()) {
+              if (meta.deps.has(vName)) {
+                if (inTx) aborted = true;
+                throw makePgErr(`cannot drop view ${vName} because other objects depend on it`, '2BP01');
+              }
+            }
+            views.delete(vName);
+            backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
+            return { rows: [] };
+          }
+          const createViewMatch = trimmed.match(/^CREATE\s+OR\s+REPLACE\s+VIEW\s+"([^"]+)"\s+AS\s+([\s\S]+)$/i);
+          if (createViewMatch) {
+            const [, vName, selectSql] = createViewMatch;
+            const { expandedSql, columns } = expandSelectStarForPg(selectSql);
+            const existing = views.get(vName);
+            if (existing) {
+              const prefixMismatch =
+                columns.length < existing.columns.length ||
+                existing.columns.some((col, idx) => columns[idx]?.toLowerCase() !== col.toLowerCase());
+              if (prefixMismatch) {
+                if (inTx) aborted = true;
+                throw makePgErr(`cannot change name of view column on "${vName}"`, '42P16');
+              }
+            }
+            const deps = new Set(ViewQueryValidator.extractReferencedCollections(selectSql, [...tables, ...views.keys()]));
+            backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
+            backing.execSync(`CREATE VIEW "${vName}" AS ${expandedSql}`);
+            views.set(vName, { columns, sql: selectSql, expandedSql, deps });
+            return { rows: [] };
+          }
+          if (/information_schema\.columns/i.test(trimmed)) {
+            const vName = String(params?.[0] || '');
+            const meta = views.get(vName);
+            if (!meta) return { rows: [] };
+            const pragmaRows = backing.prepareSync(`PRAGMA table_info("${vName}")`).all() as any[];
+            return {
+              rows: pragmaRows.map((r) => ({
+                name: r.name,
+                type: r.type || 'text',
+                is_nullable: r.notnull ? 'NO' : 'YES',
+                default_value: r.dflt_value ?? null,
+              })),
+            };
+          }
+          const qSql = trimmed.replace(/\$(\d+)\b/g, '?');
+          if (/^(SELECT|WITH|PRAGMA)\b/i.test(qSql)) {
+            const rows = backing.prepareSync(qSql).all(...(params || []));
+            return { rows, rowCount: rows.length };
+          }
+          const info = backing.prepareSync(qSql).run(...(params || []));
+          return { rows: [], rowCount: info.changes };
+        },
+        release: () => {},
+      };
+
+      const pgDriver = new PostgresDriver({
+        pool: {
+          connect: async () => mockClient,
+          query: async (sql: string, params?: any[]) => mockClient.query(sql, params),
+          end: async () => {},
+        } as any,
+        schemaName: 'public',
+      });
+      const db = new DatabaseService(new ConfigService({ dataDir: '.' }), pgDriver);
+      const schema = new SchemaService(db);
+      const ruleEngine = new RuleEngine();
+      const records = new RecordService(db, schema, ruleEngine, new EventBus(), new RealtimeService(ruleEngine, schema));
+
+      try {
+        const ordersCol = await schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [
+            { id: 'f1', name: 'customer', type: 'text', required: true },
+            { id: 'f2', name: 'total', type: 'number', required: true },
+          ],
+          listRule: '',
+          viewRule: '',
+          createRule: '',
+        });
+
+        await schema.createCollection({
+          name: 'pg_orders_star',
+          type: 'view',
+          options: { viewQueries: { postgres: 'SELECT o.* FROM orders o' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        // Trailing computed column after o.* would trigger 42P16 if not dropped & recreated!
+        await schema.createCollection({
+          name: 'pg_orders_plus',
+          type: 'view',
+          options: { viewQueries: { postgres: 'SELECT o.*, o.total * 2 AS doubled FROM orders o' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        await schema.createCollection({
+          name: 'pg_orders_chain',
+          type: 'view',
+          options: { viewQueries: { postgres: 'SELECT v.* FROM pg_orders_star v' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        // Add columns to base table without force/cascade
+        await schema.updateCollection('orders', {
+          schema: [
+            ...ordersCol.schema,
+            { id: 'f3', name: 'is_vip', type: 'bool', required: true },
+            { id: 'f4', name: 'meta', type: 'json' },
+          ],
+        });
+
+        await records.create(
+          'orders',
+          { customer: 'Alice', total: 100, is_vip: true, meta: { region: 'apac' } },
+          { isAdmin: true }
+        );
+
+        expect(views.get('pg_orders_star')?.columns).toEqual(
+          expect.arrayContaining(['id', 'customer', 'total', 'created', 'updated', 'is_vip', 'meta'])
+        );
+        expect(views.get('pg_orders_plus')?.columns).toEqual(
+          expect.arrayContaining(['id', 'customer', 'total', 'created', 'updated', 'is_vip', 'meta', 'doubled'])
+        );
+        expect(views.get('pg_orders_chain')?.columns).toEqual(
+          expect.arrayContaining(['id', 'customer', 'total', 'created', 'updated', 'is_vip', 'meta'])
+        );
+
+        for (const vName of ['pg_orders_star', 'pg_orders_plus', 'pg_orders_chain']) {
+          const vCol = await schema.getCollection(vName);
+          expect(vCol?.schema.find((f) => f.name === 'is_vip')?.type).toBe('bool');
+          expect(vCol?.schema.find((f) => f.name === 'meta')?.type).toBe('json');
+
+          const res = await records.getList(vName, {});
+          expect(res.items).toHaveLength(1);
+          expect(res.items[0].is_vip).toBe(true);
+          expect(res.items[0].meta).toEqual({ region: 'apac' });
+        }
+      } finally {
+        await pgDriver.close();
+        await backing.close();
+      }
+    });
+
+    it('recreates stale MSSQL SELECT * / SELECT t.* view column bindings and refreshes schemas when columns are added', async () => {
+      const innerDriver = new NodeSqliteDriver(':memory:');
+      const innerDialect = innerDriver.dialect;
+      // Track MSSQL view metadata cache separately so INFORMATION_SCHEMA.COLUMNS & queries stay stale until DROP/CREATE VIEW
+      const staleViewDefs = new Map<string, { sql: string; cachedCols: string[] }>();
+
+      const expandForMssqlCache = (selectSql: string): { expandedSql: string; cols: string[] } => {
+        const m = selectSql.match(/^\s*SELECT\s+([\s\S]+?)\s+FROM\s+(\[?)([a-zA-Z0-9_]+)\]?(?:\s+(?:AS\s+)?([a-zA-Z0-9_]+))?([\s\S]*)$/i);
+        if (!m) return { expandedSql: selectSql, cols: ['id'] };
+        const [, selectList, , relName, alias, rest] = m;
+        const baseCols = staleViewDefs.has(relName)
+          ? staleViewDefs.get(relName)!.cachedCols
+          : (innerDriver.prepareSync(`PRAGMA table_info("${relName}")`).all() as any[]).map((r) => r.name);
+        const qualifier = alias || relName;
+        const items = selectList.split(',').map((s) => s.trim()).filter(Boolean);
+        const expandedExprs: string[] = [];
+        const cols: string[] = [];
+        for (const item of items) {
+          if (item === '*' || item === `${qualifier}.*` || item === `${relName}.*`) {
+            for (const c of baseCols) {
+              expandedExprs.push(`"${qualifier}"."${c}"`);
+              cols.push(c);
+            }
+          } else {
+            expandedExprs.push(item);
+            const parts = item.split('.');
+            cols.push(parts[parts.length - 1].replace(/["\[\]]/g, '').trim());
+          }
+        }
+        const aliasClause = alias ? ` "${alias}"` : '';
+        return {
+          expandedSql: `SELECT ${expandedExprs.join(', ')} FROM "${relName}"${aliasClause}${rest || ''}`,
+          cols,
+        };
+      };
+
+      const runMssqlTranslated = (sql: string) => {
+        const trimmed = sql.trim();
+        const dropMatch = trimmed.match(/DROP\s+VIEW\s+\[([^\]]+)\]/i);
+        if (dropMatch) {
+          staleViewDefs.delete(dropMatch[1]);
+          innerDriver.execSync(`DROP VIEW IF EXISTS "${dropMatch[1]}"`);
+          return;
+        }
+        const createViewMatch = trimmed.match(/^CREATE\s+VIEW\s+\[([^\]]+)\]\s+AS\s+([\s\S]+)$/i);
+        if (createViewMatch) {
+          const [, vName, selectSql] = createViewMatch;
+          const { expandedSql, cols } = expandForMssqlCache(selectSql);
+          staleViewDefs.set(vName, { sql: selectSql, cachedCols: cols });
+          innerDriver.execSync(`DROP VIEW IF EXISTS "${vName}"`);
+          innerDriver.execSync(`CREATE VIEW "${vName}" AS ${expandedSql}`);
+          return;
+        }
+        const translated = trimmed
+          .replace(/\[([^\]]+)\]/g, '"$1"')
+          .replace(/^IF\s+NOT\s+EXISTS\s+\([\s\S]+?\)\s+(CREATE\s+TABLE\s+[\s\S]+)$/i, (_, rest) =>
+            rest.replace(/^CREATE\s+TABLE\b/i, 'CREATE TABLE IF NOT EXISTS')
+          )
+          .replace(/\bALTER\s+TABLE\s+("[^"]+")\s+ADD\s+/gi, 'ALTER TABLE $1 ADD COLUMN ')
+          .replace(/\bNVARCHAR\s*\(\s*MAX\s*\)|\bNVARCHAR\s*\(\s*\d+\s*\)/gi, 'TEXT')
+          .replace(/\bFLOAT\b/gi, 'REAL')
+          .replace(/\bBIT\b/gi, 'INTEGER');
+        innerDriver.execSync(translated);
+      };
+
+      const wrapPrepared = (sql: string) => {
+        if (/INFORMATION_SCHEMA\.COLUMNS/i.test(sql)) {
+          return {
+            all: async (vName: string) => {
+              const cached = staleViewDefs.get(vName);
+              if (!cached) return [];
+              const rows = innerDriver.prepareSync(`PRAGMA table_info("${vName}")`).all() as any[];
+              return rows
+                .filter((r) => cached.cachedCols.includes(r.name))
+                .map((r) => ({ name: r.name, type: r.type || 'nvarchar', IS_NULLABLE: 'YES', default_value: null }));
+            },
+            get: async () => undefined,
+            run: async () => ({ changes: 0, lastInsertRowid: 0 }),
+          };
+        }
+        const qSql = sql
+          .replace(/\[([^\]]+)\]/g, '"$1"')
+          .replace(/@p\d+/g, '?')
+          .replace(/\bOFFSET\s+\?\s+ROWS\s+FETCH\s+NEXT\s+\?\s+ROWS\s+ONLY\b/i, 'LIMIT ? OFFSET ?');
+        const isOffsetFirst = /\bOFFSET\s+\?\s+ROWS\s+FETCH\s+NEXT\s+\?\s+ROWS\s+ONLY\b/i.test(sql);
+        const reorderParams = (p: any[]) => {
+          if (!isOffsetFirst || p.length < 2) return p;
+          const copy = [...p];
+          const offset = copy[copy.length - 2];
+          const limit = copy[copy.length - 1];
+          copy[copy.length - 2] = limit;
+          copy[copy.length - 1] = offset;
+          return copy;
+        };
+        const stmt = innerDriver.prepare(qSql);
+        return {
+          all: async (...p: any[]) => stmt.all(...reorderParams(p)),
+          get: async (...p: any[]) => stmt.get(...reorderParams(p)),
+          run: async (...p: any[]) => stmt.run(...reorderParams(p)),
+        };
+      };
+
+      const mssqlDialect = Object.assign(Object.create(Object.getPrototypeOf(innerDialect)), innerDialect, {
+        name: 'mssql',
+        placeholder: (idx: number) => `@p${idx}`,
+        quoteIdentifier: (id: string) => `[${id.replace(/\]/g, ']]')}]`,
+        paginationSql: (limitPh: string, offsetPh: string, hasOrderBy: boolean) => ({
+          clause: `${hasOrderBy ? '' : 'ORDER BY (SELECT NULL) '}OFFSET ${offsetPh} ROWS FETCH NEXT ${limitPh} ROWS ONLY`,
+          paramOrder: 'offset-first' as const,
+        }),
+        createTableIfNotExists: (tbl: string, colsSql: string) =>
+          `IF NOT EXISTS (SELECT * FROM sys.tables) CREATE TABLE [${tbl}] (${colsSql})`,
+        addColumnSql: (tbl: string, colDef: string) => `ALTER TABLE [${tbl}] ADD ${colDef}`,
+        createViewSql: (vName: string, selectSql: string) => `CREATE VIEW [${vName}] AS ${selectSql}`,
+        dropViewIfExists: (vName: string) => `IF OBJECT_ID('${vName}', 'V') IS NOT NULL DROP VIEW [${vName}]`,
+        getViewColumnsSql: () => ({
+          sql: 'SELECT COLUMN_NAME AS name, DATA_TYPE AS type, IS_NULLABLE, COLUMN_DEFAULT AS default_value FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = @p1',
+          mapRow: (r: any) => ({ name: r.name, type: r.type || '', notNull: r.IS_NULLABLE === 'NO', defaultValue: r.default_value, isPrimaryKey: false }),
+        }),
+      });
+
+      const mssqlMockDriver: any = {
+        dialect: mssqlDialect,
+        isOpen: () => innerDriver.isOpen(),
+        close: () => innerDriver.close(),
+        exec: async (sql: string) => runMssqlTranslated(sql),
+        prepare: (sql: string) => wrapPrepared(sql),
+        transaction: async (fn: (tx: any) => Promise<any>) => innerDriver.transaction(async () => await fn(mssqlMockDriver)),
+      };
+
+      const db = new DatabaseService(new ConfigService({ dataDir: '.' }), mssqlMockDriver);
+      await db.init();
+      const schema = new SchemaService(db);
+      const ruleEngine = new RuleEngine();
+      const records = new RecordService(db, schema, ruleEngine, new EventBus(), new RealtimeService(ruleEngine, schema));
+
+      try {
+        const ordersCol = await schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [
+            { id: 'f1', name: 'customer', type: 'text', required: true },
+            { id: 'f2', name: 'total', type: 'number', required: true },
+          ],
+          listRule: '',
+          viewRule: '',
+          createRule: '',
+        });
+
+        await schema.createCollection({
+          name: 'ms_orders_star',
+          type: 'view',
+          options: { viewQueries: { mssql: 'SELECT o.* FROM orders o' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        await schema.createCollection({
+          name: 'ms_orders_chain',
+          type: 'view',
+          options: { viewQueries: { mssql: 'SELECT v.* FROM ms_orders_star v' } },
+          listRule: '',
+          viewRule: '',
+        });
+
+        await schema.updateCollection('orders', {
+          schema: [
+            ...ordersCol.schema,
+            { id: 'f3', name: 'is_vip', type: 'bool', required: true },
+            { id: 'f4', name: 'notes', type: 'text' },
+          ],
+        });
+
+        await records.create(
+          'orders',
+          { customer: 'Bob', total: 300, is_vip: true, notes: 'mssql-fresh' },
+          { isAdmin: true }
+        );
+
+        expect(staleViewDefs.get('ms_orders_star')?.cachedCols).toEqual(
+          expect.arrayContaining(['id', 'customer', 'total', 'created', 'updated', 'is_vip', 'notes'])
+        );
+        expect(staleViewDefs.get('ms_orders_chain')?.cachedCols).toEqual(
+          expect.arrayContaining(['id', 'customer', 'total', 'created', 'updated', 'is_vip', 'notes'])
+        );
+
+        for (const vName of ['ms_orders_star', 'ms_orders_chain']) {
+          const vCol = await schema.getCollection(vName);
+          expect(vCol?.schema.find((f) => f.name === 'is_vip')?.type).toBe('bool');
+          expect(vCol?.schema.find((f) => f.name === 'notes')?.type).toBe('text');
+
+          const res = await records.getList(vName, {});
+          expect(res.items).toHaveLength(1);
+          expect(res.items[0].is_vip).toBe(true);
+          expect(res.items[0].notes).toBe('mssql-fresh');
+        }
+      } finally {
+        await db.close();
       }
     });
   });
