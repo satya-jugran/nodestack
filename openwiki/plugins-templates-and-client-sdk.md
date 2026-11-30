@@ -4,7 +4,7 @@ title: "Plugins, Starter Templates & Client SDK"
 openwiki_generated: true
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-21T11:41:59.603Z
+    at: 2026-11-30T08:06:46.481Z
 sources:
   - id: openwiki-source-986c92d89ee5ef388488c0d6
     resource: repo://packages/client/src/auth/BaseAuthStore.ts
@@ -14,19 +14,23 @@ sources:
     resource: repo://packages/client/src/Client.ts
   - id: openwiki-source-a4100e72564758f137d4b3ad
     resource: repo://packages/client/src/index.ts
+  - id: openwiki-source-dcba6d82f11c3efeb3266b92
+    resource: repo://packages/client/src/services/CollectionService.ts
   - id: openwiki-source-378098442bd8cb9dc82ef06a
     resource: repo://src/core/plugins/PluginManager.ts
   - id: openwiki-source-ac1c684b759e2a9c401bbb85
     resource: repo://src/core/plugins/types.ts
   - id: openwiki-source-6cae1b001e47416d9edf6ebb
     resource: repo://src/plugins/index.ts
+  - id: openwiki-source-2bd8e99cf34a648d108e4150
+    resource: repo://src/templates/definitions/ecommerce.ts
   - id: openwiki-source-32f68ac341ec06cb0c2bf36b
     resource: repo://src/templates/definitions/index.ts
   - id: openwiki-source-f4bcb5d2f79ee77a9f0d95d3
     resource: repo://src/templates/TemplateImageGenerator.ts
   - id: openwiki-source-830900714b998dab2d6de1b4
     resource: repo://src/templates/TemplateService.ts
-generated: { by: "doc-gen", at: "2026-11-21T11:41:59.603Z" }
+generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 ---
 
 # Plugins, Starter Templates & Client SDK
@@ -84,16 +88,16 @@ NodeStack ships with 5 official catalog plugins in `src/plugins/` (also publishe
 
 | Template ID (Aliases) | Collections Created | Seeded Assets |
 | :--- | :--- | :--- |
-| `ecommerce` (`e-commerce`, `shop`, `store`) | `categories`, `products`, `orders`, `reviews`, `favorites`, `cart_items` (6 collections) | 48 records, 25 custom SVG product/category images, 6 serverless functions, and 2 state-machine flows. |
+| `ecommerce` (`e-commerce`, `shop`, `store`) | `categories`, `products`, `orders`, `reviews`, `favorites`, `cart_items` + SQL views `product_social_proof`, `manager_order_insights`, `manager_catalog_insights` (9 collections) | 48 records, 25 custom SVG product/category images, 7 serverless functions, and 2 state-machine flows. |
 | `blog` (`content`, `editorial`, `news`) | `authors`, `tags`, `posts`, `comments` (4 collections) | 28 records and 12 SVG author avatars and editorial cover images. |
 | `crm` (`saas`, `pipeline`, `sales`) | `companies`, `contacts`, `deals`, `activities` (4 collections) | 26 records and 6 SVG company brand logos. |
 
 ### How `TemplateService.apply()` Works
 
-1. **Idempotency & Overwrite Control**: If all target collections already exist and `options.overwrite` is `false`, `apply()` ensures any missing template functions/flows are registered and returns `{ skipped: true }`. When `overwrite: true`, existing template collections and their stored files are dropped in reverse dependency order before recreating.
-2. **Relational ID Resolution**: Creates collections in order and maps symbolic relation targets (`fieldCopy.options.collectionId`) to the newly generated collection IDs via `collectionIdMap`.
+1. **Idempotency & Safe Overwrite Control**: If all target collections already exist and `options.overwrite` is `false`, `apply()` ensures any missing template functions/flows are registered and returns `{ skipped: true }`. When `overwrite: true`, it checks for external user-created views depending on template collections (aborting before deleting files or tables if found), then drops only template-owned collections in dependency leaf-first order before recreating.
+2. **Relational ID Resolution**: Creates non-view collections in order and maps symbolic relation targets (`fieldCopy.options.collectionId`) to the newly generated collection IDs via `collectionIdMap`.
 3. **Zero-Dependency SVG Asset Generation (`TemplateImageGenerator`)**: `TemplateImageGenerator` (`src/templates/TemplateImageGenerator.ts`) synthesizes high-resolution SVG buffers (`generateProductSvg`, `generateCategorySvg`, `generateAvatarSvg`, `generateBlogCoverSvg`, `generateCompanyLogoSvg`) and saves them through `FileStorageService.saveFile()`.
-4. **Transactional Bulk Seeding**: Inserts all seeded rows per collection inside a single SQLite `db.transaction()`, emits `afterCreate` on `EventBus`, broadcasts `'create'` events to `RealtimeService`, and registers template serverless functions (`FunctionService.createFunction`) and workflows (`FlowService.createFlow`).
+4. **Transactional Bulk Seeding & Post-Seed Views**: Inserts all seeded rows per collection inside an async `db.transaction()`, emits `afterCreate` on `EventBus`, broadcasts `'create'` events to `RealtimeService`, creates template SQL view collections (`type === 'view'`) after base tables are seeded, and registers template serverless functions (`FunctionService.createFunction`) and workflows (`FlowService.createFlow`).
 
 ---
 
@@ -129,6 +133,6 @@ The `@nodestackapp/client` package (`packages/client/src/Client.ts` and `package
 | `client.flows` | `FlowService` | `list`, `getOne`, `create`, `update`, `delete`, `execute`, `listExecutions`, `getExecution`, `resumeExecution`, `abortExecution`, `recoverExecutions`, `clearExecutions`. |
 | `client.realtime` | `RealtimeService` | `subscribe(topic, callback)`, `unsubscribe(topic?)` over Server-Sent Events (`EventSource`) with automatic subscription sync via `POST /api/realtime`. |
 | `client.files` | `FileService` | `getUrl(record, filename, options)` for constructing file download URLs with optional token/download parameters. |
-| `client.admins` / `client.collections` / `client.apps` | `AdminService`, `CollectionService`, `AppService` | Admin login/setup, collection schema CRUD + JSON schema inference (`inferSchema`, `importJson`), and multi-app workspace CRUD. |
+| `client.admins` / `client.collections` / `client.apps` | `AdminService`, `CollectionService`, `AppService` | Admin login/setup, collection schema & SQL view CRUD (`update`/`delete` with `{ force, cascade }`) + JSON schema inference (`inferSchema`, `importJson`), and multi-app workspace CRUD. |
 | `client.snapshots` / `client.webhooks` | `SnapshotService`, `WebhookService` | Database snapshot create/restore and webhook subscription CRUD + HMAC signature verification helpers (`computeWebhookSignature`, `verifyWebhookSignature`). |
 | `client.apiKeys` | `ApiKeyService` | API key lifecycle (`list`, `getOne`, `create`, `update`, `delete`, `rotate`) and real-time permission simulation (`simulate`). |

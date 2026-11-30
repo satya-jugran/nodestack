@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:529f427359785b5febad9ec4e3d43c41298d889a24f0a4e4ca7d4b98115143e5",
+  "pageVersion": "sha256:95b27f719bfa797fa6978088e56ae896457ba64c0655650c80190da029700f34",
   "claims": [
     {
       "id": "claim_b690f0f49d864dcbad52372147d84577",
@@ -8,7 +8,7 @@
       "evidence": [
         {
           "resource": "repo://src/core/plugins/PluginManager.ts",
-          "version": "repo-file-v1:sha256:5bdeb1cbdfe38d4f891ed30e353a6684e7e1a4c85b03fca28b376ad31e25c4b0"
+          "version": "repo-file-v1:sha256:393a35cfc0b8b7d2ebd461832b3267e99f39f136a1145b35958a4d9121e458f8"
         },
         {
           "resource": "repo://src/core/plugins/types.ts",
@@ -26,7 +26,7 @@
       "evidence": [
         {
           "resource": "repo://src/core/plugins/PluginManager.ts",
-          "version": "repo-file-v1:sha256:5bdeb1cbdfe38d4f891ed30e353a6684e7e1a4c85b03fca28b376ad31e25c4b0"
+          "version": "repo-file-v1:sha256:393a35cfc0b8b7d2ebd461832b3267e99f39f136a1145b35958a4d9121e458f8"
         }
       ]
     },
@@ -40,11 +40,11 @@
         },
         {
           "resource": "repo://src/templates/TemplateService.ts",
-          "version": "repo-file-v1:sha256:862dccffb7b4fa567998277c716b09d546a37b7aaa294bc5236675512375d86a"
+          "version": "repo-file-v1:sha256:3eb90c42bbc0d874cd27cd984def4abd9a633f245ebd952713c780059fb66d05"
         },
         {
           "resource": "repo://src/templates/definitions/index.ts",
-          "version": "repo-file-v1:sha256:c88867905881a71f336591c566825143e94bc5dfd5f85c51bac48a000d1835c0"
+          "version": "repo-file-v1:sha256:3c42d75c0d4d5ef4769d1c1bde97af7795bd4eefa36c7f955a8aed5d2b6c8aed"
         }
       ]
     },
@@ -69,10 +69,28 @@
           "version": "repo-file-v1:sha256:32014f0e9895e2f79c89f14792d318acd12501cd67a071f3eb078ff5f2a3b7e4"
         }
       ]
+    },
+    {
+      "id": "claim_dabe00b4797e45d9a4a6b83a751bc573",
+      "statement": "TemplateService provisions template SQL view collections after seeding base tables and guards overwrite: true against deleting collections referenced by external views, while nodestack-client's CollectionService supports force and cascade query options on update and delete.",
+      "evidence": [
+        {
+          "resource": "repo://packages/client/src/services/CollectionService.ts",
+          "version": "repo-file-v1:sha256:de316a0ad89d3811df65efd619cd8fb109fc8e1b2c65bd578f1aa78e56313869"
+        },
+        {
+          "resource": "repo://src/templates/TemplateService.ts",
+          "version": "repo-file-v1:sha256:3eb90c42bbc0d874cd27cd984def4abd9a633f245ebd952713c780059fb66d05"
+        },
+        {
+          "resource": "repo://src/templates/definitions/ecommerce.ts",
+          "version": "repo-file-v1:sha256:740daf940cf195cd06d50476b4990622d5dbc1ec08b2f7c0c83a404e2fbc1664"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-21T11:41:59.603Z"
+    "at": "2026-11-30T08:06:46.481Z"
   }
 }

@@ -1,18 +1,22 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:73dac3a64dcacae7502acb85761134a8989ce62d13da92db0290459a234729ce",
+  "pageVersion": "sha256:a876e03e1460fe6eb728ca8e4f1904c005f460b160d2f2ae9c8d2909fa18b3e0",
   "claims": [
     {
       "id": "claim_94d5e801b563413891e89f45f2242afe",
-      "statement": "NodeSqliteDriver wraps Node's built-in node:sqlite DatabaseSync with WAL mode, foreign keys, a 5000ms busy timeout, and synchronous nested transaction support via SAVEPOINTs that rejects async callbacks.",
+      "statement": "NodeSqliteDriver implements the unified async IDatabaseDriver over Node's node:sqlite DatabaseSync with WAL mode, foreign keys, a 5000ms busy timeout, serialized async top-level transactions via an internal promise lock queue, and nested SAVEPOINT support.",
       "evidence": [
         {
           "resource": "repo://src/database/DatabaseService.ts",
-          "version": "repo-file-v1:sha256:82d11a81b019cc80cbbc269e27b1e06ce8416a749067ac23ce14d5ba132fe642"
+          "version": "repo-file-v1:sha256:857dc262abc9c188c38b0357d58b75f82ad040f524e8572fbfb500a3510386d7"
+        },
+        {
+          "resource": "repo://src/database/drivers/IDatabaseDriver.ts",
+          "version": "repo-file-v1:sha256:33b2002ca13f15cd2ea38e35d9fde3dd8919c019e4aa449295f4b32ffaa5db94"
         },
         {
           "resource": "repo://src/database/drivers/NodeSqliteDriver.ts",
-          "version": "repo-file-v1:sha256:8765b0028f11fb10e886bf869776335d8a2d950fde32ee5f57d7d735d11d2b21"
+          "version": "repo-file-v1:sha256:95b4f26bd6172a311c33c6057609ca4f17405692e5dcd0f4e14654d6e524119a"
         }
       ]
     },
@@ -22,7 +26,7 @@
       "evidence": [
         {
           "resource": "repo://src/database/migrations/SystemMigrations.ts",
-          "version": "repo-file-v1:sha256:36168f516611e3968f578731d0f7d45a16dc85373d080ba9cd5923f43f088f08"
+          "version": "repo-file-v1:sha256:c6094cbb68002b686695056d4a0ea196c086243af7f1d7b2c325f791b7cdd83b"
         }
       ]
     },
@@ -32,11 +36,11 @@
       "evidence": [
         {
           "resource": "repo://src/records/FtsService.ts",
-          "version": "repo-file-v1:sha256:7b4ac7a87ca0f4ba4488b43cf464ee3f5628bc40d90aa318b314147be9ed5831"
+          "version": "repo-file-v1:sha256:27100017c157447e039c64e539b7bd8650064489b91926c8c67577b64df79931"
         },
         {
           "resource": "repo://src/schema/SchemaService.ts",
-          "version": "repo-file-v1:sha256:9ad1ee60384e03af7dc0bcb81141abd1873a2870c8262baba2456a1aa0653e81"
+          "version": "repo-file-v1:sha256:765d56aaa6d894f8144915003ceca8e62a4f4e74535e339e51072baff8709015"
         }
       ]
     },
@@ -46,15 +50,15 @@
       "evidence": [
         {
           "resource": "repo://src/schema/OpenApiGenerator.ts",
-          "version": "repo-file-v1:sha256:3549b6e031d1f67e13b2252b8c917f6ef4ae6695879e009b8d73fbba82c99d5d"
+          "version": "repo-file-v1:sha256:bddcf2c36018ad8aaf2c401f2628f0fbd5c4f884844b3a70651ddd365ec4825b"
         },
         {
           "resource": "repo://src/schema/SchemaInferenceService.ts",
-          "version": "repo-file-v1:sha256:56cc4666ef2f2d6e469dea223e2df76dcab8267bb509e3b6e4086ebe62109c37"
+          "version": "repo-file-v1:sha256:b7314e117021d3e3a2e0827417fb26b429ee4ce0f16d4ee004d9a98c7fcb32a3"
         },
         {
           "resource": "repo://src/schema/TypeGenerator.ts",
-          "version": "repo-file-v1:sha256:ee7fd04f827d2427436fc28c4354d16d5f61b71a7a7a3157ad3dfab993d13452"
+          "version": "repo-file-v1:sha256:2cc546d013a38bd679becc624787a259ca2ab43d33ba4200870cb523af8e32ed"
         }
       ]
     },
@@ -64,15 +68,15 @@
       "evidence": [
         {
           "resource": "repo://src/records/MockDataService.ts",
-          "version": "repo-file-v1:sha256:577748091e098a1af1fd992efac14bd86017a7269b6bd743a7c51313710632f7"
+          "version": "repo-file-v1:sha256:0592a5d2ba115b17c7a6042117eb068c78e3b751c599115b807475678abcd1e2"
         },
         {
           "resource": "repo://src/records/QueryFilterParser.ts",
-          "version": "repo-file-v1:sha256:357c3d55ae5ed347f61bdb988ff61a69632266c26a9449ddb08469549527d1ee"
+          "version": "repo-file-v1:sha256:f9acd080160b41530652f1b465cd04309fffd2a098c3e9b620a468a38e2a83e3"
         },
         {
           "resource": "repo://src/records/RecordService.ts",
-          "version": "repo-file-v1:sha256:608419c9d84fa8d40d0792ac3357f3a7daa8236ffcc40b5f0915822fc39f6273"
+          "version": "repo-file-v1:sha256:bee2cb97da1b44d05f09e6640010c7ed19558e3f35c3f3b9581936dce2b5ee7c"
         }
       ]
     },
@@ -86,13 +90,61 @@
         },
         {
           "resource": "repo://src/database/migration/DatabaseMigrationService.ts",
-          "version": "repo-file-v1:sha256:2d743d3b6a9144bf9dbceccf942324ea2fd0e6d81f4bf697074a83c246cf0fe6"
+          "version": "repo-file-v1:sha256:c70c41f89b1551d8b675a79d58558171767380502fb08eb26d0c651d4003d712"
+        }
+      ]
+    },
+    {
+      "id": "claim_992273a379a5465abd9c68d578defaf6",
+      "statement": "SQL View Collections (type 'view') validate dialect-specific SELECT/WITH queries through ViewQueryValidator and src/schema/view/* (blocking DDL/mutations, system catalogs, restricted functions, and auth credential/email leaks), infer schemas and diffs via ViewSchemaInferrer, serialize schema mutations and rollback-isolated previews via SchemaService.runSerialized, sync wildcard view schema drift, and enforce view dependency resolution with force and cascade options.",
+      "evidence": [
+        {
+          "resource": "repo://src/schema/SchemaService.ts",
+          "version": "repo-file-v1:sha256:765d56aaa6d894f8144915003ceca8e62a4f4e74535e339e51072baff8709015"
+        },
+        {
+          "resource": "repo://src/schema/ViewQueryValidator.ts",
+          "version": "repo-file-v1:sha256:1384005f06a76785997c034da91dbcc9668c6fb4849a25254a760d73f0794f4f"
+        },
+        {
+          "resource": "repo://src/schema/ViewSchemaInferrer.ts",
+          "version": "repo-file-v1:sha256:73b89594bd338d6dc431f8d8e5f847a3c16de4765950db19fa528c513080127b"
+        },
+        {
+          "resource": "repo://src/schema/view/ViewQuerySecurityRules.ts",
+          "version": "repo-file-v1:sha256:eea51f3db09f71f9ea47c2ea38fa14cc4a0db50eb2610ca083b51fb3aa9612e5"
+        },
+        {
+          "resource": "repo://tests/view-collections.test.ts",
+          "version": "repo-file-v1:sha256:d4b7c274b6476f2162ca0b0f4fb29682590f4e22ed7742ad9b237a210e145f3a"
+        },
+        {
+          "resource": "repo://tests/view-dependencies.test.ts",
+          "version": "repo-file-v1:sha256:9696ba5a894c3afa4290d009399a96c8d7e6576d774ac054452fe4be16bcb33a"
+        }
+      ]
+    },
+    {
+      "id": "claim_7022f73039b2499cbfdbe06ce796eed8",
+      "statement": "QueryFilterParser supports allowSystemFields scoping, throws 400 AppError on unknown filter fields, and provides deterministic fallback sorting (id ASC or first valid view field ASC) for aggregate SQL views lacking a created column.",
+      "evidence": [
+        {
+          "resource": "repo://src/records/QueryFilterParser.ts",
+          "version": "repo-file-v1:sha256:f9acd080160b41530652f1b465cd04309fffd2a098c3e9b620a468a38e2a83e3"
+        },
+        {
+          "resource": "repo://tests/filter.test.ts",
+          "version": "repo-file-v1:sha256:8fe245998d72622786bb9a4fd5eb73b0e234531a523001d1e56be4f8b59acec6"
+        },
+        {
+          "resource": "repo://tests/view-collections.test.ts",
+          "version": "repo-file-v1:sha256:d4b7c274b6476f2162ca0b0f4fb29682590f4e22ed7742ad9b237a210e145f3a"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-21T11:41:59.603Z"
+    "at": "2026-11-30T08:06:46.481Z"
   }
 }

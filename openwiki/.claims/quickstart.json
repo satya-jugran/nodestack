@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:fa031ec3103e4e310e546ceeba74d69878c83b29dd7302b8ec0a71f0e6984f5d",
+  "pageVersion": "sha256:422afb273521de92aecfcca478551c9181d70864aba259aa1d45d252ccd6be52",
   "claims": [
     {
       "id": "claim_e0a4841e457a4b0cbe35115f2034eb88",
@@ -8,11 +8,11 @@
       "evidence": [
         {
           "resource": "repo://package.json",
-          "version": "repo-file-v1:sha256:d41c2c89e697ada956cbef11693e88e6d5806db44fa53036dfea631395f99657"
+          "version": "repo-file-v1:sha256:3ead9d0aff0432d2abe1c10d39232925e52ab271632bafd2cf2f58f879aaee64"
         },
         {
           "resource": "repo://src/cli/cli.ts",
-          "version": "repo-file-v1:sha256:9974f21ee49e8d1d0ded4c57134c2a511a4ab0dbcc5aa876d9596259bd8f7ecf"
+          "version": "repo-file-v1:sha256:8782f2ed39a0da93556b0cee8a325a2a9cb34d5b781d8839fa3894c14138cf1f"
         }
       ]
     },
@@ -26,11 +26,11 @@
         },
         {
           "resource": "repo://src/index.ts",
-          "version": "repo-file-v1:sha256:d8ad759caa4ac649a13bd848317c726a81d09ddd92ae6c5c3790c00da97bbe8d"
+          "version": "repo-file-v1:sha256:e940c4e645916889f7f2d5d359b5341913bfa8174732d45e4e691c3262d15be1"
         },
         {
           "resource": "repo://tests/nodestack.test.ts",
-          "version": "repo-file-v1:sha256:927d68587ace65ce2d0e159c9bd918045f6d79fec59d3725a4486c950f054087"
+          "version": "repo-file-v1:sha256:05c33e24294b21a53245b004561b07da3dbc0c11c4940453606db95944461ac7"
         }
       ]
     },
@@ -40,7 +40,7 @@
       "evidence": [
         {
           "resource": "repo://src/cli/cli.ts",
-          "version": "repo-file-v1:sha256:9974f21ee49e8d1d0ded4c57134c2a511a4ab0dbcc5aa876d9596259bd8f7ecf"
+          "version": "repo-file-v1:sha256:8782f2ed39a0da93556b0cee8a325a2a9cb34d5b781d8839fa3894c14138cf1f"
         },
         {
           "resource": "repo://src/core/config/ConfigService.ts",
@@ -54,21 +54,31 @@
     },
     {
       "id": "claim_823a9449b0cb4eac8000e27cefee3afb",
-      "statement": "package.json defines scripts for building the TypeScript server and React Admin UI (npm run build), running the Vitest test suite (npm test), and bundling a Node.js Single Executable Application via src/cli/sea-entry.ts (npm run build:exe).",
+      "statement": "package.json (v2.8.0) defines scripts for building the TypeScript server and AdminUIBundler UI (npm run build:server), client SDK (npm run build:client), official plugins (npm run build:plugins), Docusaurus docs (npm run docs:build), running Vitest (npm test), and bundling a Node.js Single Executable Application via src/cli/sea-entry.ts (npm run build:sea).",
       "evidence": [
         {
           "resource": "repo://package.json",
-          "version": "repo-file-v1:sha256:d41c2c89e697ada956cbef11693e88e6d5806db44fa53036dfea631395f99657"
+          "version": "repo-file-v1:sha256:3ead9d0aff0432d2abe1c10d39232925e52ab271632bafd2cf2f58f879aaee64"
         },
         {
           "resource": "repo://src/cli/sea-entry.ts",
           "version": "repo-file-v1:sha256:f3135fd82341148c102ff7204cf537893d0665e8fd00d66d3f0b185081cc31b5"
         }
       ]
+    },
+    {
+      "id": "claim_48e97b0b726447c3bd8aa8c8903a540b",
+      "statement": "The nodestack collection CLI command supports list, rename, and delete subcommands with -f/--force and -c/--cascade flags for resolving SQL view dependencies.",
+      "evidence": [
+        {
+          "resource": "repo://src/cli/cli.ts",
+          "version": "repo-file-v1:sha256:8782f2ed39a0da93556b0cee8a325a2a9cb34d5b781d8839fa3894c14138cf1f"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-21T11:41:59.603Z"
+    "at": "2026-11-30T08:06:46.481Z"
   }
 }

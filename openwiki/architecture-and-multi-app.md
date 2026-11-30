@@ -4,11 +4,17 @@ title: "Core Architecture & Multi-Application Engine"
 openwiki_generated: true
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-21T11:41:59.603Z
+    at: 2026-11-30T08:06:46.481Z
 sources:
+  - id: openwiki-source-5f9735021fb5ec40b0a4c0f0
+    resource: repo://src/apps/AppManager.ts
+  - id: openwiki-source-93ae6f363581583dea19bdc4
+    resource: repo://src/apps/AppRegistry.ts
+  - id: openwiki-source-11eb541de8673ff2fdd22901
+    resource: repo://src/apps/AppScope.ts
   - id: openwiki-source-b4b029988cbb0f1f8db7496e
     resource: repo://src/NodeStack.ts
-generated: { by: "doc-gen", at: "2026-11-21T11:41:59.603Z" }
+generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 ---
 
 # Core Architecture & Multi-Application Engine
@@ -156,7 +162,7 @@ NodeStack supports hosting multiple isolated applications within a single server
 - **`_apps`**: Stores application metadata (`id`, `name`, `slug` UNIQUE, `description`, `icon`, `isDefault`, `created`, `updated`).
 - **`_admins`**: Stores global super-admin accounts (`id`, `email` UNIQUE, `passwordHash`, `tokenKey`, `avatar`, `created`, `updated`).
 
-On initialization, `AppRegistry.init()` ensures two built-in applications are registered in `_apps`:
+On initialization, `await AppRegistry.init()` creates/migrates `<dataDir>/system.db` asynchronously via `IDatabaseDriver` and ensures two built-in applications are registered in `_apps`:
 1. **`default`** (`id: 'app_default'`, `isDefault: 1`): The primary default application, which cannot be deleted (`deleteApp` throws a `400 AppError`).
 2. **`ecommerce-demo`** (`id: 'app_ecommerce_demo'`, `isDefault: 0`): The pre-seeded showcase storefront application.
 
@@ -167,15 +173,16 @@ An `AppScope` (`src/apps/AppScope.ts`) encapsulates the complete service stack f
 - Dedicated `MaintenanceGate`, `EventBus`, `FtsService`, `SchemaService`, `TypeGenerator`, `OpenApiGenerator`, `RuleEngine`, `AuthService`, `ApiKeyService`, `RealtimeService`, `LogService`, `RecordService`, `MockDataService`, `AnalyticsService`, `AuditLogService`, `WebhookService`, `FunctionService`, `QueueService`, `CronService`, `FlowService`, and `TemplateService`.
 - **Event Wiring**: `AppScope` automatically binds `EventBus` record hooks (`onRecordBefore*` / `onRecordAfter*`) to `AuditLogService.handleRecordEvent`, `WebhookService.handleRecordEvent`, and `FunctionService.handleRecordEvent`, and listens to `snapshot:restore` to reinitialize flow tables, reconcile queues, and refresh cron schedules.
 - **Legacy Migration (`migrateLegacyDefault`)**: When creating the `default` scope for the first time, if a legacy `<dataDir>/data.db` exists and `<appsDir>/.legacy_migrated` is absent, `AppScope` migrates tables, storage files, and `_admins` records into `apps/default/data.db` and `system.db`.
-- **Teardown (`close` / `closeAsync`)**: Disposes the `QueueService` and `CronService`, disconnects all SSE clients on `RealtimeService`, disposes `LogService` and `ApiKeyService`, clears `EventBus` listeners, resets `MaintenanceGate`, and runs a WAL checkpoint before closing the SQLite database driver.
+- **Teardown (`close` / `closeAsync`)**: Awaits disposal of `QueueService` and `CronService`, disconnects all SSE clients on `RealtimeService`, awaits `LogService.dispose()`, disposes `ApiKeyService`, clears `EventBus` listeners, resets `MaintenanceGate`, and awaits `db.close()` (including WAL checkpointing on SQLite).
 
 ### 3. Application Manager (`AppManager`)
 
 `AppManager` (`src/apps/AppManager.ts`) orchestrates the creation, lazy instantiation, caching, and teardown of `AppScope` instances:
-- **`get(slugOrId = 'default')`**: Resolves an `AppScope` by slug or ID from `appCache`. If not yet instantiated, it looks up the `AppModel` in `AppRegistry`, constructs the `AppScope` via `AppScope.create(...)`, caches it under both `slug` and `id`, starts its `QueueService` and `CronService`, and invokes any registered `onScopeInit` callbacks (used by `PluginManager` to wire plugins into newly opened scopes).
-- **`create(dto)`**: Creates the metadata record in `AppRegistry`, initializes the `AppScope`, starts its queue and cron services, and optionally applies a starter template (`dto.template`) via `scope.templates.apply(...)`.
-- **`delete(slugOrId)`**: Closes the cached `AppScope` (terminating SSE connections and closing SQLite handles), deletes the `_apps` entry from `AppRegistry`, and removes `<dataDir>/apps/<slug>` from disk.
-- **`ensureDemoAppInitialized()`**: Called during `NodeStack.start()` to idempotently apply the `ecommerce` template, create a baseline snapshot (`ecommerce-demo-baseline`), seed the demo customer account (`alex.vance@nodestack.dev`), and provision the `cart_items` collection on the `ecommerce-demo` scope.
+- **`get(slugOrId = 'default')` / `getAsync(slugOrId = 'default')`**: Resolves an `AppScope` by slug or ID from `appCache`. `getAsync()` awaits `registry.getApp()`, constructs and caches the `AppScope` if absent, awaits `scope.ensureInitialized()` before returning, starts `QueueService` and `CronService` once initialization completes, and invokes registered `onScopeInit` handlers (used by `PluginManager`).
+- **`create(dto)`**: Awaits `registry.createApp(dto)`, resolves and initializes the `AppScope` via `getAsync()`, starts its queue and cron services, and optionally applies a starter template (`dto.template`) via `await scope.templates.apply(...)`.
+- **`delete(slugOrId)`**: Awaits `cached.closeAsync()`, deletes the `_apps` entry via `await registry.deleteApp()`, and removes `<dataDir>/apps/<slug>` from disk.
+- **`closeAllAsync()`**: Awaits `closeAsync()` across all unique cached `AppScope` instances and closes any custom driver.
+- **`ensureDemoAppInitialized()`**: Called during `NodeStack.start()` to idempotently apply the `ecommerce` template, refresh the `ecommerce-demo-baseline` snapshot when required demo views (`product_social_proof`, `manager_order_insights`, `manager_catalog_insights`) are missing, seed `alex.vance@nodestack.dev`, and provision the server-side Store Manager account (`usr_store_manager`) and manager collection rules.
 
 ### 4. Request Routing (`AppResolutionMiddleware`)
 

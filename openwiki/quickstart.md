@@ -4,7 +4,7 @@ title: "Quickstart & Repository Overview"
 openwiki_generated: true
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-21T11:41:59.603Z
+    at: 2026-11-30T08:06:46.481Z
 sources:
   - id: openwiki-source-5b54a58d1b51cd490b0e7162
     resource: repo://package.json
@@ -22,23 +22,23 @@ sources:
     resource: repo://src/NodeStack.ts
   - id: openwiki-source-6ef2b73e0eabdb84d8cc7283
     resource: repo://tests/nodestack.test.ts
-generated: { by: "doc-gen", at: "2026-11-21T11:41:59.603Z" }
+generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 ---
 
 # Quickstart & Repository Overview
 
-NodeStack (`nodestack` v2.7.0) is a TypeScript-native embedded backend stack built on `node:sqlite` and Node's native HTTP server. It combines dynamic SQLite collections, JWT authentication, collection access rules, serverless functions, recurring cron schedules, workflow automation flows, durable background queues, realtime SSE, outbound webhooks, point-in-time snapshots, and a bundled React Admin UI into a single package and CLI.
+NodeStack (`@nodestackapp/server` v2.8.0) is a TypeScript-native embedded backend stack built on `node:sqlite` (with PostgreSQL and MSSQL support) and Fastify. It combines dynamic collections and SQL views, JWT authentication, collection access rules, serverless functions, recurring cron schedules, workflow automation flows, durable background queues, realtime SSE, outbound webhooks, point-in-time snapshots, and a bundled single-file Admin UI into a single package and CLI.
 
 ---
 
 ## Documentation Index
 
 - **[Core Architecture & Multi-App Isolation](./architecture-and-multi-app.md)**: `NodeStack` facade, `AppContext` service container, `AppManager` multi-tenant lifecycle, `MaintenanceGate`, and `ConfigService`/`EnvLoader`.
-- **[Database, Collections & Record Engine](./database-and-records.md)**: `DatabaseService` (SQLite WAL & system tables), `SchemaService` (`base`/`auth`/`view` collections), `RecordService` CRUD/hooks, `QueryParser` filters, `TypeGeneratorService`, and `SchemaInferenceService`.
+- **[Database, Collections & Record Engine](./database-and-records.md)**: `DatabaseService` (unified async drivers across SQLite/PostgreSQL/MSSQL), `SchemaService` (`base`/`auth`/`view` collections, `ViewQueryValidator`, `ViewSchemaInferrer`, dependency resolution), `RecordService` CRUD/hooks, `QueryFilterParser` filters, `TypeGenerator`, and `SchemaInferenceService`.
 - **[Authentication, Security & Access Rules](./auth-and-rules.md)**: `AuthService` (admins, auth collections, OAuth2, OTP/MFA), `RuleEngine` access expressions, `CryptoService` (`scrypt`, HS256 JWTs, AES-256-GCM), `RateLimiter`, and `SsrfGuard`.
-- **[Serverless Functions, Automation Flows & Queues](./functions-flows-and-queues.md)**: `FunctionService` VM sandbox (`ctx`), `CronScheduler`, `FlowService` DAG execution, and SQLite-backed `QueueService` jobs and dead-letter queue.
-- **[HTTP Server, REST API & Admin Dashboard](./http-and-admin-ui.md)**: `HttpServer`, `Router`, REST endpoint routes (`/api/...` and `/api/apps/:appSlug/...`), OpenAPI 3.0 generation, and the React Admin UI (`ui/`).
-- **[Plugins, Starter Templates & Client SDK](./plugins-templates-and-client-sdk.md)**: `PluginManager` and `PluginSdkContext`, built-in plugins (`s3-storage`, `smtp-email`, `stripe-payments`, `openai-assistant`, `csv-exporter`), starter templates (`ecommerce`, `blog`, `crm`), `MockDataService`, and `@nodestackapp/client`.
+- **[Serverless Functions, Automation Flows & Queues](./functions-flows-and-queues.md)**: `FunctionService` VM sandbox (`ctx`), `CronService`, `FlowService` state machines, and unified async `QueueService` jobs and dead-letter queue.
+- **[HTTP Server, REST API & Admin Dashboard](./http-and-admin-ui.md)**: `HttpServer`, Fastify controllers (`/api/...` and `/api/apps/:appSlug/...`), OpenAPI 3.0 generation, and the bundled Admin UI (`src/admin/ui/`).
+- **[Plugins, Starter Templates & Client SDK](./plugins-templates-and-client-sdk.md)**: `PluginManager` and `PluginSdkContext`, built-in plugins (`s3-storage`, `resend`, `stripe`, `chat-notifications`, `algolia`), starter templates (`ecommerce`, `blog`, `crm`), `MockDataService`, and `nodestack-client`.
 - **[Files, Realtime, Webhooks, Snapshots & Observability](./storage-and-operations.md)**: `FileStorageService`, `RealtimeService` (SSE), `WebhookService`, `SnapshotService`, `AuditLogService`, `AnalyticsService`, and `LogService`.
 
 ---
@@ -58,9 +58,9 @@ NodeStack (`nodestack` v2.7.0) is a TypeScript-native embedded backend stack bui
 | `src/files/`, `src/realtime/`, `src/webhooks/`, `src/snapshots/` | Local file storage, SSE subscriptions, outbound webhooks, and point-in-time snapshots |
 | `src/audit/`, `src/analytics/`, `src/logger/` | Audit logs (`AuditLogService`), system/traffic analytics (`AnalyticsService`), and buffered HTTP request logs (`LogService`) |
 | `src/plugins/`, `src/templates/`, `src/mock/`, `src/typegen/`, `src/docs/` | Plugin catalog & SDK, starter templates, Faker mock generator, TypeScript generator, and OpenAPI 3.0 generator |
-| `ui/` | Vite + React 19 + Tailwind CSS Admin UI (`/_/`), built into `dist/ui/` |
-| `packages/client/` | Official isomorphic TypeScript/JavaScript SDK (`@nodestackapp/client`) |
-| `examples/ecommerce-storefront/` | Reference e-commerce storefront powered by NodeStack and the `ecommerce` template |
+| `src/admin/ui/` | Modular HTML/CSS/JS Admin UI (`/_/`), bundled by `AdminUIBundler` into `dist/admin/ui/index.html` |
+| `packages/client/` | Official isomorphic TypeScript/JavaScript SDK (`nodestack-client`) |
+| `examples/ecommerce-react/` | Reference React e-commerce storefront & Store Manager showcase powered by NodeStack and the `ecommerce` template |
 | `tests/` | Vitest end-to-end and unit test suites |
 
 ---
@@ -99,7 +99,7 @@ Once running:
 | `nodestack mock <collection> [count]` | `seed` | Seeds realistic mock records (`default: 25`) using `MockDataService` (`--no-files`, `--no-relations`) |
 | `nodestack import-json <collection> <source>` | `import` | Infers a collection schema from a JSON file or inline JSON string and imports its records |
 | `nodestack template [name]` | `recipe` | Lists (`-l, --list`) or applies (`ecommerce`, `blog`, `crm`) starter templates (`--overwrite`) |
-| `nodestack collection [action] [name]` | `collections` | Lists collections and record counts, or deletes a collection and its files (`delete` / `rm` / `drop`) |
+| `nodestack collection [action] [name] [target]` | `collections` | Lists collections and record counts, renames (`rename <old> <new>`), or deletes a collection (`delete` / `rm` / `drop`), supporting `-f, --force` and `-c, --cascade` for SQL view dependencies |
 | `nodestack snapshots [action] [target]` | — | Lists, creates (`create` / `take`), restores (`restore` / `reset`), deletes (`delete`), or clears (`clear`) point-in-time snapshots |
 | `nodestack api-keys [action]` | `apikey` | Lists, creates, rotates, revokes, restores, deletes, or simulates/tests scoped M2M API keys (`list`, `create`, `rotate`, `revoke`, `restore`, `delete`, `test`) |
 | `nodestack db [action] [provider] [uri]` | — | Manages database engine status, tests connectivity, saves configuration, and performs live migration across SQLite, PostgreSQL, and MSSQL (`status`, `test`, `configure`, `switch`) |
@@ -137,8 +137,8 @@ async function main() {
   });
 
   // 1. Define a collection schema if it doesn't exist
-  if (!app.schema.getCollection('posts')) {
-    app.schema.createCollection({
+  if (!(await app.schema.getCollection('posts'))) {
+    await app.schema.createCollection({
       name: 'posts',
       type: 'base',
       schema: [
@@ -177,9 +177,12 @@ Defined in `package.json`:
 
 | Script | Command | Purpose |
 | :--- | :--- | :--- |
-| `npm run dev` | `tsx watch src/cli/cli.ts start --dev` | Runs the backend server in watch mode |
-| `npm run dev:ui` | `cd ui && npm run dev` | Runs the Vite React Admin UI dev server |
-| `npm run build` | `npm run build:server && npm run build:ui` | Compiles backend TypeScript (`tsc`) and bundles the Admin UI into `dist/ui` |
+| `npm run dev` | `tsx src/cli/cli.ts start` | Runs the backend server directly from TypeScript source |
+| `npm run build` | `npm run build:server && npm run build:client && npm run build:plugins && npm run docs:build` | Builds server + Admin UI (`dist/`), `nodestack-client`, official plugins, and Docusaurus docs |
+| `npm run build:server` | `tsc` + `AdminUIBundler.bundle('dist/admin/ui')` | Compiles backend TypeScript and bundles the single-file Admin UI into `dist/admin/ui/index.html` |
+| `npm run build:client` | `npm --workspace=packages/client run build` | Builds `nodestack-client` ESM/CJS bundles and TypeScript declarations |
+| `npm run build:plugins` | `node scripts/build-plugins.js` | Builds all official `@nodestackapp/plugin-*` packages |
 | `npm test` | `vitest run` | Runs the full Vitest test suite (`tests/*.test.ts`) |
-| `npm run demo` | `node scripts/start-demo.cjs` | Starts both the backend with the `ecommerce` template and the reference e-commerce storefront |
-| `npm run build:exe` | `node scripts/build-sea.mjs` | Bundles the server, UI, and native SQLite addon into a standalone Node.js Single Executable Application (`src/cli/sea-entry.ts`) |
+| `npm run demo:backend` | `node bin/nodestack.js start --template ecommerce` | Starts the backend pre-seeded with the `ecommerce` template |
+| `npm run demo:frontend` | `npm --prefix examples/ecommerce-react run dev` | Starts the Vite React e-commerce storefront dev server |
+| `npm run build:sea` | `node scripts/build-sea.js` | Bundles the server, Admin UI, and assets into a standalone Node.js Single Executable Application (`src/cli/sea-entry.ts`) |

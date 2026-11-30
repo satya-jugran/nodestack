@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:bd92096c208650c0723ed4af1b27d86eab9f5a8df1c46bbfc1efcf87cf8e4389",
+  "pageVersion": "sha256:468461c54076988141c9c596c28f671c2ed6cc9ec4756554f988088e9a58d988",
   "claims": [
     {
       "id": "claim_ddf66823442f460399dfeddeb5b19534",
@@ -8,11 +8,11 @@
       "evidence": [
         {
           "resource": "repo://src/auth/AuthService.ts",
-          "version": "repo-file-v1:sha256:a8ee37f87a42311465c51f021e9eb9d01184c6807cb6cf3874452baf668322fd"
+          "version": "repo-file-v1:sha256:bc44ad5ad29597aa1ff28125b82c86285f352634546302c4b7423d9818dca6a3"
         },
         {
           "resource": "repo://tests/auth-session-revocation.test.ts",
-          "version": "repo-file-v1:sha256:6fc5003789c6801400cbad37b251c8fff18aad5cdd11625393b0e5c48142e3a0"
+          "version": "repo-file-v1:sha256:f2fe3cf7cdbbec08ae610b6759cfaa76bc4479f5eccae64f6df4fcad0037e43f"
         }
       ]
     },
@@ -30,7 +30,7 @@
         },
         {
           "resource": "repo://tests/oauth2.test.ts",
-          "version": "repo-file-v1:sha256:d95efbc39a4535fa7937b6e6e2bb8be7cd57f5900b39f511d0183e2addd51b08"
+          "version": "repo-file-v1:sha256:625f446c1cd70a4714e906c09a5ac9440acecb6b5a141961d5c2c8b9875845e4"
         }
       ]
     },
@@ -40,11 +40,11 @@
       "evidence": [
         {
           "resource": "repo://src/auth/AuthService.ts",
-          "version": "repo-file-v1:sha256:a8ee37f87a42311465c51f021e9eb9d01184c6807cb6cf3874452baf668322fd"
+          "version": "repo-file-v1:sha256:bc44ad5ad29597aa1ff28125b82c86285f352634546302c4b7423d9818dca6a3"
         },
         {
           "resource": "repo://tests/oauth2.test.ts",
-          "version": "repo-file-v1:sha256:d95efbc39a4535fa7937b6e6e2bb8be7cd57f5900b39f511d0183e2addd51b08"
+          "version": "repo-file-v1:sha256:625f446c1cd70a4714e906c09a5ac9440acecb6b5a141961d5c2c8b9875845e4"
         }
       ]
     },
@@ -54,11 +54,11 @@
       "evidence": [
         {
           "resource": "repo://src/auth/ApiKeyService.ts",
-          "version": "repo-file-v1:sha256:d057af6a66c9d050fbfe5b8bc8b377334372e556e65aab4b5cbbc30a6a224394"
+          "version": "repo-file-v1:sha256:364660e8034bf2f1e20651f1d9a80105c88c2a817fccedef032146e636a24d77"
         },
         {
           "resource": "repo://tests/api-keys.test.ts",
-          "version": "repo-file-v1:sha256:cb8843522c7eeda5ebd71b132e47d495cbf95f2accecc53a5f58faa859b03251"
+          "version": "repo-file-v1:sha256:1c1397abc13008b2311540a680b791b134b357767bb5236b41a2095d9a9ace24"
         }
       ]
     },
@@ -68,7 +68,7 @@
       "evidence": [
         {
           "resource": "repo://src/auth/ApiKeyService.ts",
-          "version": "repo-file-v1:sha256:d057af6a66c9d050fbfe5b8bc8b377334372e556e65aab4b5cbbc30a6a224394"
+          "version": "repo-file-v1:sha256:364660e8034bf2f1e20651f1d9a80105c88c2a817fccedef032146e636a24d77"
         },
         {
           "resource": "repo://src/http/middleware/AuthMiddleware.ts",
@@ -76,7 +76,7 @@
         },
         {
           "resource": "repo://tests/api-keys.test.ts",
-          "version": "repo-file-v1:sha256:cb8843522c7eeda5ebd71b132e47d495cbf95f2accecc53a5f58faa859b03251"
+          "version": "repo-file-v1:sha256:1c1397abc13008b2311540a680b791b134b357767bb5236b41a2095d9a9ace24"
         }
       ]
     },
@@ -90,7 +90,7 @@
         },
         {
           "resource": "repo://src/rules/RuleEngine.ts",
-          "version": "repo-file-v1:sha256:670df07951b9d55c79c6657011ceaf32b7cef502b7b1dae495434692046a5c1a"
+          "version": "repo-file-v1:sha256:0f5f40dc40322635e42860b2e0ede62da0a6b679f8f6022f415e5659a5281d8c"
         },
         {
           "resource": "repo://tests/rule-builder.test.ts",
@@ -98,13 +98,27 @@
         },
         {
           "resource": "repo://tests/rules.test.ts",
-          "version": "repo-file-v1:sha256:01947da7622bd16a30d89e3ab461cbcc7161473c26ea5a2b29bcb8b710aefd6d"
+          "version": "repo-file-v1:sha256:691f137530f5ff46a4e86d378cd5cd5bf958ae9e8afdca8f6365bba169191de9"
+        }
+      ]
+    },
+    {
+      "id": "claim_dff60af0c4e34c4887650068872f0861",
+      "statement": "RuleEngine supports the !~ negative substring operator, fails closed in buildListFilter when referencing unknown identifiers outside schemaFields, supports dotted relation base-field matching, and exposes extractReferencedFields for validating view rule column references.",
+      "evidence": [
+        {
+          "resource": "repo://src/rules/RuleEngine.ts",
+          "version": "repo-file-v1:sha256:0f5f40dc40322635e42860b2e0ede62da0a6b679f8f6022f415e5659a5281d8c"
+        },
+        {
+          "resource": "repo://tests/rules.test.ts",
+          "version": "repo-file-v1:sha256:691f137530f5ff46a4e86d378cd5cd5bf958ae9e8afdca8f6365bba169191de9"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-21T11:41:59.603Z"
+    "at": "2026-11-30T08:06:46.481Z"
   }
 }

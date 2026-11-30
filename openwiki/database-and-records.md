@@ -4,12 +4,14 @@ title: "Database, Schema & Record Management"
 openwiki_generated: true
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-21T11:41:59.603Z
+    at: 2026-11-30T08:06:46.481Z
 sources:
   - id: openwiki-source-a7511f573894f05c34c471d2
     resource: repo://src/database/DatabaseService.ts
   - id: openwiki-source-05f796863461a6483aa773aa
     resource: repo://src/database/drivers/DriverRegistry.ts
+  - id: openwiki-source-dadde90914b0e9fddd7f440c
+    resource: repo://src/database/drivers/IDatabaseDriver.ts
   - id: openwiki-source-c1a0db389c1099e5b0450593
     resource: repo://src/database/drivers/NodeSqliteDriver.ts
   - id: openwiki-source-2f13f4932408126f9a4ca045
@@ -32,7 +34,19 @@ sources:
     resource: repo://src/schema/SchemaService.ts
   - id: openwiki-source-0135a8c502d832c59da98841
     resource: repo://src/schema/TypeGenerator.ts
-generated: { by: "doc-gen", at: "2026-11-21T11:41:59.603Z" }
+  - id: openwiki-source-ffdf6cfdace67c78b4d6a45e
+    resource: repo://src/schema/view/ViewQuerySecurityRules.ts
+  - id: openwiki-source-3e0e99f5ef32bd489ac4e03c
+    resource: repo://src/schema/ViewQueryValidator.ts
+  - id: openwiki-source-cd97d5aebf84ecade058d0ee
+    resource: repo://src/schema/ViewSchemaInferrer.ts
+  - id: openwiki-source-587a5195823628792724d165
+    resource: repo://tests/filter.test.ts
+  - id: openwiki-source-27be353b4ed9c5b70470c801
+    resource: repo://tests/view-collections.test.ts
+  - id: openwiki-source-be0073b886f913cc082dfdbd
+    resource: repo://tests/view-dependencies.test.ts
+generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 ---
 
 # Database, Schema & Record Management
@@ -55,23 +69,22 @@ NodeStack abstracts SQL execution across three primary engines via `ISqlDialect`
 
 ### `NodeSqliteDriver`
 
-`NodeSqliteDriver` (`src/database/drivers/NodeSqliteDriver.ts`) implements `IDatabaseDriver` (`src/database/drivers/IDatabaseDriver.ts`) on top of Node.js's built-in `node:sqlite` (`DatabaseSync`) module:
+`NodeSqliteDriver` (`src/database/drivers/NodeSqliteDriver.ts`) implements the unified async `IDatabaseDriver` (`src/database/drivers/IDatabaseDriver.ts`) on top of Node.js's built-in `node:sqlite` (`DatabaseSync`) module:
 
-- **Initialization & PRAGMAs**: When `init()` opens the SQLite database file (creating parent directories if disk-backed and not `:memory:`), it executes:
-  - `PRAGMA journal_mode = WAL;`
+- **Initialization & PRAGMAs**: When `NodeSqliteDriver` opens the SQLite database file (creating parent directories if disk-backed and not `:memory:`), it executes:
+  - `PRAGMA journal_mode = WAL;` (emitting a warning if disk storage falls back to another mode)
   - `PRAGMA foreign_keys = ON;`
   - `PRAGMA busy_timeout = 5000;`
-- **Parameter Sanitization**: Before binding parameters to prepared statements (`query`, `get`, `run`), `sanitizeParams()` converts `undefined` to `null` and booleans (`true` / `false`) to `1` / `0`.
-- **Nested Synchronous Transactions**: `transaction<T>(fn: () => T): T` manages transaction nesting via `transactionDepth`:
-  - At depth `0`, it executes `BEGIN IMMEDIATE`, runs `fn()`, and issues `COMMIT` (or `ROLLBACK` on error).
-  - At nested depths (`transactionDepth > 0`), it creates a savepoint (`SAVEPOINT sp_<depth>`), runs `fn()`, and issues `RELEASE SAVEPOINT sp_<depth>` (or `ROLLBACK TO SAVEPOINT sp_<depth>` on error).
-  - Passing an `AsyncFunction` or returning a `Promise`/thenable inside `transaction()` throws a descriptive error (`DatabaseService.transaction() only supports synchronous functions`) so locks are never held across async ticks.
+- **Parameter Sanitization & Async Prepared Statements**: `prepare(sql)` returns async statement methods (`all`, `get`, `run` returning `Promise`s), while `sanitizeParams()` converts `undefined` to `null` and booleans (`true` / `false`) to `1` / `0`. Optional sync helpers (`execSync`, `prepareSync`, `transactionSync`) are also available for legacy callers.
+- **Async Serialized & Nested Transactions**: `async transaction<T>(fn: (txDriver: IDatabaseDriver) => Promise<T> | T): Promise<T>` supports both async and sync callbacks:
+  - Top-level calls acquire an in-memory promise mutex (`acquireTxLock()`) to prevent interleaved async ticks on the shared SQLite handle, execute `BEGIN IMMEDIATE`, pass a scoped `txDriver`, and issue `COMMIT` (or `ROLLBACK` on error).
+  - Nested calls (`isTxDriver` or `transactionDepth > 0`) create a savepoint (`SAVEPOINT sp_<depth>`), run `await fn(this)`, and issue `RELEASE SAVEPOINT sp_<depth>` (or `ROLLBACK TO SAVEPOINT sp_<depth>` and release on error).
 
 ### `DatabaseService`
 
 `DatabaseService` (`src/database/DatabaseService.ts`) wraps `IDatabaseDriver` and adds operational controls:
 
-- **System Bootstrap**: `init()` initializes the underlying driver and runs `SystemMigrations.run(this.driver)`.
+- **System Bootstrap**: `await init()` initializes the underlying driver and runs `await SystemMigrations.run(this.driver)`.
 - **Maintenance & Fail-Closed Locking**: `lock(reason?)` and `unlock()` toggle an internal `isLocked` flag with an optional diagnostic reason string. While locked (e.g., during snapshot restores, database resets, or when a remote PostgreSQL/MSSQL database is unreachable on startup), `query`, `get`, `run`, `exec`, and `transaction` throw a `503 ServiceUnavailableError` (`this.lockReason` or `'Database is temporarily locked for maintenance / demo reset.'`) to prevent split-brain data corruption.
 - **Dynamic Driver Loading (`DriverPackageLoader`)**: Resolves optional driver packages (`pg`, `mssql`) dynamically at runtime via `loadDriverPackage`, throwing actionable error messages with installation commands when optional packages are missing.
 - **Migration Guards**: Database switching via `DatabaseController` guards against circular data migrations when the target SQLite database path is identical to the active database.
@@ -81,7 +94,7 @@ NodeStack abstracts SQL execution across three primary engines via `ISqlDialect`
 
 ### `SystemMigrations`
 
-`SystemMigrations.run()` (`src/database/migrations/SystemMigrations.ts`) runs inside a single transaction during `DatabaseService.init()` and bootstraps all internal metadata tables:
+`await SystemMigrations.run()` (`src/database/migrations/SystemMigrations.ts`) runs inside a single async `driver.transaction(...)` during `DatabaseService.init()` and bootstraps all internal metadata tables:
 
 | Table | Purpose |
 | :--- | :--- |
@@ -110,7 +123,7 @@ If no `users` collection exists, `SystemMigrations` seeds the default `users` `a
 - **Collection Types (`CollectionType`)**:
   - `'base'`: Standard data table with system columns `id TEXT PRIMARY KEY`, `created TEXT NOT NULL`, `updated TEXT NOT NULL`.
   - `'auth'`: User authentication table that adds `email TEXT UNIQUE`, `emailVisibility INTEGER DEFAULT 0`, `verified INTEGER DEFAULT 0`, `passwordHash TEXT NOT NULL`, and `tokenKey TEXT NOT NULL` alongside user-defined fields.
-  - `'view'`: Read-only or virtual collection definition.
+  - `'view'`: Read-only virtual collection backed by a validated SQL `SELECT`/`WITH` view across SQLite, PostgreSQL, and MSSQL (`options.viewQueries.{sqlite,postgres,mssql}`).
 - **Field Types (`FieldType`)**:
   - `'text'`, `'number'`, `'bool'`, `'email'`, `'url'`, `'date'`, `'select'`, `'json'`, `'file'`, `'relation'`.
   - **SQLite Column Type Mapping**: `number` maps to `NUMERIC`, `bool` maps to `INTEGER`, and all other field types map to `TEXT`.
@@ -125,14 +138,20 @@ If no `users` collection exists, `SystemMigrations` seeds the default `users` `a
 4. **Reserved FTS Metadata Names**: Custom fields cannot be named `_score`, `_snippet`, `_snippets`, start with `_snippet_`, or start with `__fts_`.
 5. **SQLite FTS5 Reserved Columns**: Enabling `fts: true` (or leaving `fts` enabled by default on a `text` field) on a field named `rank` or `rowid` is rejected to prevent SQLite FTS5 syntax collisions.
 
-### Dynamic DDL & Schema Synchronization
+### Dynamic DDL, Serialized Mutations & SQL View Collections
 
-- **`createCollection()`**: Validates fields, inserts the metadata row into `_collections`, executes `CREATE TABLE "<name>" (...)`, and builds the FTS5 index via `FtsService.syncCollection()`.
+All schema mutations and view previews are serialized through `SchemaService.runSerialized()` to prevent concurrent DDL races:
+
+- **`createCollection()`**: Validates fields, inserts the metadata row into `_collections`, executes `CREATE TABLE "<name>" (...)` (or `CREATE VIEW` for `type: 'view'`), and builds the FTS5 index via `FtsService.syncCollection()` for non-view collections.
 - **`updateCollection()`**:
-  - Supports renaming tables via `ALTER TABLE "<old>" RENAME TO "<new>"` after verifying no target table collision exists.
+  - Supports renaming tables/views after validating collection names and checking view dependencies (`computeDependentViews`).
   - Compares old and new `schema` arrays and dynamically issues `ALTER TABLE "<name>" ADD COLUMN "<field>" <SQLType>` for newly added fields.
-  - Re-synchronizes FTS5 virtual tables and triggers via `FtsService.syncCollection()`.
-- **`deleteCollection()`**: Refuses to delete collections marked `system: true`; otherwise drops FTS5 tables/triggers, removes the `_collections` entry, and executes `DROP TABLE IF EXISTS "<name>"`.
+  - Synchronizes `SELECT *` wildcard views (`syncWildcardViews`) when underlying base collection schemas drift, and re-synchronizes FTS5 virtual tables and triggers via `FtsService.syncCollection()`.
+- **`deleteCollection()`**: Refuses to delete collections marked `system: true`; checks dependent SQL views before dropping FTS5 tables/triggers, removing `_collections` metadata, and executing `DROP TABLE` / `DROP VIEW`.
+- **SQL View Validation, Lineage & Schema Inference (`ViewQueryValidator`, `ViewSchemaInferrer`, `src/schema/view/*`)**:
+  - `ViewQueryValidator` + modular pipeline (`ViewQueryLexer`, `ViewQueryReferenceExtractor`, `ViewQueryLineageAnalyzer`, `ViewQuerySecurityRules`, `ViewQueryRewriter`) enforces single-statement `SELECT`/`WITH` queries, blocks mutating/DDL keywords, restricted system/catalog tables (`_`, `sqlite_*`, `pg_catalog`, `information_schema`, `sys`, etc.), dangerous server functions (`load_extension`, `pg_read_file`, `dblink`, `openrowset`, etc.), restricted auth columns (`passwordHash`, `tokenKey`, `totpSecret`, `resetToken`, `verificationToken`, etc.), auth wildcard projections, and unmasked auth email leaks.
+  - `ViewSchemaInferrer` infers field definitions and schema diffs from view queries, while `SchemaService.previewViewQuery()` validates rules/queries and returns sample rows inside a rolled-back transaction.
+  - **Dependency Resolution (`force` & `cascade`)**: Renaming, updating, or deleting a collection referenced by SQL views rejects with a dependency conflict unless `force: true` is passed (and `cascade: true` to atomically drop or rewrite dependent views inside the transaction; PostgreSQL enforces `cascade: true` when dropping referenced tables).
 
 ---
 
@@ -156,7 +175,7 @@ If no `users` collection exists, `SystemMigrations` seeds the default `users` `a
 
 - **`TypeGenerator`** (`src/schema/TypeGenerator.ts`):
   - Generates end-to-end TypeScript definitions (`generateTypes()`) for all non-`_` collections.
-  - Emits `BaseSystemFields`, `AuthSystemFields`, string literal union types for `'select'` fields (`<Col><Field>Options`), `<Pascal>Record`, `<Pascal>Expand` (for `'relation'` fields), `<Pascal>Response`, a master `SchemaCollections` registry, and the `TypedRecord<T>` helper type.
+  - Emits `BaseSystemFields`, `AuthSystemFields`, string literal union types for `'select'` fields (`<Col><Field>Options`), `<Pascal>Record` (emitting standalone interfaces for `view` collections rather than extending `BaseSystemFields`, and marking `id` required when present), `<Pascal>Expand` (for `'relation'` fields), `<Pascal>Response`, a master `SchemaCollections` registry, and the `TypedRecord<T>` helper type.
 - **`OpenApiGenerator`** (`src/schema/OpenApiGenerator.ts`):
   - Generates an OpenAPI `3.0.3` specification (`generate(baseUrl, appName)` / `generateJson()`).
   - Automatically scopes paths to `/api` for the `default` app or `/api/apps/<appName>` for multi-tenant apps.
@@ -195,9 +214,9 @@ If no `users` collection exists, `SystemMigrations` seeds the default `users` `a
 
 - **`QueryFilterParser`** (`src/records/QueryFilterParser.ts`):
   - Compiles filter expressions (`=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`, `&&`, `||`, parentheses) into parameterized SQL `WHERE` clauses (`{ sql, params }`).
-  - Validates every referenced field name against `allowedFields` (system columns + collection schema fields) to prevent SQL injection.
+  - Validates every referenced field name against `allowedFields` (plus `id`, `created`, `updated` when `allowSystemFields` is `true`, throwing `400 AppError` for unknown filter fields) to prevent SQL injection and invalid queries.
   - Translates `~` and `!~` into `LIKE ? ESCAPE '\'` / `NOT LIKE ? ESCAPE '\'` (auto-wrapping literals in `%...%` when no `%` is present) and translates `= null` / `!= null` into `IS NULL` / `IS NOT NULL`.
-  - `parseSort(sortStr, allowedFields)` converts comma-separated sort strings (e.g., `-created,title`) into validated `ORDER BY "created" DESC, "title" ASC` clauses.
+  - `parseSort(sortStr, allowedFields, tablePrefix, dialect, allowSystemFields)` converts comma-separated sort strings (e.g., `-created,title`) into validated `ORDER BY` clauses and provides deterministic fallback sorting (`id ASC` or first valid view field `ASC`) for aggregate `view` collections that lack a `created` column.
 - **`FilterCodec`** (`src/records/FilterCodec.ts`):
   - Safely encodes and decodes filter expressions for URL transport (`~b64~<base64url>`) so WAFs, proxies, and reverse proxies do not block comparison operators or quotes in query strings.
 

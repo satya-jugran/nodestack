@@ -4,7 +4,7 @@ title: "Authentication, OAuth2, API Keys & Access Rules"
 openwiki_generated: true
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-21T11:41:59.603Z
+    at: 2026-11-30T08:06:46.481Z
 sources:
   - id: openwiki-source-46bed1e718db2844a20df5a0
     resource: repo://src/auth/ApiKeyService.ts
@@ -30,7 +30,7 @@ sources:
     resource: repo://tests/rule-builder.test.ts
   - id: openwiki-source-7a6d6991cdc34a8bbf49c67a
     resource: repo://tests/rules.test.ts
-generated: { by: "doc-gen", at: "2026-11-21T11:41:59.603Z" }
+generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 ---
 
 # Authentication, OAuth2, API Keys & Access Rules
@@ -124,7 +124,7 @@ Users can inspect or unlink social identities via `getExternalAuths(collectionNa
   - Looks up the key by `keyPrefix` using a 10-second in-memory `keyCache` before querying `_api_keys`.
   - Compares the HMAC-SHA256 hash of the presented token with `secretHash` using `crypto.timingSafeEqual`.
   - Checks `status === 'active'`, validates `expiresAt` (automatically marking expired keys as `status = 'expired'` in SQLite), and checks client IP against `allowedIps` (supporting exact IPs, `*`, `localhost`/`::1`, trailing-dot prefixes like `192.168.1.`, and `/24` CIDR notation).
-  - Buffers usage statistics (`lastUsedAt`, `lastUsedIp`, `totalRequests`) in memory and flushes them in a single SQLite transaction every 5 seconds (`usageFlushTimer`).
+  - Buffers usage statistics (`lastUsedAt`, `lastUsedIp`, `totalRequests`) in memory and flushes them in a single async `db.transaction(...)` every 5 seconds (`usageFlushTimer`).
 
 ### Roles & Granular Scopes (`hasScope`)
 
@@ -175,13 +175,15 @@ Every collection defines five access rules (`listRule`, `viewRule`, `createRule`
    - If `context.auth?.isAdmin` is `true`, always returns `true`.
    - If `rule === null` or `undefined`, returns `false`.
    - If `rule.trim() === ''`, returns `true`.
-   - Parses top-level `||` (OR) and `&&` (AND) operators respecting parentheses depth and escaped quotes, then evaluates binary comparisons (`!=`, `==`, `>=`, `<=`, `=`, `>`, `<`, `~`) or single boolean identifiers.
+   - Parses top-level `||` (OR) and `&&` (AND) operators respecting parentheses depth and escaped quotes, then evaluates binary comparisons (`!=`, `==`, `>=`, `<=`, `=`, `>`, `<`, `!~`, `~`) or single boolean identifiers (`!~` performs case-insensitive substring exclusion).
    - Resolves literals (quoted strings via `FilterCodec.decode`, numbers, `true`/`false`/`null`), context variables (`@request.auth.<prop>`, `@request.data.<prop>`, `@request.query.<prop>`), and bare field identifiers on `context.record` or `context.data` (enabling create rules like `@request.auth.id != "" && user = @request.auth.id` to validate incoming payload fields).
    - Normalizes SQLite integer booleans (`0` and `1`) when comparing against `true` or `false`.
 2. **Row-Level List Filtering (`buildListFilter(rule, context, schemaFields)`)** — used for `list`:
-   - Evaluates pure request-level comparisons (such as `@request.auth.id != ""`) immediately in memory. If a required request-level check fails, returns `{ allowed: false }` so the request is rejected with `403 ForbiddenError`.
-   - For comparisons referencing collection `schemaFields` (such as `user = @request.auth.id`), substitutes `@request.auth.*` and `@request.query.*` variables using `FilterCodec.encode` and emits a SQL-compatible filter string `{ allowed: true, filter: "user = 'usr_123'" }` that `RecordService` combines with any client-supplied query filter.
+   - Evaluates pure request-level comparisons (such as `@request.auth.id != ""`) immediately in memory. If a required request-level check fails, or if an expression references an unknown/unlisted field identifier outside `schemaFields`, `@request.*`, and literals, returns `{ allowed: false }` (fail-closed) so the request is rejected with `403 ForbiddenError`.
+   - For comparisons referencing collection `schemaFields` (including dotted relation base fields like `author.role` via `isSchemaField`), substitutes `@request.auth.*` and `@request.query.*` variables using `FilterCodec.encode` and emits a SQL-compatible filter string `{ allowed: true, filter: "user = 'usr_123'" }` that `RecordService` combines with any client-supplied query filter.
    - If an unconditional `||` branch passes for the caller (e.g. `@request.auth.role = "manager" || user = @request.auth.id` for a manager), `buildListFilter` returns `{ allowed: true, filter: undefined }` so no row filter restricts the result set.
+3. **Field Reference Extraction (`RuleEngine.extractReferencedFields(rule)`)**:
+   - Extracts record field names referenced by a rule expression (excluding literals and `@request.*` tokens) to validate that SQL view rules only reference columns present in the view's inferred schema.
 
 ### Rule Parsing & Serialization (`RuleBuilder`)
 

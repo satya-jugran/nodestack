@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:54f9885f4b3789e71dba79f213bb702233f83ba3e696089cdd29e1946accf54f",
+  "pageVersion": "sha256:bd2108a8937ae6c2289f20cfd46bc9239f306d08b1fa51f7f5cc83e2259bf0c0",
   "claims": [
     {
       "id": "claim_d8170633bd4a4cb798aa45ef105ae15f",
@@ -28,7 +28,7 @@
       "evidence": [
         {
           "resource": "repo://src/webhooks/WebhookService.ts",
-          "version": "repo-file-v1:sha256:c72236ff2d72116bc92d7163a03a1b04c6d5233414a2b9f5fe6c437c3f435097"
+          "version": "repo-file-v1:sha256:c39aae365e53ed4d8281cee2b6b01255e1c1dd5a0fddb0470f529247df4d52f6"
         }
       ]
     },
@@ -48,7 +48,7 @@
       "evidence": [
         {
           "resource": "repo://src/audit/AuditLogService.ts",
-          "version": "repo-file-v1:sha256:b92819acce2a5ac0cc2b42487c6d170e6909ee4f63ed082fe544c6ccb1ef6b85"
+          "version": "repo-file-v1:sha256:bdeb47bd432dd8e6a9c6793abec90b41773461832701a00cf9cb5e925dc6b91a"
         }
       ]
     },
@@ -58,17 +58,31 @@
       "evidence": [
         {
           "resource": "repo://src/analytics/AnalyticsService.ts",
-          "version": "repo-file-v1:sha256:4a80b963bb2d8e27dc817b790efb47fca66af9e36e9179cf05dda94456e900a5"
+          "version": "repo-file-v1:sha256:d22d2ecdb4adf9a30fefc8ceebf30d12f9f257f86341a5992da0af163767bb8d"
         },
         {
           "resource": "repo://src/logger/LogService.ts",
-          "version": "repo-file-v1:sha256:2f2b82f09f3a32f5825e1297d58541c84abf0e12b349a530a02d9454fc818ca8"
+          "version": "repo-file-v1:sha256:7979db44340a75c74d9454e46fff490f712528a70e4382caa73fa3764549f996"
+        }
+      ]
+    },
+    {
+      "id": "claim_fbc492a47bc14f378d3bdc858895efb4",
+      "statement": "LogicalSnapshotDriver omits view row dumps, drops post-snapshot views on restore, and recreates snapshot views inside an async transaction, while AnalyticsService.getDatabaseMetrics reports count: null for virtual SQL views.",
+      "evidence": [
+        {
+          "resource": "repo://src/analytics/AnalyticsService.ts",
+          "version": "repo-file-v1:sha256:d22d2ecdb4adf9a30fefc8ceebf30d12f9f257f86341a5992da0af163767bb8d"
+        },
+        {
+          "resource": "repo://src/snapshots/drivers/LogicalSnapshotDriver.ts",
+          "version": "repo-file-v1:sha256:0e49bf354904d0483897c33274d65cbdc0cfdffd7d13d434c8e00bcaac68dce5"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-21T11:41:59.603Z"
+    "at": "2026-11-30T08:06:46.481Z"
   }
 }

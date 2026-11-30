@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:1ea1314d549431409281c0d73057e29b85b08267af1dbd9ad28e440c728cc4da",
+  "pageVersion": "sha256:23ebd8e5bb213e6ed7a32f3225be4cde06209b60879df8c43544e97d0e7571c4",
   "claims": [
     {
       "id": "claim_8a8b9d89e7b340a4b9bb2285225cdc4e",
@@ -8,7 +8,7 @@
       "evidence": [
         {
           "resource": "repo://src/http/HttpServer.ts",
-          "version": "repo-file-v1:sha256:1292cea62300b61a67b3f0682fb9d5c597a9e88c219f2dba77cb661aff612b60"
+          "version": "repo-file-v1:sha256:2e953292ed76af58ca379bea7077da70a738130b4a018ed2c76687000c727af5"
         },
         {
           "resource": "repo://src/http/controllers/BaseController.ts",
@@ -16,11 +16,11 @@
         },
         {
           "resource": "repo://src/http/controllers/CollectionController.ts",
-          "version": "repo-file-v1:sha256:b75c72bddaaec35fe6d9157d2398b371ae931ad58ed11932577475210d602321"
+          "version": "repo-file-v1:sha256:317c058222ff6cfbc1a478d2caf29c6de421af7158391f7b4cd7e9c7b0caca0a"
         },
         {
           "resource": "repo://src/http/controllers/RecordController.ts",
-          "version": "repo-file-v1:sha256:6ca6b36f5cffe5fbf12280c3bcbb94aeddac871a3f38dd6742c637fe84880d2d"
+          "version": "repo-file-v1:sha256:c99d33847af43369aad11e829207c300a9c9f1292333de4ffce1fd056c410619"
         }
       ]
     },
@@ -50,7 +50,7 @@
       "evidence": [
         {
           "resource": "repo://src/admin/AdminUIBundler.ts",
-          "version": "repo-file-v1:sha256:f8f269b115240f7329af5f868047a3b57723fac2fc92572f679e64c2b0be3c77"
+          "version": "repo-file-v1:sha256:0cf2eb3e9da15e18b83a0674df3f41cc9ff5e18ceabb38c531f2a42f15a2a13d"
         },
         {
           "resource": "repo://src/admin/AdminUIService.ts",
@@ -67,10 +67,32 @@
           "version": "repo-file-v1:sha256:a9d56762affc29ce30a613134a2f9dcac609d41d05cdae580b90d59fdf989f01"
         }
       ]
+    },
+    {
+      "id": "claim_7250d040f73747ea8f5d656965659e45",
+      "statement": "CollectionController exposes POST /api/collections/preview-view and /api/apps/:appId/collections/preview-view plus validated force/cascade boolean flags on PATCH and DELETE, RecordController rejects write mutations to SQL view collections with HTTP 405, and AdminUIBundler bundles view-designer.js for SQL view authoring.",
+      "evidence": [
+        {
+          "resource": "repo://src/admin/ui/js/view-designer.js",
+          "version": "repo-file-v1:sha256:3471f0a849c4c8366e2dc03778a8e1c49bbb787c060ffd4a2c8a3ec55546bcd6"
+        },
+        {
+          "resource": "repo://src/http/HttpServer.ts",
+          "version": "repo-file-v1:sha256:2e953292ed76af58ca379bea7077da70a738130b4a018ed2c76687000c727af5"
+        },
+        {
+          "resource": "repo://src/http/controllers/CollectionController.ts",
+          "version": "repo-file-v1:sha256:317c058222ff6cfbc1a478d2caf29c6de421af7158391f7b4cd7e9c7b0caca0a"
+        },
+        {
+          "resource": "repo://src/http/controllers/RecordController.ts",
+          "version": "repo-file-v1:sha256:c99d33847af43369aad11e829207c300a9c9f1292333de4ffce1fd056c410619"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-21T11:41:59.603Z"
+    "at": "2026-11-30T08:06:46.481Z"
   }
 }

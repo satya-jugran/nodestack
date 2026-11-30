@@ -4,7 +4,7 @@ title: "Files, Realtime, Webhooks, Snapshots & Observability"
 openwiki_generated: true
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-21T11:41:59.603Z
+    at: 2026-11-30T08:06:46.481Z
 sources:
   - id: openwiki-source-f89e861107ff41a995cce15a
     resource: repo://src/analytics/AnalyticsService.ts
@@ -16,11 +16,13 @@ sources:
     resource: repo://src/logger/LogService.ts
   - id: openwiki-source-6c0b721a8d0cf209afc7a368
     resource: repo://src/realtime/RealtimeService.ts
+  - id: openwiki-source-82f3b1db921c9b79686c8c9d
+    resource: repo://src/snapshots/drivers/LogicalSnapshotDriver.ts
   - id: openwiki-source-58ef957edcb17f4848a92688
     resource: repo://src/snapshots/SnapshotService.ts
   - id: openwiki-source-42775f04299d5f47c666d7ad
     resource: repo://src/webhooks/WebhookService.ts
-generated: { by: "doc-gen", at: "2026-11-21T11:41:59.603Z" }
+generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 ---
 
 # Files, Realtime, Webhooks, Snapshots & Observability
@@ -126,7 +128,7 @@ When a webhook triggers (`executeDelivery`):
    - For methods with bodies (`POST`, `PUT`, `PATCH`, `DELETE`), the JSON payload is sent as the request body with `Content-Type: application/json`.
    - For body-free methods (`GET`, `HEAD`), `event`, `collection`, `action`, `recordId`, and `timestamp` are appended as URL query parameters.
 2. **HMAC-SHA256 Signature (`computeSignature`)**: If `webhook.secret` is non-empty, computes `sha256=<hex>` using `crypto.createHmac('sha256', secret)` over the request body (or over `targetUrl.searchParams.toString()` for `GET`/`HEAD`) and attaches it in the `X-NodeStack-Signature` header.
-3. **SSRF Guard**: Dispatches the HTTP request via `SsrfGuard.createGuardedFetch()` with a configurable `requestTimeoutMs` (default `10,000` ms) to block private/loopback IP ranges and DNS rebinding attacks.
+3. **SSRF Guard**: Dispatches the HTTP request with `User-Agent: NodeStack-Webhooks/2.8.0` via `SsrfGuard.createGuardedFetch()` with a configurable `requestTimeoutMs` (default `10,000` ms) to block private/loopback IP ranges and DNS rebinding attacks.
 4. **Delivery Logging**: Records the delivery outcome (`status: 'success' | 'failed'`, `statusCode`, `duration`, `attempt`, request headers/body, and response body truncated at `10,000` characters) in `_webhook_deliveries`.
 
 Additional management methods include `retryDelivery(deliveryId)` (which increments `attempt` and re-sends the recorded request payload), `testWebhook(webhookId)` (which fires a synthetic `webhook.test` payload), and `clearDeliveries(olderThanDays?)`.
@@ -165,6 +167,8 @@ All snapshot mutations (`createSnapshot`, `restoreSnapshot`, `deleteSnapshot`, `
   - Inside `maintenanceGate.executeExclusive()`: calls `db.lock()`, checkpoints WAL, closes the live SQLite connection (`db.close()`), copies `<snapDir>/data.db` over `db.getDbPath()`, deletes stale `-wal` and `-shm` files, replaces `storageDir` with `<snapDir>/storage`, and in a `finally` block calls `db.reconnect()` and `db.unlock()`.
   - Reinitializes system tables and refreshes active cron schedules from the restored database state.
   - Updates `activeSnapshotId` without deleting newer snapshots (allowing forward and backward jumping across snapshots) and emits `snapshot:restore` / `SNAPSHOT_RESTORE`.
+- **Logical Multi-DB Snapshots (`LogicalSnapshotDriver`)**:
+  - Skips dumping physical rows for `type: 'view'` collections; on `restore()` inside `await driver.transaction(...)`, drops views created after the snapshot, restores table rows (using PostgreSQL savepoints), and recreates validated snapshot views in topological dependency order.
 - **`getStatus(targetSnapshotId?)`**:
   - Compares live collection counts, record counts, file counts/bytes, and `computeStateHash()` against the target or active snapshot to report `collectionsDelta`, `recordsDelta`, `filesDelta`, `contentChanged`, and `isModified`.
 
@@ -190,14 +194,14 @@ All snapshot mutations (`createSnapshot`, `restoreSnapshot`, `deleteSnapshot`, `
 
 `LogService` records HTTP requests into the `_logs` table while minimizing SQLite write contention:
 - **In-Memory Write Buffer**: `logRequest(entry)` pushes `LogEntry` items (`id`, `method`, `url`, `status`, `duration`, `ip`, `userAgent`, `created`) into an in-memory buffer and prints color-coded output to stdout (skipping static `/_/` UI asset requests).
-- **Batch Flushing**: A background timer flushes the buffer inside a single SQLite transaction (`BEGIN IMMEDIATE ... COMMIT`) every `250ms` (`flushIntervalMs`) or immediately when the buffer reaches `50` entries (`maxBufferSize`).
+- **Batch Flushing & Shutdown**: A background timer flushes the buffer inside a single async `db.transaction(...)` every `250ms` (`flushIntervalMs`) or immediately when the buffer reaches `50` entries (`maxBufferSize`), and `await dispose()` awaits final log flushing on shutdown.
 - **Read Consistency**: `getLogs()` and `AnalyticsService.getMetrics()` call `flush()` before querying `_logs` so recent requests are immediately visible.
 - **Maintenance**: Supports `pruneLogs(olderThanDays)` and `clearLogs(olderThanDays?)`.
 
 ### `AnalyticsService` (`src/analytics/AnalyticsService.ts`)
 
 `AnalyticsService.getMetrics()` aggregates operational metrics for the Admin UI dashboard:
-- **`database`**: Sums the on-disk byte sizes of `data.db`, `data.db-wal`, and `data.db-shm` (`totalSizeBytes` and formatted `totalSizeFormatted`), total user collections count, total records count, and per-collection record counts (`collectionsBreakdown` sorted descending by count).
+- **`database`**: Sums the on-disk byte sizes of `data.db`, `data.db-wal`, and `data.db-shm` (or PostgreSQL/MSSQL schema storage sizes) into `totalSizeBytes`/`totalSizeFormatted`, total user collections count, total records count, and per-collection counts (`collectionsBreakdown` sorted descending by count, reporting `count: null` for virtual SQL views).
 - **`realtime`**: Active SSE client count via `realtimeService.getConnectedClientsCount()`.
 - **`traffic24h`**: Queries `_logs` over the last 24 hours (`datetime('now', '-23 hours')`) grouped by hour (`strftime('%Y-%m-%d %H:00:00', created)`), zero-filling missing hours to return 24 contiguous hourly buckets along with `totalRequests`, `errorRequests` (`status >= 400`), `successRequests`, `errorRate`, `avgDuration`, and `peakHourRequests`.
 - **`system`**: Node.js `process.uptime()`, `memoryUsage.rss`, `memoryUsage.heapTotal`, and `memoryUsage.heapUsed` (both raw bytes and human-readable strings).

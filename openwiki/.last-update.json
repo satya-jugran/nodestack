@@ -1,7 +1,7 @@
 {
-  "updatedAt": "2026-11-21T11:51:05.608Z",
+  "updatedAt": "2026-11-30T08:13:06.100Z",
   "command": "update",
-  "gitHead": "2c0e912cd1e896bc443c5d462b9f4a892f3dca17",
+  "gitHead": "d1909d7e812c08fc0f4d3833cc92ebba8c94e192",
   "model": "host-agent/doc-gen",
   "status": "complete",
   "language": "en"

@@ -4,7 +4,7 @@ title: "Serverless Functions, Workflows & Queues"
 openwiki_generated: true
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-21T11:41:59.603Z
+    at: 2026-11-30T08:06:46.481Z
 sources:
   - id: openwiki-source-e69860785030352a5a6b3062
     resource: repo://src/flows/FlowEngine.ts
@@ -28,14 +28,16 @@ sources:
     resource: repo://src/functions/security/SsrfGuard.ts
   - id: openwiki-source-8cfad6f2b730a2efc7a93c16
     resource: repo://src/queue/drivers/SqliteQueueDriver.ts
+  - id: openwiki-source-e0561bb15ca80de0e73bd239
+    resource: repo://src/queue/drivers/SyncQueueEngine.ts
   - id: openwiki-source-75c9cc054eb2d6fc3f07ef6a
     resource: repo://src/queue/QueueService.ts
-generated: { by: "doc-gen", at: "2026-11-21T11:41:59.603Z" }
+generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 ---
 
 # Serverless Functions, Workflows & Queues
 
-NodeStack includes a sandboxed WebAssembly serverless functions runtime (`QuickJsWasmRuntime`), an Amazon States Language (ASL)-inspired workflow state machine (`FlowEngine` & `FlowService`), and a dual-engine background job orchestrator (`QueueService`, `SyncQueueEngine`, and `AsyncQueueEngine`).
+NodeStack includes a sandboxed WebAssembly serverless functions runtime (`QuickJsWasmRuntime`), an Amazon States Language (ASL)-inspired workflow state machine (`FlowEngine` & `FlowService`), and a unified asynchronous background job orchestrator (`QueueService`, `SqliteQueueDriver`, and `AsyncQueueEngine`).
 
 ---
 
@@ -79,7 +81,7 @@ Each function in `_functions` configures:
   - Enforces heap limits via `vm.runtime.setMemoryLimit(memoryLimitBytes)` and CPU deadlines via `vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))`, returning `{ status: 'timeout', statusCode: 504 }` when interrupted.
   - Captures up to `50` console log lines (truncating individual entries at `500` characters).
   - Normalizes ES module (`export default async function(core, ctx)`), CommonJS (`module.exports = ...`), anonymous/arrow functions, and top-level return statements via `prepareUserCode()`.
-  - Exposes a Promise-based host bridge (`__raw_host_invoke` / `__resolve_host_call`) inside the guest VM under `globalThis.core` and `globalThis.ctx`:
+  - Exposes a Promise-based host bridge (`__raw_host_invoke` / `__resolve_host_call`) inside the guest VM under `globalThis.core` (`version: '2.8.0'`) and `globalThis.ctx`:
     - `core.sdk.collection(name).get / list / create / update / delete`
     - `core.sdk.queue` / `core.queue` / `ctx.queue` (`send`, `claim`, `complete`, `fail`, `touch`, `getJob` — blocking access to reserved `_system:*` queues from user functions)
     - `core.network.http.fetch / get / post` and global `fetch`
@@ -147,13 +149,13 @@ NodeStack's Flow Engine implements an Amazon States Language (ASL)-compatible wo
 
 ## Persistent Background Queues (`QueueService` & `SqliteQueueDriver`)
 
-`QueueService` (`src/queue/QueueService.ts`) and `SqliteQueueDriver` (`src/queue/drivers/SqliteQueueDriver.ts`), powered by `SyncQueueEngine` (SQLite) and `AsyncQueueEngine` (PostgreSQL / MSSQL), provide a database-driven background queue engine backed by `_queues` and `_queue_jobs`.
+`QueueService` (`src/queue/QueueService.ts`) and `SqliteQueueDriver` (`src/queue/drivers/SqliteQueueDriver.ts`) delegate to `AsyncQueueEngine` (with `SyncQueueEngine` retained as a `@deprecated` wrapper delegating to `AsyncQueueEngine` after `IDatabaseDriver` async unification), providing a unified database-driven background queue engine across SQLite, PostgreSQL, and MSSQL backed by `_queues` and `_queue_jobs`.
 
 ### Queue & Job Capabilities
 
-- **Stateless DB-Driven Architecture**: All durable configuration (`concurrency`, `visibilityTimeoutSeconds`, `maxAttempts`, `backoffDelayMs`, `deadLetterQueue`, `targetFunction`) and job leases live in SQLite. Idle queues consume zero memory; `QueueService` only wakes queues that have due `'queued'` jobs (`getQueuesWithPendingJobs()`).
+- **Stateless DB-Driven Architecture**: All durable configuration (`concurrency`, `visibilityTimeoutSeconds`, `maxAttempts`, `backoffDelayMs`, `deadLetterQueue`, `targetFunction`) and job leases live in the database, with `SqliteQueueDriver` tracking in-flight operations to drain cleanly on `close()`. Idle queues consume zero memory; `QueueService` only wakes queues that have due `'queued'` jobs (`getQueuesWithPendingJobs()`).
 - **Atomic Claiming & Priority Ordering (`claim`)**:
-  - Inside a SQLite transaction, `SqliteQueueDriver.claim()` checks active `'processing'` jobs with unexpired leases against `_queues.concurrency`, selects due `'queued'` candidates ordered by `priority DESC, availableAt ASC, rowid ASC`, assigns a unique `claimToken` (`crypto.randomUUID()`) and `leaseExpiresAt`, and increments `attempts`.
+  - Inside an async `db.transaction(...)`, `AsyncQueueEngine.claim()` checks active `'processing'` jobs with unexpired leases against `_queues.concurrency`, selects due `'queued'` candidates ordered by `priority DESC, availableAt ASC` (with `rowid` tie-breaker on SQLite or `id` on Postgres/MSSQL), assigns a unique `claimToken` (`crypto.randomUUID()`) and `leaseExpiresAt`, and increments `attempts`.
 - **Strict FIFO Partition Ordering (`strictOrder`)**:
   - When `strictOrder: true` is configured, messages sharing the same `groupKey` (partition key) execute in strict sequential FIFO order. Head-of-line blocking is isolated per partition without stalling independent partition groups. Poison messages in a strict partition can be unblocked via `forceSkip()`.
 - **Deduplication & Delayed Jobs (`send` / `sendBatch`)**:

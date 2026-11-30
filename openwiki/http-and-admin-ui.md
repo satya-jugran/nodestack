@@ -4,7 +4,7 @@ title: "HTTP Server, REST Controllers & Admin UI"
 openwiki_generated: true
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-21T11:41:59.603Z
+    at: 2026-11-30T08:06:46.481Z
 sources:
   - id: openwiki-source-4bb0492330e9cc8fed4432fd
     resource: repo://src/admin/AdminUIBundler.ts
@@ -12,6 +12,8 @@ sources:
     resource: repo://src/admin/AdminUIService.ts
   - id: openwiki-source-4b46e95a236dd9d00dd0594e
     resource: repo://src/admin/DocsService.ts
+  - id: openwiki-source-e3148a333735aababa736dc9
+    resource: repo://src/admin/ui/js/view-designer.js
   - id: openwiki-source-acead45f06ae0f2780006fee
     resource: repo://src/http/controllers/BaseController.ts
   - id: openwiki-source-826ff3541ab14fed6324dbe6
@@ -24,7 +26,7 @@ sources:
     resource: repo://src/http/middleware/AppResolutionMiddleware.ts
   - id: openwiki-source-3e62e37659aa60446b558759
     resource: repo://src/http/middleware/ChaosMiddleware.ts
-generated: { by: "doc-gen", at: "2026-11-21T11:41:59.603Z" }
+generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 ---
 
 # HTTP Server, REST Controllers & Admin UI
@@ -103,8 +105,8 @@ All controllers inherit from `BaseController` (`src/http/controllers/BaseControl
 | Controller | Key Endpoints (available at `/api/...` and `/api/apps/:appId/...`) | Responsibility |
 | :--- | :--- | :--- |
 | `AppController` | `GET/POST /api/apps`, `GET/PATCH/DELETE /api/apps/:appId` | Super-admin CRUD for multi-tenant `AppScope` workspaces. |
-| `CollectionController` | `GET/POST/PATCH/DELETE .../collections`, `POST .../collections/infer-schema`, `POST .../collections/import-json` | Manages collection schemas (`SchemaService`), cleans up collection storage files via `FileStorageService.deleteCollectionFiles()` prior to dropping tables, and runs JSON schema inference/import (`SchemaInferenceService`). |
-| `RecordController` | `GET/POST/PATCH/DELETE .../collections/:collection/records`, `GET .../export/:format?`, `POST .../import`, `POST .../generate-mock` | Handles JSON and `multipart/form-data` record CRUD (saving uploaded files via `FileStorageService.saveFile()`), CSV/JSON export and import (`CsvHelper`), and synthetic mock data generation (`MockDataService`). |
+| `CollectionController` | `GET/POST/PATCH/DELETE .../collections`, `POST .../collections/preview-view`, `POST .../collections/infer-schema`, `POST .../collections/import-json` | Manages collection schemas and SQL views (`SchemaService`), validates `force`/`cascade` dependency flags (requiring `force=true` when `cascade=true`), runs serialized dry-run view previews (`previewView`), cleans up collection storage files via `FileStorageService.deleteCollectionFiles()` prior to dropping tables, and runs JSON schema inference/import (`SchemaInferenceService`). |
+| `RecordController` | `GET/POST/PATCH/DELETE .../collections/:collection/records`, `GET .../export/:format?`, `POST .../import`, `POST .../generate-mock` | Handles JSON and `multipart/form-data` record CRUD (rejecting write mutations to `type: 'view'` collections with HTTP `405`, saving uploaded files via `FileStorageService.saveFile()`), CSV/JSON export and import (`CsvHelper`), and synthetic mock data generation (`MockDataService`). |
 | `AuthController` | `POST /api/admins/auth-with-password`, `POST /api/admins/create-initial`, `POST .../collections/:collection/auth-with-password`, `POST .../auth-with-oauth2` | Admin and collection user authentication, OAuth2 code exchange, and external auth linking. |
 | `ApiKeyController` | `GET/POST/PATCH/DELETE .../api-keys`, `POST .../api-keys/:id/rotate` | Scoped M2M API key management and rotation. |
 | `FunctionController` | `GET/POST/PATCH/DELETE .../functions`, `POST .../functions/:id/test`, `ALL .../functions/:name/invoke` | Serverless function CRUD, execution logs/stats, admin test runner, and public/authenticated HTTP invocation. |
@@ -116,7 +118,7 @@ All controllers inherit from `BaseController` (`src/http/controllers/BaseControl
 | `RealtimeController` | `GET/POST .../realtime` | Server-Sent Events (SSE) connection establishment and topic subscription management. |
 | `FileController` | `GET .../files/:collection/:recordId/:filename` | Streams stored record files with MIME type detection and path traversal protection. |
 | `AuditLogController` | `GET .../audit-logs`, `GET .../collections/:collection/records/:id/history`, `POST .../audit-logs/prune` | Queries global and per-record data mutation audit trails. |
-| `LogController` / `AnalyticsController` / `HealthController` / `TemplateController` | `GET/DELETE .../logs`, `GET .../metrics`, `GET /api/health`, `GET /api/settings`, `GET/POST .../templates` | Request logs, system/latency analytics, health probes, TypeScript definitions (`/api/types.d.ts`), and starter template installation. |
+| `LogController` / `AnalyticsController` / `HealthController` / `TemplateController` | `GET/DELETE .../logs`, `GET .../metrics`, `GET /api/health`, `GET /api/settings`, `GET/POST .../templates` | Request logs, system/latency analytics, health probes (`version: '2.8.0'`), TypeScript definitions (`/api/types.d.ts`), and starter template installation. |
 
 ---
 
@@ -128,7 +130,7 @@ All controllers inherit from `BaseController` (`src/http/controllers/BaseControl
 
 1. Reads `src/admin/ui/index.html`.
 2. Concatenates and inlines the 6 CSS stylesheets from `src/admin/ui/css/` (`codemirror.css`, `main.css`, `rules.css`, `analytics.css`, `webhooks.css`, `flows.css`) into a `<style>` block before `</head>`.
-3. Concatenates and inlines the 29 JavaScript modules from `src/admin/ui/js/` (`codemirror.js`, `state.js`, `theme.js`, `api.js`, `apps.js`, `rules.js`, `schema.js`, `records.js`, `modals.js`, `snapshots.js`, `database.js`, `analytics.js`, `views.js`, `collections.js`, `plugins.js`, `plugin-tester.js`, `command-palette.js`, `webhooks.js`, `functions.js`, `functions-tester.js`, `functions-workbench.js`, `flows.js`, `flows-designer.js`, `flows-designer-forms.js`, `flows-designer-modal.js`, `flows-designer-diagram.js`, `queues.js`, `cron.js`, `app.js`) into a `<script>` block before `</body>`.
+3. Concatenates and inlines the 31 JavaScript modules from `src/admin/ui/js/` (`codemirror.js`, `state.js`, `theme.js`, `api.js`, `apps.js`, `rules.js`, `schema.js`, `records.js`, `view-designer.js`, `modals.js`, `snapshots.js`, `analytics.js`, `views.js`, `collections.js`, `plugins.js`, `plugin-tester.js`, `command-palette.js`, `webhooks.js`, `functions.js`, `functions-tester.js`, `functions-workbench.js`, `flows.js`, `flows-designer.js`, `flows-designer-forms.js`, `flows-designer-modal.js`, `flows-designer-diagram.js`, `queues.js`, `cron.js`, `api-keys.js`, `database.js`, `app.js`) into a `<script>` block before `</body>`.
 
 ### `AdminUIService`
 
