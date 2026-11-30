@@ -14,6 +14,7 @@ export interface ViewInferenceParams {
   selectSql: string;
   existingCollections: CollectionModel[];
   overrides?: SchemaField[];
+  ignoreMissingOverrides?: boolean;
 }
 
 export interface ViewSchemaDiff {
@@ -30,7 +31,7 @@ export class ViewSchemaInferrer {
    * and SQLite expression/sample-row fallbacks.
    */
   public static infer(params: ViewInferenceParams): SchemaField[] | Promise<SchemaField[]> {
-    const { db, viewName, selectSql, existingCollections, overrides } = params;
+    const { db, viewName, selectSql, existingCollections, overrides, ignoreMissingOverrides } = params;
     const dialect = db.dialect;
 
     const rootDriver = typeof (db as any).getRootDriver === 'function'
@@ -72,6 +73,7 @@ export class ViewSchemaInferrer {
         analyzedRelation,
         dialectName: dialect.name,
         overrides,
+        ignoreMissingOverrides,
       });
     }
 
@@ -87,6 +89,7 @@ export class ViewSchemaInferrer {
         analyzedRelation,
         dialectName: dialect.name,
         overrides,
+        ignoreMissingOverrides,
       });
     })();
   }
@@ -98,8 +101,9 @@ export class ViewSchemaInferrer {
     analyzedRelation: AnalyzedRelation;
     dialectName: string;
     overrides?: SchemaField[];
+    ignoreMissingOverrides?: boolean;
   }): SchemaField[] {
-    const { columns, stmtCols, sampleRow, analyzedRelation, dialectName, overrides } = ctx;
+    const { columns, stmtCols, sampleRow, analyzedRelation, dialectName, overrides, ignoreMissingOverrides } = ctx;
 
     const stmtTypeByCol = new Map<string, string>();
     for (const sc of stmtCols) {
@@ -120,6 +124,7 @@ export class ViewSchemaInferrer {
         const clean = ov.name?.trim().toLowerCase();
         if (!clean) continue;
         if (colNames.size > 0 && !colNames.has(clean)) {
+          if (ignoreMissingOverrides) continue;
           throw new AppError(`View override field '${ov.name}' is not returned by viewQuery`, 400);
         }
         overrideMap.set(clean, ov);

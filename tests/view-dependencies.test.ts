@@ -517,6 +517,174 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         await asyncDb.close();
       }
     });
+
+    it('preserves dependent view schema overrides and custom options across sync and async cascade replays', async () => {
+      // 1. Sync cascade replay (SQLite)
+      schema.createCollection({
+        name: 'events',
+        type: 'base',
+        schema: [
+          { id: 'f_meta', name: 'meta', type: 'text' },
+          { id: 'f_kind', name: 'kind', type: 'text' },
+          { id: 'f_url', name: 'source_url', type: 'text' },
+          { id: 'f_note', name: 'secret_note', type: 'text' },
+        ],
+      });
+      schema.createCollection({
+        name: 'events_view',
+        type: 'view',
+        options: {
+          customSyncOpt: 'keep-sync',
+          viewQueries: {
+            sqlite: 'SELECT id, meta, kind, source_url, secret_note FROM events',
+          },
+        },
+        schema: [
+          { id: 'dep_meta', name: 'meta', type: 'json' },
+          { id: 'dep_kind', name: 'kind', type: 'select', options: { values: ['click', 'view'] } },
+          { id: 'dep_url', name: 'source_url', type: 'url' },
+          { id: 'dep_note', name: 'secret_note', type: 'text', options: { hidden: true } },
+        ],
+      });
+      schema.createCollection({
+        name: 'events_wildcard_view',
+        type: 'view',
+        options: {
+          viewQueries: { sqlite: 'SELECT * FROM events_view' },
+        },
+        schema: [
+          { id: 'wild_meta', name: 'meta', type: 'json', options: { hidden: true } },
+        ],
+      });
+
+      schema.updateCollection(
+        'events',
+        { name: 'tracked_events' },
+        { force: true, cascade: true }
+      );
+
+      const replayedSync = schema.getCollection('events_view')!;
+      expect(replayedSync.options?.customSyncOpt).toBe('keep-sync');
+      expect(replayedSync.options?.viewQueries?.sqlite).toContain('FROM tracked_events');
+      expect(replayedSync.schema.find((f) => f.name === 'meta')).toMatchObject({
+        id: 'dep_meta',
+        type: 'json',
+      });
+      expect(replayedSync.schema.find((f) => f.name === 'kind')).toMatchObject({
+        id: 'dep_kind',
+        type: 'select',
+        options: { values: ['click', 'view'] },
+      });
+      expect(replayedSync.schema.find((f) => f.name === 'source_url')).toMatchObject({
+        id: 'dep_url',
+        type: 'url',
+      });
+      expect(replayedSync.schema.find((f) => f.name === 'secret_note')).toMatchObject({
+        id: 'dep_note',
+        options: { hidden: true },
+      });
+
+      // Dropping secret_note from events_view with force+cascade keeps events_wildcard_view alive and preserves meta override
+      schema.updateCollection(
+        'events_view',
+        {
+          options: {
+            ...replayedSync.options,
+            viewQueries: { sqlite: 'SELECT id, meta, kind, source_url FROM tracked_events' },
+          },
+        },
+        { force: true, cascade: true }
+      );
+      const wildcardAfterDrop = schema.getCollection('events_wildcard_view')!;
+      expect(wildcardAfterDrop).toBeDefined();
+      expect(wildcardAfterDrop.schema.map((f) => f.name)).toEqual(['id', 'meta', 'kind', 'source_url']);
+      expect(wildcardAfterDrop.schema.find((f) => f.name === 'meta')).toMatchObject({
+        id: 'wild_meta',
+        type: 'json',
+        options: { hidden: true },
+      });
+
+      // 2. Async cascade replay
+      const innerDriver = new NodeSqliteDriver(':memory:');
+      const innerDialect = innerDriver.dialect;
+      const wrapPrepared = (sql: string) => {
+        const stmt = innerDriver.prepare(sql);
+        return {
+          all: async (...p: any[]) => stmt.all(...p),
+          get: async (...p: any[]) => stmt.get(...p),
+          run: async (...p: any[]) => stmt.run(...p),
+        };
+      };
+      const asyncDriver: any = {
+        dialect: Object.assign(Object.create(Object.getPrototypeOf(innerDialect)), innerDialect, {
+          name: 'mssql',
+          getViewColumnsSql: () => ({
+            sql: 'SELECT name, type FROM pragma_table_info(?)',
+            mapRow: (r: any) => ({ name: r.name, dataType: r.type || '' }),
+          }),
+        }),
+        isOpen: () => innerDriver.isOpen(),
+        close: () => innerDriver.close(),
+        exec: async (sql: string) => innerDriver.execSync(sql),
+        prepare: (sql: string) => wrapPrepared(sql),
+        transaction: async (fn: (tx: any) => Promise<any>) =>
+          innerDriver.transaction(async () => await fn(asyncDriver)),
+      };
+      const asyncDb = new DatabaseService(new ConfigService({ dataDir: testDir }), asyncDriver);
+      await asyncDb.init();
+      const asyncSchema = new SchemaService(asyncDb);
+
+      try {
+        await asyncSchema.createCollection({
+          name: 'async_src',
+          type: 'base',
+          schema: [
+            { id: 'a1', name: 'payload', type: 'text' },
+            { id: 'a2', name: 'tier', type: 'text' },
+            { id: 'a3', name: 'docs_url', type: 'text' },
+          ],
+        });
+        await asyncSchema.createCollection({
+          name: 'async_dep',
+          type: 'view',
+          options: {
+            customAsyncOpt: { badge: 'beta' },
+            viewQueries: { mssql: 'SELECT id, payload, tier, docs_url FROM async_src' },
+          },
+          schema: [
+            { id: 'ad_payload', name: 'payload', type: 'json', options: { hidden: true } },
+            { id: 'ad_tier', name: 'tier', type: 'select', options: { values: ['free', 'pro'] } },
+            { id: 'ad_url', name: 'docs_url', type: 'url' },
+          ],
+        });
+
+        await asyncSchema.updateCollection(
+          'async_src',
+          { name: 'async_src_v2' },
+          { force: true, cascade: true }
+        );
+
+        const replayedAsync = (await asyncSchema.getCollection('async_dep'))!;
+        expect(replayedAsync.options?.customAsyncOpt).toEqual({ badge: 'beta' });
+        expect(replayedAsync.options?.viewQueries?.mssql).toContain('FROM async_src_v2');
+        expect(replayedAsync.schema.find((f) => f.name === 'payload')).toMatchObject({
+          id: 'ad_payload',
+          type: 'json',
+          options: { hidden: true },
+        });
+        expect(replayedAsync.schema.find((f) => f.name === 'tier')).toMatchObject({
+          id: 'ad_tier',
+          type: 'select',
+          options: { values: ['free', 'pro'] },
+        });
+        expect(replayedAsync.schema.find((f) => f.name === 'docs_url')).toMatchObject({
+          id: 'ad_url',
+          type: 'url',
+        });
+      } finally {
+        await asyncDb.close();
+      }
+    });
   });
 
   describe('HTTP API, OpenAPI & Client SDK integration', () => {
@@ -1052,6 +1220,98 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       expect(
         calls.some((c) => c.method === 'PATCH' && c.url === '/api/collections/parent_view?force=true')
       ).toBe(true);
+    });
+
+    it('preserves existing col.options keys when saving an edited view in View Designer without leaking to create mode', async () => {
+      const sentBodies: Array<{ url: string; method: string; body: any }> = [];
+      const existingCol = {
+        id: 'v_custom',
+        name: 'custom_opts_view',
+        type: 'view',
+        schema: [{ id: 'id', name: 'id', type: 'text', required: true }],
+        options: {
+          customKey: 'preserve-me',
+          nestedMeta: { owner: 'bi', refreshSec: 60 },
+          viewQueries: {
+            sqlite: 'SELECT id FROM items',
+            postgres: 'SELECT id FROM items',
+          },
+        },
+      };
+
+      const fetchMock = vi.fn(async (url: string, init?: any) => {
+        const method = init?.method || 'GET';
+        if (init?.body) {
+          sentBodies.push({ url, method, body: JSON.parse(init.body) });
+        }
+        if (url === '/api/collections' && method === 'GET') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [existingCol],
+            text: async () => JSON.stringify([existingCol]),
+          };
+        }
+        if (url === '/api/collections/custom_opts_view' && method === 'PATCH') {
+          const parsed = JSON.parse(init.body);
+          const saved = { ...existingCol, name: parsed.name, options: parsed.options };
+          return { ok: true, status: 200, json: async () => saved, text: async () => JSON.stringify(saved) };
+        }
+        if (url === '/api/collections' && method === 'POST') {
+          const parsed = JSON.parse(init.body);
+          const saved = { id: 'v_new', name: parsed.name, type: 'view', schema: [], options: parsed.options };
+          return { ok: true, status: 201, json: async () => saved, text: async () => JSON.stringify(saved) };
+        }
+        return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
+      });
+
+      const { win, doc } = await createUiDom(fetchMock);
+      win.selectCollection = vi.fn();
+      win.state.collections = [existingCol];
+
+      win.openViewDesigner({ existingCol });
+      if (win.viewDesignerState.cmEditor) {
+        win.viewDesignerState.cmEditor.setValue('SELECT id, title FROM items');
+      } else {
+        win.viewDesignerState.viewQueries.sqlite = 'SELECT id, title FROM items';
+        const sqlTextarea = doc.getElementById('vd-sql-editor') as HTMLTextAreaElement;
+        if (sqlTextarea) sqlTextarea.value = 'SELECT id, title FROM items';
+      }
+      await win.saveViewDesigner();
+
+      const patchReq = sentBodies.find((b) => b.method === 'PATCH' && b.url === '/api/collections/custom_opts_view');
+      expect(patchReq).toBeDefined();
+      expect(patchReq!.body.options).toEqual({
+        customKey: 'preserve-me',
+        nestedMeta: { owner: 'bi', refreshSec: 60 },
+        viewQueries: {
+          sqlite: 'SELECT id, title FROM items',
+          postgres: 'SELECT id FROM items',
+        },
+      });
+      expect(patchReq!.body.schema).toBeUndefined();
+
+      // Subsequent create mode must not inherit customKey/nestedMeta from previous edit session
+      win.openViewDesigner();
+      const nameInput = doc.getElementById('vd-view-name') as HTMLInputElement;
+      nameInput.value = 'brand_new_view';
+      win.viewDesignerState.name = 'brand_new_view';
+      if (win.viewDesignerState.cmEditor) {
+        win.viewDesignerState.cmEditor.setValue('SELECT id FROM items');
+      } else {
+        win.viewDesignerState.viewQueries.sqlite = 'SELECT id FROM items';
+        const newTextarea = doc.getElementById('vd-sql-editor') as HTMLTextAreaElement;
+        if (newTextarea) newTextarea.value = 'SELECT id FROM items';
+      }
+      await win.saveViewDesigner();
+
+      const postReq = sentBodies.find((b) => b.method === 'POST' && b.url === '/api/collections');
+      expect(postReq).toBeDefined();
+      expect(postReq!.body.options).toEqual({
+        viewQueries: {
+          sqlite: 'SELECT id FROM items',
+        },
+      });
     });
   });
 

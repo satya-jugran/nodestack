@@ -460,7 +460,8 @@ export class SchemaService {
               viewName: targetName,
               selectSql: viewSql,
               existingCollections: allCols.filter((c: CollectionModel) => c.id !== current.id),
-              overrides: dto.schema,
+              overrides: dto.schema !== undefined ? dto.schema : current.schema,
+              ignoreMissingOverrides: dto.schema === undefined,
             });
             this.assertViewRulesValid(targetName, listRule, viewRule, newSchema);
           } else {
@@ -594,7 +595,8 @@ export class SchemaService {
           viewName: targetName,
           selectSql: validatedViewQuery,
           existingCollections: allCols.filter((c: CollectionModel) => c.id !== current.id),
-          overrides: dto.schema,
+          overrides: dto.schema !== undefined ? dto.schema : current.schema,
+          ignoreMissingOverrides: dto.schema === undefined,
         }) as SchemaField[];
         this.assertViewRulesValid(targetName, listRule, viewRule, newSchema);
       } else {
@@ -1654,6 +1656,8 @@ export class SchemaService {
           viewName: dep.name,
           selectSql: viewSql,
           existingCollections: allColsNow.filter((c) => c.id !== dep.id),
+          overrides: dep.schema,
+          ignoreMissingOverrides: true,
         }) as SchemaField[];
         this.assertViewRulesValid(dep.name, dep.listRule, dep.viewRule, nextSchema);
         this.db
@@ -1724,6 +1728,8 @@ export class SchemaService {
           viewName: dep.name,
           selectSql: viewSql,
           existingCollections: allColsNow.filter((c) => c.id !== dep.id),
+          overrides: dep.schema,
+          ignoreMissingOverrides: true,
         });
         this.assertViewRulesValid(dep.name, dep.listRule, dep.viewRule, nextSchema);
         await this.db

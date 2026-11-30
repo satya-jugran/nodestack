@@ -24,6 +24,7 @@
     activeDialect: 'sqlite',
     selectedTab: 'sqlite',
     viewQueries: { sqlite: '', postgres: '', mssql: '' },
+    existingOptions: null,
     initialSnapshot: '',
     tableFilter: '',
     expandedTables: {},
@@ -251,6 +252,10 @@
     viewDesignerState.name = opts.existingCol ? opts.existingCol.name : (opts.name || '');
 
     const existingQueries = opts.existingCol?.options?.viewQueries || {};
+    viewDesignerState.existingOptions =
+      opts.existingCol?.options && typeof opts.existingCol.options === 'object'
+        ? { ...opts.existingCol.options }
+        : null;
     viewDesignerState.viewQueries = {
       sqlite: existingQueries.sqlite || (active === 'sqlite' && !opts.existingCol ? 'SELECT\n  \nFROM ' : ''),
       postgres: existingQueries.postgres || (active === 'postgres' && !opts.existingCol ? 'SELECT\n  \nFROM ' : ''),
@@ -785,13 +790,22 @@
         const query = typeof buildForceCascadeQuery === 'function'
           ? buildForceCascadeQuery(force, cascade)
           : (force ? `?force=true${cascade ? '&cascade=true' : ''}` : '');
+        const existingCol = (typeof state !== 'undefined' && Array.isArray(state.collections))
+          ? state.collections.find((c) => c && c.name === viewDesignerState.originalName)
+          : null;
+        const baseOptions =
+          viewDesignerState.existingOptions && typeof viewDesignerState.existingOptions === 'object'
+            ? viewDesignerState.existingOptions
+            : (existingCol?.options && typeof existingCol.options === 'object' ? existingCol.options : {});
         saved = await api(`/api/collections/${encodeURIComponent(viewDesignerState.originalName)}${query}`, {
           method: 'PATCH',
           body: JSON.stringify({
             name,
-            options: { viewQueries: cleanedQueries },
+            options: { ...baseOptions, viewQueries: cleanedQueries },
           }),
         });
+        viewDesignerState.existingOptions =
+          saved?.options && typeof saved.options === 'object' ? { ...saved.options } : baseOptions;
         toast(`SQL View '${saved.name}' updated!`, 'success');
       } else {
         saved = await api('/api/collections', {

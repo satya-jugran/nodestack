@@ -2085,4 +2085,244 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       await targetDriver.close();
     });
   });
+
+  describe('View Schema Overrides Preservation on PATCH (Sync & Async)', () => {
+    it('preserves saved view field overrides (json/select/url, hidden, custom field IDs) and options when PATCH omits schema', async () => {
+      await schema.createCollection({
+        name: 'override_items',
+        type: 'base',
+        schema: [
+          { id: 'f_payload', name: 'payload', type: 'text' },
+          { id: 'f_status', name: 'status', type: 'text' },
+          { id: 'f_link', name: 'homepage', type: 'text' },
+          { id: 'f_secret', name: 'internal_note', type: 'text' },
+        ],
+        listRule: '',
+      });
+      await records.create(
+        'override_items',
+        {
+          id: 'item1',
+          payload: '{"ok":true}',
+          status: 'published',
+          homepage: 'https://example.com',
+          internal_note: 'top-secret',
+        },
+        { isAdmin: true }
+      );
+
+      const created = await schema.createCollection({
+        name: 'override_view',
+        type: 'view',
+        options: {
+          customMeta: { owner: 'analytics', pinned: true },
+          viewQueries: {
+            sqlite: 'SELECT id, payload, status, homepage, internal_note FROM override_items',
+          },
+        },
+        schema: [
+          { id: 'custom_id_payload', name: 'payload', type: 'json' },
+          {
+            id: 'custom_id_status',
+            name: 'status',
+            type: 'select',
+            options: { values: ['draft', 'published'] },
+          },
+          { id: 'custom_id_link', name: 'homepage', type: 'url' },
+          {
+            id: 'custom_id_note',
+            name: 'internal_note',
+            type: 'text',
+            options: { hidden: true },
+          },
+        ],
+        listRule: '',
+        viewRule: '',
+      });
+      expect(created.schema.find((f) => f.name === 'payload')).toMatchObject({
+        id: 'custom_id_payload',
+        type: 'json',
+      });
+
+      // 1. Rule-only PATCH omitting schema & options
+      const afterRulePatch = await schema.updateCollection('override_view', {
+        listRule: '@request.auth.id != "" || id != ""',
+      });
+      expect(afterRulePatch.options).toMatchObject({ customMeta: { owner: 'analytics', pinned: true } });
+      expect(afterRulePatch.schema.find((f) => f.name === 'payload')).toMatchObject({
+        id: 'custom_id_payload',
+        type: 'json',
+      });
+      expect(afterRulePatch.schema.find((f) => f.name === 'status')).toMatchObject({
+        id: 'custom_id_status',
+        type: 'select',
+        options: { values: ['draft', 'published'] },
+      });
+      expect(afterRulePatch.schema.find((f) => f.name === 'homepage')).toMatchObject({
+        id: 'custom_id_link',
+        type: 'url',
+      });
+      expect(afterRulePatch.schema.find((f) => f.name === 'internal_note')).toMatchObject({
+        id: 'custom_id_note',
+        type: 'text',
+        options: { hidden: true },
+      });
+
+      // 2. Rename PATCH omitting schema
+      const afterRename = await schema.updateCollection('override_view', {
+        name: 'override_view_renamed',
+      });
+      expect(afterRename.schema.find((f) => f.name === 'payload')?.id).toBe('custom_id_payload');
+      expect(afterRename.schema.find((f) => f.name === 'status')?.type).toBe('select');
+      expect(afterRename.schema.find((f) => f.name === 'homepage')?.type).toBe('url');
+      expect(afterRename.schema.find((f) => f.name === 'internal_note')?.options?.hidden).toBe(true);
+
+      // 3. Query edit PATCH omitting schema (drops homepage, adds literal tag)
+      const afterQueryEdit = await schema.updateCollection('override_view_renamed', {
+        options: {
+          ...afterRename.options,
+          viewQueries: {
+            sqlite: "SELECT id, payload, status, internal_note, 'v2' AS tag FROM override_items",
+          },
+        },
+      });
+      expect(afterQueryEdit.schema.map((f) => f.name)).toEqual([
+        'id',
+        'payload',
+        'status',
+        'internal_note',
+        'tag',
+      ]);
+      expect(afterQueryEdit.schema.find((f) => f.name === 'payload')).toMatchObject({
+        id: 'custom_id_payload',
+        type: 'json',
+      });
+      expect(afterQueryEdit.schema.find((f) => f.name === 'status')).toMatchObject({
+        id: 'custom_id_status',
+        type: 'select',
+        options: { values: ['draft', 'published'] },
+      });
+      expect(afterQueryEdit.schema.find((f) => f.name === 'internal_note')).toMatchObject({
+        id: 'custom_id_note',
+        options: { hidden: true },
+      });
+      expect(afterQueryEdit.options).toMatchObject({ customMeta: { owner: 'analytics', pinned: true } });
+
+      // Hidden flag continues to sanitize record output
+      const publicRows = await records.getList('override_view_renamed', {});
+      expect(publicRows.items[0].internal_note).toBeUndefined();
+
+      // 4. Explicit dto.schema with unknown field still rejects with 400
+      expect(() =>
+        schema.updateCollection('override_view_renamed', {
+          schema: [{ id: 'f_bad', name: 'nonexistent_col', type: 'text' }],
+        })
+      ).toThrow(/View override field 'nonexistent_col' is not returned by viewQuery/i);
+    });
+
+    it('preserves saved view field overrides across async updateCollection PATCH calls omitting schema', async () => {
+      const innerDriver = new NodeSqliteDriver(':memory:');
+      const innerDialect = innerDriver.dialect;
+      const wrapPrepared = (sql: string) => {
+        const stmt = innerDriver.prepare(sql);
+        return {
+          all: async (...p: any[]) => stmt.all(...p),
+          get: async (...p: any[]) => stmt.get(...p),
+          run: async (...p: any[]) => stmt.run(...p),
+        };
+      };
+      const asyncDriver: any = {
+        dialect: Object.assign(Object.create(Object.getPrototypeOf(innerDialect)), innerDialect, {
+          name: 'mssql',
+          getViewColumnsSql: () => ({
+            sql: 'SELECT name, type FROM pragma_table_info(?)',
+            mapRow: (r: any) => ({ name: r.name, dataType: r.type || '' }),
+          }),
+        }),
+        isOpen: () => innerDriver.isOpen(),
+        close: () => innerDriver.close(),
+        exec: async (sql: string) => innerDriver.execSync(sql),
+        prepare: (sql: string) => wrapPrepared(sql),
+        transaction: async (fn: (tx: any) => Promise<any>) =>
+          innerDriver.transaction(async () => await fn(asyncDriver)),
+      };
+
+      const asyncDb = new DatabaseService(new ConfigService({ dataDir: testDir }), asyncDriver);
+      await asyncDb.init();
+      const asyncSchema = new SchemaService(asyncDb);
+
+      try {
+        await asyncSchema.createCollection({
+          name: 'async_items',
+          type: 'base',
+          schema: [
+            { id: 'f1', name: 'payload', type: 'text' },
+            { id: 'f2', name: 'state', type: 'text' },
+            { id: 'f3', name: 'website', type: 'text' },
+          ],
+        });
+
+        await asyncSchema.createCollection({
+          name: 'async_view',
+          type: 'view',
+          options: {
+            customTag: 'keep-me',
+            viewQueries: { mssql: 'SELECT id, payload, state, website FROM async_items' },
+          },
+          schema: [
+            { id: 'ov_payload', name: 'payload', type: 'json', options: { hidden: true } },
+            { id: 'ov_state', name: 'state', type: 'select', options: { values: ['open', 'closed'] } },
+            { id: 'ov_site', name: 'website', type: 'url' },
+          ],
+          listRule: '',
+          viewRule: '',
+        });
+
+        const ruleUpdated = await asyncSchema.updateCollection('async_view', { viewRule: 'id != ""' });
+        expect(ruleUpdated.options?.customTag).toBe('keep-me');
+        expect(ruleUpdated.schema.find((f) => f.name === 'payload')).toMatchObject({
+          id: 'ov_payload',
+          type: 'json',
+          options: { hidden: true },
+        });
+        expect(ruleUpdated.schema.find((f) => f.name === 'state')).toMatchObject({
+          id: 'ov_state',
+          type: 'select',
+          options: { values: ['open', 'closed'] },
+        });
+        expect(ruleUpdated.schema.find((f) => f.name === 'website')).toMatchObject({
+          id: 'ov_site',
+          type: 'url',
+        });
+
+        // Query edit omitting schema that removes website and preserves payload/state overrides
+        const queryUpdated = await asyncSchema.updateCollection('async_view', {
+          options: {
+            ...ruleUpdated.options,
+            viewQueries: { mssql: 'SELECT id, payload, state FROM async_items' },
+          },
+        });
+        expect(queryUpdated.schema.map((f) => f.name)).toEqual(['id', 'payload', 'state']);
+        expect(queryUpdated.schema.find((f) => f.name === 'payload')).toMatchObject({
+          id: 'ov_payload',
+          type: 'json',
+          options: { hidden: true },
+        });
+        expect(queryUpdated.schema.find((f) => f.name === 'state')).toMatchObject({
+          id: 'ov_state',
+          type: 'select',
+          options: { values: ['open', 'closed'] },
+        });
+
+        // Explicit invalid schema override still fails with 400
+        await expect(
+          asyncSchema.updateCollection('async_view', {
+            schema: [{ id: 'bad', name: 'missing_col', type: 'text' }],
+          })
+        ).rejects.toThrow(/View override field 'missing_col' is not returned by viewQuery/i);
+      } finally {
+        await asyncDb.close();
+      }
+    });
+  });
 });
