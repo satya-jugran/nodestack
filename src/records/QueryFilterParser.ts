@@ -46,6 +46,11 @@ export class QueryFilterParser {
         if (allowedFields.has('id')) {
           return `ORDER BY ${defaultPrefix}${dialect.quoteIdentifier('id')} ASC`;
         }
+        for (const field of allowedFields) {
+          if (/^[a-zA-Z0-9_]+$/.test(field)) {
+            return `ORDER BY ${defaultPrefix}${dialect.quoteIdentifier(field)} ASC`;
+          }
+        }
         return '';
       }
       return tablePrefix

@@ -36,6 +36,30 @@ describe('QueryFilterParser', () => {
     expect(QueryFilterParser.parseSort('-created,title', allowed, 't', mssql)).toBe('ORDER BY [t].[created] DESC, [t].[title] ASC');
   });
 
+  it('should fall back deterministically on views without created or id', () => {
+    const sqlite = new SqliteDialect();
+    const pg = new PostgresDialect();
+    const mssql = new MssqlDialect();
+    const aggAllowed = new Set(['tier', 'order_count', 'total_spent']);
+
+    // Falls back to first schema column ASC across all dialects
+    expect(QueryFilterParser.parseSort(undefined, aggAllowed, undefined, sqlite, false)).toBe('ORDER BY "tier" ASC');
+    expect(QueryFilterParser.parseSort('', aggAllowed, undefined, pg, false)).toBe('ORDER BY "tier" ASC');
+    expect(QueryFilterParser.parseSort(undefined, aggAllowed, undefined, mssql, false)).toBe('ORDER BY [tier] ASC');
+    expect(QueryFilterParser.parseSort('nonexistent_col', aggAllowed, 't', mssql, false)).toBe('ORDER BY [t].[tier] ASC');
+
+    // View with id (no created) still falls back to id ASC
+    const withId = new Set(['tier', 'id']);
+    expect(QueryFilterParser.parseSort(undefined, withId, undefined, mssql, false)).toBe('ORDER BY [id] ASC');
+
+    // View with created still falls back to created DESC
+    const withCreated = new Set(['tier', 'created']);
+    expect(QueryFilterParser.parseSort(undefined, withCreated, undefined, sqlite, false)).toBe('ORDER BY created DESC');
+
+    // Empty allowedFields still returns empty string
+    expect(QueryFilterParser.parseSort(undefined, new Set(), undefined, mssql, false)).toBe('');
+  });
+
   it('should parse simple filter expressions', () => {
     const { clause, params } = QueryFilterParser.parseFilter("status = 'active'", allowed);
     expect(clause).toBe('WHERE "status" = ?');
