@@ -1,5 +1,14 @@
 import { ValidationError } from '../../core/errors/AppError';
 import {
+  SQL_FUNCTION_FROM_KEYWORDS,
+  SQL_NON_ALIAS_KEYWORDS,
+  advancePastUsingAndOn,
+  isUnquotedSqlIdent,
+  matchSqlJoinOrApplyOperator,
+  skipLeadingFromModifiers,
+  skipSqlTokenAlias,
+  skipSqlTokenModifiers,
+  skipSqlTokenParens,
   stripCommentsAndStringLiteralsOnly,
   tokenizeSql,
   unquoteIdentifier,
@@ -55,127 +64,60 @@ export function rewriteCollectionReference(rawQuery: string, oldName: string, ne
     }
   }
 
-  const clauseBoundaryKeywords = new Set([
-    'WHERE', 'GROUP', 'HAVING', 'WINDOW', 'ORDER', 'LIMIT', 'OFFSET', 'FETCH',
-    'UNION', 'EXCEPT', 'INTERSECT', 'FOR', 'INTO', 'SET', 'OPTION', 'QUALIFY',
-    'VALUES', 'SELECT', 'RETURNING', 'FROM',
-  ]);
-  const joinKeywords = new Set([
-    'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL', 'STRAIGHT_JOIN', 'APPLY',
-  ]);
-  const sqlKeywords = new Set([
-    ...clauseBoundaryKeywords,
-    ...joinKeywords,
-    'ON', 'USING', 'AS', 'WITH', 'INDEXED', 'NOT', 'TABLESAMPLE', 'LATERAL', 'ONLY', 'ROWS',
-  ]);
-
-  const skipTokenParens = (startPos: number): number => {
-    if (startPos >= nonWsIndices.length || tokens[nonWsIndices[startPos]].text !== '(') {
-      return startPos;
-    }
-    let depth = 1;
-    let p = startPos + 1;
-    while (p < nonWsIndices.length && depth > 0) {
-      const t = tokens[nonWsIndices[p]].text;
-      if (t === '(') depth++;
-      else if (t === ')') depth--;
-      p++;
-    }
-    return p;
-  };
-
-  const skipTokenModifiers = (p: number): number => {
-    while (p < nonWsIndices.length) {
-      const up = tokens[nonWsIndices[p]].text.toUpperCase();
-      if (up === 'WITH' && p + 1 < nonWsIndices.length) {
-        const nextTok = tokens[nonWsIndices[p + 1]].text;
-        if (nextTok.toUpperCase() === 'ORDINALITY') {
-          p += 2;
-          continue;
-        }
-        if (nextTok === '(') {
-          p = skipTokenParens(p + 1);
-          continue;
-        }
-      }
-      if (up === 'INDEXED' && p + 2 < nonWsIndices.length && tokens[nonWsIndices[p + 1]].text.toUpperCase() === 'BY') {
-        p += 3;
-        continue;
-      }
-      if (up === 'NOT' && p + 1 < nonWsIndices.length && tokens[nonWsIndices[p + 1]].text.toUpperCase() === 'INDEXED') {
-        p += 2;
-        continue;
-      }
-      if (up === 'TABLESAMPLE' && p + 2 < nonWsIndices.length && tokens[nonWsIndices[p + 2]].text === '(') {
-        p = skipTokenParens(p + 2);
-        if (p + 1 < nonWsIndices.length && tokens[nonWsIndices[p]].text.toUpperCase() === 'REPEATABLE' && tokens[nonWsIndices[p + 1]].text === '(') {
-          p = skipTokenParens(p + 1);
-        }
-        continue;
-      }
-      break;
-    }
-    return p;
-  };
-
-  const skipTokenAlias = (p: number): number => {
-    if (p >= nonWsIndices.length) return p;
-    const tok = tokens[nonWsIndices[p]];
-    if (tok.kind === 'ident' && tok.text.toUpperCase() === 'AS') {
-      if (p + 1 < nonWsIndices.length && tokens[nonWsIndices[p + 1]].kind === 'ident') {
-        p += 2;
-        p = skipTokenParens(p);
-      }
-      return p;
-    }
-    if (tok.kind === 'ident' && !sqlKeywords.has(tok.text.toUpperCase())) {
-      p += 1;
-      p = skipTokenParens(p);
-    }
-    return p;
-  };
-
   // 1. Rewrite FROM / JOIN / APPLY table identifiers (including after derived tables & TVFs)
+  const parenFuncStack: Array<string | null> = [];
+  const visitedJoinOps = new Set<number>();
+  let lastWordUpper: string | null = null;
   for (let n = 0; n < nonWsIndices.length; n++) {
     const tok = tokens[nonWsIndices[n]];
-    if (tok.kind !== 'ident') continue;
+    if (tok.text === '(') {
+      parenFuncStack.push(lastWordUpper);
+      lastWordUpper = null;
+      continue;
+    }
+    if (tok.text === ')') {
+      if (parenFuncStack.length > 0) parenFuncStack.pop();
+      lastWordUpper = null;
+      continue;
+    }
+    if (tok.kind !== 'ident') {
+      lastWordUpper = null;
+      continue;
+    }
+
     const upper = tok.text.toUpperCase();
-    const prevUpper = n > 0 ? tokens[nonWsIndices[n - 1]].text.toUpperCase() : '';
+    const prevUpper = n > 0 && tokens[nonWsIndices[n - 1]].kind === 'ident'
+      ? tokens[nonWsIndices[n - 1]].text.toUpperCase()
+      : '';
+    const unquoted = isUnquotedSqlIdent(tokens, nonWsIndices, n);
+    lastWordUpper = unquoted ? upper : null;
+
+    if (!unquoted) continue;
     const isApply = upper === 'APPLY' && (prevUpper === 'CROSS' || prevUpper === 'OUTER');
     if (upper !== 'FROM' && upper !== 'JOIN' && !isApply) continue;
-    if (upper === 'FROM' && (prevUpper === 'DISTINCT' || prevUpper === 'ROWS')) continue;
+    if (upper === 'FROM') {
+      const topFunc = parenFuncStack[parenFuncStack.length - 1] ?? null;
+      if (topFunc !== null && SQL_FUNCTION_FROM_KEYWORDS.has(topFunc)) continue;
+      if (prevUpper === 'DISTINCT' || prevUpper === 'ROWS') continue;
+    } else if (visitedJoinOps.has(n)) {
+      continue;
+    }
 
     let pos = n + 1;
     const isFrom = upper === 'FROM';
     while (pos < nonWsIndices.length) {
-      // Skip leading LATERAL / ONLY / ROWS FROM
-      while (pos < nonWsIndices.length) {
-        const leadUp = tokens[nonWsIndices[pos]].text.toUpperCase();
-        if (leadUp === 'LATERAL' || leadUp === 'ONLY') {
-          pos += 1;
-          continue;
-        }
-        if (
-          leadUp === 'ROWS' &&
-          pos + 2 < nonWsIndices.length &&
-          tokens[nonWsIndices[pos + 1]].text.toUpperCase() === 'FROM' &&
-          tokens[nonWsIndices[pos + 2]].text === '('
-        ) {
-          pos += 2;
-          continue;
-        }
-        break;
-      }
+      pos = skipLeadingFromModifiers(tokens, nonWsIndices, pos);
       if (pos >= nonWsIndices.length) break;
 
       const firstTok = tokens[nonWsIndices[pos]];
       if (firstTok.text === '(') {
-        pos = skipTokenParens(pos);
-        pos = skipTokenModifiers(pos);
-        pos = skipTokenAlias(pos);
-        pos = skipTokenModifiers(pos);
+        pos = skipSqlTokenParens(tokens, nonWsIndices, pos);
+        pos = skipSqlTokenModifiers(tokens, nonWsIndices, pos);
+        pos = skipSqlTokenAlias(tokens, nonWsIndices, pos);
+        pos = skipSqlTokenModifiers(tokens, nonWsIndices, pos);
       } else {
-        if (firstTok.kind !== 'ident' || sqlKeywords.has(firstTok.text.toUpperCase())) break;
+        if (firstTok.kind !== 'ident') break;
+        if (isUnquotedSqlIdent(tokens, nonWsIndices, pos) && SQL_NON_ALIAS_KEYWORDS.has(firstTok.text.toUpperCase())) break;
 
         // Consume optional schema qualifiers: schema.table
         let lastIdentPos = pos;
@@ -189,10 +131,7 @@ export function rewriteCollectionReference(rawQuery: string, oldName: string, ne
 
         const isTvf = lastIdentPos + 1 < nonWsIndices.length && tokens[nonWsIndices[lastIdentPos + 1]].text === '(';
         if (isTvf) {
-          pos = skipTokenParens(lastIdentPos + 1);
-          pos = skipTokenModifiers(pos);
-          pos = skipTokenAlias(pos);
-          pos = skipTokenModifiers(pos);
+          pos = skipSqlTokenParens(tokens, nonWsIndices, lastIdentPos + 1);
         } else {
           const tableTokIdx = nonWsIndices[lastIdentPos];
           const tableTok = tokens[tableTokIdx];
@@ -201,52 +140,23 @@ export function rewriteCollectionReference(rawQuery: string, oldName: string, ne
             tokens[tableTokIdx] = { ...tableTok, text: formatReplacement(tableTok.text) };
           }
           pos = lastIdentPos + 1;
-          pos = skipTokenModifiers(pos);
-          pos = skipTokenAlias(pos);
-          pos = skipTokenModifiers(pos);
         }
+        pos = skipSqlTokenModifiers(tokens, nonWsIndices, pos);
+        pos = skipSqlTokenAlias(tokens, nonWsIndices, pos);
+        pos = skipSqlTokenModifiers(tokens, nonWsIndices, pos);
       }
 
       if (!isFrom) break;
 
-      // Advance past optional USING (...) or ON <expr> before checking for comma-join
-      while (pos < nonWsIndices.length) {
-        const nextText = tokens[nonWsIndices[pos]].text;
-        const nextUp = nextText.toUpperCase();
-        if (nextUp === 'USING') {
-          pos = skipTokenParens(pos + 1);
-          continue;
-        }
-        if (nextUp === 'ON') {
-          pos += 1;
-          let depth = 0;
-          while (pos < nonWsIndices.length) {
-            const t = tokens[nonWsIndices[pos]].text;
-            if (t === '(') {
-              depth++;
-            } else if (t === ')') {
-              if (depth === 0) break;
-              depth--;
-            } else if (depth === 0) {
-              const tUp = t.toUpperCase();
-              if (t === ',' || t === ';' || clauseBoundaryKeywords.has(tUp)) break;
-              if (joinKeywords.has(tUp)) {
-                const isJoinOrApply =
-                  tUp !== 'LEFT' && tUp !== 'RIGHT'
-                    ? true
-                    : !(pos + 1 < nonWsIndices.length && tokens[nonWsIndices[pos + 1]].text === '(');
-                if (isJoinOrApply) break;
-              }
-            }
-            pos++;
-          }
-          continue;
-        }
-        break;
-      }
-
+      pos = advancePastUsingAndOn(tokens, nonWsIndices, pos);
       if (pos < nonWsIndices.length && tokens[nonWsIndices[pos]].text === ',') {
         pos += 1;
+        continue;
+      }
+      const joinOp = matchSqlJoinOrApplyOperator(tokens, nonWsIndices, pos);
+      if (joinOp) {
+        visitedJoinOps.add(joinOp.opPos);
+        pos = joinOp.nextPos;
         continue;
       }
       break;

@@ -1,13 +1,48 @@
 import { ColumnMetadata, DatabaseProvider, ISqlDialect } from './ISqlDialect';
+import { matchDollarQuoteTag } from '../../schema/view/ViewQueryLexer';
+
+export interface RewritePlaceholdersOptions {
+  rewritePlaceholders?: boolean;
+  quoteCamelCase?: boolean;
+}
+
+const PAREN_TARGET_KEYWORDS = new Set([
+  'INTO',
+  'TABLE',
+  'REFERENCES',
+  'CONSTRAINT',
+  'WITH',
+  'ON',
+]);
+
+function isNonFunctionParenTarget(sql: string, identStart: number): boolean {
+  let k = identStart - 1;
+  while (k >= 0 && /\s/.test(sql[k])) k--;
+  if (k < 0) return false;
+  if (sql[k] === ',') {
+    // Comma inside WITH cte1 (...), cte2 (...)
+    return false;
+  }
+  if (!/[a-zA-Z0-9_]/.test(sql[k])) return false;
+  let end = k + 1;
+  while (k >= 0 && /[a-zA-Z0-9_]/.test(sql[k])) k--;
+  const prevWord = sql.slice(k + 1, end).toUpperCase();
+  return PAREN_TARGET_KEYWORDS.has(prevWord);
+}
 
 export function rewritePlaceholdersToNumbered(
   sql: string,
-  formatter: (index: number) => string
+  formatter: (index: number) => string,
+  options?: RewritePlaceholdersOptions
 ): string {
+  const shouldRewritePlaceholders = options?.rewritePlaceholders !== false;
+  const shouldQuoteCamelCase = options?.quoteCamelCase !== false;
   let inSingleQuote = false;
+  let inEscapeSingleQuote = false;
+  let inDollarTag: string | null = null;
   let inDoubleQuote = false;
   let inLineComment = false;
-  let inBlockComment = false;
+  let blockCommentDepth = 0;
   let result = '';
   let paramIndex = 1;
 
@@ -21,12 +56,44 @@ export function rewritePlaceholdersToNumbered(
       continue;
     }
 
-    if (inBlockComment) {
-      result += char;
-      if (char === '*' && next === '/') {
-        result += next;
+    if (blockCommentDepth > 0) {
+      if (char === '/' && next === '*') {
+        blockCommentDepth++;
+        result += '/*';
         i++;
-        inBlockComment = false;
+      } else if (char === '*' && next === '/') {
+        blockCommentDepth--;
+        result += '*/';
+        i++;
+      } else {
+        result += char;
+      }
+      continue;
+    }
+
+    if (inDollarTag !== null) {
+      if (sql.startsWith(inDollarTag, i)) {
+        result += inDollarTag;
+        i += inDollarTag.length - 1;
+        inDollarTag = null;
+      } else {
+        result += char;
+      }
+      continue;
+    }
+
+    if (inEscapeSingleQuote) {
+      if (char === '\\' && i + 1 < sql.length) {
+        result += char + next;
+        i++;
+      } else if (char === "'" && next === "'") {
+        result += "''";
+        i++;
+      } else if (char === "'") {
+        result += char;
+        inEscapeSingleQuote = false;
+      } else {
+        result += char;
       }
       continue;
     }
@@ -64,10 +131,27 @@ export function rewritePlaceholdersToNumbered(
       continue;
     }
     if (char === '/' && next === '*') {
-      inBlockComment = true;
+      blockCommentDepth = 1;
       result += '/*';
       i++;
       continue;
+    }
+
+    if ((char === 'E' || char === 'e') && next === "'" && (i === 0 || !/[a-zA-Z0-9_]/.test(sql[i - 1]))) {
+      inEscapeSingleQuote = true;
+      result += char + next;
+      i++;
+      continue;
+    }
+
+    if (char === '$') {
+      const tag = matchDollarQuoteTag(sql, i);
+      if (tag) {
+        inDollarTag = tag;
+        result += tag;
+        i += tag.length - 1;
+        continue;
+      }
     }
 
     if (char === "'") {
@@ -82,13 +166,13 @@ export function rewritePlaceholdersToNumbered(
       continue;
     }
 
-    if (char === '?') {
+    if (char === '?' && shouldRewritePlaceholders) {
       result += formatter(paramIndex++);
       continue;
     }
 
     // Preserve and quote unquoted camelCase identifiers (e.g. listRule, passwordHash, emailVisibility)
-    if (/[a-zA-Z_]/.test(char)) {
+    if (shouldQuoteCamelCase && /[a-zA-Z_]/.test(char)) {
       const prevChar = i > 0 ? sql[i - 1] : '';
       if (!/[a-zA-Z0-9_"\[]/.test(prevChar)) {
         let word = '';
@@ -98,9 +182,14 @@ export function rewritePlaceholdersToNumbered(
           j++;
         }
         if (/^[a-z]+[A-Z][a-zA-Z0-9]*$/.test(word)) {
-          result += `"${word}"`;
-          i = j - 1;
-          continue;
+          let k = j;
+          while (k < sql.length && /\s/.test(sql[k])) k++;
+          const isFunctionCall = sql[k] === '(' && !isNonFunctionParenTarget(sql, i);
+          if (!isFunctionCall) {
+            result += `"${word}"`;
+            i = j - 1;
+            continue;
+          }
         }
       }
     }

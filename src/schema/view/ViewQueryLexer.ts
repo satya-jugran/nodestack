@@ -430,3 +430,212 @@ export function tokenizeSql(rawQuery: string): SqlToken[] {
   }
   return tokens;
 }
+
+export const SQL_CLAUSE_BOUNDARY_KEYWORDS = new Set([
+  'WHERE', 'GROUP', 'HAVING', 'WINDOW', 'ORDER', 'LIMIT', 'OFFSET', 'FETCH',
+  'UNION', 'EXCEPT', 'INTERSECT', 'FOR', 'INTO', 'SET', 'OPTION', 'QUALIFY',
+  'VALUES', 'SELECT', 'RETURNING', 'FROM',
+]);
+
+export const SQL_JOIN_KEYWORDS = new Set([
+  'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL', 'STRAIGHT_JOIN', 'APPLY',
+]);
+
+export const SQL_NON_ALIAS_KEYWORDS = new Set([
+  ...SQL_CLAUSE_BOUNDARY_KEYWORDS,
+  ...SQL_JOIN_KEYWORDS,
+  'ON', 'USING', 'AS', 'WITH', 'INDEXED', 'NOT', 'TABLESAMPLE', 'LATERAL', 'ONLY', 'ROWS',
+]);
+
+export const SQL_FUNCTION_FROM_KEYWORDS = new Set(['EXTRACT', 'TRIM', 'SUBSTRING', 'OVERLAY']);
+
+export function isUnquotedSqlIdent(tokens: SqlToken[], indices: number[], pos: number): boolean {
+  const t = tokens[indices[pos]];
+  return (
+    t.kind === 'ident' &&
+    !t.text.startsWith('"') &&
+    !t.text.startsWith('[') &&
+    !t.text.startsWith('`')
+  );
+}
+
+export function skipSqlTokenParens(tokens: SqlToken[], indices: number[], startPos: number): number {
+  if (startPos >= indices.length || tokens[indices[startPos]].text !== '(') {
+    return startPos;
+  }
+  let depth = 1;
+  let p = startPos + 1;
+  while (p < indices.length && depth > 0) {
+    const t = tokens[indices[p]].text;
+    if (t === '(') depth++;
+    else if (t === ')') depth--;
+    p++;
+  }
+  return p;
+}
+
+export function skipSqlTokenModifiers(tokens: SqlToken[], indices: number[], startPos: number): number {
+  let p = startPos;
+  while (p < indices.length) {
+    const up = tokens[indices[p]].text.toUpperCase();
+    if (up === 'WITH' && p + 1 < indices.length) {
+      const nextTok = tokens[indices[p + 1]].text;
+      if (nextTok.toUpperCase() === 'ORDINALITY') {
+        p += 2;
+        continue;
+      }
+      if (nextTok === '(') {
+        p = skipSqlTokenParens(tokens, indices, p + 1);
+        continue;
+      }
+    }
+    if (up === 'INDEXED' && p + 2 < indices.length && tokens[indices[p + 1]].text.toUpperCase() === 'BY') {
+      p += 3;
+      continue;
+    }
+    if (up === 'NOT' && p + 1 < indices.length && tokens[indices[p + 1]].text.toUpperCase() === 'INDEXED') {
+      p += 2;
+      continue;
+    }
+    if (up === 'TABLESAMPLE' && p + 2 < indices.length && tokens[indices[p + 2]].text === '(') {
+      p = skipSqlTokenParens(tokens, indices, p + 2);
+      if (p + 1 < indices.length && tokens[indices[p]].text.toUpperCase() === 'REPEATABLE' && tokens[indices[p + 1]].text === '(') {
+        p = skipSqlTokenParens(tokens, indices, p + 1);
+      }
+      continue;
+    }
+    break;
+  }
+  return p;
+}
+
+export function skipSqlTokenAlias(tokens: SqlToken[], indices: number[], startPos: number): number {
+  let p = startPos;
+  if (p >= indices.length) return p;
+  const tok = tokens[indices[p]];
+  if (tok.kind === 'ident' && tok.text.toUpperCase() === 'AS') {
+    if (p + 1 < indices.length && tokens[indices[p + 1]].kind === 'ident') {
+      p += 2;
+      p = skipSqlTokenParens(tokens, indices, p);
+    }
+    return p;
+  }
+  if (tok.kind === 'ident' && (!isUnquotedSqlIdent(tokens, indices, p) || !SQL_NON_ALIAS_KEYWORDS.has(tok.text.toUpperCase()))) {
+    p += 1;
+    p = skipSqlTokenParens(tokens, indices, p);
+  }
+  return p;
+}
+
+export function matchSqlJoinOrApplyOperator(
+  tokens: SqlToken[],
+  indices: number[],
+  p: number
+): { nextPos: number; opPos: number } | null {
+  if (p >= indices.length || !isUnquotedSqlIdent(tokens, indices, p)) return null;
+  const first = tokens[indices[p]].text.toUpperCase();
+  if (first === 'JOIN' || first === 'STRAIGHT_JOIN') {
+    return { nextPos: p + 1, opPos: p };
+  }
+  if (first === 'INNER' || first === 'CROSS') {
+    if (p + 1 < indices.length && isUnquotedSqlIdent(tokens, indices, p + 1)) {
+      const second = tokens[indices[p + 1]].text.toUpperCase();
+      if (second === 'JOIN' || (first === 'CROSS' && second === 'APPLY')) {
+        return { nextPos: p + 2, opPos: p + 1 };
+      }
+    }
+    return null;
+  }
+  if (first === 'OUTER') {
+    if (p + 1 < indices.length && isUnquotedSqlIdent(tokens, indices, p + 1) && tokens[indices[p + 1]].text.toUpperCase() === 'APPLY') {
+      return { nextPos: p + 2, opPos: p + 1 };
+    }
+    return null;
+  }
+  if (first === 'LEFT' || first === 'RIGHT' || first === 'FULL') {
+    let q = p + 1;
+    if (q < indices.length && isUnquotedSqlIdent(tokens, indices, q) && tokens[indices[q]].text.toUpperCase() === 'OUTER') {
+      q += 1;
+    }
+    if (q < indices.length && isUnquotedSqlIdent(tokens, indices, q) && tokens[indices[q]].text.toUpperCase() === 'JOIN') {
+      return { nextPos: q + 1, opPos: q };
+    }
+    return null;
+  }
+  if (first === 'NATURAL') {
+    let q = p + 1;
+    if (q < indices.length && isUnquotedSqlIdent(tokens, indices, q)) {
+      const dir = tokens[indices[q]].text.toUpperCase();
+      if (dir === 'INNER') {
+        q += 1;
+      } else if (dir === 'LEFT' || dir === 'RIGHT' || dir === 'FULL') {
+        q += 1;
+        if (q < indices.length && isUnquotedSqlIdent(tokens, indices, q) && tokens[indices[q]].text.toUpperCase() === 'OUTER') {
+          q += 1;
+        }
+      }
+    }
+    if (q < indices.length && isUnquotedSqlIdent(tokens, indices, q) && tokens[indices[q]].text.toUpperCase() === 'JOIN') {
+      return { nextPos: q + 1, opPos: q };
+    }
+    return null;
+  }
+  return null;
+}
+
+export function advancePastUsingAndOn(tokens: SqlToken[], indices: number[], startPos: number): number {
+  let pos = startPos;
+  while (pos < indices.length) {
+    const nextText = tokens[indices[pos]].text;
+    const nextUp = isUnquotedSqlIdent(tokens, indices, pos) ? nextText.toUpperCase() : '';
+    if (nextUp === 'USING') {
+      pos = skipSqlTokenParens(tokens, indices, pos + 1);
+      continue;
+    }
+    if (nextUp === 'ON') {
+      pos += 1;
+      let depth = 0;
+      while (pos < indices.length) {
+        const t = tokens[indices[pos]].text;
+        if (t === '(') {
+          depth++;
+        } else if (t === ')') {
+          if (depth === 0) break;
+          depth--;
+        } else if (depth === 0) {
+          if (t === ',' || t === ';') break;
+          if (isUnquotedSqlIdent(tokens, indices, pos)) {
+            const tUp = t.toUpperCase();
+            if (SQL_CLAUSE_BOUNDARY_KEYWORDS.has(tUp) || matchSqlJoinOrApplyOperator(tokens, indices, pos)) break;
+          }
+        }
+        pos++;
+      }
+      continue;
+    }
+    break;
+  }
+  return pos;
+}
+
+export function skipLeadingFromModifiers(tokens: SqlToken[], indices: number[], startPos: number): number {
+  let pos = startPos;
+  while (pos < indices.length && isUnquotedSqlIdent(tokens, indices, pos)) {
+    const leadUp = tokens[indices[pos]].text.toUpperCase();
+    if (leadUp === 'LATERAL' || leadUp === 'ONLY') {
+      pos += 1;
+      continue;
+    }
+    if (
+      leadUp === 'ROWS' &&
+      pos + 2 < indices.length &&
+      tokens[indices[pos + 1]].text.toUpperCase() === 'FROM' &&
+      tokens[indices[pos + 2]].text === '('
+    ) {
+      pos += 2;
+      continue;
+    }
+    break;
+  }
+  return pos;
+}

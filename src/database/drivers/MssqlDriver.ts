@@ -3,6 +3,20 @@ import { IDatabaseDriver, IPreparedStatement, RunResult } from './IDatabaseDrive
 import { ISqlDialect } from '../dialects/ISqlDialect';
 import { MssqlDialect } from '../dialects/MssqlDialect';
 import { loadDriverPackage } from './DriverPackageLoader';
+import {
+  SQL_FUNCTION_FROM_KEYWORDS,
+  SQL_NON_ALIAS_KEYWORDS,
+  advancePastUsingAndOn,
+  isUnquotedSqlIdent,
+  matchSqlJoinOrApplyOperator,
+  skipLeadingFromModifiers,
+  skipSqlTokenAlias,
+  skipSqlTokenModifiers,
+  skipSqlTokenParens,
+  stripCommentsAndStringLiteralsOnly,
+  tokenizeSql,
+} from '../../schema/view/ViewQueryLexer';
+import { extractCteNames } from '../../schema/view/ViewQueryReferenceExtractor';
 
 export interface MssqlDriverOptions {
   connectionString?: string;
@@ -200,56 +214,282 @@ export class MssqlDriver implements IDatabaseDriver {
     return this.pool;
   }
 
+  private static unquoteRawIdentifier(raw: string): string {
+    const t = raw.trim();
+    if (t.startsWith('[') && t.endsWith(']') && t.length >= 2) {
+      return t.slice(1, -1).replace(/\]\]/g, ']');
+    }
+    if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
+      return t.slice(1, -1).replace(/""/g, '"');
+    }
+    if (t.startsWith('`') && t.endsWith('`') && t.length >= 2) {
+      return t.slice(1, -1).replace(/``/g, '`');
+    }
+    return t;
+  }
+
   public qualifySql(sql: string): string {
     if (!this.schemaName || this.schemaName === 'dbo') {
       return sql;
     }
     const s = this.schemaName;
-    let out = sql.replace(/\bSCHEMA_NAME\(\)/gi, `'${s}'`);
+    const noStringSql = stripCommentsAndStringLiteralsOnly(sql, 'mssql');
+    const cteNames = extractCteNames(noStringSql);
+    const tokens = tokenizeSql(sql);
 
-    // Collect CTE names so they are not erroneously schema-qualified
-    const cteNames = new Set<string>();
-    const cteRegex = /(?:^|\bWITH|,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\([^)]*\))?\s+AS\s*\(/gi;
-    let cteMatch: RegExpExecArray | null;
-    while ((cteMatch = cteRegex.exec(out)) !== null) {
-      cteNames.add(cteMatch[1].toLowerCase());
+    // Keep identifiers, punctuation, and string literals in the token stream; skip whitespace and comments
+    const activeIndices: number[] = [];
+    for (let idx = 0; idx < tokens.length; idx++) {
+      const tok = tokens[idx];
+      if (tok.kind === 'ws') continue;
+      if (tok.kind === 'verbatim' && (tok.text.startsWith('--') || tok.text.startsWith('/*'))) {
+        continue;
+      }
+      activeIndices.push(idx);
     }
 
-    // Qualify table/view names: FROM, INTO, UPDATE, TABLE, VIEW, JOIN, MERGE INTO
-    out = out.replace(
-      /\b(FROM|INTO|UPDATE|TABLE|VIEW|JOIN|MERGE\s+INTO)\s+((?:\[[a-zA-Z0-9_]+\])|(?:"[a-zA-Z0-9_]+")|(?:[a-zA-Z_][a-zA-Z0-9_]*))(?!\s*\.)/gi,
-      (match, clause, table) => {
-        const cleanTable = table.replace(/[\[\]"]/g, '');
-        if (
-          cteNames.has(cleanTable.toLowerCase()) ||
-          cleanTable.startsWith('sys') ||
-          cleanTable.startsWith('INFORMATION_SCHEMA') ||
-          cleanTable.toUpperCase() === 'VALUES' ||
-          cleanTable.toUpperCase() === 'SELECT' ||
-          cleanTable.toUpperCase() === 'SET'
-        ) {
-          return match;
+    const qualifyTableToken = (tokIdx: number): void => {
+      const tok = tokens[tokIdx];
+      if (tok.kind !== 'ident') return;
+      const cleanTable = MssqlDriver.unquoteRawIdentifier(tok.text);
+      const upper = cleanTable.toUpperCase();
+      if (
+        !cleanTable ||
+        cteNames.has(cleanTable.toLowerCase()) ||
+        cleanTable.startsWith('sys') ||
+        upper.startsWith('INFORMATION_SCHEMA') ||
+        upper === 'VALUES' ||
+        upper === 'SELECT' ||
+        upper === 'SET' ||
+        cleanTable.startsWith('#')
+      ) {
+        return;
+      }
+      tokens[tokIdx] = { ...tok, text: `[${s}].[${cleanTable}]` };
+    };
+
+    const isQualifiedOrTvf = (pos: number): boolean => {
+      const prevIsDot = pos > 0 && tokens[activeIndices[pos - 1]].text === '.';
+      const nextText = pos + 1 < activeIndices.length ? tokens[activeIndices[pos + 1]].text : '';
+      return prevIsDot || nextText === '.' || nextText === '(';
+    };
+
+    const parenFuncStack: Array<string | null> = [];
+    const visitedJoinOps = new Set<number>();
+    let lastWordUpper: string | null = null;
+
+    for (let n = 0; n < activeIndices.length; n++) {
+      const tokIdx = activeIndices[n];
+      const tok = tokens[tokIdx];
+
+      if (tok.text === '(') {
+        parenFuncStack.push(lastWordUpper);
+        lastWordUpper = null;
+        continue;
+      }
+      if (tok.text === ')') {
+        if (parenFuncStack.length > 0) parenFuncStack.pop();
+        lastWordUpper = null;
+        continue;
+      }
+      if (tok.kind !== 'ident') {
+        lastWordUpper = null;
+        continue;
+      }
+
+      const upper = tok.text.toUpperCase();
+      const prevIsDot = n > 0 && tokens[activeIndices[n - 1]].text === '.';
+      const prevUpper = n > 0 && tokens[activeIndices[n - 1]].kind === 'ident'
+        ? tokens[activeIndices[n - 1]].text.toUpperCase()
+        : '';
+      const unquoted = isUnquotedSqlIdent(tokens, activeIndices, n);
+      lastWordUpper = unquoted ? upper : null;
+
+      if (!unquoted || prevIsDot) {
+        continue;
+      }
+
+      // 1. SCHEMA_NAME() -> '<schema>'
+      if (
+        upper === 'SCHEMA_NAME' &&
+        n + 2 < activeIndices.length &&
+        tokens[activeIndices[n + 1]].text === '(' &&
+        tokens[activeIndices[n + 2]].text === ')'
+      ) {
+        tokens[tokIdx] = { kind: 'verbatim', text: `'${s}'` };
+        for (let k = tokIdx + 1; k <= activeIndices[n + 2]; k++) {
+          tokens[k] = { ...tokens[k], text: '' };
         }
-        return `${clause} [${s}].[${cleanTable}]`;
+        continue;
       }
-    );
 
-    // CREATE INDEX [idx] ON [table]
-    out = out.replace(
-      /\b(CREATE\s+(?:UNIQUE\s+)?INDEX\s+\[?[a-zA-Z0-9_]+\]?\s+ON)\s+((?:\[[a-zA-Z0-9_]+\])|(?:"[a-zA-Z0-9_]+")|(?:[a-zA-Z_][a-zA-Z0-9_]*))(?!\s*\.)/gi,
-      (match, clause, table) => {
-        const cleanTable = table.replace(/[\[\]"]/g, '');
-        return `${clause} [${s}].[${cleanTable}]`;
+      // 2. OBJECT_ID('<table>') / OBJECT_ID(N'<table>') -> OBJECT_ID('[schema].[table]')
+      if (
+        upper === 'OBJECT_ID' &&
+        n + 2 < activeIndices.length &&
+        tokens[activeIndices[n + 1]].text === '('
+      ) {
+        let litPos = n + 2;
+        if (
+          tokens[activeIndices[litPos]].kind === 'ident' &&
+          tokens[activeIndices[litPos]].text.toUpperCase() === 'N' &&
+          litPos + 1 < activeIndices.length
+        ) {
+          litPos += 1;
+        }
+        const litIdx = activeIndices[litPos];
+        const litTok = tokens[litIdx];
+        if (litTok.kind === 'verbatim' && litTok.text.startsWith("'") && litTok.text.endsWith("'")) {
+          const inner = litTok.text.slice(1, -1);
+          if (inner && !inner.includes('.') && !inner.startsWith('#')) {
+            const clean = inner.replace(/[\[\]]/g, '');
+            tokens[litIdx] = { ...litTok, text: `'[${s}].[${clean}]'` };
+          }
+        }
+        continue;
       }
-    );
 
-    // OBJECT_ID('<table>' -> OBJECT_ID('[schema].[table]'
-    out = out.replace(/\bOBJECT_ID\s*\(\s*'([^'.]+)'/gi, (match, table) => {
-      const clean = table.replace(/[\[\]]/g, '');
-      return `OBJECT_ID('[${s}].[${clean}]'`;
-    });
+      // 3. FROM / JOIN / APPLY (including comma-joins, parenthesized factors, WITH (NOLOCK), and ON/USING)
+      const isApply = upper === 'APPLY' && (prevUpper === 'CROSS' || prevUpper === 'OUTER');
+      if (upper === 'FROM' || upper === 'JOIN' || isApply) {
+        if (upper === 'FROM') {
+          const topFunc = parenFuncStack[parenFuncStack.length - 1] ?? null;
+          if (topFunc !== null && SQL_FUNCTION_FROM_KEYWORDS.has(topFunc)) continue;
+          if (prevUpper === 'DISTINCT' || prevUpper === 'ROWS') continue;
+        } else if (visitedJoinOps.has(n)) {
+          continue;
+        }
 
-    return out;
+        let pos = n + 1;
+        const isFrom = upper === 'FROM';
+        while (pos < activeIndices.length) {
+          pos = skipLeadingFromModifiers(tokens, activeIndices, pos);
+          if (pos >= activeIndices.length) break;
+
+          const firstTok = tokens[activeIndices[pos]];
+          if (firstTok.text === '(') {
+            pos = skipSqlTokenParens(tokens, activeIndices, pos);
+            pos = skipSqlTokenModifiers(tokens, activeIndices, pos);
+            pos = skipSqlTokenAlias(tokens, activeIndices, pos);
+            pos = skipSqlTokenModifiers(tokens, activeIndices, pos);
+          } else {
+            if (firstTok.kind !== 'ident') break;
+            if (isUnquotedSqlIdent(tokens, activeIndices, pos) && SQL_NON_ALIAS_KEYWORDS.has(firstTok.text.toUpperCase())) break;
+
+            let lastIdentPos = pos;
+            while (
+              lastIdentPos + 2 < activeIndices.length &&
+              tokens[activeIndices[lastIdentPos + 1]].text === '.' &&
+              tokens[activeIndices[lastIdentPos + 2]].kind === 'ident'
+            ) {
+              lastIdentPos += 2;
+            }
+
+            const isTvf =
+              lastIdentPos + 1 < activeIndices.length &&
+              tokens[activeIndices[lastIdentPos + 1]].text === '(';
+            if (isTvf) {
+              pos = skipSqlTokenParens(tokens, activeIndices, lastIdentPos + 1);
+            } else {
+              if (lastIdentPos === pos) {
+                qualifyTableToken(activeIndices[lastIdentPos]);
+              }
+              pos = lastIdentPos + 1;
+            }
+            pos = skipSqlTokenModifiers(tokens, activeIndices, pos);
+            pos = skipSqlTokenAlias(tokens, activeIndices, pos);
+            pos = skipSqlTokenModifiers(tokens, activeIndices, pos);
+          }
+
+          if (!isFrom) break;
+
+          pos = advancePastUsingAndOn(tokens, activeIndices, pos);
+          if (pos < activeIndices.length && tokens[activeIndices[pos]].text === ',') {
+            pos += 1;
+            continue;
+          }
+          const joinOp = matchSqlJoinOrApplyOperator(tokens, activeIndices, pos);
+          if (joinOp) {
+            visitedJoinOps.add(joinOp.opPos);
+            pos = joinOp.nextPos;
+            continue;
+          }
+          break;
+        }
+        continue;
+      }
+
+      // 4. INTO / UPDATE / TABLE / VIEW / MERGE
+      if (upper === 'INTO') {
+        if (n + 1 < activeIndices.length && tokens[activeIndices[n + 1]].kind === 'ident' && !isQualifiedOrTvf(n + 1)) {
+          qualifyTableToken(activeIndices[n + 1]);
+        }
+        continue;
+      }
+      if (upper === 'UPDATE' && prevUpper !== 'ON') {
+        if (n + 1 < activeIndices.length && tokens[activeIndices[n + 1]].kind === 'ident' && !isQualifiedOrTvf(n + 1)) {
+          qualifyTableToken(activeIndices[n + 1]);
+        }
+        continue;
+      }
+      if (upper === 'TABLE' || upper === 'VIEW') {
+        let targetPos = n + 1;
+        if (
+          targetPos + 1 < activeIndices.length &&
+          isUnquotedSqlIdent(tokens, activeIndices, targetPos) &&
+          tokens[activeIndices[targetPos]].text.toUpperCase() === 'IF' &&
+          isUnquotedSqlIdent(tokens, activeIndices, targetPos + 1) &&
+          tokens[activeIndices[targetPos + 1]].text.toUpperCase() === 'EXISTS'
+        ) {
+          targetPos += 2;
+        }
+        if (targetPos < activeIndices.length && tokens[activeIndices[targetPos]].kind === 'ident' && !isQualifiedOrTvf(targetPos)) {
+          qualifyTableToken(activeIndices[targetPos]);
+        }
+        continue;
+      }
+      if (upper === 'MERGE') {
+        if (
+          n + 1 < activeIndices.length &&
+          tokens[activeIndices[n + 1]].kind === 'ident' &&
+          (!isUnquotedSqlIdent(tokens, activeIndices, n + 1) || tokens[activeIndices[n + 1]].text.toUpperCase() !== 'INTO') &&
+          !isQualifiedOrTvf(n + 1)
+        ) {
+          qualifyTableToken(activeIndices[n + 1]);
+        }
+        continue;
+      }
+
+      // 5. CREATE [UNIQUE] [CLUSTERED|NONCLUSTERED] INDEX <idx> ON <table>
+      if (upper === 'CREATE') {
+        let p = n + 1;
+        if (p < activeIndices.length && isUnquotedSqlIdent(tokens, activeIndices, p) && tokens[activeIndices[p]].text.toUpperCase() === 'UNIQUE') {
+          p += 1;
+        }
+        if (
+          p < activeIndices.length &&
+          isUnquotedSqlIdent(tokens, activeIndices, p) &&
+          (tokens[activeIndices[p]].text.toUpperCase() === 'CLUSTERED' ||
+            tokens[activeIndices[p]].text.toUpperCase() === 'NONCLUSTERED')
+        ) {
+          p += 1;
+        }
+        if (p < activeIndices.length && isUnquotedSqlIdent(tokens, activeIndices, p) && tokens[activeIndices[p]].text.toUpperCase() === 'INDEX') {
+          p += 1;
+          if (p < activeIndices.length && tokens[activeIndices[p]].kind === 'ident') {
+            p += 1;
+            if (p < activeIndices.length && isUnquotedSqlIdent(tokens, activeIndices, p) && tokens[activeIndices[p]].text.toUpperCase() === 'ON') {
+              const targetPos = p + 1;
+              if (targetPos < activeIndices.length && tokens[activeIndices[targetPos]].kind === 'ident' && !isQualifiedOrTvf(targetPos)) {
+                qualifyTableToken(activeIndices[targetPos]);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return tokens.map((t) => t.text).join('');
   }
 
   public async ensureConnected(): Promise<void> {

@@ -149,6 +149,44 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         'SELECT id FROM "2026_orders"'
       );
     });
+
+    it('extracts PostgreSQL MATERIALIZED / NOT MATERIALIZED CTEs and rewrites comma-joined tables after subqueries and JOINs', () => {
+      const matCteSql = `
+        WITH RECURSIVE
+          orders AS MATERIALIZED (SELECT id FROM items),
+          "customers" (id) AS NOT MATERIALIZED (SELECT id FROM users)
+        SELECT orders.id, customers.id AS cid
+        FROM orders, customers
+      `;
+      const noString = matCteSql;
+      const ctes = ViewQueryValidator.extractCteNames(noString);
+      expect(ctes.has('orders')).toBe(true);
+      expect(ctes.has('customers')).toBe(true);
+
+      // CTE names must not be treated as physical collections or rewritten
+      expect(ViewQueryValidator.extractReferencedCollections(matCteSql, ['orders', 'customers', 'items', 'users'])).toEqual(
+        expect.arrayContaining(['items', 'users'])
+      );
+      expect(ViewQueryValidator.extractReferencedCollections(matCteSql, ['orders', 'customers', 'items', 'users'])).not.toContain('orders');
+      expect(ViewQueryValidator.rewriteCollectionReference(matCteSql, 'orders', 'sales_orders')).toBe(matCteSql);
+
+      // Comma-joined tables after subqueries (without alias on old_name) and after JOINs
+      expect(
+        ViewQueryValidator.rewriteCollectionReference('SELECT * FROM (SELECT 1) sub, old_name', 'old_name', 'new_name')
+      ).toBe('SELECT * FROM (SELECT 1) sub, new_name');
+
+      expect(
+        ViewQueryValidator.rewriteCollectionReference('SELECT * FROM (SELECT 1) AS sub(a), old_name', 'old_name', 'new_name')
+      ).toBe('SELECT * FROM (SELECT 1) AS sub(a), new_name');
+
+      expect(
+        ViewQueryValidator.rewriteCollectionReference(
+          'SELECT * FROM (SELECT 1) sub JOIN items i ON i.id = sub.id, old_name',
+          'old_name',
+          'new_name'
+        )
+      ).toBe('SELECT * FROM (SELECT 1) sub JOIN items i ON i.id = sub.id, new_name');
+    });
   });
 
   describe('SchemaService direct dependency guard & cascade behavior (SQLite)', () => {

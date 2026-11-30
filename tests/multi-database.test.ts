@@ -1320,6 +1320,49 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         'UPDATE _collections SET listRule = ?, viewRule = ? WHERE id = ?'
       );
       expect(updateSql).toBe('UPDATE _collections SET "listRule" = $1, "viewRule" = $2 WHERE id = $3');
+
+      // 6. Verify rewritePlaceholders preserves $$...$$ / $tag$...$tag$ dollar-quoted strings,
+      //    E'...' escape literals, and camelCase SQL function calls
+      const dollarAndFuncSql = dialect.rewritePlaceholders(
+        "SELECT $$camelCase ? literal$$, $tag$anotherOne ?$tag$, E'it\\'s ? camelCase', myCustomFunc(passwordHash) FROM orders WHERE id = ?"
+      );
+      expect(dollarAndFuncSql).toBe(
+        "SELECT $$camelCase ? literal$$, $tag$anotherOne ?$tag$, E'it\\'s ? camelCase', myCustomFunc(\"passwordHash\") FROM orders WHERE id = $1"
+      );
+    });
+
+    it('PostgresDriver.exec preserves CREATE VIEW SQL verbatim (functions, $$...$$, jsonb ?) and never rewrites ? in exec()', async () => {
+      const executed: string[] = [];
+      const mockConn = {
+        query: async (sql: string) => {
+          executed.push(sql);
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {},
+      };
+      const mockPool = {
+        connect: async () => mockConn,
+        query: async (sql: string) => mockConn.query(sql),
+        end: async () => {},
+      };
+
+      const pgDriver = new PostgresDriver({ pool: mockPool as any, schemaName: 'public' });
+
+      const createViewSql =
+        "CREATE OR REPLACE VIEW \"v_json\" AS SELECT data ? 'key' AS has_key, data ?| array['a'] AS has_any, $$camelCase ? text$$ AS note, stAsGeoJson(geom) AS gj, myCustomExtFunc(id) AS fn FROM items";
+      await pgDriver.exec(createViewSql);
+      expect(executed[1]).toBe(createViewSql);
+
+      const createMatViewSql =
+        "/* header */ CREATE MATERIALIZED VIEW \"mv_test\" AS SELECT payload ? 'tag' AS ok, $$dollarTag ?$$ AS d FROM orders";
+      await pgDriver.exec(createMatViewSql);
+      expect(executed[4]).toBe(createMatViewSql);
+
+      const nonViewExecWithJsonbOp = "DELETE FROM items WHERE data ? 'obsolete' AND listRule IS NULL";
+      await pgDriver.exec(nonViewExecWithJsonbOp);
+      expect(executed[7]).toBe("DELETE FROM items WHERE data ? 'obsolete' AND \"listRule\" IS NULL");
+
+      await pgDriver.close();
     });
 
     // 10. DriverRegistry preserves existing SQLite dbPath/dataDir for provider-only config

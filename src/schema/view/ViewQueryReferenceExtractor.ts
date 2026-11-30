@@ -374,7 +374,12 @@ export function extractCteNames(noStringSql: string): Set<string> {
     let cursor = wm.index + wm[0].length;
     while (cursor < noStringSql.length) {
       const rest = noStringSql.slice(cursor);
-      const nameMatch = rest.match(new RegExp(`^\\s*(${IDENT_PART})\\s*(?:\\([^)]*\\)\\s*)?AS\\s*\\(`, 'i'));
+      const nameMatch = rest.match(
+        new RegExp(
+          `^\\s*(${IDENT_PART})\\s*(?:\\([^)]*\\)\\s*)?AS(?:\\s+(?:NOT\\s+)?MATERIALIZED)?\\s*\\(`,
+          'i'
+        )
+      );
       if (!nameMatch) break;
 
       cteNames.add(unquoteIdentifier(nameMatch[1]));
