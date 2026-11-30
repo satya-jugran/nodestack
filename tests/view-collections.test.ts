@@ -2947,4 +2947,138 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       }
     });
   });
+
+  // ------------------------------------------------------------------
+  // 8. Deterministic Pagination on Aggregate Views Without id/created
+  // ------------------------------------------------------------------
+  describe('Deterministic Pagination on Aggregate Views Without id or created', () => {
+    it('paginates id/created-less aggregate views deterministically by first schema column ASC across SQLite, Postgres, and MSSQL', async () => {
+      await schema.createCollection({
+        name: 'sales_ledger',
+        type: 'base',
+        schema: [
+          { id: 'f_region', name: 'region', type: 'text', required: true },
+          { id: 'f_amount', name: 'amount', type: 'number', required: true },
+        ],
+        listRule: '',
+      });
+
+      const regions = ['zeta', 'alpha', 'delta', 'beta', 'epsilon'];
+      for (let i = 0; i < regions.length; i++) {
+        await records.create(
+          'sales_ledger',
+          { region: regions[i], amount: (i + 1) * 10 },
+          { isAdmin: true }
+        );
+      }
+
+      await schema.createCollection({
+        name: 'region_totals',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT region, SUM(amount) AS total_amount, COUNT(*) AS entry_count FROM sales_ledger GROUP BY region',
+          },
+        },
+        listRule: '',
+        viewRule: '',
+      });
+
+      // No ?sort= supplied: pages 1, 2, 3 must return region ASC with disjoint boundaries
+      const page1 = await records.getList('region_totals', { page: 1, perPage: 2 });
+      const page2 = await records.getList('region_totals', { page: 2, perPage: 2 });
+      const page3 = await records.getList('region_totals', { page: 3, perPage: 2 });
+
+      expect(page1.totalItems).toBe(5);
+      expect(page1.totalPages).toBe(3);
+      expect(page1.items.map((r) => r.region)).toEqual(['alpha', 'beta']);
+      expect(page2.items.map((r) => r.region)).toEqual(['delta', 'epsilon']);
+      expect(page3.items.map((r) => r.region)).toEqual(['zeta']);
+
+      // Verify generated SQL across SQLite, PostgreSQL, and MSSQL dialects (no ORDER BY (SELECT NULL))
+      const viewCol = schema.getCollection('region_totals')!;
+      for (const dialect of [new SqliteDialect(), new PostgresDialect(), new MssqlDialect()]) {
+        let capturedQuerySql = '';
+        const mockDb: any = {
+          dialect,
+          get: async () => ({ count: 5 }),
+          all: async (sql: string) => {
+            capturedQuerySql = sql;
+            return [];
+          },
+        };
+        const mockSchema: any = {
+          getCollectionOrThrow: async () => viewCol,
+        };
+        const dialectRecords = new RecordService(mockDb, mockSchema, ruleEngine, eventBus, realtime, undefined, fts);
+        await dialectRecords.getList('region_totals', { page: 2, perPage: 2 });
+
+        if (dialect.name === 'mssql') {
+          expect(capturedQuerySql).toContain('ORDER BY [region] ASC');
+          expect(capturedQuerySql).not.toContain('ORDER BY (SELECT NULL)');
+          expect(capturedQuerySql).toContain('OFFSET ? ROWS FETCH NEXT ? ROWS ONLY');
+        } else {
+          expect(capturedQuerySql).toContain('ORDER BY "region" ASC');
+          expect(capturedQuerySql).toContain('LIMIT ? OFFSET ?');
+        }
+      }
+    });
+
+    it('skips masked authEmail first column for non-admin callers when falling back to default view sort', async () => {
+      const authCol: any = {
+        id: 'col_view_auth_email_first',
+        name: 'user_spend_summary',
+        type: 'view',
+        listRule: '',
+        schema: [
+          { id: 'f_mail', name: 'contact_email', type: 'email', options: { authEmail: true, authCollection: 'users' } },
+          { id: 'f_tier', name: 'tier', type: 'text' },
+          { id: 'f_total', name: 'total_spent', type: 'number' },
+        ],
+      };
+
+      let anonSql = '';
+      let adminSql = '';
+      const mockSchema: any = { getCollectionOrThrow: async () => authCol };
+
+      const anonRecords = new RecordService(
+        {
+          dialect: new MssqlDialect(),
+          get: async () => ({ count: 0 }),
+          all: async (sql: string) => {
+            anonSql = sql;
+            return [];
+          },
+        } as any,
+        mockSchema,
+        ruleEngine,
+        eventBus,
+        realtime,
+        undefined,
+        fts
+      );
+      await anonRecords.getList('user_spend_summary', { page: 1, perPage: 10 });
+      expect(anonSql).toContain('ORDER BY [tier] ASC');
+      expect(anonSql).not.toContain('contact_email');
+
+      const adminRecords = new RecordService(
+        {
+          dialect: new MssqlDialect(),
+          get: async () => ({ count: 0 }),
+          all: async (sql: string) => {
+            adminSql = sql;
+            return [];
+          },
+        } as any,
+        mockSchema,
+        ruleEngine,
+        eventBus,
+        realtime,
+        undefined,
+        fts
+      );
+      await adminRecords.getList('user_spend_summary', { page: 1, perPage: 10 }, { isAdmin: true });
+      expect(adminSql).toContain('ORDER BY [contact_email] ASC');
+    });
+  });
 });
