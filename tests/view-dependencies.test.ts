@@ -1466,7 +1466,9 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
   describe('Snapshot Restore & Cross-Engine Migration View Dependency Chains (25P02 Prevention)', () => {
     function createStatefulPgMock(options?: {
       initialViews?: string[];
+      initialCollections?: any[];
       viewDependencies?: Record<string, string[]>;
+      dropViewDependencies?: Record<string, string[]>;
       viewColumns?: Record<string, Array<{ column_name: string; data_type: string; is_nullable: string }>>;
       existingCollectionNames?: string[];
     }) {
@@ -1481,9 +1483,10 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       };
       const existingCols = new Set<string>(options?.existingCollectionNames || []);
       const tableRowCounts = new Map<string, number>();
-      const storedCollections: any[] = [];
+      const storedCollections: any[] = [...(options?.initialCollections || [])];
       const savepointStack: Array<{ name: string; views: Set<string>; cols: Set<string> }> = [];
       const viewDependencies = options?.viewDependencies || {};
+      const dropViewDependencies = options?.dropViewDependencies || viewDependencies;
       const viewColumns = options?.viewColumns || {};
 
       const makePgErr = (message: string, code: string) => {
@@ -1570,7 +1573,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           const dropMatch = trimmed.match(/^DROP\s+VIEW\s+IF\s+EXISTS\s+"([^"]+)"/i);
           if (dropMatch) {
             const target = dropMatch[1];
-            for (const [child, parents] of Object.entries(viewDependencies)) {
+            for (const [child, parents] of Object.entries(dropViewDependencies)) {
               if (createdViews.has(child) && parents.includes(target)) {
                 if (inTx) aborted = true;
                 throw makePgErr(`cannot drop view ${target} because other objects depend on it`, '2BP01');
@@ -1643,7 +1646,12 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
           const deleteMatch = trimmed.match(/^DELETE\s+FROM\s+"([^"]+)"/i);
           if (deleteMatch) {
-            tableRowCounts.set(deleteMatch[1], 0);
+            const tbl = deleteMatch[1];
+            tableRowCounts.set(tbl, 0);
+            if (tbl === '_collections') {
+              storedCollections.length = 0;
+              existingCols.clear();
+            }
             return { rows: [], rowCount: 0 };
           }
 
@@ -1841,6 +1849,187 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         await sourceDb.close();
         if (fs.existsSync(snapDir)) {
           fs.rmSync(snapDir, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it('drops post-snapshot views (including views depending on snapshot views) on SQLite and PostgreSQL without 2BP01 or orphaned ghost views', async () => {
+      const baseDir = path.resolve(__dirname, `../.test_view_post_snap_${Date.now()}`);
+      const viewlessSnapDir = path.join(baseDir, 'snap_viewless');
+      const withViewSnapDir = path.join(baseDir, 'snap_with_view');
+      fs.mkdirSync(viewlessSnapDir, { recursive: true });
+      fs.mkdirSync(withViewSnapDir, { recursive: true });
+
+      const driver = new NodeSqliteDriver(':memory:');
+      const db = new DatabaseService(new ConfigService({ dataDir: baseDir }), driver);
+      db.initSync();
+
+      try {
+        const fts = new FtsService(db);
+        const schema = new SchemaService(db, fts);
+        const ruleEngine = new RuleEngine();
+        const realtime = new RealtimeService(ruleEngine, schema);
+        const records = new RecordService(db, schema, ruleEngine, new EventBus(), realtime, undefined, fts);
+
+        schema.createCollection({
+          name: 'orders',
+          type: 'base',
+          schema: [{ id: 'f_total', name: 'total', type: 'number', required: true }],
+          listRule: '',
+        });
+        await records.create('orders', { id: 'o1', total: 150 }, { isAdmin: true });
+
+        const snapDriver = new LogicalSnapshotDriver(db);
+        // Snapshot 0: no views yet
+        await snapDriver.captureSnapshot(viewlessSnapDir);
+
+        // Snapshot 1: includes snap_view
+        schema.createCollection({
+          name: 'snap_view',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM orders',
+              postgres: 'SELECT id, total FROM orders',
+            },
+          },
+          listRule: '',
+        });
+        await snapDriver.captureSnapshot(withViewSnapDir);
+
+        // Post-snapshot views created after Snapshot 1:
+        // - post_view_dependent depends on snap_view
+        // - post_view_independent depends directly on orders
+        schema.createCollection({
+          name: 'post_view_dependent',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM snap_view WHERE total >= 100',
+              postgres: 'SELECT id, total FROM snap_view WHERE total >= 100',
+            },
+          },
+          listRule: '',
+        });
+        schema.createCollection({
+          name: 'post_view_independent',
+          type: 'view',
+          options: {
+            viewQueries: {
+              sqlite: 'SELECT id, total FROM orders WHERE total >= 100',
+              postgres: 'SELECT id, total FROM orders WHERE total >= 100',
+            },
+          },
+          listRule: '',
+        });
+
+        const preRestoreLiveViews = db
+          .prepareSync('SELECT * FROM _collections WHERE type = ?')
+          .all<any>('view');
+
+        // 1. PostgreSQL mock restore of Snapshot 1 drops post_view_dependent before snap_view (no 2BP01)
+        const pgMock = createStatefulPgMock({
+          initialViews: ['snap_view', 'post_view_dependent', 'post_view_independent'],
+          initialCollections: preRestoreLiveViews,
+          viewDependencies: {
+            post_view_dependent: ['snap_view'],
+          },
+        });
+        const pgDb: any = {
+          dialect: pgMock.driver.dialect,
+          getRootDriver: () => pgMock.driver,
+        };
+        await new LogicalSnapshotDriver(pgDb).restoreSnapshot(withViewSnapDir);
+        expect(pgMock.createdViews.has('snap_view')).toBe(true);
+        expect(pgMock.createdViews.has('post_view_dependent')).toBe(false);
+        expect(pgMock.createdViews.has('post_view_independent')).toBe(false);
+
+        const dropPostDepIdx = pgMock.executedSql.findIndex((s) => /DROP VIEW IF EXISTS "post_view_dependent"/i.test(s));
+        const dropSnapIdx = pgMock.executedSql.findIndex((s) => /DROP VIEW IF EXISTS "snap_view"/i.test(s));
+        expect(dropPostDepIdx).toBeGreaterThan(-1);
+        expect(dropSnapIdx).toBeGreaterThan(dropPostDepIdx);
+
+        // 2. PostgreSQL mock restore when snap_view was edited post-snapshot to depend on post_view_independent
+        const editedLiveViews = preRestoreLiveViews.map((v) =>
+          v.name === 'snap_view'
+            ? {
+                ...v,
+                options: JSON.stringify({
+                  viewQueries: {
+                    sqlite: 'SELECT id, total FROM post_view_independent',
+                    postgres: 'SELECT id, total FROM post_view_independent',
+                  },
+                }),
+              }
+            : v
+        );
+        const pgEditedMock = createStatefulPgMock({
+          initialViews: ['post_view_independent', 'snap_view', 'post_view_dependent'],
+          initialCollections: editedLiveViews,
+          dropViewDependencies: {
+            snap_view: ['post_view_independent'],
+            post_view_dependent: ['snap_view'],
+          },
+        });
+        const pgEditedDb: any = {
+          dialect: pgEditedMock.driver.dialect,
+          getRootDriver: () => pgEditedMock.driver,
+        };
+        await new LogicalSnapshotDriver(pgEditedDb).restoreSnapshot(withViewSnapDir);
+        expect(pgEditedMock.createdViews.has('snap_view')).toBe(true);
+        expect(pgEditedMock.createdViews.has('post_view_independent')).toBe(false);
+        expect(pgEditedMock.createdViews.has('post_view_dependent')).toBe(false);
+        const dropEditedDepIdx = pgEditedMock.executedSql.findIndex((s) =>
+          /DROP VIEW IF EXISTS "post_view_dependent"/i.test(s)
+        );
+        const dropEditedSnapIdx = pgEditedMock.executedSql.findIndex((s) =>
+          /DROP VIEW IF EXISTS "snap_view"/i.test(s)
+        );
+        const dropEditedIndepIdx = pgEditedMock.executedSql.findIndex((s) =>
+          /DROP VIEW IF EXISTS "post_view_independent"/i.test(s)
+        );
+        expect(dropEditedDepIdx).toBeGreaterThan(-1);
+        expect(dropEditedSnapIdx).toBeGreaterThan(dropEditedDepIdx);
+        expect(dropEditedIndepIdx).toBeGreaterThan(dropEditedSnapIdx);
+
+        // 3. PostgreSQL mock restore of viewless Snapshot 0 still drops all post-snapshot views
+        const pgViewlessMock = createStatefulPgMock({
+          initialViews: ['snap_view', 'post_view_dependent', 'post_view_independent'],
+          initialCollections: preRestoreLiveViews,
+          viewDependencies: {
+            post_view_dependent: ['snap_view'],
+          },
+        });
+        const pgViewlessDb: any = {
+          dialect: pgViewlessMock.driver.dialect,
+          getRootDriver: () => pgViewlessMock.driver,
+        };
+        await new LogicalSnapshotDriver(pgViewlessDb).restoreSnapshot(viewlessSnapDir);
+        expect(pgViewlessMock.createdViews.size).toBe(0);
+
+        // 4. SQLite live restore of Snapshot 1 removes post-snapshot views from both _collections and sqlite_master
+        await snapDriver.restoreSnapshot(withViewSnapDir);
+        const sqliteViewsAfterSnap1 = driver
+          .prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name ASC")
+          .all<{ name: string }>()
+          .map((r) => r.name);
+        expect(sqliteViewsAfterSnap1).toEqual(['snap_view']);
+        const trackedAfterSnap1 = driver
+          .prepareSync("SELECT name FROM _collections WHERE type = 'view' ORDER BY name ASC")
+          .all<{ name: string }>()
+          .map((r) => r.name);
+        expect(trackedAfterSnap1).toEqual(['snap_view']);
+
+        // 5. SQLite live restore of viewless Snapshot 0 removes snap_view from both _collections and sqlite_master
+        await snapDriver.restoreSnapshot(viewlessSnapDir);
+        const sqliteViewsAfterSnap0 = driver
+          .prepareSync("SELECT name FROM sqlite_master WHERE type = 'view'")
+          .all<{ name: string }>();
+        expect(sqliteViewsAfterSnap0).toEqual([]);
+      } finally {
+        await db.close();
+        if (fs.existsSync(baseDir)) {
+          fs.rmSync(baseDir, { recursive: true, force: true });
         }
       }
     });
