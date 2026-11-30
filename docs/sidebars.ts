@@ -19,6 +19,7 @@ const sidebars: SidebarsConfig = {
       collapsed: false,
       items: [
         'core-concepts/collections',
+        'core-concepts/sql-views',
         'core-concepts/database-sqlite',
         'core-concepts/crud-and-querying',
         'core-concepts/fts5-search',

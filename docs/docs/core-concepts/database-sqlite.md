@@ -36,9 +36,10 @@ NodeStack leverages Node's native embedded SQLite module:
 
 For production scale and enterprise environments, NodeStack allows switching database engines per tenant/app scope:
 
+* **Unified Async Driver Interface (v2.8.0)**: All database drivers (`NodeSqliteDriver`, `PostgresDriver`, `MssqlDriver`) implement the asynchronous `IDatabaseDriver` contract, enabling consistent transaction handling, serialized schema mutations, and unified queue execution across engines.
 * **Dialect Abstraction**: Specialized dialect engines (`ISqlDialect`, `SqliteDialect`, `PostgresDialect`, `MssqlDialect`) handle query rendering, camelCase identifier quoting, boolean record normalization, and upserts.
 * **Multi-Engine Full-Text Search**: Seamless BM25 FTS across engines using `SqliteFts5Driver`, `PostgresFtsDriver` (`tsvector`), and `MssqlFtsDriver` (`CONTAINSTABLE`).
-* **Dual Queue Execution**: Synchronous queue processing for SQLite (`SyncQueueEngine`) and asynchronous execution for remote pools (`AsyncQueueEngine`).
+* **Unified Queue Execution**: Persistent queue processing powered by the unified async driver layer across SQLite, PostgreSQL, and MSSQL.
 * **Strict SSL Verification**: PostgreSQL connections support strict CA certificate validation for secure cloud database hosting.
 
 ---

@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.8.0] - 2026-11-30
+
+Release v2.8.0 introduces **SQL View Collections** with AST-level query validation, column lineage & auth-privacy security, automatic schema inference, a visual Admin UI **View Designer**, and transaction-aware **View Dependency Resolution** (`force` and `cascade`); unifies all **Database Drivers (`SQLite`, `PostgreSQL`, `MSSQL`) to an Asynchronous Interface**; hardens view schema drift synchronization, deterministic aggregate pagination, and serialized schema mutations; and expands the **E-Commerce Demo & Template** with Store Manager Mode, insights SQL views, variants, faceted filters, and order tracking.
+
+### Added
+
+#### 1. SQL View Collections & Visual View Designer (PR #49)
+* **Read-Only SQL View Collections (`type: 'view'`)**:
+  * Added support for declarative SQL view collections configured via `options.viewQueries` across `sqlite`, `postgres`, and `mssql` dialects.
+  * Exposed read-only REST record endpoints (`/api/collections/:collection/records`), OpenAPI 3.0 schema definitions (`OpenApiGenerator`), TypeScript `typegen` interfaces, and logical snapshot support.
+  * Added dry-run query validation, schema inference, and sample preview endpoints (`POST /api/collections/preview-view` and `POST /api/apps/:appId/collections/preview-view`) with rollback-isolated execution.
+* **AST Security, Lineage & Schema Inference (`src/schema/view/`, `ViewQueryValidator`, `ViewSchemaInferrer`)**:
+  * Implemented modular SQL lexing, reference extraction, column lineage analysis (`ViewQueryLineageAnalyzer`), security rules (`ViewQuerySecurityRules`), and query rewriting (`ViewQueryRewriter`).
+  * Enforced single-statement `SELECT`/`WITH` queries; blocked mutating/DDL keywords, restricted system/catalog tables (`_`, `sqlite_*`, `pg_catalog`, `information_schema`, `sys`, etc.), dangerous functions (`load_extension`, `pg_read_file`, `dblink`, `openrowset`, etc.), restricted auth columns (`passwordHash`, `tokenKey`, `totpSecret`, etc.), and auth wildcard/email leaks.
+  * Added `ViewSchemaInferrer` for automatic field inference, schema drift diffs, and `listRule`/`viewRule` validation warnings.
+* **Admin UI View Designer**:
+  * Added `view-designer.js` in the Web Admin UI for authoring SQL views per dialect, inspecting inferred schemas and diffs, previewing query output, and managing view access rules.
+
+#### 2. View Dependency Resolution with Force & Cascade Support (PR #50)
+* **Dependency Guardrails & Cascade Operations**:
+  * Added view dependency analysis before updating, renaming, or deleting collections referenced by SQL views, returning clear dependency errors unless explicitly overridden.
+  * Supported `force` and `cascade` options (`?force=true&cascade=true` or JSON body booleans) in `SchemaService`, `CollectionController`, `nodestack-client` (`CollectionService.update` / `CollectionService.delete`), CLI (`nodestack collection delete/rename --force --cascade`), and Admin UI confirmation modals.
+  * Implemented transaction-aware cascade cleanup and query reference rewriting when underlying collections are renamed or deleted.
+
+#### 3. E-Commerce Store Manager Mode & Storefront Upgrades (PR #48, `6d4404e`)
+* **Store Manager Mode & Views**:
+  * Added Store Manager authentication and management views in `examples/ecommerce-react` (`StoreManagerView`, `StoreManagerInsights`, `ManagerAuthModal`, `ProductFormModal`, `FlashSaleController`, `FlashSaleBanner`) with server-side manager provisioning, persisted product deletions, image preservation on edit, and flash-sale rollback/expiry cleanup.
+  * Modularized `src/templates/definitions/ecommerce.ts` into `src/templates/definitions/ecommerce/` and added built-in SQL views (`managerCatalogInsights`, `managerOrderInsights`, `productSocialProof`).
+* **Customer Storefront Features**:
+  * Added live order tracking stepper, animated toast notifications, faceted catalog filters & price range slider, product variants & stock tracking, review voting, and a recently viewed product carousel.
+
+### Changed
+
+#### 1. Unified Asynchronous Database Drivers (PR #47)
+* **Async-First `IDatabaseDriver` & Service Layer**:
+  * Unified `IDatabaseDriver` (`NodeSqliteDriver`, `PostgresDriver`, `MssqlDriver`) to an asynchronous `Promise`-based API across all core services, migrations, FTS drivers, and `SyncQueueEngine`.
+  * Awaited admin registry and CLI privilege checks, serialized async FTS collection sync, made SQLite system migrations atomic, and awaited log disposal on shutdown.
+
+### Fixed
+
+* **SQL View Hardening & Schema Drift (PR #51, PR #52, `533de39`)**:
+  * Fixed wildcard view schema drift (`SchemaService.ts`) so `SELECT *` views stay synchronized with underlying collection schema changes.
+  * Fixed deterministic pagination (`ORDER BY` tie-breaking) for aggregate SQL views in `QueryFilterParser.ts`.
+  * Serialized all schema mutations (`SchemaService.runSerialized`) and wrapped view preview queries in rollback-isolated transactions.
+  * Fixed SQL view email leaks and `authEmail` `listRule` filter scoping.
+  * Fixed PostgreSQL `25P02` dependency errors, force view handling, cross-dialect view migrations, collection rename validation, view options preservation, post-snapshot view cleanup on snapshot restore, and Admin UI view picker/analytics metrics.
+* **Core Engine & Admin UI Fixes**:
+  * Fixed `!~` operator evaluation in `RuleEngine`, webhook dialect DDL, filter field validation, MSSQL unhandled rejections, cron timer leaks, unawaited `close()` calls, and Admin UI schedule/API cards.
+
+---
+
 ## [2.7.0] - 2026-11-21
 
 Release v2.7.0 introduces the native **Job Scheduler & Cron Engine** across the core runtime, HTTP API, Admin UI, and TypeScript Client SDK—enabling durable recurring job scheduling with priority timer wheel wake-ups, configurable missed-run policies (`skip`, `catch_up_once`, `catch_up_all`), concurrency constraints, and direct multi-target dispatching to serverless Functions, visual Flows, and automatic Snapshots; establishes **Fail-Closed Multi-Database Resilience** to eliminate split-brain data corruption when remote databases are unreachable; adds dynamic driver dependency resolution via `DriverPackageLoader`; hardens **Application Snapshot Eviction** and snapshot schedules; and expands the Admin UI with a dedicated visual **Schedules Workbench**.

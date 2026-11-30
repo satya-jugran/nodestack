@@ -7,7 +7,13 @@ description: Defining schemas and data models in NodeStack
 
 Collections & Fields
 
-Collections in NodeStack correspond directly to tables in SQLite, with built-in schema validation, access rules, triggers, and full-text search indexing.
+Collections in NodeStack correspond directly to tables or read-only SQL views in your database, with built-in schema validation, access rules, triggers, and full-text search indexing.
+
+## Collection Types
+
+* **`base`**: Standard data tables with automatic `id`, `created`, and `updated` columns and full CRUD endpoints.
+* **`auth`**: Authentication-enabled user collections with password hashing, email verification, OAuth2 support, and JWT sessions.
+* **`view`** *(v2.8.0)*: Read-only virtual collections backed by validated `SELECT` / `WITH` SQL queries across SQLite, PostgreSQL, and MSSQL, with automatic schema inference and dependency tracking. See the [SQL View Collections Guide](./sql-views.md).
 
 ---
 

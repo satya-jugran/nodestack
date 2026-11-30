@@ -28,7 +28,6 @@ const FeatureList: FeatureItem[] = [
   },
   {
     title: 'Scheduler & Cron Engine',
-    badge: 'v2.7.0',
     description: (
       <>
         Recurring task automation with 5-field cron syntax, macros, priority wake-up queueing, missed-run catchup policies, and direct binding to Functions, Flows, and Snapshots.
@@ -60,10 +59,11 @@ const FeatureList: FeatureItem[] = [
     ),
   },
   {
-    title: 'Instant CRUD & Realtime SSE',
+    title: 'SQL Views, CRUD & Realtime SSE',
+    badge: 'v2.8.0',
     description: (
       <>
-        Automatic REST endpoints, visual schema designer, and live Server-Sent Events (SSE) change streams for every collection with row-level security.
+        Read-only SQL view collections with AST security &amp; dependency resolution, automatic REST endpoints, visual designers, and live SSE change streams with row-level security.
       </>
     ),
   },

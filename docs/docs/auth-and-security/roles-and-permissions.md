@@ -207,11 +207,12 @@ Authorization in NodeStack is deeply woven into all runtime components:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│                   NodeStack Core Engine (v2.7.0)                       │
+│                   NodeStack Core Engine (v2.8.0)                       │
 ├────────────────────┬───────────────────────────────────────────────────┤
 │ Subsystem          │ Authorization Enforcement Mechanism               │
 ├────────────────────┼───────────────────────────────────────────────────┤
 │ **Collections**    │ 5 CRUD rules compiled to SQL WHERE predicates     │
+│ **SQL Views**      │ AST query validator, restricted column/table guard│
 │ **Realtime SSE**   │ Per-client viewRule evaluation & auto-sanitization│
 │ **Functions**      │ authPolicy ('public'|'auth'|'admin'|'apiKey') + RBAC│
 │ **Flows**          │ Service-boundary RBAC authorization & actor checks│

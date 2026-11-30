@@ -107,6 +107,11 @@ This guide provides an objective architectural comparison to help you evaluate w
 * **NodeStack** includes an embedded recurring task scheduler with standard 5-field cron parsing, macros, priority wake-up wheel, missed-run catchup policies, execution history logging, and direct execution of serverless Functions, visual Flows, and Snapshots—with zero external daemons or worker services.
 * **PocketBase** has no built-in cron scheduling or visual workflow automation.
 
+### 10. SQL View Collections & AST Security (v2.8.0)
+
+* **NodeStack** provides cross-dialect read-only SQL View collections with AST-level query validation, column lineage & auth-privacy checks, automatic schema inference, wildcard schema drift syncing, a visual View Designer with rollback-isolated previews, and dependency-safe `force`/`cascade` collection renames and deletions.
+* **PocketBase** supports basic SQLite view collections without cross-dialect support, AST security validation, or cascade dependency resolution.
+
 ---
 
 ## Decision Framework: When to Choose What
@@ -121,6 +126,7 @@ This guide provides an objective architectural comparison to help you evaluate w
 7. **You want database engine flexibility:** You want to develop rapidly with zero-config embedded SQLite and scale into production PostgreSQL or Microsoft SQL Server with live one-click migrations.
 8. **You require unified RBAC & secure plugins:** You want cross-subsystem authorization (collections, flows, functions, queues), live API key simulation, and isolated plugin containers with zero external IAM services.
 9. **You need automated cron scheduling:** You want reliable recurring job execution, missed-run catchup policies, and scheduled workflows directly in your backend without external cron jobs or BullMQ daemons.
+10. **You want safe computed SQL views:** You want read-only SQL views exposed as typed REST endpoints across SQLite, PostgreSQL, and MSSQL with automatic schema inference, auth-leak protection, and dependency-aware schema updates.
 
 ### Choose PocketBase if:
 1. **Minimal binary footprint is paramount:** You need a single < 20MB standalone Go binary with ~20MB of idle RAM.

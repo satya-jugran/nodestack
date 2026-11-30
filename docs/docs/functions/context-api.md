@@ -7,7 +7,7 @@ description: Complete specification of the execution context injected into NodeS
 
 # Functions API Reference (`core, context`)
 
-Every serverless function in NodeStack receives execution parameters. In NodeStack v2.7.0, the recommended function signature provides structured `(core, context)` parameters (while maintaining full backwards compatibility for legacy single-argument `(ctx)` handlers).
+Every serverless function in NodeStack receives execution parameters. In NodeStack v2.8.0, the recommended function signature provides structured `(core, context)` parameters (while maintaining full backwards compatibility for legacy single-argument `(ctx)` handlers).
 
 ```javascript
 export default async function(core, context) {

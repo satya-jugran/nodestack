@@ -44,6 +44,17 @@ GET /_/openapi.json
 
 ## Core REST Endpoints Summary
 
+### Collections & SQL Views (v2.8.0)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/collections` | List all collections (including `base`, `auth`, and `view` types) (Superuser). |
+| `POST` | `/api/collections` | Create a new `base`, `auth`, or `view` collection (Superuser). |
+| `GET` | `/api/collections/:collection` | Retrieve schema definition and view metadata for a collection (Superuser). |
+| `PATCH` | `/api/collections/:collection` | Update schema, rules, or view query; supports `?force=true&cascade=true` for view dependencies (Superuser). |
+| `DELETE` | `/api/collections/:collection` | Delete a collection; supports `?force=true&cascade=true` for dependent SQL views (Superuser). |
+| `POST` | `/api/collections/preview-view` | Validate a SQL view query, infer schema/diffs, and preview rows in a rolled-back transaction (Superuser). |
+| `POST` | `/api/apps/:appId/collections/preview-view` | Tenant-scoped SQL view dry-run preview (Superuser). |
+
 ### Collection Records
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
