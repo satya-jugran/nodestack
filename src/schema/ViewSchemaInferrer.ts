@@ -87,7 +87,7 @@ export class ViewSchemaInferrer {
       });
     }
 
-    return (async () => {
+    const runAsync = async () => {
       const metaQuery = dialect.getViewColumnsSql(viewName);
       const rawMetaRows = await db.all<any>(metaQuery.sql, viewName);
       const columns: ColumnMetadata[] = (rawMetaRows || []).map(metaQuery.mapRow);
@@ -107,7 +107,19 @@ export class ViewSchemaInferrer {
         overrides,
         ignoreMissingOverrides,
       });
-    })();
+    };
+
+    const activeDriver = typeof (db as any).getDriver === 'function'
+      ? (db as any).getDriver()
+      : rootDriver;
+
+    if (typeof (db as any).withPrimary === 'function') {
+      return (db as any).withPrimary(runAsync);
+    }
+    if (activeDriver && typeof (activeDriver as any).withPrimary === 'function') {
+      return (activeDriver as any).withPrimary(runAsync);
+    }
+    return runAsync();
   }
 
   private static collectDateFieldNames(existingCollections: CollectionModel[]): Set<string> {

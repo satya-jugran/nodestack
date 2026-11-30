@@ -158,12 +158,14 @@ export class CollectionController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const schema = this.getSchema(req);
-    const result = await schema.previewViewQuery({
-      name: req.body?.name,
-      viewQueries: req.body?.viewQueries,
-      dialect: req.body?.dialect,
-      limit: req.body?.limit,
-    });
+    const result = await schema.runSerialized(() =>
+      schema.previewViewQuery({
+        name: req.body?.name,
+        viewQueries: req.body?.viewQueries,
+        dialect: req.body?.dialect,
+        limit: req.body?.limit,
+      })
+    );
     this.ok(reply, result);
   }
 }

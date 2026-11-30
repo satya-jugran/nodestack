@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { IDatabaseDriver, IPreparedStatement, RunResult } from './IDatabaseDriver';
 import { ISqlDialect } from '../dialects/ISqlDialect';
 import { PostgresDialect } from '../dialects/PostgresDialect';
@@ -48,6 +49,7 @@ export class PostgresDriver implements IDatabaseDriver {
   private isTransactionClient = false;
   private isSharedPool = false;
   private savepointDepth = 0;
+  private primaryStorage = new AsyncLocalStorage<boolean>();
   private options: string | PostgresDriverOptions;
   private sslConfig?: PostgresSslOptions;
 
@@ -307,6 +309,10 @@ export class PostgresDriver implements IDatabaseDriver {
     return this.replicaPools;
   }
 
+  public async withPrimary<T>(fn: () => Promise<T> | T): Promise<T> {
+    return await this.primaryStorage.run(true, fn);
+  }
+
   private isReadOnlySql(sql: string): boolean {
     const trimmed = sql.trim();
     if (!/^\s*(SELECT|EXPLAIN|SHOW|WITH)\b/i.test(trimmed)) {
@@ -318,6 +324,21 @@ export class PostgresDriver implements IDatabaseDriver {
     }
     // Reject row locking clauses (SELECT ... FOR UPDATE)
     if (/\bFOR\s+(UPDATE|SHARE|KEY\s+SHARE|NO\s+KEY\s+UPDATE)\b/i.test(trimmed)) {
+      return false;
+    }
+    return true;
+  }
+
+  private shouldRouteToReplica(sql: string): boolean {
+    if (!this.isReadOnlySql(sql)) {
+      return false;
+    }
+    // Catalog/metadata lookups, internal system tables, and preview views must read from primary
+    if (
+      /\b(information_schema|pg_catalog|pg_class|pg_namespace|pg_views|pg_tables|_collections|_migrations)\b/i.test(sql) ||
+      /\bcurrent_schema\s*\(/i.test(sql) ||
+      /\b_nodestack_preview_/i.test(sql)
+    ) {
       return false;
     }
     return true;
@@ -350,8 +371,8 @@ export class PostgresDriver implements IDatabaseDriver {
   }
 
   private getReadPool(): any {
-    if (this.client) {
-      return this.client;
+    if (this.client || this.primaryStorage.getStore()) {
+      return this.client || this.pool;
     }
     if (this.replicaPools.length > 0) {
       const now = Date.now();
@@ -421,13 +442,14 @@ export class PostgresDriver implements IDatabaseDriver {
   public prepare(sql: string): IPreparedStatement {
     this.checkOpen();
     const rewrittenSql = this.dialect.rewritePlaceholders(sql);
-    const isRead = this.isReadOnlySql(rewrittenSql);
+    const canRouteReplica = this.shouldRouteToReplica(rewrittenSql);
 
     return {
       all: async <T = any>(...params: any[]): Promise<T[]> => {
         this.checkOpen();
         const cleanedParams = this.sanitizeParams(params);
-        const targetPool = (isRead && !this.client && this.replicaPools.length > 0)
+        const forcePrimary = Boolean(this.client || this.primaryStorage.getStore());
+        const targetPool = (canRouteReplica && !forcePrimary && this.replicaPools.length > 0)
           ? this.getReadPool()
           : (this.client || this.pool);
 
@@ -451,7 +473,8 @@ export class PostgresDriver implements IDatabaseDriver {
       get: async <T = any>(...params: any[]): Promise<T | undefined> => {
         this.checkOpen();
         const cleanedParams = this.sanitizeParams(params);
-        const targetPool = (isRead && !this.client && this.replicaPools.length > 0)
+        const forcePrimary = Boolean(this.client || this.primaryStorage.getStore());
+        const targetPool = (canRouteReplica && !forcePrimary && this.replicaPools.length > 0)
           ? this.getReadPool()
           : (this.client || this.pool);
 

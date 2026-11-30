@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseService } from '../database/DatabaseService';
 import { CollectionModel, CollectionOptions, CreateCollectionDto, UpdateCollectionDto, ViewDialect } from './models/Collection';
 import { SchemaField, FieldType } from './models/Field';
@@ -8,8 +9,15 @@ import { ViewQueryValidator } from './ViewQueryValidator';
 import { ViewSchemaDiff, ViewSchemaInferrer } from './ViewSchemaInferrer';
 import { RuleEngine } from '../rules/RuleEngine';
 
+class PreviewRollbackSignal<T> extends Error {
+  constructor(public readonly result: T) {
+    super('Preview transaction rollback');
+  }
+}
+
 export class SchemaService {
   private schemaMutationQueue: Promise<void> = Promise.resolve();
+  private serializedStorage = new AsyncLocalStorage<boolean>();
 
   constructor(private db: DatabaseService, private ftsService?: FtsService) {}
 
@@ -18,7 +26,13 @@ export class SchemaService {
    * so dependency checks and destructive filesystem/schema mutations execute under one serialized lock.
    */
   public runSerialized<T>(fn: () => Promise<T> | T): Promise<T> {
-    const run = this.schemaMutationQueue.then(fn, fn);
+    if (this.serializedStorage.getStore()) {
+      return Promise.resolve().then(fn);
+    }
+    const run = this.schemaMutationQueue.then(
+      () => this.serializedStorage.run(true, fn),
+      () => this.serializedStorage.run(true, fn)
+    );
     this.schemaMutationQueue = run.then(
       () => undefined,
       () => undefined
@@ -805,77 +819,160 @@ export class SchemaService {
     schemaDiff?: ViewSchemaDiff;
     ruleWarnings?: string[];
   }> {
-    const dialect = this.db.dialect;
-    const activeDialect = (dialect?.name || 'sqlite') as ViewDialect;
-    const targetDialect = (params.dialect || activeDialect) as ViewDialect;
-    const limit = Math.max(1, Math.min(50, Number(params.limit) || 25));
-    const cleanViewName = params.name ? params.name.trim().toLowerCase() : undefined;
-    const rawQuery = params.viewQueries?.[targetDialect] || '';
+    return this.runSerialized(async () => {
+      const dialect = this.db.dialect;
+      const activeDialect = (dialect?.name || 'sqlite') as ViewDialect;
+      const targetDialect = (params.dialect || activeDialect) as ViewDialect;
+      const limit = Math.max(1, Math.min(50, Number(params.limit) || 25));
+      const cleanViewName = params.name ? params.name.trim().toLowerCase() : undefined;
+      const rawQuery = params.viewQueries?.[targetDialect] || '';
 
-    const existingColsForAuth = !this.isAsyncDriver()
-      ? this.getAllCollections()
-      : await this.getAllCollections();
-    const authCols = this.getAuthCollectionNames(existingColsForAuth);
+      const existingColsForAuth = !this.isAsyncDriver()
+        ? this.getAllCollections()
+        : await this.getAllCollections();
+      const authCols = this.getAuthCollectionNames(existingColsForAuth);
 
-    let validatedSql: string;
-    try {
-      validatedSql = ViewQueryValidator.validate(rawQuery, targetDialect, cleanViewName, authCols);
-    } catch (err: any) {
-      return {
-        valid: false,
-        staticOnly: targetDialect !== activeDialect,
-        activeDialect,
-        error: err?.message || 'Invalid view query',
-        schema: [],
-        rows: [],
-      };
-    }
-
-    if (targetDialect !== activeDialect) {
-      return {
-        valid: true,
-        staticOnly: true,
-        activeDialect,
-        schema: [],
-        rows: [],
-      };
-    }
-
-    const tempViewName = `_nodestack_preview_${crypto.randomBytes(4).toString('hex')}`;
-    const previewSelect = dialect.paginate(
-      `SELECT * FROM ${dialect.quoteIdentifier(tempViewName)}`,
-      limit,
-      0
-    );
-
-    const buildDiffAndWarnings = (existingCols: CollectionModel[], inferred: SchemaField[]) => {
-      if (!cleanViewName) return {};
-      const existing = existingCols.find((c) => c.name === cleanViewName && c.type === 'view');
-      if (!existing) return {};
-      const schemaDiff = ViewSchemaInferrer.diffSchemas(existing.schema, inferred);
-      const ruleWarnings = this.collectViewRuleWarnings(existing.listRule, existing.viewRule, inferred);
-      return { schemaDiff, ruleWarnings };
-    };
-
-    if (!this.isAsyncDriver()) {
+      let validatedSql: string;
       try {
-        const existingCols = this.getAllCollections();
-        this.recreateSqlViewSync(tempViewName, tempViewName, validatedSql);
-        const inferred = ViewSchemaInferrer.infer({
-          db: this.db,
-          viewName: tempViewName,
-          selectSql: validatedSql,
-          existingCollections: existingCols,
-        }) as SchemaField[];
-        const rows = this.db.prepareSync(previewSelect).all<Record<string, any>>() || [];
+        validatedSql = ViewQueryValidator.validate(rawQuery, targetDialect, cleanViewName, authCols);
+      } catch (err: any) {
+        return {
+          valid: false,
+          staticOnly: targetDialect !== activeDialect,
+          activeDialect,
+          error: err?.message || 'Invalid view query',
+          schema: [],
+          rows: [],
+        };
+      }
+
+      if (targetDialect !== activeDialect) {
         return {
           valid: true,
+          staticOnly: true,
           activeDialect,
-          schema: inferred,
-          rows,
-          ...buildDiffAndWarnings(existingCols, inferred),
+          schema: [],
+          rows: [],
         };
+      }
+
+      const tempViewName = `_nodestack_preview_${crypto.randomBytes(4).toString('hex')}`;
+      const previewSelect = dialect.paginate(
+        `SELECT * FROM ${dialect.quoteIdentifier(tempViewName)}`,
+        limit,
+        0
+      );
+
+      const buildDiffAndWarnings = (existingCols: CollectionModel[], inferred: SchemaField[]) => {
+        if (!cleanViewName) return {};
+        const existing = existingCols.find((c) => c.name === cleanViewName && c.type === 'view');
+        if (!existing) return {};
+        const schemaDiff = ViewSchemaInferrer.diffSchemas(existing.schema, inferred);
+        const ruleWarnings = this.collectViewRuleWarnings(existing.listRule, existing.viewRule, inferred);
+        return { schemaDiff, ruleWarnings };
+      };
+
+      type PreviewResult = {
+        valid: boolean;
+        staticOnly?: boolean;
+        activeDialect: string;
+        error?: string;
+        schema: SchemaField[];
+        rows: Array<Record<string, any>>;
+        schemaDiff?: ViewSchemaDiff;
+        ruleWarnings?: string[];
+      };
+
+      if (!this.isAsyncDriver()) {
+        try {
+          this.db.transactionSync(() => {
+            let result: PreviewResult;
+            try {
+              const existingCols = this.getAllCollections();
+              this.recreateSqlViewSync(tempViewName, tempViewName, validatedSql);
+              const inferred = ViewSchemaInferrer.infer({
+                db: this.db,
+                viewName: tempViewName,
+                selectSql: validatedSql,
+                existingCollections: existingCols,
+              }) as SchemaField[];
+              const rows = this.db.prepareSync(previewSelect).all<Record<string, any>>() || [];
+              result = {
+                valid: true,
+                activeDialect,
+                schema: inferred,
+                rows,
+                ...buildDiffAndWarnings(existingCols, inferred),
+              };
+            } catch (err: any) {
+              result = {
+                valid: false,
+                activeDialect,
+                error: err?.message || 'Failed to execute view query',
+                schema: [],
+                rows: [],
+              };
+            }
+            throw new PreviewRollbackSignal(result);
+          });
+        } catch (err: any) {
+          if (err instanceof PreviewRollbackSignal) {
+            return err.result;
+          }
+          return {
+            valid: false,
+            activeDialect,
+            error: err?.message || 'Failed to execute view query',
+            schema: [],
+            rows: [],
+          };
+        }
+        return {
+          valid: false,
+          activeDialect,
+          error: 'Failed to execute view query',
+          schema: [],
+          rows: [],
+        };
+      }
+
+      try {
+        await this.db.transaction(async () => {
+          let result: PreviewResult;
+          try {
+            const existingCols = await this.getAllCollections();
+            await this.recreateSqlViewAsync(tempViewName, tempViewName, validatedSql, {
+              inTransaction: true,
+            });
+            const inferred = await ViewSchemaInferrer.infer({
+              db: this.db,
+              viewName: tempViewName,
+              selectSql: validatedSql,
+              existingCollections: existingCols,
+            });
+            const rows = (await this.db.all<Record<string, any>>(previewSelect)) || [];
+            result = {
+              valid: true,
+              activeDialect,
+              schema: inferred,
+              rows,
+              ...buildDiffAndWarnings(existingCols, inferred),
+            };
+          } catch (err: any) {
+            result = {
+              valid: false,
+              activeDialect,
+              error: err?.message || 'Failed to execute view query',
+              schema: [],
+              rows: [],
+            };
+          }
+          throw new PreviewRollbackSignal(result);
+        });
       } catch (err: any) {
+        if (err instanceof PreviewRollbackSignal) {
+          return err.result;
+        }
         return {
           valid: false,
           activeDialect,
@@ -883,43 +980,15 @@ export class SchemaService {
           schema: [],
           rows: [],
         };
-      } finally {
-        try {
-          this.db.execSync(dialect.dropViewIfExists(tempViewName));
-        } catch {}
       }
-    }
-
-    try {
-      const existingCols = await this.getAllCollections();
-      await this.recreateSqlViewAsync(tempViewName, tempViewName, validatedSql);
-      const inferred = await ViewSchemaInferrer.infer({
-        db: this.db,
-        viewName: tempViewName,
-        selectSql: validatedSql,
-        existingCollections: existingCols,
-      });
-      const rows = (await this.db.all<Record<string, any>>(previewSelect)) || [];
-      return {
-        valid: true,
-        activeDialect,
-        schema: inferred,
-        rows,
-        ...buildDiffAndWarnings(existingCols, inferred),
-      };
-    } catch (err: any) {
       return {
         valid: false,
         activeDialect,
-        error: err?.message || 'Failed to execute view query',
+        error: 'Failed to execute view query',
         schema: [],
         rows: [],
       };
-    } finally {
-      try {
-        await this.db.exec(dialect.dropViewIfExists(tempViewName));
-      } catch {}
-    }
+    });
   }
 
   private getAuthCollectionNames(collections: CollectionModel[]): Set<string> {
@@ -1058,20 +1127,27 @@ export class SchemaService {
       skipReplaceIfRenameOnly?: boolean;
     }
   ): Promise<void> {
-    const dialect = this.db.dialect;
-    if (dialect?.name === 'postgres') {
-      await this.recreatePostgresSqlViewAsync(oldName, targetName, selectSql, options);
-      return;
-    }
+    const run = async () => {
+      const dialect = this.db.dialect;
+      if (dialect?.name === 'postgres') {
+        await this.recreatePostgresSqlViewAsync(oldName, targetName, selectSql, options);
+        return;
+      }
 
-    await this.db.exec(dialect.dropViewIfExists(oldName));
-    if (oldName !== targetName) {
-      await this.db.exec(dialect.dropViewIfExists(targetName));
+      await this.db.exec(dialect.dropViewIfExists(oldName));
+      if (oldName !== targetName) {
+        await this.db.exec(dialect.dropViewIfExists(targetName));
+      }
+      // Execute CREATE VIEW in its own batch (required by MSSQL)
+      await this.db.exec(dialect.createViewSql(targetName, selectSql));
+      // Force engine to resolve tables, columns, and functions at save time
+      await this.db.all(`SELECT * FROM ${dialect.quoteIdentifier(targetName)} WHERE 1 = 0`);
+    };
+
+    if (typeof (this.db as any).withPrimary === 'function') {
+      return await (this.db as any).withPrimary(run);
     }
-    // Execute CREATE VIEW in its own batch (required by MSSQL)
-    await this.db.exec(dialect.createViewSql(targetName, selectSql));
-    // Force engine to resolve tables, columns, and functions at save time
-    await this.db.all(`SELECT * FROM ${dialect.quoteIdentifier(targetName)} WHERE 1 = 0`);
+    return await run();
   }
 
   private async recreatePostgresSqlViewAsync(

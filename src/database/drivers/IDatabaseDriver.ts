@@ -23,6 +23,7 @@ export interface IDatabaseDriver {
   clone?(): IDatabaseDriver;
   getSchemaName?(): string;
   connect?(): Promise<void>;
+  withPrimary?<T>(fn: () => Promise<T> | T): Promise<T>;
   transactionSync?<T>(fn: (txDriver: IDatabaseDriver) => T): T;
   execSync?(sql: string): void;
   prepareSync?(sql: string): any;

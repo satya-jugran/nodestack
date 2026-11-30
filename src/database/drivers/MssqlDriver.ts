@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { IDatabaseDriver, IPreparedStatement, RunResult } from './IDatabaseDriver';
 import { ISqlDialect } from '../dialects/ISqlDialect';
 import { MssqlDialect } from '../dialects/MssqlDialect';
@@ -40,6 +41,8 @@ export class MssqlDriver implements IDatabaseDriver {
   private open = true;
   private isTransaction = false;
   private isSharedPool = false;
+  private savepointDepth = 0;
+  private primaryStorage = new AsyncLocalStorage<boolean>();
   private connectPromise?: Promise<any>;
   private options: string | MssqlDriverOptions;
 
@@ -127,6 +130,10 @@ export class MssqlDriver implements IDatabaseDriver {
     return this.replicaPools;
   }
 
+  public async withPrimary<T>(fn: () => Promise<T> | T): Promise<T> {
+    return await this.primaryStorage.run(true, fn);
+  }
+
   private isReadOnlySql(sql: string): boolean {
     const trimmed = sql.trim();
     if (!/^\s*(SELECT|EXPLAIN|SHOW|WITH)\b/i.test(trimmed)) {
@@ -136,6 +143,22 @@ export class MssqlDriver implements IDatabaseDriver {
       return false;
     }
     if (/\bFOR\s+(UPDATE|SHARE)\b/i.test(trimmed)) {
+      return false;
+    }
+    return true;
+  }
+
+  private shouldRouteToReplica(sql: string): boolean {
+    if (!this.isReadOnlySql(sql)) {
+      return false;
+    }
+    // Catalog/metadata lookups, internal system tables, and preview views must read from primary
+    if (
+      /\b(information_schema|_collections|_migrations)\b/i.test(sql) ||
+      /\bsys\s*\]?\s*\./i.test(sql) ||
+      /\b(object_id|schema_name)\s*\(/i.test(sql) ||
+      /\b_nodestack_preview_/i.test(sql)
+    ) {
       return false;
     }
     return true;
@@ -162,7 +185,7 @@ export class MssqlDriver implements IDatabaseDriver {
   }
 
   private getReadPool(): any {
-    if (this.tx) {
+    if (this.tx || this.primaryStorage.getStore()) {
       return null;
     }
     if (this.replicaPools.length > 0) {
@@ -278,13 +301,14 @@ export class MssqlDriver implements IDatabaseDriver {
   public prepare(sql: string): IPreparedStatement {
     this.checkOpen();
     const rewrittenSql = this.qualifySql(this.dialect.rewritePlaceholders(sql));
-    const isRead = this.isReadOnlySql(rewrittenSql);
+    const canRouteReplica = this.shouldRouteToReplica(rewrittenSql);
 
     return {
       all: async <T = any>(...params: any[]): Promise<T[]> => {
         this.checkOpen();
         await this.ensureConnected();
-        const readPool = (isRead && !this.tx && this.replicaPools.length > 0)
+        const forcePrimary = Boolean(this.tx || this.primaryStorage.getStore());
+        const readPool = (canRouteReplica && !forcePrimary && this.replicaPools.length > 0)
           ? this.getReadPool()
           : null;
 
@@ -312,7 +336,8 @@ export class MssqlDriver implements IDatabaseDriver {
       get: async <T = any>(...params: any[]): Promise<T | undefined> => {
         this.checkOpen();
         await this.ensureConnected();
-        const readPool = (isRead && !this.tx && this.replicaPools.length > 0)
+        const forcePrimary = Boolean(this.tx || this.primaryStorage.getStore());
+        const readPool = (canRouteReplica && !forcePrimary && this.replicaPools.length > 0)
           ? this.getReadPool()
           : null;
 
@@ -359,20 +384,38 @@ export class MssqlDriver implements IDatabaseDriver {
     await this.ensureConnected();
 
     if (this.tx) {
-      // nested inside existing transaction
+      // Nested transaction on existing transaction via SAVE TRANSACTION
+      if (typeof this.tx.request === 'function') {
+        const sp = `sp_${this.savepointDepth++}`;
+        await this.tx.request().query(`SAVE TRANSACTION ${sp};`);
+        try {
+          return await fn(this);
+        } catch (err) {
+          try {
+            await this.tx.request().query(`ROLLBACK TRANSACTION ${sp};`);
+          } catch {}
+          throw err;
+        } finally {
+          this.savepointDepth--;
+        }
+      }
       return await fn(this);
     }
 
-    let mssqlModule: any;
+    let tx: any;
     try {
-      mssqlModule = loadDriverPackage('mssql');
+      const mssqlModule = loadDriverPackage('mssql');
+      const Transaction = mssqlModule.Transaction || mssqlModule.default?.Transaction;
+      tx = new Transaction(this.pool);
     } catch {
-      throw new Error(
-        "SQL Server driver requires the 'mssql' package. Install it via 'npm install mssql' in your project root or globally via 'npm install -g mssql'."
-      );
+      if (typeof this.pool?.transaction === 'function') {
+        tx = this.pool.transaction();
+      } else {
+        throw new Error(
+          "SQL Server driver requires the 'mssql' package. Install it via 'npm install mssql' in your project root or globally via 'npm install -g mssql'."
+        );
+      }
     }
-    const Transaction = mssqlModule.Transaction || mssqlModule.default?.Transaction;
-    const tx = new Transaction(this.pool);
 
     await tx.begin();
     const txDriver = new MssqlDriver({

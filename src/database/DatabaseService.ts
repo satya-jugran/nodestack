@@ -204,6 +204,15 @@ export class DatabaseService {
     return await this.getDriver().transaction(runWithTx as any);
   }
 
+  public async withPrimary<T>(fn: () => Promise<T> | T): Promise<T> {
+    this.checkLocked();
+    const driver = this.getDriver();
+    if (driver && typeof driver.withPrimary === 'function') {
+      return await driver.withPrimary(fn);
+    }
+    return await fn();
+  }
+
   public async checkpoint(): Promise<void> {
     try {
       if (this.driver.dialect.name === 'sqlite') {
