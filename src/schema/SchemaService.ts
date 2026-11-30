@@ -165,6 +165,8 @@ export class SchemaService {
       id: f.id || `f_${crypto.randomBytes(4).toString('hex')}`,
     }));
 
+    const effectiveListRule = dto.listRule !== undefined ? dto.listRule : null;
+    const effectiveViewRule = dto.viewRule !== undefined ? dto.viewRule : null;
     const effectiveCreateRule = type === 'view' ? null : (dto.createRule !== undefined ? dto.createRule : null);
     const effectiveUpdateRule = type === 'view' ? null : (dto.updateRule !== undefined ? dto.updateRule : null);
     const effectiveDeleteRule = type === 'view' ? null : (dto.deleteRule !== undefined ? dto.deleteRule : null);
@@ -182,6 +184,7 @@ export class SchemaService {
             existingCollections: existingCols,
             overrides: dto.schema,
           }) as SchemaField[];
+          this.assertViewRulesValid(cleanName, effectiveListRule, effectiveViewRule, finalSchema, 'create');
         } else {
           // 1. Create SQL table
           this.createSqlTable(cleanName, type, schema);
@@ -199,8 +202,8 @@ export class SchemaService {
           isSystem ? 1 : 0,
           JSON.stringify(finalSchema),
           JSON.stringify(indexes),
-          dto.listRule !== undefined ? dto.listRule : null,
-          dto.viewRule !== undefined ? dto.viewRule : null,
+          effectiveListRule,
+          effectiveViewRule,
           effectiveCreateRule,
           effectiveUpdateRule,
           effectiveDeleteRule,
@@ -232,6 +235,7 @@ export class SchemaService {
             existingCollections: existingCols,
             overrides: dto.schema,
           });
+          this.assertViewRulesValid(cleanName, effectiveListRule, effectiveViewRule, finalSchema, 'create');
         } else {
           // 1. Create SQL table
           await this.createSqlTable(cleanName, type, schema);
@@ -249,8 +253,8 @@ export class SchemaService {
           isSystem ? 1 : 0,
           JSON.stringify(finalSchema),
           JSON.stringify(indexes),
-          dto.listRule !== undefined ? dto.listRule : null,
-          dto.viewRule !== undefined ? dto.viewRule : null,
+          effectiveListRule,
+          effectiveViewRule,
           effectiveCreateRule,
           effectiveUpdateRule,
           effectiveDeleteRule,
@@ -1045,11 +1049,12 @@ export class SchemaService {
     viewName: string,
     listRule: string | null | undefined,
     viewRule: string | null | undefined,
-    newSchema: SchemaField[]
+    newSchema: SchemaField[],
+    operation: 'create' | 'update' = 'update'
   ): void {
     const warnings = this.collectViewRuleWarnings(listRule, viewRule, newSchema);
     if (warnings.length > 0) {
-      throw new AppError(`Cannot update view '${viewName}': ${warnings.join('; ')}`, 400);
+      throw new AppError(`Cannot ${operation} view '${viewName}': ${warnings.join('; ')}`, 400);
     }
   }
 

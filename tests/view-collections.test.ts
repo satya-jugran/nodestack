@@ -589,6 +589,31 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(updated.schema.map((f) => f.name)).toEqual(['id', 'amount']);
     });
 
+    it('rejects view creation when listRule or viewRule references a missing column (sync)', () => {
+      expect(() =>
+        schema.createCollection({
+          name: 'bad_list_rule_view',
+          type: 'view',
+          options: { viewQueries: { sqlite: 'SELECT id, amount FROM orders' } },
+          listRule: 'missing_col = 1',
+        })
+      ).toThrow(/Cannot create view 'bad_list_rule_view': listRule references missing column 'missing_col'/i);
+      expect(schema.getCollection('bad_list_rule_view')).toBeUndefined();
+      expect(() => db.allSync('SELECT * FROM "bad_list_rule_view"')).toThrow();
+
+      expect(() =>
+        schema.createCollection({
+          name: 'bad_view_rule_view',
+          type: 'view',
+          options: { viewQueries: { sqlite: 'SELECT id, amount FROM orders' } },
+          listRule: 'amount > 0',
+          viewRule: "ghost_col != ''",
+        })
+      ).toThrow(/Cannot create view 'bad_view_rule_view': viewRule references missing column 'ghost_col'/i);
+      expect(schema.getCollection('bad_view_rule_view')).toBeUndefined();
+      expect(() => db.allSync('SELECT * FROM "bad_view_rule_view"')).toThrow();
+    });
+
     it('enforces read-only 405 on create, update, delete, importRecords, and MockDataService', async () => {
       await schema.createCollection({
         name: 'readonly_orders',
@@ -2320,6 +2345,79 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             schema: [{ id: 'bad', name: 'missing_col', type: 'text' }],
           })
         ).rejects.toThrow(/View override field 'missing_col' is not returned by viewQuery/i);
+      } finally {
+        await asyncDb.close();
+      }
+    });
+
+    it('rejects view creation when listRule or viewRule references a missing column (async)', async () => {
+      const innerDriver = new NodeSqliteDriver(':memory:');
+      const innerDialect = innerDriver.dialect;
+      const wrapPrepared = (sql: string) => {
+        const stmt = innerDriver.prepare(sql);
+        return {
+          all: async (...p: any[]) => stmt.all(...p),
+          get: async (...p: any[]) => stmt.get(...p),
+          run: async (...p: any[]) => stmt.run(...p),
+        };
+      };
+      const asyncDriver: any = {
+        dialect: Object.assign(Object.create(Object.getPrototypeOf(innerDialect)), innerDialect, {
+          name: 'mssql',
+          getViewColumnsSql: () => ({
+            sql: 'SELECT name, type FROM pragma_table_info(?)',
+            mapRow: (r: any) => ({ name: r.name, dataType: r.type || '' }),
+          }),
+        }),
+        isOpen: () => innerDriver.isOpen(),
+        close: () => innerDriver.close(),
+        exec: async (sql: string) => innerDriver.execSync(sql),
+        prepare: (sql: string) => wrapPrepared(sql),
+        transaction: async (fn: (tx: any) => Promise<any>) => {
+          innerDriver.execSync('BEGIN');
+          try {
+            const res = await fn(asyncDriver);
+            innerDriver.execSync('COMMIT');
+            return res;
+          } catch (err) {
+            innerDriver.execSync('ROLLBACK');
+            throw err;
+          }
+        },
+      };
+
+      const asyncDb = new DatabaseService(new ConfigService({ dataDir: testDir }), asyncDriver);
+      await asyncDb.init();
+      const asyncSchema = new SchemaService(asyncDb);
+
+      try {
+        await asyncSchema.createCollection({
+          name: 'async_orders',
+          type: 'base',
+          schema: [{ id: 'f1', name: 'amount', type: 'number' }],
+        });
+
+        await expect(
+          asyncSchema.createCollection({
+            name: 'async_bad_rule_view',
+            type: 'view',
+            options: { viewQueries: { mssql: 'SELECT id, amount FROM async_orders' } },
+            listRule: 'missing_col = 1',
+          })
+        ).rejects.toThrow(/Cannot create view 'async_bad_rule_view': listRule references missing column 'missing_col'/i);
+        expect(await asyncSchema.getCollection('async_bad_rule_view')).toBeUndefined();
+        expect(() => innerDriver.prepare('SELECT * FROM "async_bad_rule_view"').all()).toThrow();
+
+        await expect(
+          asyncSchema.createCollection({
+            name: 'async_bad_view_rule_view',
+            type: 'view',
+            options: { viewQueries: { mssql: 'SELECT id, amount FROM async_orders' } },
+            listRule: 'amount > 0',
+            viewRule: "ghost_col != ''",
+          })
+        ).rejects.toThrow(/Cannot create view 'async_bad_view_rule_view': viewRule references missing column 'ghost_col'/i);
+        expect(await asyncSchema.getCollection('async_bad_view_rule_view')).toBeUndefined();
       } finally {
         await asyncDb.close();
       }
