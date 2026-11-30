@@ -202,7 +202,7 @@ export class OpenApiGenerator {
                 properties: {
                   collection: { type: 'string' },
                   type: { type: 'string' },
-                  count: { type: 'integer' },
+                  count: { type: 'integer', nullable: true },
                 },
               },
             },

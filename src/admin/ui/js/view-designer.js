@@ -176,6 +176,16 @@
   }
 
   function getTableColumnsForReference(col) {
+    if (!col) return [];
+    if (col.type === 'view') {
+      const cols = [];
+      for (const f of col.schema || []) {
+        if (f && f.name && !cols.some((c) => c.name === f.name)) {
+          cols.push({ name: f.name, type: f.type || 'text' });
+        }
+      }
+      return cols;
+    }
     const cols = [{ name: 'id', type: 'text' }];
     if (col.type === 'auth') {
       cols.push(
@@ -185,7 +195,7 @@
       );
     }
     for (const f of col.schema || []) {
-      if (!cols.some((c) => c.name === f.name)) {
+      if (f && f.name && !cols.some((c) => c.name === f.name)) {
         cols.push({ name: f.name, type: f.type });
       }
     }
@@ -461,7 +471,7 @@
           <div onclick="insertSqlToken('${safeTable}')" title="Click to insert '${safeTable}' into query" style="display:flex; align-items:center; justify-content:space-between; padding:0.45rem 0.55rem; cursor:pointer; gap:6px;">
             <div style="display:flex; align-items:center; gap:6px; min-width:0;">
               <span style="font-size:12px; font-weight:600; color:var(--text-heading); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${safeTable}</span>
-              <span class="badge ${col.type === 'auth' ? 'badge-post' : 'badge-get'}" style="font-size:9px; padding:1px 4px;">${escapeHtml(col.type)}</span>
+              <span class="badge ${col.type === 'auth' ? 'badge-post' : (col.type === 'view' ? 'badge-warning' : 'badge-get')}" style="font-size:9px; padding:1px 4px;">${escapeHtml(col.type)}</span>
             </div>
             <button type="button" class="btn btn-secondary btn-sm vd-expand-table-btn" data-table="${safeTable}" onclick="event.stopPropagation(); toggleViewDesignerTable('${safeTable}')" title="${isExpanded ? 'Collapse columns' : 'Expand columns'}" aria-expanded="${isExpanded}" style="padding:2px 5px; font-size:11px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
               ${isExpanded ? minusIconSvg : plusIconSvg}

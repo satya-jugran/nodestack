@@ -8,7 +8,8 @@ import { LogService } from '../logger/LogService';
 export interface CollectionRecordCount {
   collection: string;
   type: string;
-  count: number;
+  /** Physical row count for tables, or `null` for virtual SQL views. */
+  count: number | null;
 }
 
 export interface DatabaseMetrics {
@@ -168,7 +169,7 @@ export class AnalyticsService {
         collectionsBreakdown.push({
           collection: col.name,
           type: col.type,
-          count: 0,
+          count: null,
         });
         continue;
       }

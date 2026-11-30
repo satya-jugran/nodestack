@@ -2025,6 +2025,11 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const analytics = new AnalyticsService(db, new ConfigService({ dataDir: testDir }), schema, realtime);
       const metrics = await analytics.getDatabaseMetrics();
       expect(metrics.totalRecords).toBe(2);
+      expect(metrics.collectionsBreakdown.find((c) => c.collection === 'item_totals')).toEqual({
+        collection: 'item_totals',
+        type: 'view',
+        count: null,
+      });
 
       const snapDir = path.join(testDir, 'snap1');
       fs.mkdirSync(snapDir, { recursive: true });

@@ -104,6 +104,34 @@ describe('Analytics & Metrics Subsystem', () => {
       expect(articles?.count).toBe(3);
       expect(comments?.count).toBe(2);
     });
+
+    it('should distinguish SQL views (count: null) from empty base collections (count: 0) in collectionsBreakdown', async () => {
+      app.schema.createCollection({
+        name: 'empty_notes',
+        type: 'base',
+        schema: [{ id: 'n1', name: 'body', type: 'text' }],
+        listRule: '',
+      });
+
+      app.schema.createCollection({
+        name: 'article_summary',
+        type: 'view',
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT COUNT(*) AS article_count, SUM(views) AS total_views FROM articles',
+          },
+        },
+        listRule: '',
+      });
+
+      const dbMetrics = await app.analytics.getDatabaseMetrics();
+      expect(dbMetrics.totalRecords).toBe(5);
+
+      const emptyNotes = dbMetrics.collectionsBreakdown.find((c) => c.collection === 'empty_notes');
+      const viewItem = dbMetrics.collectionsBreakdown.find((c) => c.collection === 'article_summary');
+      expect(emptyNotes).toEqual({ collection: 'empty_notes', type: 'base', count: 0 });
+      expect(viewItem).toEqual({ collection: 'article_summary', type: 'view', count: null });
+    });
   });
 
   describe('Realtime Connected Clients Count', () => {
@@ -249,6 +277,9 @@ describe('Analytics & Metrics Subsystem', () => {
       expect(spec.paths['/api/metrics'].get).toBeDefined();
       expect(spec.paths['/api/metrics'].get.tags).toContain('System');
       expect(spec.components.schemas.AnalyticsMetricsResponse).toBeDefined();
+      expect(
+        spec.components.schemas.AnalyticsMetricsResponse.properties.database.properties.collectionsBreakdown.items.properties.count
+      ).toEqual({ type: 'integer', nullable: true });
       expect(spec.components.schemas.HourlyDataPoint).toBeDefined();
     });
 

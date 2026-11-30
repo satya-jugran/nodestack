@@ -232,8 +232,12 @@ function updateAnalyticsUI(data) {
   }
   const kpiCols = document.getElementById('kpi-collections-count');
   if (kpiCols) {
-    const colCount = data.database?.collectionsBreakdown?.length || 0;
-    kpiCols.textContent = `Across ${colCount} collection${colCount === 1 ? '' : 's'}`;
+    const breakdown = data.database?.collectionsBreakdown || [];
+    const tableCount = breakdown.filter((item) => item.type !== 'view' && item.count !== null).length;
+    const viewCount = breakdown.length - tableCount;
+    kpiCols.textContent = viewCount > 0
+      ? `Across ${tableCount} collection${tableCount === 1 ? '' : 's'} (${viewCount} view${viewCount === 1 ? '' : 's'})`
+      : `Across ${tableCount} collection${tableCount === 1 ? '' : 's'}`;
   }
 
   // 2. Update KPI Card 2: DB Size
@@ -365,22 +369,29 @@ function updateAnalyticsUI(data) {
       tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:1.5rem; color:var(--text-muted);">No collections registered yet.</td></tr>';
     } else {
       tbody.innerHTML = list.map((item) => {
-        const pct = total > 0 ? ((item.count / total) * 100).toFixed(1) : 0;
+        const isView = item.type === 'view' || item.count === null || item.count === undefined;
+        const pct = !isView && total > 0 ? ((item.count / total) * 100).toFixed(1) : 0;
+        const safeName = typeof escapeHtml === 'function' ? escapeHtml(item.collection) : item.collection;
+        const safeType = typeof escapeHtml === 'function' ? escapeHtml(item.type) : item.type;
         return `
           <tr>
             <td style="font-weight:600; color: var(--text-heading);">
-              <span style="cursor:pointer;" onclick="selectCollection('${item.collection}')">${item.collection}</span>
+              <span style="cursor:pointer;" onclick="selectCollection('${safeName}')">${safeName}</span>
             </td>
-            <td><span class="collection-badge">${item.type}</span></td>
-            <td style="font-family:var(--font-mono); font-weight:600;">${item.count.toLocaleString()}</td>
+            <td><span class="collection-badge">${safeType}</span></td>
+            <td style="font-family:var(--font-mono); font-weight:600;">${isView ? '<span style="color:var(--text-muted); font-weight:500;" title="SQL views are virtual and do not store physical rows">—</span>' : item.count.toLocaleString()}</td>
             <td>
-              <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:var(--text-muted);">
-                <span>${pct}%</span>
-                <span>${item.count} / ${total}</span>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill" style="width: ${pct}%;"></div>
-              </div>
+              ${isView ? `
+                <div style="font-size:11.5px; color:var(--text-muted); font-style:italic;">Virtual view (no stored rows)</div>
+              ` : `
+                <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:var(--text-muted);">
+                  <span>${pct}%</span>
+                  <span>${item.count} / ${total}</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" style="width: ${pct}%;"></div>
+                </div>
+              `}
             </td>
           </tr>
         `;

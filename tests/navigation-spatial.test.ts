@@ -1120,4 +1120,131 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
     });
   });
 
+  describe('View Designer Column Picker & Analytics Breakdown Rendering', () => {
+    it('only shows projected columns for views in View Designer left-rail column picker', () => {
+      const { win, doc } = createTestDOM({
+        collections: [
+          {
+            name: 'orders',
+            type: 'base',
+            system: false,
+            schema: [{ name: 'amount', type: 'number' }],
+          },
+          {
+            name: 'users',
+            type: 'auth',
+            system: false,
+            schema: [{ name: 'display_name', type: 'text' }],
+          },
+          {
+            name: 'customer_kpis',
+            type: 'view',
+            system: false,
+            schema: [
+              { name: 'tier', type: 'select' },
+              { name: 'total_spent', type: 'number' },
+            ],
+          },
+          {
+            name: 'order_summary',
+            type: 'view',
+            system: false,
+            schema: [
+              { name: 'id', type: 'text' },
+              { name: 'amount', type: 'number' },
+              { name: 'created', type: 'date' },
+            ],
+          },
+        ],
+      });
+
+      win.openViewDesigner();
+
+      // Expand all 4 collections in the left rail
+      win.toggleViewDesignerTable('orders');
+      win.toggleViewDesignerTable('users');
+      win.toggleViewDesignerTable('customer_kpis');
+      win.toggleViewDesignerTable('order_summary');
+
+      const tokens = Array.from(doc.querySelectorAll('#vd-tables-list .vd-col-item')).map((el: any) =>
+        el.getAttribute('data-token')
+      );
+
+      // Base table still includes system columns
+      expect(tokens).toContain('orders.id');
+      expect(tokens).toContain('orders.amount');
+      expect(tokens).toContain('orders.created');
+      expect(tokens).toContain('orders.updated');
+
+      // Auth table still includes id, auth fields, schema, created, updated
+      expect(tokens).toContain('users.id');
+      expect(tokens).toContain('users.email');
+      expect(tokens).toContain('users.display_name');
+      expect(tokens).toContain('users.created');
+      expect(tokens).toContain('users.updated');
+
+      // Id/created/updated-less view must NOT inject id, created, or updated
+      expect(tokens).toContain('customer_kpis.tier');
+      expect(tokens).toContain('customer_kpis.total_spent');
+      expect(tokens).not.toContain('customer_kpis.id');
+      expect(tokens).not.toContain('customer_kpis.created');
+      expect(tokens).not.toContain('customer_kpis.updated');
+
+      // View projecting id and created preserves those but does NOT inject updated
+      expect(tokens).toContain('order_summary.id');
+      expect(tokens).toContain('order_summary.amount');
+      expect(tokens).toContain('order_summary.created');
+      expect(tokens).not.toContain('order_summary.updated');
+
+      // Filtering by 'updated' should only match tables that actually have 'updated'
+      win.filterViewDesignerTables('updated');
+      const filteredText = doc.getElementById('vd-tables-list')?.textContent || '';
+      expect(filteredText).toContain('orders');
+      expect(filteredText).toContain('users');
+      expect(filteredText).not.toContain('customer_kpis');
+      expect(filteredText).not.toContain('order_summary');
+    });
+
+    it('distinguishes virtual views from empty collections in Analytics dashboard breakdown', async () => {
+      const { win, doc } = createTestDOM();
+
+      win.api = vi.fn().mockImplementation(async (path: string) => {
+        if (path === '/api/metrics') {
+          return {
+            database: {
+              totalRecords: 5,
+              sizeFormatted: '128 KB',
+              collectionsBreakdown: [
+                { collection: 'articles', type: 'base', count: 5 },
+                { collection: 'empty_notes', type: 'base', count: 0 },
+                { collection: 'article_summary', type: 'view', count: null },
+              ],
+            },
+            realtime: { connectedClients: 1 },
+            traffic24h: { totalRequests: 10, series: [] },
+            system: { uptime: 120 },
+          };
+        }
+        return {};
+      });
+
+      await win.selectNav('analytics');
+
+      expect(doc.getElementById('kpi-collections-count')?.textContent).toBe('Across 2 collections (1 view)');
+
+      const rows = Array.from(doc.querySelectorAll('#analytics-collections-tbody tr'));
+      expect(rows.length).toBe(3);
+
+      const emptyRowText = rows[1].textContent || '';
+      expect(emptyRowText).toContain('empty_notes');
+      expect(emptyRowText).toContain('0 / 5');
+
+      const viewRowText = rows[2].textContent || '';
+      expect(viewRowText).toContain('article_summary');
+      expect(viewRowText).toContain('—');
+      expect(viewRowText).toContain('Virtual view (no stored rows)');
+      expect(viewRowText).not.toContain('0 / 5');
+    });
+  });
+
 });
