@@ -11,11 +11,12 @@ Get a complete backend running on your machine in less than a minute.
 
 ---
 
-## 1. Instant Launch with NPX
+## 1. Initialize & Launch with NPX
 
-Run the following command in any terminal:
+Initialize your project configuration (`.nodestack/config.json`) once, then start the server:
 
 ```bash
+npx @nodestackapp/server init
 npx @nodestackapp/server start
 ```
 

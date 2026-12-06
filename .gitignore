@@ -3,6 +3,7 @@ dist/
 nb_data/
 demo_data/
 nodestack_data/
+.nodestack/
 tmp_typegen_test_*/
 .test_*/
 *.log

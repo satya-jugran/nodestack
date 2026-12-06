@@ -12,6 +12,22 @@ export {
   CorsOrigin,
 } from './core/config/ConfigService';
 export { loadEnvFile, getBoolEnv, getIntEnv, getStringEnv } from './core/config/EnvLoader';
+export {
+  PROJECT_CONFIG_DIR,
+  PROJECT_CONFIG_FILE,
+  SUPPORTED_CONFIG_KEYS,
+  ProjectConfigKey,
+  NodeStackProjectConfig,
+  LoadedProjectConfig,
+  InitProjectConfigOptions,
+  isSupportedConfigKey,
+  findProjectConfigPath,
+  loadProjectConfig,
+  tryLoadProjectConfig,
+  initProjectConfig,
+  setProjectConfigValue,
+  unsetProjectConfigValue,
+} from './core/config/ProjectConfig';
 export { EventBus } from './core/events/EventBus';
 export * from './core/events/types';
 export * from './core/errors/AppError';

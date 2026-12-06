@@ -26,19 +26,41 @@ NodeStack can be configured via environment variables, CLI flags, or programmati
 
 ---
 
+## Project Configuration (`.nodestack/config.json`)
+
+Initialize a project configuration once in your workspace root:
+
+```bash
+npx @nodestackapp/server init
+```
+
+This creates `.nodestack/config.json` with your default `dataDir`, `http`, and `app` settings so all CLI commands work without repeating `-d, --dir`:
+
+```bash
+# View current configuration
+nodestack config show
+
+# Update dataDir or default HTTP bind address
+nodestack config set dataDir ./my_data
+nodestack config set http 127.0.0.1:3000
+
+# Read or unset a specific key
+nodestack config get dataDir
+nodestack config unset http
+```
+
+---
+
 ## CLI Flags
 
 You can pass configuration flags directly when launching NodeStack:
 
 ```bash
 # Launch on custom port and host
-npx @nodestackapp/server start --port 3000 --host 0.0.0.0
+npx @nodestackapp/server start --http 0.0.0.0:3000
 
-# Specify a custom data directory
-npx @nodestackapp/server start --dir /var/data/nodestack
-
-# Enable debug logging
-npx @nodestackapp/server start --log-level debug
+# Override data directory for a one-off command or Docker/CI
+npx @nodestackapp/server -d /var/data/nodestack start
 ```
 
 ---
