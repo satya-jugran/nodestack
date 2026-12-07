@@ -638,5 +638,100 @@ describe('Observability Logs Subsystem', () => {
       expect(histCall).toContain('durationOp=gt');
       expect(histCall).toContain('durationMs=150');
     });
+
+    it('should authenticate Live Tail via Authorization header without placing JWT in URL and redact auth query params in _logs', { timeout: 15000 }, async () => {
+      await app.logs.clearLogs();
+
+      // 1. Server-side redaction: even if an external client hits ?token= / ?apiKey= and errors (401), secrets are redacted in _logs
+      const secretJwt = 'eyJhbGciOiJIUzI1NiJ9.secretpayload.sig';
+      const unauthTailRes = await app.server.app.inject({
+        method: 'GET',
+        url: `/api/logs/tail?token=${secretJwt}&apiKey=nsk_secret_123&category=http`,
+      });
+      expect(unauthTailRes.statusCode).toBe(401);
+
+      const stored = await app.logs.queryLogs({ category: 'http', perPage: 20 });
+      const errEntry = stored.items.find((i) => i.url.includes('/api/logs/tail'));
+      expect(errEntry).toBeDefined();
+      expect(errEntry!.url).not.toContain(secretJwt);
+      expect(errEntry!.url).not.toContain('nsk_secret_123');
+      expect(errEntry!.url).toContain('token=[REDACTED]');
+      expect(errEntry!.url).toContain('apiKey=[REDACTED]');
+      expect(errEntry!.url).toContain('category=http');
+      expect(errEntry!.message).not.toContain(secretJwt);
+
+      // 2. Client-side Live Tail: fetch with Authorization + x-nodestack-app headers, no token in URL
+      const { JSDOM } = await import('jsdom');
+      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const bundled = AdminUIBundler.bundle(uiDir);
+      const tailRequests: Array<{ url: string; headers: Record<string, string> }> = [];
+      const ssePayload = `event: connected\ndata: {"ok":true}\n\nevent: log\ndata: ${JSON.stringify({
+        id: 'log_sse_1',
+        category: 'http',
+        stream: 'api',
+        level: 'info',
+        message: 'GET /api/products -> 200 (3.2ms)',
+        duration: 3.2,
+        status: 200,
+        created: new Date().toISOString(),
+      })}\n\n`;
+
+      const dom = new JSDOM(bundled, {
+        runScripts: 'dangerously',
+        url: 'http://127.0.0.1:8090/_/logs',
+        beforeParse(win: any) {
+          win.fetch = async (url: string, opts: any = {}) => {
+            if (url.includes('/logs/tail')) {
+              tailRequests.push({ url, headers: opts.headers || {} });
+              const encoder = new TextEncoder();
+              const chunks = [encoder.encode(ssePayload)];
+              let idx = 0;
+              return {
+                ok: true,
+                status: 200,
+                body: {
+                  getReader() {
+                    return {
+                      async read() {
+                        if (idx < chunks.length) {
+                          return { value: chunks[idx++], done: false };
+                        }
+                        return { value: undefined, done: true };
+                      },
+                    };
+                  },
+                },
+              };
+            }
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ items: [], totalItems: 0, totalPages: 1, page: 1, perPage: 50, groups: [], buckets: [], hasAdmins: true }),
+            };
+          };
+        },
+      });
+
+      const win = dom.window as any;
+      const doc = dom.window.document;
+      // Let initial DOMContentLoaded init() finish cleanly before configuring state for the test
+      await new Promise((r) => setTimeout(r, 20));
+      win.state.token = 'admin-jwt-secret-xyz';
+      win.state.activeApp = { id: 'app_ecommerce_demo', slug: 'ecommerce-demo', name: 'E-Commerce Demo' };
+      await win.selectNav('logs');
+      await win.loadLogs();
+
+      win.startLiveTail();
+      await new Promise((r) => setTimeout(r, 30));
+
+      expect(tailRequests).toHaveLength(1);
+      expect(tailRequests[0].url).not.toContain('token=');
+      expect(tailRequests[0].url).not.toContain('admin-jwt-secret-xyz');
+      expect(tailRequests[0].url).toContain('/api/apps/ecommerce-demo/logs/tail');
+      expect(tailRequests[0].headers['Authorization']).toBe('Bearer admin-jwt-secret-xyz');
+      expect(tailRequests[0].headers['x-nodestack-app']).toBe('ecommerce-demo');
+      expect(doc.getElementById('logs-body')?.textContent).toContain('GET /api/products -> 200');
+      win.stopLiveTail();
+    });
   });
 });

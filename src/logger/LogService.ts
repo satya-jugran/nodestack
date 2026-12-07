@@ -114,6 +114,51 @@ const REDACTED_KEYS = new Set([
   'set-cookie',
 ]);
 
+const SENSITIVE_URL_PARAMS = new Set([
+  'token',
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'auth',
+  'authorization',
+  'apikey',
+  'api_key',
+  'secret',
+  'client_secret',
+  'password',
+  'jwt',
+  'session',
+  'sessionid',
+]);
+
+export function redactUrlCredentials(rawUrl: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const qIdx = rawUrl.indexOf('?');
+  if (qIdx === -1) return rawUrl;
+  const hashIdx = rawUrl.indexOf('#', qIdx);
+  const base = rawUrl.slice(0, qIdx);
+  const query = hashIdx === -1 ? rawUrl.slice(qIdx + 1) : rawUrl.slice(qIdx + 1, hashIdx);
+  const hash = hashIdx === -1 ? '' : rawUrl.slice(hashIdx);
+  if (!query) return rawUrl;
+
+  const redactedParts = query.split('&').map((part) => {
+    if (!part) return part;
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) return part;
+    const rawKey = part.slice(0, eqIdx);
+    let decodedKey = rawKey;
+    try {
+      decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+    } catch {}
+    if (SENSITIVE_URL_PARAMS.has(decodedKey.trim().toLowerCase())) {
+      return `${rawKey}=[REDACTED]`;
+    }
+    return part;
+  });
+
+  return `${base}?${redactedParts.join('&')}${hash}`;
+}
+
 const MAX_MESSAGE_LENGTH = 4096;
 const MAX_DATA_LENGTH = 16384;
 
@@ -192,18 +237,20 @@ export class LogService {
       return;
     }
 
+    const safeUrl = redactUrlCredentials(entry.url || '');
+
     this.emit(
       {
         id: entry.id,
         category: entry.category || 'http',
         stream: entry.stream || 'api',
         level: inferredLevel,
-        message: entry.message || `${entry.method} ${entry.url} -> ${entry.status} (${Number(entry.duration || 0).toFixed(1)}ms)`,
+        message: entry.message || `${entry.method} ${safeUrl} -> ${entry.status} (${Number(entry.duration || 0).toFixed(1)}ms)`,
         traceId: entry.traceId,
         requestId: entry.requestId,
         appSlug: entry.appSlug,
         method: entry.method,
-        url: entry.url,
+        url: safeUrl,
         status: entry.status,
         duration: entry.duration,
         ip: entry.ip,
@@ -266,6 +313,8 @@ export class LogService {
         this.truncatedCount++;
       }
 
+      const safeUrl = entry.url ? redactUrlCredentials(entry.url) : '';
+
       const item: BufferedLogItem = {
         id,
         category,
@@ -276,7 +325,7 @@ export class LogService {
         requestId: entry.requestId || ctx?.requestId || null,
         appSlug: entry.appSlug || ctx?.appSlug || this.appSlug || null,
         method: entry.method ?? '',
-        url: entry.url ?? '',
+        url: safeUrl,
         status: Number.isFinite(entry.status) ? Number(entry.status) : 0,
         duration: Number.isFinite(entry.duration) ? Number(entry.duration) : 0,
         ip: entry.ip || null,

@@ -20,7 +20,7 @@ const cwLogState = {
   expandedIds: new Set(),
   liveTail: false,
   liveTailPaused: false,
-  eventSource: null,
+  tailAbortController: null,
 };
 
 if (typeof window !== 'undefined') {
@@ -529,6 +529,8 @@ async function loadLogs() {
       api('/api/logs/histogram?' + histParams.toString()).catch(() => ({ buckets: [] })),
     ]);
 
+    if (cwLogState.liveTail) return;
+
     cwLogState.items = res?.items || [];
     cwLogState.totalItems = Number(res?.totalItems || cwLogState.items.length || 0);
     cwLogState.totalPages = Math.max(1, Number(res?.totalPages || 1));
@@ -564,11 +566,11 @@ async function loadLogs() {
 }
 
 function stopLiveTail() {
-  if (cwLogState.eventSource) {
+  if (cwLogState.tailAbortController) {
     try {
-      cwLogState.eventSource.close();
+      cwLogState.tailAbortController.abort();
     } catch {}
-    cwLogState.eventSource = null;
+    cwLogState.tailAbortController = null;
   }
   cwLogState.liveTail = false;
   cwLogState.liveTailPaused = false;
@@ -582,10 +584,30 @@ function stopLiveTail() {
   if (dot) dot.classList.remove('active');
 }
 
+function handleLiveTailSseFrame(rawEvent) {
+  let eventType = 'message';
+  const dataLines = [];
+  for (const line of rawEvent.split('\n')) {
+    if (!line || line.startsWith(':')) continue;
+    if (line.startsWith('event:')) {
+      eventType = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  if (eventType === 'log' && dataLines.length > 0 && !cwLogState.liveTailPaused) {
+    try {
+      const entry = JSON.parse(dataLines.join('\n'));
+      cwLogState.items = [entry, ...(cwLogState.items || [])].slice(0, 200);
+      renderLogsTableRows();
+    } catch {}
+  }
+}
+
 function startLiveTail() {
   stopLiveTail();
-  if (typeof EventSource === 'undefined') {
-    if (typeof toast === 'function') toast('EventSource is not supported in this browser', 'error');
+  if (typeof fetch !== 'function' || typeof AbortController === 'undefined') {
+    if (typeof toast === 'function') toast('Streaming fetch is not supported in this browser', 'error');
     return;
   }
 
@@ -604,15 +626,24 @@ function startLiveTail() {
       params.set('durationMs', String(dur));
     }
   }
-  if (typeof state !== 'undefined' && state.token) params.set('token', state.token);
-  if (typeof state !== 'undefined' && state.activeApp?.slug) params.set('app', state.activeApp.slug);
 
-  const appPrefix = (typeof state !== 'undefined' && state.activeApp?.slug && state.activeApp.slug !== 'default')
-    ? `/api/apps/${encodeURIComponent(state.activeApp.slug)}`
+  const activeSlug = typeof state !== 'undefined' ? state.activeApp?.slug : '';
+  const appPrefix = activeSlug && activeSlug !== 'default'
+    ? `/api/apps/${encodeURIComponent(activeSlug)}`
     : '/api';
+  const query = params.toString();
+  const tailUrl = query ? `${appPrefix}/logs/tail?${query}` : `${appPrefix}/logs/tail`;
 
-  const es = new EventSource(`${appPrefix}/logs/tail?${params.toString()}`);
-  cwLogState.eventSource = es;
+  const headers = { Accept: 'text/event-stream' };
+  if (typeof state !== 'undefined' && state.token) {
+    headers['Authorization'] = `Bearer ${state.token}`;
+  }
+  if (activeSlug) {
+    headers['x-nodestack-app'] = activeSlug;
+  }
+
+  const controller = new AbortController();
+  cwLogState.tailAbortController = controller;
   cwLogState.liveTail = true;
   cwLogState.liveTailPaused = false;
 
@@ -625,18 +656,50 @@ function startLiveTail() {
   }
   if (dot) dot.classList.add('active');
 
-  es.addEventListener('log', (evt) => {
-    if (cwLogState.liveTailPaused) return;
+  (async () => {
     try {
-      const entry = JSON.parse(evt.data);
-      cwLogState.items = [entry, ...(cwLogState.items || [])].slice(0, 200);
-      renderLogsTableRows();
-    } catch {}
-  });
+      const res = await fetch(tailUrl, { headers, signal: controller.signal });
+      if (cwLogState.tailAbortController !== controller) return;
+      if (!res.ok || !res.body || typeof res.body.getReader !== 'function') {
+        throw new Error(`Live tail failed with status ${res.status}`);
+      }
 
-  es.onerror = () => {
-    if (dot) dot.classList.remove('active');
-  };
+      const reader = res.body.getReader();
+      const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+      const decodeChunk = (chunk) => {
+        if (typeof chunk === 'string') return chunk;
+        if (!chunk) return '';
+        if (decoder) return decoder.decode(chunk, { stream: true });
+        let out = '';
+        for (let i = 0; i < chunk.length; i++) {
+          out += String.fromCharCode(chunk[i]);
+        }
+        return out;
+      };
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done || cwLogState.tailAbortController !== controller) break;
+        buffer += decodeChunk(value).replace(/\r\n/g, '\n');
+        let sepIdx;
+        while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
+          const rawEvent = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          handleLiveTailSseFrame(rawEvent);
+        }
+      }
+      if (buffer.trim() && cwLogState.tailAbortController === controller) {
+        handleLiveTailSseFrame(buffer.replace(/\r\n/g, '\n'));
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (cwLogState.tailAbortController === controller) {
+        stopLiveTail();
+        if (typeof toast === 'function') toast(err?.message || 'Live tail disconnected', 'error');
+      }
+    }
+  })();
 }
 
 function restartLiveTail() {
