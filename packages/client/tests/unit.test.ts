@@ -7,6 +7,7 @@ import {
   ClientResponseError,
   FileService,
   RealtimeService,
+  LogService,
   NodeStackClient,
 } from '../src';
 
@@ -599,6 +600,12 @@ describe('Multi-Application & MVP SDK Support', () => {
 
       await client.logs.query({ category: 'sdk', level: 'error', source: 'both' });
       expect(calls[1].url).toContain('/api/logs?category=sdk&level=error&source=both');
+
+      // Backwards-compatible callable client.logs(page, perPage)
+      expect(typeof client.logs).toBe('function');
+      expect(client.logs instanceof LogService).toBe(true);
+      await client.logs(2, 25);
+      expect(calls[2].url).toContain('/api/logs?page=2&perPage=25');
 
       const stats = await client.logs.getStats();
       expect(stats.hotCount).toBe(10);

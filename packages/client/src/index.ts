@@ -1,5 +1,5 @@
 // Main Client
-export { NodeStackClient } from './Client';
+export { NodeStackClient, CallableLogService } from './Client';
 export { NodeStackClient as default } from './Client';
 
 // Errors
