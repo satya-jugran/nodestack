@@ -733,5 +733,61 @@ describe('Observability Logs Subsystem', () => {
       expect(doc.getElementById('logs-body')?.textContent).toContain('GET /api/products -> 200');
       win.stopLiveTail();
     });
+
+    it('should propagate AsyncLocalStorage traceId across full HTTP requests into AuthService and FunctionService logs', async () => {
+      await app.logs.clearLogs();
+
+      // 1. Function invocation via HTTP (auto-generated traceId)
+      await app.functions.createFunction({
+        name: 'trace_ctx_fn',
+        code: `
+          export default async function(ctx) {
+            console.info('Trace fn step 1');
+            console.warn('Trace fn step 2');
+            return { ok: true };
+          }
+        `,
+        enabled: true,
+        authPolicy: 'public',
+        methods: ['POST'],
+        timeoutMs: 1000,
+        memoryLimitMb: 32,
+        allowedDomains: [],
+        elevated: false,
+        env: {},
+      });
+
+      const fnInvokeRes = await app.server.app.inject({
+        method: 'POST',
+        url: '/api/functions/trace_ctx_fn/invoke',
+        payload: { hello: 'world' },
+      });
+      expect(fnInvokeRes.statusCode).toBe(200);
+
+      // 2. AuthService event via HTTP with explicit x-trace-id header
+      const authRes = await app.server.app.inject({
+        method: 'POST',
+        url: '/api/admins/auth-with-password',
+        headers: { 'x-trace-id': 'tr_explicit_auth_99' },
+        payload: { identity: 'admin@nodestack.io', password: 'wrong-password' },
+      });
+      expect(authRes.statusCode).toBe(401);
+
+      const allLogs = await app.logs.queryLogs({ perPage: 100 });
+      const fnHttpLog = allLogs.items.find((l) => l.category === 'http' && l.url === '/api/functions/trace_ctx_fn/invoke');
+      const fnChildLogs = allLogs.items.filter((l) => l.category === 'functions' && l.stream === 'fn:trace_ctx_fn');
+
+      expect(fnHttpLog).toBeDefined();
+      expect(fnHttpLog!.traceId).toBeTruthy();
+      expect(fnChildLogs.length).toBeGreaterThanOrEqual(2);
+      for (const child of fnChildLogs) {
+        expect(child.traceId).toBe(fnHttpLog!.traceId);
+      }
+
+      const authHttpLog = allLogs.items.find((l) => l.category === 'http' && l.url === '/api/admins/auth-with-password');
+      const authChildLogs = allLogs.items.filter((l) => l.category === 'auth' && l.traceId === 'tr_explicit_auth_99');
+      expect(authHttpLog?.traceId).toBe('tr_explicit_auth_99');
+      expect(authChildLogs.length).toBeGreaterThanOrEqual(1);
+    });
   });
 });

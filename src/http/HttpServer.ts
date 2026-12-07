@@ -5,7 +5,7 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import { ConfigService, CorsConfigOptions } from '../core/config/ConfigService';
 import { LogService } from '../logger/LogService';
-import { generateTraceId } from '../logger/LogContext';
+import { generateTraceId, getLogContext, LogTraceContext, runWithLogContext } from '../logger/LogContext';
 import { AuthMiddleware } from './middleware/AuthMiddleware';
 import { ChaosMiddleware } from './middleware/ChaosMiddleware';
 import { AuthController } from './controllers/AuthController';
@@ -142,10 +142,25 @@ export class HttpServer {
       logger: false,
     });
 
+    this.setupLogContextHook();
     this.setupPlugins();
     this.setupHooks();
     this.setupRoutes();
     this.setupErrorHandler();
+  }
+
+  private setupLogContextHook(): void {
+    // Enter AsyncLocalStorage context at the earliest request boundary (callback style preserves ALS across hooks and handlers)
+    this.app.addHook('onRequest', (req: FastifyRequest, _reply: FastifyReply, done) => {
+      const reqId = (req.id as string) || (req.headers['x-request-id'] as string) || `req_${Math.random().toString(36).substring(2, 9)}`;
+      const traceIdHeader = req.headers['x-trace-id'];
+      const traceId = (typeof traceIdHeader === 'string' && traceIdHeader.trim()) ? traceIdHeader.trim() : generateTraceId();
+      const logCtx: LogTraceContext = { traceId, requestId: reqId };
+      (req as any)._reqId = reqId;
+      (req as any)._traceId = traceId;
+      (req as any)._logContext = logCtx;
+      runWithLogContext(logCtx, done);
+    });
   }
 
   private analyticsController?: AnalyticsController;
@@ -476,15 +491,19 @@ export class HttpServer {
     // Latency, request tracking, and audit logging
     this.app.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply) => {
       (req as any)._startTime = process.hrtime();
-      const reqId = (req.id as string) || (req.headers['x-request-id'] as string) || `req_${Math.random().toString(36).substring(2, 9)}`;
+      const reqId = (req as any)._reqId || (req.id as string) || (req.headers['x-request-id'] as string) || `req_${Math.random().toString(36).substring(2, 9)}`;
       (req as any)._reqId = reqId;
       const traceIdHeader = req.headers['x-trace-id'];
-      const traceId = (typeof traceIdHeader === 'string' && traceIdHeader.trim()) ? traceIdHeader.trim() : generateTraceId();
+      const traceId = (req as any)._traceId || ((typeof traceIdHeader === 'string' && traceIdHeader.trim()) ? traceIdHeader.trim() : generateTraceId());
       (req as any)._traceId = traceId;
+      const logCtx: LogTraceContext | undefined = (req as any)._logContext || getLogContext();
 
       // Resolve application scope
       if (this.appResolutionMiddleware) {
         const res = await this.appResolutionMiddleware.resolve()(req, reply);
+        if (logCtx && (req as any).appScope?.app?.slug) {
+          logCtx.appSlug = (req as any).appScope.app.slug;
+        }
         if (reply.sent || res !== undefined) return res;
       }
 
@@ -526,6 +545,10 @@ export class HttpServer {
 
       // Extract authentication claims first so req.auth is populated for gate checks
       await this.authMiddleware.handle(req, reply);
+      if (logCtx && req.auth) {
+        logCtx.actorId = req.auth.id;
+        logCtx.actorCollection = req.auth.collection;
+      }
       if (reply.sent) return;
 
       // Deny tenant-scoped credentials (both API keys and JWTs) access to host-level endpoints (/api/apps and /api/system/*)
