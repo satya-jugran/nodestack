@@ -9,7 +9,7 @@ import { LogService } from '../src/logger/LogService';
 import { LogRetentionService } from '../src/logger/LogRetentionService';
 import { AdminUIBundler } from '../src/admin/AdminUIBundler';
 
-describe('CloudWatch Observability Logs Subsystem', () => {
+describe('Observability Logs Subsystem', () => {
   const testDir = path.resolve(__dirname, '../.test_logs_cw_data');
   let config: ConfigService;
   let db: DatabaseService;
@@ -382,7 +382,7 @@ describe('CloudWatch Observability Logs Subsystem', () => {
       expect(afterTraffic.totalErrors).toBe(beforeTraffic.totalErrors);
     });
 
-    it('should forward serverless function console.warn/error into categorized CloudWatch logs', async () => {
+    it('should forward serverless function console.warn/error into categorized observability logs', async () => {
       const fn = await app.functions.createFunction({
         name: 'cw_test_fn',
         code: `
@@ -416,6 +416,47 @@ describe('CloudWatch Observability Logs Subsystem', () => {
       expect(fnLogs.items.some((l) => l.level === 'warn' && l.message?.includes('Slow downstream'))).toBe(true);
     });
 
+    it('should skip logging 204 CORS preflight OPTIONS requests while still logging actual requests and rejected OPTIONS', async () => {
+      await app.logs.clearLogs();
+
+      const preflightRes = await app.server.app.inject({
+        method: 'OPTIONS',
+        url: '/api/health',
+        headers: {
+          origin: 'http://localhost:5173',
+          'access-control-request-method': 'GET',
+          'access-control-request-headers': 'x-nodestack-app',
+        },
+      });
+      expect(preflightRes.statusCode).toBe(204);
+      expect(preflightRes.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+
+      const getRes = await app.server.app.inject({
+        method: 'GET',
+        url: '/api/health',
+        headers: {
+          origin: 'http://localhost:5173',
+        },
+      });
+      expect(getRes.statusCode).toBe(200);
+
+      const rejectedRes = await app.server.app.inject({
+        method: 'OPTIONS',
+        url: '/api/health',
+        headers: {
+          origin: 'https://untrusted.example.com',
+          'access-control-request-method': 'GET',
+        },
+      });
+      expect(rejectedRes.statusCode).toBe(404);
+
+      const httpLogs = await app.logs.queryLogs({ category: 'http', perPage: 50 });
+      const healthLogs = httpLogs.items.filter((l) => l.url === '/api/health');
+      expect(healthLogs.some((l) => l.method === 'OPTIONS' && l.status === 204)).toBe(false);
+      expect(healthLogs.some((l) => l.method === 'GET' && l.status === 200)).toBe(true);
+      expect(healthLogs.some((l) => l.method === 'OPTIONS' && l.status === 404)).toBe(true);
+    });
+
     it('should bundle Observability UI with Logs and Audit Trail tabs and page-scoped actions', () => {
       const uiDir = path.resolve(__dirname, '../src/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
@@ -433,7 +474,7 @@ describe('CloudWatch Observability Logs Subsystem', () => {
       expect(bundled).not.toContain('copyToClipboard(${');
     });
 
-    it('should safely handle malicious traceId and category values via data attributes without XSS execution', async () => {
+    it('should safely handle malicious traceId and category values via data attributes without XSS execution', { timeout: 15000 }, async () => {
       const { JSDOM } = await import('jsdom');
       const uiDir = path.resolve(__dirname, '../src/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);

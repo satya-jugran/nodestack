@@ -1,4 +1,4 @@
-// Observability / Mini AWS CloudWatch Logs Explorer & Live Tail
+// Observability Logs Explorer & Live Tail
 
 const cwLogState = {
   page: 1,

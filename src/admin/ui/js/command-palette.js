@@ -153,7 +153,7 @@ function getAllCommandPaletteItems() {
     category: 'Navigation',
     badge: 'PAGE',
     icon: '📝',
-    keywords: ['observability', 'logs', 'cloudwatch', 'tail', 'audit', 'traffic', 'requests', 'errors', 'debug'],
+    keywords: ['observability', 'logs', 'tail', 'audit', 'traffic', 'requests', 'errors', 'debug'],
     action: () => selectNav('logs')
   });
 

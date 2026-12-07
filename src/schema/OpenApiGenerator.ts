@@ -1526,7 +1526,7 @@ export class OpenApiGenerator {
       get: {
         tags: ['System'],
         summary: 'Query observability logs',
-        description: 'Returns categorized hot and/or archive logs with CloudWatch-style filtering (Admin only).',
+        description: 'Returns categorized hot and/or archive logs with structured filtering (Admin only).',
         security: [{ BearerAuth: [] }],
         parameters: [
           { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },

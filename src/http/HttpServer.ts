@@ -610,6 +610,15 @@ export class HttpServer {
         gate.trackRequestEnd(reqId);
       }
 
+      // Skip logging successful CORS preflight OPTIONS responses (browsers omit custom app headers on preflights)
+      if (
+        req.method === 'OPTIONS' &&
+        reply.statusCode < 400 &&
+        Boolean((req as any).corsPreflightEnabled)
+      ) {
+        return;
+      }
+
       const startTime = (req as any)._startTime;
       let duration = 0;
       if (startTime) {
