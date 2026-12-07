@@ -264,7 +264,7 @@ export class LogService {
     );
   }
 
-  public emit(entry: LogEventInput, options: { skipConsole?: boolean; skipTail?: boolean } = {}): void {
+  public emit(entry: LogEventInput, options: { skipConsole?: boolean; skipTail?: boolean } = {}): boolean {
     try {
       const ctx = getLogContext();
       const category = String(entry.category || 'system').trim().toLowerCase() || 'system';
@@ -278,7 +278,7 @@ export class LogService {
           if (decision.reason === 'sampled') {
             this.sampledOutCount++;
           }
-          return;
+          return false;
         }
       }
 
@@ -287,7 +287,7 @@ export class LogService {
         const incomingWeight = LOG_LEVEL_WEIGHT[level];
         if (incomingWeight <= LOG_LEVEL_WEIGHT.info) {
           this.droppedCount++;
-          return;
+          return false;
         }
         const evictIdx = this.buffer.findIndex((b) => LOG_LEVEL_WEIGHT[b.level] <= LOG_LEVEL_WEIGHT.info);
         if (evictIdx >= 0) {
@@ -295,7 +295,7 @@ export class LogService {
           this.droppedCount++;
         } else {
           this.droppedCount++;
-          return;
+          return false;
         }
       }
 
@@ -376,8 +376,10 @@ export class LogService {
           duration: item.duration,
         });
       }
+      return true;
     } catch {
       // Don't let log write errors break application flow
+      return false;
     }
   }
 

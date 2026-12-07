@@ -334,7 +334,7 @@ export class LogController extends BaseController {
       const category = item.category ? String(item.category).trim().toLowerCase().slice(0, 64) : 'sdk';
       const stream = item.stream ? String(item.stream).trim().slice(0, 128) : 'sdk';
 
-      logs.emit(
+      const wasAccepted = logs.emit(
         {
           category: category || 'sdk',
           stream: stream || 'sdk',
@@ -354,7 +354,11 @@ export class LogController extends BaseController {
         },
         { skipConsole: true }
       );
-      accepted++;
+      if (wasAccepted) {
+        accepted++;
+      } else {
+        rejected++;
+      }
     }
 
     reply.status(202).send({

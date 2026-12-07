@@ -117,26 +117,33 @@ describe('Observability Logs Subsystem', () => {
         hardBufferLimit: 100,
       });
 
-      // Fill buffer with 150 debug/info items + 1 error item
-      for (let i = 0; i < 150; i++) {
-        logs.emit({
-          category: 'sdk',
-          stream: 'client',
-          level: i % 2 === 0 ? 'debug' : 'info',
-          message: `Verbose event ${i}`,
-        });
+      // Fill buffer synchronously beyond flushed batch (50) + hardBufferLimit (100)
+      const emitResults: boolean[] = [];
+      for (let i = 0; i < 200; i++) {
+        emitResults.push(
+          logs.emit({
+            category: 'sdk',
+            stream: 'client',
+            level: i % 2 === 0 ? 'debug' : 'info',
+            message: `Verbose event ${i}`,
+          })
+        );
       }
+      expect(emitResults.slice(0, 100).every(Boolean)).toBe(true);
+      const shedCount = emitResults.filter((r) => !r).length;
+      expect(shedCount).toBeGreaterThan(0);
 
-      logs.emit({
+      const errorAccepted = logs.emit({
         category: 'sdk',
         stream: 'client',
         level: 'error',
         message: 'X'.repeat(5000),
         data: { huge: 'Y'.repeat(20000) },
       });
+      expect(errorAccepted).toBe(true);
 
       const stats = await logs.getHealthStats();
-      expect(stats.droppedCount).toBeGreaterThan(0);
+      expect(stats.droppedCount).toBe(shedCount + 1);
       expect(stats.truncatedCount).toBeGreaterThanOrEqual(2);
 
       const errors = await logs.queryLogs({ level: 'error' });
@@ -545,40 +552,40 @@ describe('Observability Logs Subsystem', () => {
       await app.logs.clearLogs();
 
       app.logs.logRequest({ method: 'GET', url: '/fast', status: 200, duration: 5 });
-      app.logs.logRequest({ method: 'GET', url: '/medium', status: 200, duration: 100 });
-      app.logs.logRequest({ method: 'GET', url: '/slow', status: 200, duration: 250 });
+      app.logs.logRequest({ method: 'GET', url: '/medium', status: 200, duration: 5000 });
+      app.logs.logRequest({ method: 'GET', url: '/slow', status: 200, duration: 10000 });
 
-      const lt100 = await app.logs.queryLogs({ durationOp: '<', durationMs: 100 });
-      expect(lt100.items.map((i) => i.url)).toEqual(['/fast']);
+      const lt5000 = await app.logs.queryLogs({ durationOp: '<', durationMs: 5000 });
+      expect(lt5000.items.map((i) => i.url)).toEqual(['/fast']);
 
-      const lte100 = await app.logs.queryLogs({ durationOp: 'lte', durationMs: 100 });
-      expect(lte100.items.map((i) => i.url).sort()).toEqual(['/fast', '/medium']);
+      const lte5000 = await app.logs.queryLogs({ durationOp: 'lte', durationMs: 5000 });
+      expect(lte5000.items.map((i) => i.url).sort()).toEqual(['/fast', '/medium']);
 
-      const eq100 = await app.logs.queryLogs({ durationOp: 'eq', durationMs: 100 });
-      expect(eq100.items.map((i) => i.url)).toEqual(['/medium']);
+      const eq5000 = await app.logs.queryLogs({ durationOp: 'eq', durationMs: 5000 });
+      expect(eq5000.items.map((i) => i.url)).toEqual(['/medium']);
 
-      const neq100 = await app.logs.queryLogs({ durationOp: 'neq', durationMs: 100 });
-      expect(neq100.items.map((i) => i.url).sort()).toEqual(['/fast', '/slow']);
+      const neq5000 = await app.logs.queryLogs({ durationOp: 'neq', durationMs: 5000 });
+      expect(neq5000.items.map((i) => i.url).sort()).toEqual(['/fast', '/slow']);
 
-      const gt100 = await app.server.app.inject({
+      const gt5000 = await app.server.app.inject({
         method: 'GET',
-        url: '/api/logs?durationOp=gt&durationMs=100',
+        url: '/api/logs?durationOp=gt&durationMs=5000',
         headers: { authorization: `Bearer ${adminToken}` },
       });
-      expect(gt100.statusCode).toBe(200);
-      expect(JSON.parse(gt100.body).items.map((i: any) => i.url)).toEqual(['/slow']);
+      expect(gt5000.statusCode).toBe(200);
+      expect(JSON.parse(gt5000.body).items.map((i: any) => i.url)).toEqual(['/slow']);
 
-      const gte100 = await app.server.app.inject({
+      const gte5000 = await app.server.app.inject({
         method: 'GET',
-        url: '/api/logs?durationOp=gte&durationMs=100',
+        url: '/api/logs?durationOp=gte&durationMs=5000',
         headers: { authorization: `Bearer ${adminToken}` },
       });
-      expect(gte100.statusCode).toBe(200);
-      expect(JSON.parse(gte100.body).items.map((i: any) => i.url).sort()).toEqual(['/medium', '/slow']);
+      expect(gte5000.statusCode).toBe(200);
+      expect(JSON.parse(gte5000.body).items.map((i: any) => i.url).sort()).toEqual(['/medium', '/slow']);
 
       const histRes = await app.server.app.inject({
         method: 'GET',
-        url: '/api/logs/histogram?durationOp=gt&durationMs=200',
+        url: '/api/logs/histogram?durationOp=gt&durationMs=8000',
         headers: { authorization: `Bearer ${adminToken}` },
       });
       expect(histRes.statusCode).toBe(200);
@@ -788,6 +795,24 @@ describe('Observability Logs Subsystem', () => {
       const authChildLogs = allLogs.items.filter((l) => l.category === 'auth' && l.traceId === 'tr_explicit_auth_99');
       expect(authHttpLog?.traceId).toBe('tr_explicit_auth_99');
       expect(authChildLogs.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('should count policy-filtered and backpressure-dropped entries as rejected instead of accepted on POST /api/logs/ingest', async () => {
+      await app.logs.upsertPolicy({ category: 'sdk', minLevel: 'warn' });
+
+      const res = await app.server.app.inject({
+        method: 'POST',
+        url: '/api/logs/ingest',
+        headers: { authorization: `Bearer ${adminToken}` },
+        payload: {
+          entries: [
+            { category: 'sdk', level: 'info', message: 'Should be filtered by minLevel=warn' },
+            { category: 'sdk', level: 'error', message: 'Should be accepted' },
+          ],
+        },
+      });
+      expect(res.statusCode).toBe(202);
+      expect(JSON.parse(res.body)).toEqual({ accepted: 1, rejected: 1 });
     });
   });
 });
