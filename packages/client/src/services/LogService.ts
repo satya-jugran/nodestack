@@ -51,6 +51,8 @@ export interface LogQueryOptions {
   source?: 'hot' | 'archive' | 'both';
   statusMin?: number;
   statusMax?: number;
+  durationOp?: 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq' | string;
+  durationMs?: number;
 }
 
 export interface LogStreamSummary {
@@ -146,6 +148,9 @@ export interface LogTailOptions {
   level?: string;
   traceId?: string;
   search?: string;
+  durationOp?: 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq' | string;
+  durationMs?: number;
+  onError?: (error: Error) => void;
 }
 
 const MAX_SERVER_BATCH = 100;
@@ -412,31 +417,156 @@ export class LogService extends BaseService {
     });
   }
 
+  /**
+   * Streams live logs via SSE (`GET /api/logs/tail` or `/api/apps/:appId/logs/tail`).
+   * Uses streaming `fetch` with `Authorization` headers when available so both `apiKey`
+   * and admin JWTs (`authStore.token`) work without exposing credentials in the URL.
+   */
   public tail(
     options: LogTailOptions = {},
     onEvent: (entry: LogEntryModel) => void = () => {}
   ): () => void {
-    const EventSourceCtor =
-      this.eventSourceImpl || (typeof EventSource !== 'undefined' ? EventSource : null);
-    if (!EventSourceCtor) {
-      throw new Error(
-        '[NodeStackClient] EventSource is not available in this environment. Pass EventSource in ClientOptions.'
-      );
-    }
-
     const params = new URLSearchParams();
     if (options.category) params.set('category', options.category);
     if (options.stream) params.set('stream', options.stream);
     if (options.level) params.set('level', options.level);
     if (options.traceId) params.set('traceId', options.traceId);
     if (options.search) params.set('search', options.search);
-    if (this.client.authStore?.token) {
-      params.set('token', this.client.authStore.token);
+    if (
+      options.durationMs !== undefined &&
+      options.durationMs !== null &&
+      Number.isFinite(Number(options.durationMs)) &&
+      Number(options.durationMs) >= 0
+    ) {
+      params.set('durationOp', options.durationOp || 'gte');
+      params.set('durationMs', String(Number(options.durationMs)));
     }
 
     const queryStr = params.toString();
     const url = `${this.client.baseUrl}${this.appPrefix}/logs/tail${queryStr ? `?${queryStr}` : ''}`;
-    const es = new EventSourceCtor(url);
+
+    const fetchFn =
+      typeof this.client.getFetch === 'function'
+        ? this.client.getFetch()
+        : typeof fetch !== 'undefined'
+          ? fetch
+          : null;
+
+    if (fetchFn && !this.eventSourceImpl) {
+      const headers: Record<string, string> = {
+        Accept: 'text/event-stream',
+      };
+      if (this.client.apiKey) {
+        headers['Authorization'] = `Bearer ${this.client.apiKey}`;
+      } else if (this.client.authStore?.token) {
+        headers['Authorization'] = `Bearer ${this.client.authStore.token}`;
+      }
+      if (this.client.appSlug) {
+        headers['x-nodestack-app'] = this.client.appSlug;
+      }
+
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      let closed = false;
+
+      const handleFrame = (rawEvent: string) => {
+        let eventType = 'message';
+        const dataLines: string[] = [];
+        for (const line of rawEvent.split('\n')) {
+          if (!line || line.startsWith(':')) continue;
+          if (line.startsWith('event:')) {
+            eventType = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+        if (eventType === 'log' && dataLines.length > 0 && !closed) {
+          try {
+            const parsed = JSON.parse(dataLines.join('\n'));
+            onEvent(parsed);
+          } catch {
+            // ignore malformed event payload
+          }
+        }
+      };
+
+      void (async () => {
+        try {
+          const res = await fetchFn(url, {
+            method: 'GET',
+            headers,
+            signal: controller ? controller.signal : undefined,
+          });
+          if (closed) return;
+          if (!res.ok || !res.body || typeof res.body.getReader !== 'function') {
+            throw new Error(`[LogService] Live tail failed with status ${res.status}`);
+          }
+
+          const reader = res.body.getReader();
+          const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+          const decodeChunk = (chunk: any): string => {
+            if (typeof chunk === 'string') return chunk;
+            if (!chunk) return '';
+            if (decoder) return decoder.decode(chunk, { stream: true });
+            let out = '';
+            for (let i = 0; i < chunk.length; i++) {
+              out += String.fromCharCode(chunk[i]);
+            }
+            return out;
+          };
+
+          let buffer = '';
+          while (!closed) {
+            const { value, done } = await reader.read();
+            if (done || closed) break;
+            buffer += decodeChunk(value).replace(/\r\n/g, '\n');
+            let sepIdx: number;
+            while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
+              const rawEvent = buffer.slice(0, sepIdx);
+              buffer = buffer.slice(sepIdx + 2);
+              handleFrame(rawEvent);
+            }
+          }
+          if (buffer.trim() && !closed) {
+            handleFrame(buffer.replace(/\r\n/g, '\n'));
+          }
+        } catch (err: any) {
+          if (closed || err?.name === 'AbortError') return;
+          if (typeof options.onError === 'function') {
+            options.onError(err instanceof Error ? err : new Error(String(err)));
+          }
+        }
+      })();
+
+      return () => {
+        closed = true;
+        try {
+          controller?.abort();
+        } catch {
+          // ignore
+        }
+      };
+    }
+
+    const EventSourceCtor =
+      this.eventSourceImpl || (typeof EventSource !== 'undefined' ? EventSource : null);
+    if (!EventSourceCtor) {
+      throw new Error(
+        '[NodeStackClient] Neither streaming fetch nor EventSource is available in this environment.'
+      );
+    }
+
+    if (this.client.apiKey && !this.client.authStore?.token) {
+      throw new Error(
+        '[LogService] EventSource does not support API key headers. Omit custom EventSource and provide streaming fetch to use client.logs.tail() with apiKey.'
+      );
+    }
+
+    if (this.client.authStore?.token) {
+      params.set('token', this.client.authStore.token);
+    }
+    const esQueryStr = params.toString();
+    const esUrl = `${this.client.baseUrl}${this.appPrefix}/logs/tail${esQueryStr ? `?${esQueryStr}` : ''}`;
+    const es = new EventSourceCtor(esUrl);
 
     const listener = (evt: any) => {
       try {

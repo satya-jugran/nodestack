@@ -4,8 +4,10 @@ import type { BaseAuthStore } from '../auth/BaseAuthStore';
 export interface ClientInterface {
   baseUrl: string;
   authStore: BaseAuthStore;
+  apiKey?: string;
   appSlug?: string;
   send<T = any>(path: string, options?: SendOptions): Promise<T>;
+  getFetch?: () => typeof fetch | null;
 }
 
 /**

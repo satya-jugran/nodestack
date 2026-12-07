@@ -147,11 +147,18 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   }
 
   /**
+   * Returns the active fetch implementation (customFetch or global fetch).
+   */
+  public getFetch(): typeof fetch | null {
+    return this.customFetch || (typeof fetch !== 'undefined' ? fetch : null);
+  }
+
+  /**
    * Sends an HTTP request to NodeStack with automatic authentication,
    * header injection, query serialization, and standardized error handling.
    */
   public async send<T = any>(path: string, options: SendOptions = {}): Promise<T> {
-    const fetchFn = this.customFetch || (typeof fetch !== 'undefined' ? fetch : null);
+    const fetchFn = this.getFetch();
     if (!fetchFn) {
       throw new Error(
         '[NodeStackClient] fetch is not available in this environment. ' +

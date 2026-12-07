@@ -611,5 +611,102 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(stats.hotCount).toBe(10);
       await client.logs.dispose();
     });
+
+    it('should authenticate client.logs.tail() via Authorization header for apiKey without leaking credentials in the URL', async () => {
+      const tailCalls: Array<{ url: string; headers: Record<string, string>; aborted: boolean }> = [];
+      const sseChunk = new TextEncoder().encode(
+        `event: connected\ndata: {"ok":true}\n\nevent: log\ndata: ${JSON.stringify({
+          id: 'log_sdk_tail_1',
+          category: 'http',
+          stream: 'api',
+          level: 'info',
+          message: 'GET /api/orders -> 200 (4.1ms)',
+          traceId: 'tr_tail_1',
+          requestId: null,
+          appSlug: 'shop-app',
+          method: 'GET',
+          url: '/api/orders',
+          status: 200,
+          duration: 4.1,
+          ip: null,
+          authId: null,
+          authCollection: null,
+          userAgent: null,
+          data: null,
+          created: new Date().toISOString(),
+        })}\n\n`
+      );
+
+      const mockFetch = async (input: any, init: any) => {
+        const call = {
+          url: String(input),
+          headers: (init?.headers || {}) as Record<string, string>,
+          aborted: false,
+        };
+        init?.signal?.addEventListener?.('abort', () => {
+          call.aborted = true;
+        });
+        tailCalls.push(call);
+        let idx = 0;
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            getReader() {
+              return {
+                async read() {
+                  if (idx === 0) {
+                    idx++;
+                    return { value: sseChunk, done: false };
+                  }
+                  return { value: undefined, done: true };
+                },
+              };
+            },
+          },
+        } as any;
+      };
+
+      const apiKeyClient = new NodeStackClient('http://127.0.0.1:8090', {
+        fetch: mockFetch as any,
+        apiKey: 'nsk_admin_secret_key',
+        app: 'shop-app',
+        logs: { autoFlush: false },
+      });
+
+      const received: any[] = [];
+      const unsub = apiKeyClient.logs.tail({ category: 'http', durationOp: 'gt', durationMs: 2 }, (entry) => {
+        received.push(entry);
+      });
+
+      await new Promise((r) => setTimeout(r, 20));
+      unsub();
+
+      expect(tailCalls).toHaveLength(1);
+      expect(tailCalls[0].url).toBe(
+        'http://127.0.0.1:8090/api/apps/shop-app/logs/tail?category=http&durationOp=gt&durationMs=2'
+      );
+      expect(tailCalls[0].url).not.toContain('token=');
+      expect(tailCalls[0].url).not.toContain('nsk_admin_secret_key');
+      expect(tailCalls[0].headers['Authorization']).toBe('Bearer nsk_admin_secret_key');
+      expect(tailCalls[0].headers['x-nodestack-app']).toBe('shop-app');
+      expect(tailCalls[0].aborted).toBe(true);
+      expect(received).toHaveLength(1);
+      expect(received[0].id).toBe('log_sdk_tail_1');
+
+      // Explicit EventSource-only configuration rejects apiKey clearly
+      class DummyEventSource {
+        addEventListener() {}
+        removeEventListener() {}
+        close() {}
+      }
+      const esOnlyClient = new NodeStackClient('http://127.0.0.1:8090', {
+        apiKey: 'nsk_admin_secret_key',
+        EventSource: DummyEventSource,
+        logs: { autoFlush: false },
+      });
+      (esOnlyClient as any).getFetch = () => null;
+      expect(() => esOnlyClient.logs.tail()).toThrow(/EventSource does not support API key headers/i);
+    });
   });
 });
