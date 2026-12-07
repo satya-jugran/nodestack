@@ -427,6 +427,77 @@ describe('CloudWatch Observability Logs Subsystem', () => {
       expect(bundled).toContain('<span>Audit Trail</span>');
       expect(bundled).toContain('observability-page-actions');
       expect(bundled).toContain("state.activeNav === 'logs'");
+      expect(bundled).not.toContain("filterByTrace('${");
+      expect(bundled).not.toContain("toggleCwRowDetail('${");
+      expect(bundled).not.toContain("saveCwRetentionPolicy('${");
+      expect(bundled).not.toContain('copyToClipboard(${');
+    });
+
+    it('should safely handle malicious traceId and category values via data attributes without XSS execution', async () => {
+      const { JSDOM } = await import('jsdom');
+      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const bundled = AdminUIBundler.bundle(uiDir);
+      const payloadTrace = `tr_evil'); window.__xssTriggered = true; //`;
+
+      const dom = new JSDOM(bundled, {
+        runScripts: 'dangerously',
+        url: 'http://127.0.0.1:8090/_/logs',
+        beforeParse(win: any) {
+          win.fetch = async (url: string) => {
+            if (url.startsWith('/api/logs?')) {
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                  items: [{
+                    id: `log_1'); window.__xssTriggered = true; //`,
+                    category: 'sdk',
+                    stream: 'web',
+                    level: 'error',
+                    message: 'XSS probe',
+                    traceId: payloadTrace,
+                    data: { quote: `"); window.__xssTriggered = true; //` },
+                    created: new Date().toISOString(),
+                  }],
+                  totalItems: 1,
+                  totalPages: 1,
+                  page: 1,
+                  perPage: 50,
+                }),
+              };
+            }
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ items: [], groups: [], buckets: [], hasAdmins: true }),
+            };
+          };
+        },
+      });
+
+      const win = dom.window as any;
+      const doc = dom.window.document;
+      win.state.token = 'test-token';
+      await win.selectNav('logs');
+      await win.loadLogs();
+
+      const row = doc.querySelector('#logs-body tr.cw-log-row') as HTMLElement;
+      expect(row).not.toBeNull();
+      row.click();
+      expect(win.__xssTriggered).toBeUndefined();
+      const copyBtn = doc.querySelector('#logs-body button[data-json]') as HTMLButtonElement;
+      expect(copyBtn).not.toBeNull();
+      expect(copyBtn.getAttribute('data-json')).toContain('XSS probe');
+
+      const traceBtn = doc.querySelector('#logs-body button[data-trace-id]') as HTMLButtonElement;
+      expect(traceBtn).not.toBeNull();
+      expect(traceBtn.getAttribute('data-trace-id')).toBe(payloadTrace);
+
+      traceBtn.click();
+      expect(win.__xssTriggered).toBeUndefined();
+      expect(win.cwLogState.traceId).toBe(payloadTrace);
+      await win.loadLogs();
+      expect(win.__xssTriggered).toBeUndefined();
     });
   });
 });

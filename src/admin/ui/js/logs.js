@@ -134,7 +134,7 @@ function renderLogsExplorerShell() {
 
         <div class="cw-level-pills">
           ${['debug', 'info', 'warn', 'error', 'fatal'].map((lvl) => `
-            <button type="button" class="cw-level-pill ${cwLogState.levels.has(lvl) ? 'active' : ''}" data-level="${lvl}" onclick="toggleCwLevel('${lvl}')">${lvl.toUpperCase()}</button>
+            <button type="button" class="cw-level-pill ${cwLogState.levels.has(lvl) ? 'active' : ''}" data-level="${lvl}" onclick="toggleCwLevel(this.getAttribute('data-level'))">${lvl.toUpperCase()}</button>
           `).join('')}
         </div>
 
@@ -409,7 +409,7 @@ function renderLogsTableRows() {
     }
 
     const rowHtml = `
-      <tr class="cw-log-row" onclick="toggleCwRowDetail('${escapeHtml(log.id)}')">
+      <tr class="cw-log-row" data-log-id="${escapeHtml(log.id)}" onclick="toggleCwRowDetail(this.getAttribute('data-log-id'))">
         <td style="color:var(--text-muted); font-size:11.5px; white-space:nowrap;" title="${escapeHtml(log.created)}">
           ${new Date(log.created).toLocaleString()}
           ${sourceBadge}
@@ -426,7 +426,7 @@ function renderLogsTableRows() {
         <td style="font-family:var(--font-mono, monospace); font-size:11.5px;">${durText}</td>
         <td>
           ${trace
-            ? `<button type="button" class="id-pill" style="cursor:pointer; border:none;" onclick="event.stopPropagation(); filterByTrace('${escapeHtml(trace)}')" title="Filter by trace ${escapeHtml(trace)}">${escapeHtml(trace.slice(0, 12))}</button>`
+            ? `<button type="button" class="id-pill" style="cursor:pointer; border:none;" data-trace-id="${escapeHtml(trace)}" onclick="event.stopPropagation(); filterByTrace(this.getAttribute('data-trace-id'))" title="Filter by trace ${escapeHtml(trace)}">${escapeHtml(trace.slice(0, 12))}</button>`
             : '<span style="color:var(--text-muted); font-size:11px;">—</span>'}
         </td>
       </tr>
@@ -440,6 +440,7 @@ function renderLogsTableRows() {
         category: log.category,
         stream: log.stream,
         level: log.level,
+        message: log.message || undefined,
         traceId: log.traceId,
         requestId: log.requestId,
         appSlug: log.appSlug,
@@ -471,8 +472,8 @@ function renderLogsTableRows() {
           </div>
           <pre class="cw-json-pre">${escapeHtml(detailJson)}</pre>
           <div style="display:flex; gap:8px; margin-top:8px;">
-            ${trace ? `<button type="button" class="btn btn-secondary btn-sm" onclick="filterByTrace('${escapeHtml(trace)}')">Correlate Trace</button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" onclick="copyToClipboard(${JSON.stringify(detailJson)}, this)">Copy JSON</button>
+            ${trace ? `<button type="button" class="btn btn-secondary btn-sm" data-trace-id="${escapeHtml(trace)}" onclick="filterByTrace(this.getAttribute('data-trace-id'))">Correlate Trace</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-json="${escapeHtml(detailJson)}" onclick="copyToClipboard(this.getAttribute('data-json'), this)">Copy JSON</button>
           </div>
         </td>
       </tr>
@@ -690,7 +691,7 @@ async function openLogRetentionModal() {
                       <td><input type="number" min="0" class="form-input cw-pol-archdays" style="width:70px; padding:3px 6px; font-size:12px;" value="${p.archiveRetentionDays}"></td>
                       <td><input type="checkbox" class="cw-pol-coldexport" ${p.coldExportEnabled ? 'checked' : ''}></td>
                       <td><input type="number" min="0" max="1" step="0.1" class="form-input cw-pol-sample" style="width:65px; padding:3px 6px; font-size:12px;" value="${p.sampleRate}"></td>
-                      <td><button type="button" class="btn btn-secondary btn-sm" onclick="saveCwRetentionPolicy('${escapeHtml(p.category)}')">Save</button></td>
+                      <td><button type="button" class="btn btn-secondary btn-sm" data-policy-cat="${escapeHtml(p.category)}" onclick="saveCwRetentionPolicy(this.getAttribute('data-policy-cat'), this)">Save</button></td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -710,8 +711,10 @@ function closeLogRetentionModal() {
   if (bd) bd.remove();
 }
 
-async function saveCwRetentionPolicy(category) {
-  const row = document.querySelector(`tr[data-policy-cat="${category}"]`);
+async function saveCwRetentionPolicy(category, btnEl) {
+  const row = (btnEl && typeof btnEl.closest === 'function')
+    ? btnEl.closest('tr')
+    : Array.from(document.querySelectorAll('tr[data-policy-cat]')).find((r) => r.getAttribute('data-policy-cat') === category);
   if (!row) return;
 
   try {
