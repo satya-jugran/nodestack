@@ -144,14 +144,23 @@ export class OpenApiGenerator {
       properties: {
         id: { type: 'string' },
         created: { type: 'string', format: 'date-time' },
+        category: { type: 'string', example: 'http' },
+        stream: { type: 'string', example: 'api' },
+        level: { type: 'string', enum: ['debug', 'info', 'warn', 'error', 'fatal'], example: 'info' },
+        message: { type: 'string', nullable: true },
+        traceId: { type: 'string', nullable: true },
+        requestId: { type: 'string', nullable: true },
+        appSlug: { type: 'string', nullable: true },
         method: { type: 'string', example: 'GET' },
         url: { type: 'string', example: '/api/health' },
         status: { type: 'integer', example: 200 },
         duration: { type: 'number', example: 1.25 },
-        ip: { type: 'string', example: '127.0.0.1' },
+        ip: { type: 'string', example: '127.0.0.1', nullable: true },
         authId: { type: 'string', nullable: true },
         authCollection: { type: 'string', nullable: true },
         userAgent: { type: 'string', nullable: true },
+        data: { type: 'object', nullable: true },
+        source: { type: 'string', enum: ['hot', 'archive'] },
       },
     };
 
@@ -1516,12 +1525,22 @@ export class OpenApiGenerator {
     paths['/api/logs'] = {
       get: {
         tags: ['System'],
-        summary: 'Request logs & traffic',
-        description: 'Returns recent HTTP request audit logs (Admin only).',
+        summary: 'Query observability logs',
+        description: 'Returns categorized hot and/or archive logs with structured filtering (Admin only).',
         security: [{ BearerAuth: [] }],
         parameters: [
           { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
           { name: 'perPage', in: 'query', schema: { type: 'integer', default: 50 } },
+          { name: 'category', in: 'query', schema: { type: 'string' } },
+          { name: 'stream', in: 'query', schema: { type: 'string' } },
+          { name: 'level', in: 'query', schema: { type: 'string' } },
+          { name: 'traceId', in: 'query', schema: { type: 'string' } },
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'from', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'to', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'durationOp', in: 'query', schema: { type: 'string', enum: ['gt', 'gte', 'lt', 'lte', 'eq', 'neq'], default: 'gte' } },
+          { name: 'durationMs', in: 'query', schema: { type: 'number', minimum: 0 } },
+          { name: 'source', in: 'query', schema: { type: 'string', enum: ['hot', 'archive', 'both'], default: 'hot' } },
         ],
         responses: {
           '200': {

@@ -439,6 +439,8 @@ export class DatabaseMigrationService {
       '_api_keys',
       '_audit_logs',
       '_logs',
+      '_logs_archive',
+      '_log_policies',
       '_functions',
       '_function_logs',
       '_flows',

@@ -207,7 +207,17 @@ export function hasCronScope(
   return hasScopedResourceAccess(auth, 'cron', '*', normalizedActions);
 }
 
-const RESERVED_SCOPE_CATEGORIES = new Set(['*', 'admin', 'functions', 'flows', 'queues', 'cron']);
+/**
+ * Checks whether an API key or admin caller is permitted to ingest application logs.
+ */
+export function hasLogIngestScope(auth: AuthClaims | null | undefined): boolean {
+  if (!auth) return false;
+  if (auth.isAdmin) return true;
+  if (!auth.isApiKey || !Array.isArray(auth.scopes)) return false;
+  return hasScopedResourceAccess(auth, 'logs', '', ['write', 'ingest', 'create']);
+}
+
+const RESERVED_SCOPE_CATEGORIES = new Set(['*', 'admin', 'functions', 'flows', 'queues', 'cron', 'logs']);
 const COLLECTION_READ_ACTIONS = new Set(['read', 'list', 'view']);
 const COLLECTION_WRITE_ACTIONS = new Set(['write', 'create', 'update', 'delete']);
 const QUEUE_GLOBAL_ACTIONS = new Set(['send', 'read', 'delete', '*']);

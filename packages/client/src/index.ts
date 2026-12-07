@@ -1,5 +1,5 @@
 // Main Client
-export { NodeStackClient } from './Client';
+export { NodeStackClient, CallableLogService } from './Client';
 export { NodeStackClient as default } from './Client';
 
 // Errors
@@ -55,6 +55,23 @@ export {
   ClaimMessagesOptions,
   ClaimJobsOptions,
 } from './services/QueueService';
+
+export {
+  LogService,
+  LogLevel,
+  LogIngestEntry,
+  LogEntryModel,
+  LogQueryOptions,
+  LogStreamSummary,
+  LogGroupSummary,
+  LogHistogramBucket,
+  LogRetentionPolicy,
+  UpdateLogRetentionPolicyDto,
+  LogRetentionRunResult,
+  LogHealthStats,
+  LogClientOptions,
+  LogTailOptions,
+} from './services/LogService';
 
 // Types & Models
 export * from './types';

@@ -55,6 +55,7 @@ export class QueueService {
   private reclaimIntervalMs: number;
   private cleanupIntervalMs: number;
   private eventBus?: EventBus;
+  private logService?: any;
 
   public get inFlightJobCount(): number {
     return this.inFlightJobs.size;
@@ -76,6 +77,10 @@ export class QueueService {
 
   public setEventBus(bus: EventBus): void {
     this.eventBus = bus;
+  }
+
+  public setLogService(logService: any): void {
+    this.logService = logService;
   }
 
   private initSync(): void {
@@ -548,6 +553,13 @@ export class QueueService {
     const job = await this.driver.getMessage(messageId);
     const res = await this.driver.fail(messageId, error, backoffDelayMs, claimToken);
     if (res.retried) {
+      this.logService?.emit({
+        category: 'queue',
+        stream: `queue:${job?.queue || 'default'}`,
+        level: 'warn',
+        message: `Queue job '${messageId}' scheduled for retry (attempt ${res.attempts}): ${error}`,
+        data: { messageId, queue: job?.queue, attempts: res.attempts, error },
+      }, { skipConsole: true });
       const updatedJob = await this.driver.getMessage(messageId);
       if (updatedJob) {
         const availMs = new Date(updatedJob.availableAt).getTime();
@@ -559,6 +571,13 @@ export class QueueService {
       }
     } else if (res.deadLettered && job) {
       console.warn(`[QueueService] Job '${messageId}' in queue '${job.queue}' transitioned to dead_letter after ${res.attempts} attempt(s) (error: ${error})`);
+      this.logService?.emit({
+        category: 'queue',
+        stream: `queue:${job.queue}`,
+        level: 'error',
+        message: `Queue job '${messageId}' moved to dead_letter after ${res.attempts} attempt(s): ${error}`,
+        data: { messageId, queue: job.queue, attempts: res.attempts, error },
+      }, { skipConsole: true });
       try {
         this.eventBus?.emit('queue:dead_letter', {
           messageId,

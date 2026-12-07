@@ -584,9 +584,9 @@
 
     function loadLogsSubTab() {
       if (typeof auditState !== 'undefined' && auditState.subTab === 'audit') {
-        if (typeof loadAuditLogs === 'function') loadAuditLogs();
+        if (typeof loadAuditLogs === 'function') return loadAuditLogs();
       } else {
-        if (typeof loadLogs === 'function') loadLogs();
+        if (typeof loadLogs === 'function') return loadLogs();
       }
     }
     if (typeof window !== 'undefined') {
@@ -595,6 +595,9 @@
     }
 
     function switchLogsSubTab(subTab, pushState = true) {
+      if (subTab !== 'traffic' && typeof stopLiveTail === 'function') {
+        stopLiveTail();
+      }
       auditState.subTab = subTab;
       if (pushState && typeof updateUrl === 'function') {
         const path = (subTab === 'audit') ? '/_/logs/audit' : '/_/logs';
@@ -611,32 +614,38 @@
       const main = document.getElementById('page-view-logs') || document.getElementById('main-body');
       const isAudit = auditState.subTab === 'audit';
 
-      // Update top actions
+      // Keep main header clean; actions live inside the Observability page
       const viewActions = document.getElementById('view-actions');
       if (viewActions) {
-        if (isAudit) {
-          viewActions.innerHTML = `
+        viewActions.innerHTML = '';
+      }
+
+      const pageActionsHtml = isAudit
+        ? `
             <button class="btn btn-secondary btn-sm" onclick="loadAuditLogs()">Refresh Audit</button>
             <button class="btn btn-danger btn-sm" onclick="handlePruneAuditLogs()">Prune &gt; 90 Days</button>
-          `;
-        } else {
-          viewActions.innerHTML = `
+          `
+        : `
+            <button class="btn btn-secondary btn-sm" onclick="openLogRetentionModal()">Retention &amp; Health</button>
             <button class="btn btn-secondary btn-sm" onclick="loadLogs()">Refresh</button>
             <button class="btn btn-danger btn-sm" onclick="clearLogs()">Clear Logs</button>
           `;
-        }
-      }
 
       main.innerHTML = `
-        <div class="audit-subtabs-bar">
-          <button class="audit-subtab-btn ${!isAudit ? 'active' : ''}" onclick="switchLogsSubTab('traffic')">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-            <span>HTTP Traffic Logs</span>
-          </button>
-          <button class="audit-subtab-btn ${isAudit ? 'active' : ''}" onclick="switchLogsSubTab('audit')">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            <span>Data Audit Trail</span>
-          </button>
+        <div class="audit-subtabs-bar" style="flex-wrap:wrap; justify-content:space-between;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button class="audit-subtab-btn ${!isAudit ? 'active' : ''}" onclick="switchLogsSubTab('traffic')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <span>Logs</span>
+            </button>
+            <button class="audit-subtab-btn ${isAudit ? 'active' : ''}" onclick="switchLogsSubTab('audit')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Audit Trail</span>
+            </button>
+          </div>
+          <div id="observability-page-actions" style="display:flex; align-items:center; gap:8px; margin-left:auto; flex-wrap:wrap;">
+            ${pageActionsHtml}
+          </div>
         </div>
 
         <div id="logs-content-area">
@@ -646,6 +655,9 @@
     }
 
     function renderTrafficLogsContentShell() {
+      if (typeof renderLogsExplorerShell === 'function') {
+        return renderLogsExplorerShell();
+      }
       return `
         <div class="table-container">
           <table>
@@ -671,7 +683,7 @@
       const collections = state.collections || [];
 
       return `
-        <div class="audit-filter-bar">
+        <div class="audit-filter-bar" aria-label="Data Audit Trail">
           <div style="display:flex; align-items:center; gap:8px;">
             <label style="font-size:12px; font-weight:600; color:var(--text-muted);">Collection:</label>
             <select class="form-input" style="padding:4px 8px; font-size:12px; width:auto;" id="audit-filter-col" onchange="handleAuditFilterChange()">
@@ -854,69 +866,5 @@
       }
     }
 
-    async function loadLogs() {
-      try {
-        const res = await api('/api/logs?perPage=100');
-        const tb = document.getElementById('logs-body');
-        if (!tb) return;
-
-        if (!res.items || res.items.length === 0) {
-          tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:2rem;color:var(--text-muted);">No requests logged yet.</td></tr>';
-          return;
-        }
-
-        tb.innerHTML = res.items.map(log => {
-          let statusClass = 'badge-status-200';
-          if (log.status >= 500) statusClass = 'badge-status-500';
-          else if (log.status >= 400) statusClass = 'badge-status-400';
-
-          const methodClass = `badge-${log.method.toLowerCase()}`;
-          const safeUrl = escapeHtml(log.url);
-
-          return `
-            <tr>
-              <td><span class="badge ${statusClass}">${escapeHtml(log.status)}</span></td>
-              <td><span class="badge ${methodClass}">${escapeHtml(log.method)}</span></td>
-              <td>
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                  <code style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:280px;" title="${safeUrl}">${safeUrl}</code>
-                  <button class="btn btn-secondary btn-sm" style="padding:4px 6px; flex-shrink:0; display:inline-flex; align-items:center; justify-content:center; border-radius:5px;" data-url="${safeUrl}" onclick="copyToClipboard(this.getAttribute('data-url'), this)" title="Copy URL">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                  </button>
-                </div>
-              </td>
-              <td>${log.duration.toFixed(1)}ms</td>
-              <td style="color:var(--text-muted);font-size:12px;">${new Date(log.created).toLocaleTimeString()}</td>
-              <td>${escapeHtml(log.ip || '127.0.0.1')}</td>
-            </tr>
-          `;
-        }).join('');
-      } catch (e) {
-        toast(e.message, 'error');
-      }
-    }
-
-    async function clearLogs() {
-      const confirmed = typeof showConfirmDialog === 'function'
-        ? await showConfirmDialog({
-            title: 'Clear All Logs',
-            message: 'Are you sure you want to clear all request logs?',
-            warning: 'This action cannot be undone. All request and error logs will be permanently deleted.',
-            warningType: 'danger',
-            confirmText: 'Clear All Logs',
-            cancelText: 'Cancel',
-            variant: 'danger',
-            icon: '⚠️',
-          })
-        : confirm('Clear all logs?');
-      if (!confirmed) return;
-      try {
-        await api('/api/logs', { method: 'DELETE' });
-        toast('Logs cleared', 'success');
-        loadLogs();
-      } catch (e) {
-        toast(e.message, 'error');
-      }
-    }
 
 

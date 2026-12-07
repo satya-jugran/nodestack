@@ -110,7 +110,25 @@ export {
   RealtimeAuthRevalidator,
   RealtimeIdentityFilter,
 } from './realtime/RealtimeService';
-export { LogService, LogEntry } from './logger/LogService';
+export {
+  LogService,
+  LogEntry,
+  LogEventInput,
+  LogLevel,
+  LogCategory,
+  StoredLogEntry,
+  LogQueryOptions,
+  LogQueryResult,
+  LogGroupSummary,
+  LogHistogramBucket,
+  LogRetentionPolicy,
+  LogRetentionRunResult,
+  LogHealthStats,
+  LogLiveTailFilter,
+} from './logger/LogService';
+export { LogRetentionService } from './logger/LogRetentionService';
+export { ScopedLogger } from './logger/ScopedLogger';
+export { runWithLogContext, getLogContext, generateTraceId, ensureTraceId } from './logger/LogContext';
 export {
   AuditLogService,
   AuditLogEntry,

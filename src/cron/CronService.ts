@@ -32,6 +32,7 @@ export class CronService {
   private functionService?: any;
   private flowService?: any;
   private snapshotService?: any;
+  private logService?: any;
 
   private isDisposed = false;
   private isStarted = false;
@@ -62,6 +63,10 @@ export class CronService {
 
   public setSnapshotService(svc: any): void {
     this.snapshotService = svc;
+  }
+
+  public setLogService(svc: any): void {
+    this.logService = svc;
   }
 
   public onDriverSwitched(newDb: DatabaseService): void {
@@ -1422,6 +1427,30 @@ export class CronService {
       error,
       runId
     );
+
+    if (this.logService) {
+      const level = status === 'failed' ? 'error' : (status as string) === 'skipped' ? 'warn' : 'info';
+      this.logService.emit({
+        category: 'cron',
+        stream: `cron:${schedule.name}`,
+        level,
+        message: status === 'failed'
+          ? `Cron '${schedule.name}' failed: ${error || 'Unknown error'}`
+          : `Cron '${schedule.name}' ${status} in ${durationMs}ms`,
+        duration: durationMs,
+        data: {
+          scheduleId: schedule.id,
+          scheduleName: schedule.name,
+          targetType: schedule.targetType,
+          targetId: schedule.targetId,
+          runId,
+          status,
+          attempt: attemptNumber,
+          isCatchUp,
+          error,
+        },
+      }, { skipConsole: true });
+    }
 
     // 1. Re-read latest schedule state from DB to avoid overwriting administrator updates
     const currentSchedule = await this.getSchedule(schedule.id);

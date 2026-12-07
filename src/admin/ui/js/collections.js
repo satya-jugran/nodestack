@@ -433,7 +433,7 @@ function updateBreadcrumbs() {
   } else if (state.activeNav === 'database') {
     crumbs.push({ label: 'Database Engine', active: true });
   } else if (state.activeNav === 'logs') {
-    crumbs.push({ label: 'Audit Logs', active: true });
+    crumbs.push({ label: 'Observability', active: true });
 
   } else if (state.pluginNavItems && state.pluginNavItems.some(p => p.id === state.activeNav)) {
     const item = state.pluginNavItems.find(p => p.id === state.activeNav);

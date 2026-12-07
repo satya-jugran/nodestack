@@ -300,7 +300,7 @@ export class AnalyticsService {
            SUM(CASE WHEN status < 400 THEN 1 ELSE 0 END) as successes,
            AVG(duration) as avgDuration
          FROM _logs
-         WHERE created >= ?
+         WHERE created >= ? AND (category = 'http' OR category IS NULL)
          GROUP BY ${hourExpr}
          ORDER BY hourKey ASC`,
         since.toISOString()
@@ -312,7 +312,7 @@ export class AnalyticsService {
            SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END) as errors,
            AVG(duration) as avgDuration
          FROM _logs
-         WHERE created >= ?`,
+         WHERE created >= ? AND (category = 'http' OR category IS NULL)`,
         since.toISOString()
       );
 

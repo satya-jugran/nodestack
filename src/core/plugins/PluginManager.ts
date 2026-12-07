@@ -234,6 +234,8 @@ export class PluginManager {
     const targetRecords = targetScope ? targetScope.records : this.app.records;
     const targetConfig = targetScope ? targetScope.config : this.app.config;
     const targetEventBus = targetScope ? targetScope.eventBus : this.app.eventBus;
+    const targetLogs = targetScope ? targetScope.logs : this.app.logs;
+    const pluginLogger = targetLogs?.child('plugins', `plugin:${pluginName}`);
 
     // 1. Safe PluginManagerFacade: Exposes ONLY own effective configuration (or justified alias), NOT container, app, use, disposeScope, or arbitrary plugin secrets
     const allowedConfigPluginNames = new Set<string>([pluginName]);
@@ -303,6 +305,7 @@ export class PluginManager {
         db: targetDb,
         schema: targetSchema,
         records: targetRecords,
+        logger: pluginLogger,
         eventBus: safeEventBus,
         auth: {
           requireAdmin: () => this.app.authMiddleware.requireAdmin(),
@@ -391,6 +394,7 @@ export class PluginManager {
       db: this.app.db,
       schema: this.app.schema,
       records: this.app.records,
+      logger: pluginLogger,
       eventBus: safeEventBus,
       auth: {
         requireAdmin: () => this.app.authMiddleware.requireAdmin(),

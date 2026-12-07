@@ -29,6 +29,8 @@ import type { FlowService } from '../flows/FlowService';
 import type { QueueService } from '../queue/QueueService';
 import type { AuthService, AuthClaims } from '../auth/AuthService';
 import type { ApiKeyService } from '../auth/ApiKeyService';
+import type { LogService } from '../logger/LogService';
+import { getLogContext } from '../logger/LogContext';
 import { hasFunctionScope, hasQueueScope } from '../auth/ApiKeyService';
 
 export class FunctionConcurrencyLimitError extends AppError {
@@ -46,6 +48,7 @@ export interface FunctionServiceOptions {
   authService?: AuthService;
   apiKeyService?: ApiKeyService;
   cronService?: any;
+  logService?: LogService;
 }
 
 export class FunctionService {
@@ -59,6 +62,7 @@ export class FunctionService {
   private authService?: AuthService;
   private apiKeyService?: ApiKeyService;
   private cronService?: any;
+  private logService?: LogService;
 
   constructor(
     private db: DatabaseService,
@@ -77,7 +81,12 @@ export class FunctionService {
     this.authService = options.authService;
     this.apiKeyService = options.apiKeyService;
     this.cronService = options.cronService;
+    this.logService = options.logService;
     this.initTables();
+  }
+
+  public setLogService(logService: LogService): void {
+    this.logService = logService;
   }
 
   public setCronService(cronService: any): void {
@@ -1504,6 +1513,11 @@ export class FunctionService {
       },
     };
 
+    const activeCtx = getLogContext();
+    const fnLogger = this.logService
+      ? this.logService.child('functions', `fn:${fn.name}`, activeCtx?.traceId)
+      : undefined;
+
     return {
       sdk: {
         records: recordsBridge,
@@ -1513,6 +1527,15 @@ export class FunctionService {
         fetch: safeFetch as any,
       },
       observability: {
+        logger: fnLogger
+          ? {
+              debug: (...args: any[]) => fnLogger.debug(args.map(String).join(' ')),
+              log: (...args: any[]) => fnLogger.info(args.map(String).join(' ')),
+              info: (...args: any[]) => fnLogger.info(args.map(String).join(' ')),
+              warn: (...args: any[]) => fnLogger.warn(args.map(String).join(' ')),
+              error: (...args: any[]) => fnLogger.error(args.map(String).join(' ')),
+            }
+          : undefined,
         log: () => {},
       },
       context: {
@@ -1550,6 +1573,29 @@ export class FunctionService {
         log.actorId || null,
         now
       );
+
+      if (this.logService) {
+        const level = log.status === 'success' ? 'info' : 'error';
+        const msg = log.status === 'success'
+          ? `Function '${log.functionName}' (${log.trigger}) completed in ${log.durationMs}ms`
+          : `Function '${log.functionName}' (${log.trigger}) ${log.status}: ${log.error || 'Unknown error'}`;
+        this.logService.emit({
+          category: 'functions',
+          stream: `fn:${log.functionName}`,
+          level,
+          message: msg,
+          duration: log.durationMs,
+          status: log.statusCode,
+          authId: log.actorId,
+          data: {
+            functionId: log.functionId,
+            functionName: log.functionName,
+            trigger: log.trigger,
+            status: log.status,
+            error: log.error,
+          },
+        }, { skipConsole: true });
+      }
     } catch (err: any) {
       console.warn(`[FunctionService] Failed to record log: ${err.message}`);
     }

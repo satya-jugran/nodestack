@@ -16,6 +16,7 @@ import { CollectionModel } from '../schema/models/Collection';
 import { EventBus } from '../core/events/EventBus';
 import { RealtimeService, RealtimeIdentityFilter } from '../realtime/RealtimeService';
 import { SsrfGuard } from '../functions/security/SsrfGuard';
+import type { LogService } from '../logger/LogService';
 
 export interface AuthClaims {
   id: string;
@@ -123,6 +124,7 @@ export class AuthService {
   private readonly maxTokenKeyCacheSize = 5000;
   private registrationLocks = new Map<string, Promise<void>>();
   private verificationCooldowns = new Map<string, number>();
+  private logService?: LogService;
   public readonly isControlPlane: boolean;
 
   constructor(
@@ -154,6 +156,10 @@ export class AuthService {
   public setEventBus(eventBus: EventBus): void {
     this.eventBus = eventBus;
     this.initEventBusSubscriptions();
+  }
+
+  public setLogService(logService: LogService): void {
+    this.logService = logService;
   }
 
   private initEventBusSubscriptions(): void {
@@ -661,11 +667,27 @@ export class AuthService {
       }
     }
     if (!admin) {
+      this.logService?.emit({
+        category: 'auth',
+        stream: 'admin-auth',
+        level: 'warn',
+        message: `Failed admin login attempt for '${cleanEmail}' (account not found)`,
+        data: { email: cleanEmail },
+      }, { skipConsole: true });
       throw new UnauthorizedError('Invalid admin credentials');
     }
 
     const valid = await this.verifyPassword(password, admin.passwordHash);
     if (!valid) {
+      this.logService?.emit({
+        category: 'auth',
+        stream: 'admin-auth',
+        level: 'warn',
+        message: `Failed admin login attempt for '${cleanEmail}' (invalid password)`,
+        authId: admin.id,
+        authCollection: '_admins',
+        data: { email: cleanEmail },
+      }, { skipConsole: true });
       throw new UnauthorizedError('Invalid admin credentials');
     }
 
@@ -933,11 +955,27 @@ export class AuthService {
     );
 
     if (!record) {
+      this.logService?.emit({
+        category: 'auth',
+        stream: `auth:${col.name}`,
+        level: 'warn',
+        message: `Failed login attempt on '${col.name}' for '${cleanIdentity}'`,
+        data: { collection: col.name, identity: cleanIdentity },
+      }, { skipConsole: true });
       throw new UnauthorizedError('Invalid authentication credentials');
     }
 
     const valid = await this.verifyPassword(password, record.passwordHash);
     if (!valid) {
+      this.logService?.emit({
+        category: 'auth',
+        stream: `auth:${col.name}`,
+        level: 'warn',
+        message: `Failed login attempt on '${col.name}' for '${cleanIdentity}' (invalid password)`,
+        authId: record.id,
+        authCollection: col.name,
+        data: { collection: col.name, identity: cleanIdentity },
+      }, { skipConsole: true });
       throw new UnauthorizedError('Invalid authentication credentials');
     }
 

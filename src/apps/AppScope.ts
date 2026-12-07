@@ -128,7 +128,12 @@ export class AppScope {
       }
       return this.auth.verifyClaims(auth);
     });
-    this.logs = new LogService(this.db);
+    this.logs = new LogService(this.db, {
+      config: this.config,
+      appSlug: app.slug,
+      enableAutoRetention: true,
+    });
+    this.auth.setLogService(this.logs);
 
     this.records = new RecordService(
       this.db,
@@ -172,6 +177,7 @@ export class AppScope {
     });
     this.auditLogs = new AuditLogService(this.db);
     this.webhooks = new WebhookService(this.db, this.eventBus);
+    this.webhooks.setLogService(this.logs);
     this.functions = new FunctionService(
       this.db,
       this.schema,
@@ -179,7 +185,7 @@ export class AppScope {
       this.ruleEngine,
       this.eventBus,
       { id: app.id, slug: app.slug, name: app.name },
-      { authService: this.auth, apiKeyService: this.apiKeys }
+      { authService: this.auth, apiKeyService: this.apiKeys, logService: this.logs }
     );
     this.queue = new QueueService(
       new SqliteQueueDriver(this.db),
@@ -188,13 +194,14 @@ export class AppScope {
       this.db,
       { eventBus: this.eventBus }
     );
+    this.queue.setLogService(this.logs);
     this.functions.setQueueService(this.queue);
     this.flows = new FlowService(
       this.db,
       this.functions,
       this.eventBus,
       { id: app.id, slug: app.slug, name: app.name },
-      { queueService: this.queue }
+      { queueService: this.queue, logService: this.logs }
     );
     this.functions.setFlowService(this.flows);
 
@@ -205,6 +212,7 @@ export class AppScope {
       flowService: this.flows,
       snapshotService: this.snapshots,
     });
+    this.cron.setLogService(this.logs);
     this.functions.setCronService(this.cron);
     this.flows.setCronService(this.cron);
 
@@ -297,6 +305,7 @@ export class AppScope {
     await this.db.init();
     this.fts.refreshDriver();
     this.cron?.onDriverSwitched(this.db);
+    await this.logs.getRetentionService()?.ensurePoliciesLoaded(true);
     const cols = await this.schema.getAllCollections();
     await this.fts.syncAll(cols);
   }

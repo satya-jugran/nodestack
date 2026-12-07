@@ -198,7 +198,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(adminColItem?.textContent).toContain('_admins');
     });
 
-    it('should have primary sidebar navigation items in order: Overview, Analytics, Collections, Webhooks, Functions, Plugins, Snapshots, Database, Audit Logs', () => {
+    it('should have primary sidebar navigation items in order: Overview, Analytics, Collections, Webhooks, Functions, Plugins, Snapshots, Database, Observability', () => {
       const { doc } = createTestDOM();
 
       const topNav = doc.querySelector('.sidebar > div[style*="flex-direction: column"]') as HTMLElement;
@@ -220,7 +220,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
         { id: 'nav-plugins', label: 'Plugins' },
         { id: 'nav-snapshots', label: 'Snapshots' },
         { id: 'sidebar-database-link', label: 'Database' },
-        { id: 'nav-logs', label: 'Audit Logs' },
+        { id: 'nav-logs', label: 'Observability' },
       ]);
     });
 
@@ -413,7 +413,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(items).toEqual(['NodeStack', 'Collections', 'manager_order_insights', 'Edit SQL View']);
     });
 
-    it('should render "NodeStack / Audit Logs" when in audit logs view', async () => {
+    it('should render "NodeStack / Observability" when in observability logs view', async () => {
       const { win, doc } = createTestDOM();
 
       await win.selectNav('logs');
@@ -422,8 +422,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(trail).not.toBeNull();
 
       const items = Array.from(trail.querySelectorAll('.breadcrumb-item')).map((el: any) => el.textContent.replace('/', '').trim());
-      expect(items).toEqual(['NodeStack', 'Audit Logs']);
-      expect(doc.getElementById('view-title')?.textContent).toBe('Audit Logs');
+      expect(items).toEqual(['NodeStack', 'Observability']);
+      expect(doc.getElementById('view-title')?.textContent).toBe('Observability');
     });
   });
 
@@ -502,7 +502,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.state.activeNav).toBe('analytics');
     });
 
-    it('should jump to Audit Logs when typing "audit" and pressing Enter', async () => {
+    it('should jump to Observability when typing "audit" and pressing Enter', async () => {
       const { win, doc } = createTestDOM();
 
       win.openCommandPalette();
@@ -515,9 +515,9 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       const results = doc.querySelectorAll('.command-palette-item');
       expect(results.length).toBeGreaterThan(0);
 
-      // Top result should be "Audit Logs"
+      // Top result should be "Observability"
       const topTitle = results[0].querySelector('.command-palette-item-title')?.textContent;
-      expect(topTitle).toBe('Audit Logs');
+      expect(topTitle).toBe('Observability');
 
       // Press Enter
       input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));

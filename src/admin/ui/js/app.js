@@ -298,6 +298,9 @@ async function selectNav(nav, pushState = true) {
   if (typeof stopAnalyticsAutoRefresh === 'function') {
     stopAnalyticsAutoRefresh();
   }
+  if (nav !== 'logs' && typeof stopLiveTail === 'function') {
+    stopLiveTail();
+  }
 
   clearSidebarNavActive();
 
@@ -529,7 +532,7 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('collection-tabs').style.display = 'none';
     document.getElementById('view-badge').style.display = 'none';
     document.getElementById('nav-logs')?.classList.add('active');
-    document.getElementById('view-title').textContent = 'Audit Logs';
+    document.getElementById('view-title').textContent = 'Observability';
     if (typeof renderLogsView === 'function') renderLogsView();
     if (typeof loadLogsSubTab === 'function') {
       loadLogsSubTab();
