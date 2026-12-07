@@ -540,5 +540,103 @@ describe('Observability Logs Subsystem', () => {
       await win.loadLogs();
       expect(win.__xssTriggered).toBeUndefined();
     });
+
+    it('should filter logs, histogram, and Live Tail by duration with comparison operators and wire UI toolbar controls', { timeout: 15000 }, async () => {
+      await app.logs.clearLogs();
+
+      app.logs.logRequest({ method: 'GET', url: '/fast', status: 200, duration: 5 });
+      app.logs.logRequest({ method: 'GET', url: '/medium', status: 200, duration: 100 });
+      app.logs.logRequest({ method: 'GET', url: '/slow', status: 200, duration: 250 });
+
+      const lt100 = await app.logs.queryLogs({ durationOp: '<', durationMs: 100 });
+      expect(lt100.items.map((i) => i.url)).toEqual(['/fast']);
+
+      const lte100 = await app.logs.queryLogs({ durationOp: 'lte', durationMs: 100 });
+      expect(lte100.items.map((i) => i.url).sort()).toEqual(['/fast', '/medium']);
+
+      const eq100 = await app.logs.queryLogs({ durationOp: 'eq', durationMs: 100 });
+      expect(eq100.items.map((i) => i.url)).toEqual(['/medium']);
+
+      const neq100 = await app.logs.queryLogs({ durationOp: 'neq', durationMs: 100 });
+      expect(neq100.items.map((i) => i.url).sort()).toEqual(['/fast', '/slow']);
+
+      const gt100 = await app.server.app.inject({
+        method: 'GET',
+        url: '/api/logs?durationOp=gt&durationMs=100',
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      expect(gt100.statusCode).toBe(200);
+      expect(JSON.parse(gt100.body).items.map((i: any) => i.url)).toEqual(['/slow']);
+
+      const gte100 = await app.server.app.inject({
+        method: 'GET',
+        url: '/api/logs?durationOp=gte&durationMs=100',
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      expect(gte100.statusCode).toBe(200);
+      expect(JSON.parse(gte100.body).items.map((i: any) => i.url).sort()).toEqual(['/medium', '/slow']);
+
+      const histRes = await app.server.app.inject({
+        method: 'GET',
+        url: '/api/logs/histogram?durationOp=gt&durationMs=200',
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      expect(histRes.statusCode).toBe(200);
+      const histTotal = JSON.parse(histRes.body).buckets.reduce((s: number, b: any) => s + Number(b.total || 0), 0);
+      expect(histTotal).toBe(1);
+
+      // Live Tail duration filtering
+      const tailHits: string[] = [];
+      const unsub = app.logs.subscribeTail({ durationOp: 'gt', durationMs: 120 }, (entry) => {
+        tailHits.push(entry.url);
+      });
+      app.logs.logRequest({ method: 'GET', url: '/tail-fast', status: 200, duration: 20 });
+      app.logs.logRequest({ method: 'GET', url: '/tail-slow', status: 200, duration: 350 });
+      unsub();
+      expect(tailHits).toEqual(['/tail-slow']);
+
+      // UI toolbar controls send durationOp and durationMs
+      const { JSDOM } = await import('jsdom');
+      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const bundled = AdminUIBundler.bundle(uiDir);
+      const requestedUrls: string[] = [];
+
+      const dom = new JSDOM(bundled, {
+        runScripts: 'dangerously',
+        url: 'http://127.0.0.1:8090/_/logs',
+        beforeParse(win: any) {
+          win.fetch = async (url: string) => {
+            requestedUrls.push(url);
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ items: [], totalItems: 0, totalPages: 1, page: 1, perPage: 50, groups: [], buckets: [], hasAdmins: true }),
+            };
+          };
+        },
+      });
+
+      const win = dom.window as any;
+      const doc = dom.window.document;
+      win.state.token = 'test-token';
+      await win.selectNav('logs');
+
+      const opSel = doc.getElementById('cw-filter-duration-op') as HTMLSelectElement;
+      const msInput = doc.getElementById('cw-filter-duration-ms') as HTMLInputElement;
+      expect(opSel).not.toBeNull();
+      expect(msInput).not.toBeNull();
+
+      requestedUrls.length = 0;
+      opSel.value = 'gt';
+      msInput.value = '150';
+      await win.handleCwFilterChange();
+
+      const logsCall = requestedUrls.find((u) => u.startsWith('/api/logs?'));
+      const histCall = requestedUrls.find((u) => u.startsWith('/api/logs/histogram?'));
+      expect(logsCall).toContain('durationOp=gt');
+      expect(logsCall).toContain('durationMs=150');
+      expect(histCall).toContain('durationOp=gt');
+      expect(histCall).toContain('durationMs=150');
+    });
   });
 });

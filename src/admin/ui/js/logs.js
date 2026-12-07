@@ -12,6 +12,8 @@ const cwLogState = {
   source: 'hot',
   traceId: '',
   search: '',
+  durationOp: 'gte',
+  durationMs: '',
   items: [],
   groups: [],
   histogram: [],
@@ -64,6 +66,13 @@ function buildLogsQueryParams(includePaging = true) {
   }
   if (cwLogState.source && cwLogState.source !== 'hot') {
     params.set('source', cwLogState.source);
+  }
+  if (cwLogState.durationMs !== '' && cwLogState.durationMs !== null && cwLogState.durationMs !== undefined) {
+    const dur = Number(cwLogState.durationMs);
+    if (Number.isFinite(dur) && dur >= 0) {
+      params.set('durationOp', cwLogState.durationOp || 'gte');
+      params.set('durationMs', String(dur));
+    }
   }
   const bounds = getRangeBounds(cwLogState.range);
   if (bounds.from) params.set('from', bounds.from);
@@ -130,6 +139,21 @@ function renderLogsExplorerShell() {
             <option value="archive" ${cwLogState.source === 'archive' ? 'selected' : ''}>Archive Only</option>
             <option value="both" ${cwLogState.source === 'both' ? 'selected' : ''}>Hot + Archive</option>
           </select>
+        </div>
+
+        <div class="cw-filter-group">
+          <span class="cw-filter-label">Duration</span>
+          <div class="cw-duration-filter">
+            <select class="form-input cw-duration-op" id="cw-filter-duration-op" aria-label="Duration operator" onchange="handleCwFilterChange()">
+              <option value="gt" ${cwLogState.durationOp === 'gt' ? 'selected' : ''}>&gt;</option>
+              <option value="gte" ${cwLogState.durationOp === 'gte' ? 'selected' : ''}>&gt;=</option>
+              <option value="lt" ${cwLogState.durationOp === 'lt' ? 'selected' : ''}>&lt;</option>
+              <option value="lte" ${cwLogState.durationOp === 'lte' ? 'selected' : ''}>&lt;=</option>
+              <option value="eq" ${cwLogState.durationOp === 'eq' ? 'selected' : ''}>=</option>
+              <option value="neq" ${cwLogState.durationOp === 'neq' ? 'selected' : ''}>!=</option>
+            </select>
+            <input type="number" min="0" step="any" class="form-input cw-duration-input" id="cw-filter-duration-ms" aria-label="Duration in milliseconds" placeholder="ms" value="${escapeHtml(cwLogState.durationMs)}" onchange="handleCwFilterChange()" onkeydown="if(event.key==='Enter')handleCwFilterChange()">
+          </div>
         </div>
 
         <div class="cw-level-pills">
@@ -208,6 +232,8 @@ function handleCwFilterChange() {
   const streamEl = document.getElementById('cw-filter-stream');
   const rangeEl = document.getElementById('cw-filter-range');
   const srcEl = document.getElementById('cw-filter-source');
+  const durOpEl = document.getElementById('cw-filter-duration-op');
+  const durMsEl = document.getElementById('cw-filter-duration-ms');
   const searchEl = document.getElementById('cw-filter-search');
 
   if (catEl) {
@@ -221,6 +247,8 @@ function handleCwFilterChange() {
   }
   if (rangeEl) cwLogState.range = rangeEl.value;
   if (srcEl) cwLogState.source = srcEl.value;
+  if (durOpEl) cwLogState.durationOp = durOpEl.value;
+  if (durMsEl) cwLogState.durationMs = durMsEl.value.trim();
   if (searchEl) cwLogState.search = searchEl.value;
 
   cwLogState.page = 1;
@@ -569,6 +597,13 @@ function startLiveTail() {
   }
   if (cwLogState.traceId) params.set('traceId', cwLogState.traceId);
   if (cwLogState.search && cwLogState.search.trim()) params.set('search', cwLogState.search.trim());
+  if (cwLogState.durationMs !== '' && cwLogState.durationMs !== null && cwLogState.durationMs !== undefined) {
+    const dur = Number(cwLogState.durationMs);
+    if (Number.isFinite(dur) && dur >= 0) {
+      params.set('durationOp', cwLogState.durationOp || 'gte');
+      params.set('durationMs', String(dur));
+    }
+  }
   if (typeof state !== 'undefined' && state.token) params.set('token', state.token);
   if (typeof state !== 'undefined' && state.activeApp?.slug) params.set('app', state.activeApp.slug);
 

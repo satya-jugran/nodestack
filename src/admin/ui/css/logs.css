@@ -33,6 +33,29 @@
   letter-spacing: 0.04em;
 }
 
+.cw-duration-filter {
+  display: inline-flex;
+  align-items: center;
+}
+
+.cw-duration-op {
+  padding: 4px 6px;
+  font-size: 12px;
+  width: auto;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+}
+
+.cw-duration-input {
+  padding: 4px 8px;
+  font-size: 12px;
+  width: 78px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  font-family: var(--font-mono, monospace);
+}
+
 .cw-level-pills {
   display: inline-flex;
   align-items: center;

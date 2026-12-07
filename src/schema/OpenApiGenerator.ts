@@ -1538,6 +1538,8 @@ export class OpenApiGenerator {
           { name: 'search', in: 'query', schema: { type: 'string' } },
           { name: 'from', in: 'query', schema: { type: 'string', format: 'date-time' } },
           { name: 'to', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'durationOp', in: 'query', schema: { type: 'string', enum: ['gt', 'gte', 'lt', 'lte', 'eq', 'neq'], default: 'gte' } },
+          { name: 'durationMs', in: 'query', schema: { type: 'number', minimum: 0 } },
           { name: 'source', in: 'query', schema: { type: 'string', enum: ['hot', 'archive', 'both'], default: 'hot' } },
         ],
         responses: {

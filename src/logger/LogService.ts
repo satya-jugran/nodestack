@@ -8,6 +8,7 @@ import { getLogContext } from './LogContext';
 import {
   LOG_LEVEL_WEIGHT,
   LogCategory,
+  LogDurationOperator,
   LogEntry,
   LogEventInput,
   LogGroupSummary,
@@ -29,6 +30,7 @@ export {
   LogEventInput,
   LogLevel,
   LogCategory,
+  LogDurationOperator,
   StoredLogEntry,
   LogQueryOptions,
   LogQueryResult,
@@ -70,6 +72,36 @@ interface TailSubscriber {
 }
 
 const VALID_LEVELS = new Set<LogLevel>(['debug', 'info', 'warn', 'error', 'fatal']);
+const DURATION_OPERATORS: Record<string, { sql: string; op: LogDurationOperator }> = {
+  gt: { sql: '>', op: 'gt' },
+  '>': { sql: '>', op: 'gt' },
+  gte: { sql: '>=', op: 'gte' },
+  '>=': { sql: '>=', op: 'gte' },
+  lt: { sql: '<', op: 'lt' },
+  '<': { sql: '<', op: 'lt' },
+  lte: { sql: '<=', op: 'lte' },
+  '<=': { sql: '<=', op: 'lte' },
+  eq: { sql: '=', op: 'eq' },
+  '=': { sql: '=', op: 'eq' },
+  '==': { sql: '=', op: 'eq' },
+  neq: { sql: '!=', op: 'neq' },
+  '!=': { sql: '!=', op: 'neq' },
+  '<>': { sql: '!=', op: 'neq' },
+};
+
+function parseDurationFilter(
+  durationOp?: string,
+  durationMs?: number
+): { sql: string; op: LogDurationOperator; value: number } | null {
+  if (durationMs === undefined || durationMs === null) return null;
+  const num = Number(durationMs);
+  if (!Number.isFinite(num) || num < 0) return null;
+  const key = typeof durationOp === 'string' && durationOp.trim() ? durationOp.trim().toLowerCase() : 'gte';
+  const mapped = DURATION_OPERATORS[key];
+  if (!mapped) return null;
+  return { sql: mapped.sql, op: mapped.op, value: num };
+}
+
 const REDACTED_KEYS = new Set([
   'password',
   'passwordhash',
@@ -810,6 +842,12 @@ export class LogService {
       params.push(Number(options.statusMax));
     }
 
+    const durFilter = parseDurationFilter(options.durationOp, options.durationMs);
+    if (durFilter) {
+      clauses.push(`duration ${durFilter.sql} ?`);
+      params.push(durFilter.value);
+    }
+
     if (options.search && options.search.trim()) {
       const term = `%${options.search.trim()}%`;
       clauses.push('(message LIKE ? OR url LIKE ? OR stream LIKE ? OR traceId LIKE ? OR data LIKE ?)');
@@ -925,6 +963,16 @@ export class LogService {
     }
     if (filter.traceId && entry.traceId !== filter.traceId) {
       return false;
+    }
+    const durFilter = parseDurationFilter(filter.durationOp, filter.durationMs);
+    if (durFilter) {
+      const d = Number(entry.duration ?? 0);
+      if (durFilter.op === 'gt' && !(d > durFilter.value)) return false;
+      if (durFilter.op === 'gte' && !(d >= durFilter.value)) return false;
+      if (durFilter.op === 'lt' && !(d < durFilter.value)) return false;
+      if (durFilter.op === 'lte' && !(d <= durFilter.value)) return false;
+      if (durFilter.op === 'eq' && !(d === durFilter.value)) return false;
+      if (durFilter.op === 'neq' && !(d !== durFilter.value)) return false;
     }
     if (filter.search && filter.search.trim()) {
       const q = filter.search.trim().toLowerCase();

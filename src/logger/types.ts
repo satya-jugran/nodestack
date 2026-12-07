@@ -89,6 +89,8 @@ export interface StoredLogEntry {
 
 export type LogQuerySource = 'hot' | 'archive' | 'both';
 
+export type LogDurationOperator = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq';
+
 export interface LogQueryOptions {
   page?: number;
   perPage?: number;
@@ -103,6 +105,8 @@ export interface LogQueryOptions {
   source?: LogQuerySource;
   statusMin?: number;
   statusMax?: number;
+  durationOp?: LogDurationOperator | string;
+  durationMs?: number;
 }
 
 export interface LogQueryResult {
@@ -194,4 +198,6 @@ export interface LogLiveTailFilter {
   level?: string;
   traceId?: string;
   search?: string;
+  durationOp?: LogDurationOperator | string;
+  durationMs?: number;
 }

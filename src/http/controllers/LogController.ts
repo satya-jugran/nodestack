@@ -40,6 +40,8 @@ export class LogController extends BaseController {
         source?: LogQuerySource;
         statusMin?: number;
         statusMax?: number;
+        durationOp?: string;
+        durationMs?: number | string;
       };
     }>,
     reply: FastifyReply
@@ -48,6 +50,10 @@ export class LogController extends BaseController {
     const q = req.query || {};
     const page = Math.max(1, Number(q.page) || 1);
     const perPage = Math.min(200, Math.max(1, Number(q.perPage) || 50));
+    const parsedDurationMs =
+      q.durationMs !== undefined && String(q.durationMs).trim() !== '' && Number.isFinite(Number(q.durationMs))
+        ? Number(q.durationMs)
+        : undefined;
 
     const hasFilters = Boolean(
       q.category ||
@@ -60,7 +66,8 @@ export class LogController extends BaseController {
         q.to ||
         (q.source && q.source !== 'hot') ||
         q.statusMin !== undefined ||
-        q.statusMax !== undefined
+        q.statusMax !== undefined ||
+        parsedDurationMs !== undefined
     );
 
     if (!hasFilters) {
@@ -83,6 +90,8 @@ export class LogController extends BaseController {
       source: q.source === 'archive' || q.source === 'both' ? q.source : 'hot',
       statusMin: q.statusMin !== undefined ? Number(q.statusMin) : undefined,
       statusMax: q.statusMax !== undefined ? Number(q.statusMax) : undefined,
+      durationOp: q.durationOp,
+      durationMs: parsedDurationMs,
     };
 
     const result = await logs.queryLogs(queryOpts);
@@ -115,12 +124,18 @@ export class LogController extends BaseController {
         to?: string;
         source?: LogQuerySource;
         buckets?: number;
+        durationOp?: string;
+        durationMs?: number | string;
       };
     }>,
     reply: FastifyReply
   ): Promise<void> {
     const logs = this.getLogsService(req);
     const q = req.query || {};
+    const parsedDurationMs =
+      q.durationMs !== undefined && String(q.durationMs).trim() !== '' && Number.isFinite(Number(q.durationMs))
+        ? Number(q.durationMs)
+        : undefined;
     const buckets = await logs.getHistogram({
       category: q.category,
       stream: q.stream,
@@ -131,6 +146,8 @@ export class LogController extends BaseController {
       to: q.to,
       source: q.source === 'archive' || q.source === 'both' ? q.source : 'hot',
       buckets: q.buckets ? Number(q.buckets) : 24,
+      durationOp: q.durationOp,
+      durationMs: parsedDurationMs,
     });
     let from = q.from || null;
     let to = q.to || null;
@@ -200,12 +217,18 @@ export class LogController extends BaseController {
         level?: string;
         traceId?: string;
         search?: string;
+        durationOp?: string;
+        durationMs?: number | string;
       };
     }>,
     reply: FastifyReply
   ): Promise<void> {
     const logs = this.getLogsService(req);
     const q = req.query || {};
+    const parsedDurationMs =
+      q.durationMs !== undefined && String(q.durationMs).trim() !== '' && Number.isFinite(Number(q.durationMs))
+        ? Number(q.durationMs)
+        : undefined;
 
     reply.raw.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -228,6 +251,8 @@ export class LogController extends BaseController {
         level: q.level,
         traceId: q.traceId,
         search: q.search,
+        durationOp: q.durationOp,
+        durationMs: parsedDurationMs,
       },
       (entry) => {
         writeEvent('log', entry);
