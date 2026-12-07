@@ -305,6 +305,7 @@ export class AppScope {
     await this.db.init();
     this.fts.refreshDriver();
     this.cron?.onDriverSwitched(this.db);
+    await this.logs.getRetentionService()?.ensurePoliciesLoaded(true);
     const cols = await this.schema.getAllCollections();
     await this.fts.syncAll(cols);
   }

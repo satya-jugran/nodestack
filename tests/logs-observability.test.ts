@@ -814,5 +814,47 @@ describe('Observability Logs Subsystem', () => {
       expect(res.statusCode).toBe(202);
       expect(JSON.parse(res.body)).toEqual({ accepted: 1, rejected: 1 });
     });
+
+    it('should load persisted _log_policies immediately after restart before any policy API call or sweep', async () => {
+      await app.logs.upsertPolicy({ category: 'sdk', enabled: false, minLevel: 'error', sampleRate: 0 });
+      await app.stop();
+
+      // Re-open a brand-new NodeStack instance on the same dataDir without calling getPolicies() or runRetentionSweep()
+      app = new NodeStack({
+        dataDir: appDir,
+        port: 8099,
+        logMinLevel: 'debug',
+      });
+      // Sync policy cache is already populated immediately after construction on SQLite
+      expect(
+        app.logs.emit({
+          category: 'sdk',
+          stream: 'client',
+          level: 'fatal',
+          message: 'Should be rejected synchronously immediately after restart',
+        })
+      ).toBe(false);
+      await app.defaultApp.ensureInitialized();
+
+      // Persisted disabled policy must apply synchronously on the very first emit/ingest
+      const acceptedAfterRestart = app.logs.emit({
+        category: 'sdk',
+        stream: 'client',
+        level: 'error',
+        message: 'Should be rejected immediately after restart because sdk is disabled',
+      });
+      expect(acceptedAfterRestart).toBe(false);
+
+      const ingestRes = await app.server.app.inject({
+        method: 'POST',
+        url: '/api/logs/ingest',
+        headers: { authorization: `Bearer ${adminToken}` },
+        payload: {
+          entries: [{ category: 'sdk', level: 'fatal', message: 'Disabled category after restart' }],
+        },
+      });
+      expect(ingestRes.statusCode).toBe(202);
+      expect(JSON.parse(ingestRes.body)).toEqual({ accepted: 0, rejected: 1 });
+    });
   });
 });

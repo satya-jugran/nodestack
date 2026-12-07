@@ -60,6 +60,29 @@ export class LogRetentionService {
     if (options.autoStart !== false) {
       this.start();
     }
+
+    this.loadPoliciesSync();
+  }
+
+  public loadPoliciesSync(): void {
+    try {
+      if (!this.db.isOpen() || this.db.isDatabaseLocked()) return;
+      if (this.db.dialect?.name !== 'sqlite') return;
+      const driver = this.db.getDriver?.() as any;
+      if (!driver || typeof driver.prepareSync !== 'function') return;
+
+      const existing = driver.prepareSync('SELECT * FROM _log_policies').all();
+      if (Array.isArray(existing) && existing.length > 0) {
+        this.policyCache.clear();
+        for (const row of existing) {
+          const mapped = this.mapRow(row);
+          this.policyCache.set(mapped.category, mapped);
+        }
+        this.seeded = true;
+      }
+    } catch {
+      // Table might not exist yet during early construction before migrations run
+    }
   }
 
   public start(): void {
@@ -134,11 +157,11 @@ export class LogRetentionService {
     }));
   }
 
-  public async ensurePoliciesLoaded(): Promise<void> {
-    if (this.seeded && this.policyCache.size > 0) return;
+  public async ensurePoliciesLoaded(force = false): Promise<void> {
+    if (!force && this.seeded && this.policyCache.size > 0) return;
     if (this.seedPromise) {
       await this.seedPromise;
-      return;
+      if (!force && this.seeded && this.policyCache.size > 0) return;
     }
 
     this.seedPromise = (async () => {
