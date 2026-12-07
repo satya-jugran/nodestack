@@ -24,6 +24,7 @@ import { ChoiceEvaluator } from './runtime/ChoiceEvaluator';
 import { AppError, NotFoundError, ConflictError, ForbiddenError, UnauthorizedError, ValidationError } from '../core/errors/AppError';
 import { RuleEngine } from '../rules/RuleEngine';
 import { hasFlowScope } from '../auth/ApiKeyService';
+import type { LogService } from '../logger/LogService';
 
 export const ALLOWED_FLOW_AUTH_POLICIES: readonly FlowAuthPolicy[] = ['public', 'auth', 'admin', 'apiKey', 'custom'] as const;
 
@@ -33,6 +34,7 @@ export interface FlowServiceOptions {
   autoRecoverOnStartup?: boolean;
   queueService?: QueueService;
   cronService?: any;
+  logService?: LogService;
 }
 
 interface ExecutionWaiter {
@@ -47,6 +49,7 @@ export class FlowService {
   private recoveryStrategy: 'abort' | 'resume';
   private queueService?: QueueService;
   private cronService?: any;
+  private logService?: LogService;
   private activeAbortControllers = new Map<string, AbortController>();
   private activeExecutionClaims = new Set<string>();
   private pendingExecutionAdmissions = new Set<string>();
@@ -73,6 +76,7 @@ export class FlowService {
     this.recoveryStrategy = options.recoveryStrategy || (process.env.FLOW_RECOVERY_STRATEGY as any) || 'abort';
     this.queueService = options.queueService;
     this.cronService = options.cronService;
+    this.logService = options.logService;
     this.initTables();
     this.bindEvents();
     this.syncAllFlowQueues();
@@ -86,6 +90,10 @@ export class FlowService {
 
   public setCronService(cronService: any): void {
     this.cronService = cronService;
+  }
+
+  public setLogService(logService: LogService): void {
+    this.logService = logService;
   }
 
   public static generateExecutionId(): string {
@@ -1415,6 +1423,24 @@ export class FlowService {
           (supersededErr as any).status = 'superseded';
           throw supersededErr;
         }
+      }
+      if (isTerminal && this.logService) {
+        const level = event.status === 'failed' ? 'error' : event.status === 'cancelled' ? 'warn' : 'info';
+        this.logService.emit({
+          category: 'flows',
+          stream: `flow:${executionId}`,
+          level,
+          message: event.status === 'failed'
+            ? `Flow execution '${executionId}' failed at step '${event.stepLog?.step || 'unknown'}': ${error}`
+            : `Flow execution '${executionId}' finished with status '${event.status}' in ${event.durationMs}ms`,
+          duration: event.durationMs,
+          data: {
+            executionId,
+            status: event.status,
+            step: event.stepLog?.step,
+            error,
+          },
+        }, { skipConsole: true });
       }
     } catch (err: any) {
       if ((err as any)?.status === 'cancelled' || (err as any)?.statusCode === 499 || (err as any)?.statusCode === 409) {

@@ -53,13 +53,26 @@ export class QuickJsWasmRuntime implements IFunctionRuntime {
     const capturedLogs: string[] = [];
     const maxLogs = 50;
 
-    const appendLog = (msg: string) => {
+    const appendLog = (msg: string, level: 'debug' | 'info' | 'warn' | 'error' = 'info') => {
       if (capturedLogs.length < maxLogs) {
-        capturedLogs.push(msg.length > 500 ? msg.slice(0, 500) + '...' : msg);
+        const prefix = level === 'warn' || level === 'error' || level === 'debug' ? `[${level.toUpperCase()}] ` : '';
+        const line = prefix + msg;
+        capturedLogs.push(line.length > 500 ? line.slice(0, 500) + '...' : line);
       }
       try {
-        if (hostServices.observability.logger?.log) {
-          hostServices.observability.logger.log(msg);
+        const logger = hostServices.observability.logger as any;
+        if (logger) {
+          if (level === 'debug' && typeof logger.debug === 'function') {
+            logger.debug(msg);
+          } else if (level === 'warn' && typeof logger.warn === 'function') {
+            logger.warn(msg);
+          } else if (level === 'error' && typeof logger.error === 'function') {
+            logger.error(msg);
+          } else if (typeof logger.info === 'function' && level === 'info') {
+            logger.info(msg);
+          } else if (typeof logger.log === 'function') {
+            logger.log(msg);
+          }
         } else if (typeof hostServices.observability.log === 'function') {
           hostServices.observability.log(msg);
         }
@@ -121,10 +134,19 @@ export class QuickJsWasmRuntime implements IFunctionRuntime {
 
           // Handle synchronous logging
           if (callType === 'log') {
-            const logText = Array.isArray(payload)
-              ? payload.map((p) => (typeof p === 'object' ? JSON.stringify(p) : String(p))).join(' ')
-              : String(payload);
-            appendLog(logText);
+            let level: 'debug' | 'info' | 'warn' | 'error' = 'info';
+            let rawArgs: any = payload;
+            if (payload && !Array.isArray(payload) && typeof payload === 'object' && Array.isArray(payload.args)) {
+              const lvl = String(payload.level || 'info').toLowerCase();
+              if (lvl === 'debug' || lvl === 'info' || lvl === 'warn' || lvl === 'error') {
+                level = lvl;
+              }
+              rawArgs = payload.args;
+            }
+            const logText = Array.isArray(rawArgs)
+              ? rawArgs.map((p) => (typeof p === 'object' ? JSON.stringify(p) : String(p))).join(' ')
+              : String(rawArgs);
+            appendLog(logText, level);
             return;
           }
 
@@ -306,8 +328,8 @@ export class QuickJsWasmRuntime implements IFunctionRuntime {
             });
           }
 
-          function emitLog(args) {
-            __raw_host_invoke(0, 'log', JSON.stringify(args));
+          function emitLog(level, args) {
+            __raw_host_invoke(0, 'log', JSON.stringify({ level: level, args: args }));
           }
 
           function createQueueClient(defaultQueueName) {
@@ -367,10 +389,11 @@ export class QuickJsWasmRuntime implements IFunctionRuntime {
           Object.assign(queueBridge, createQueueClient(null));
 
           var loggerObj = {
-            log: function() { emitLog(Array.prototype.slice.call(arguments)); },
-            info: function() { emitLog(Array.prototype.slice.call(arguments)); },
-            warn: function() { emitLog(Array.prototype.slice.call(arguments)); },
-            error: function() { emitLog(Array.prototype.slice.call(arguments)); }
+            debug: function() { emitLog('debug', Array.prototype.slice.call(arguments)); },
+            log: function() { emitLog('info', Array.prototype.slice.call(arguments)); },
+            info: function() { emitLog('info', Array.prototype.slice.call(arguments)); },
+            warn: function() { emitLog('warn', Array.prototype.slice.call(arguments)); },
+            error: function() { emitLog('error', Array.prototype.slice.call(arguments)); }
           };
 
           globalThis.core = {
@@ -427,6 +450,7 @@ export class QuickJsWasmRuntime implements IFunctionRuntime {
           // JavaScript standard globals delegate to core subsystems
           globalThis.fetch = globalThis.core.network.http.fetch;
           globalThis.console = {
+            debug: loggerObj.debug,
             log: loggerObj.log,
             info: loggerObj.info,
             warn: loggerObj.warn,

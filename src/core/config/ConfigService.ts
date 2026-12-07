@@ -38,6 +38,14 @@ export interface NodeStackConfigOptions {
   mockJitter?: number;
   mockErrorMessage?: string;
   queueJobRetentionDays?: number;
+  logHotRetentionDays?: number;
+  logArchiveRetentionDays?: number;
+  logMaxHotRows?: number;
+  logMaxArchiveRows?: number;
+  logMinLevel?: 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+  logColdExportEnabled?: boolean;
+  logMirrorTenantLogs?: boolean;
+  logAllowPublicIngest?: boolean;
   cors?: boolean | CorsConfigOptions;
   corsOrigin?: string | string[];
 }
@@ -65,6 +73,14 @@ export class ConfigService {
   public readonly mockJitter?: number;
   public readonly mockErrorMessage?: string;
   public readonly queueJobRetentionDays: number;
+  public readonly logHotRetentionDays: number;
+  public readonly logArchiveRetentionDays: number;
+  public readonly logMaxHotRows: number;
+  public readonly logMaxArchiveRows: number;
+  public readonly logMinLevel: 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+  public readonly logColdExportEnabled: boolean;
+  public readonly logMirrorTenantLogs: boolean;
+  public readonly logAllowPublicIngest: boolean;
   public readonly cors?: boolean | CorsConfigOptions;
 
   constructor(options: NodeStackConfigOptions = {}) {
@@ -147,6 +163,39 @@ export class ConfigService {
           ? Math.max(0, parseInt(envRetention, 10))
           : 7;
 
+    const parseIntConfig = (optVal: number | undefined, envKey: string, fallback: number): number => {
+      if (optVal !== undefined && Number.isFinite(optVal)) return Math.max(0, Math.floor(optVal));
+      const raw = process.env[envKey];
+      if (raw !== undefined) {
+        const parsed = parseInt(raw, 10);
+        if (!isNaN(parsed) && Number.isFinite(parsed)) return Math.max(0, parsed);
+      }
+      return fallback;
+    };
+
+    this.logHotRetentionDays = parseIntConfig(options.logHotRetentionDays, 'NODESTACK_LOG_HOT_DAYS', 7);
+    this.logArchiveRetentionDays = parseIntConfig(options.logArchiveRetentionDays, 'NODESTACK_LOG_ARCHIVE_DAYS', 30);
+    this.logMaxHotRows = parseIntConfig(options.logMaxHotRows, 'NODESTACK_LOG_MAX_HOT_ROWS', 100000);
+    this.logMaxArchiveRows = parseIntConfig(options.logMaxArchiveRows, 'NODESTACK_LOG_MAX_ARCHIVE_ROWS', 500000);
+
+    const rawMinLevel = (options.logMinLevel || process.env.NODESTACK_LOG_MIN_LEVEL || '').trim().toLowerCase();
+    const validLevels = new Set(['debug', 'info', 'warn', 'error', 'fatal']);
+    this.logMinLevel = validLevels.has(rawMinLevel)
+      ? (rawMinLevel as any)
+      : (this.dev && process.env.NODE_ENV !== 'production' ? 'debug' : 'info');
+
+    this.logColdExportEnabled = options.logColdExportEnabled !== undefined
+      ? Boolean(options.logColdExportEnabled)
+      : getBoolEnv('NODESTACK_LOG_COLD_EXPORT');
+
+    this.logMirrorTenantLogs = options.logMirrorTenantLogs !== undefined
+      ? Boolean(options.logMirrorTenantLogs)
+      : getBoolEnv('NODESTACK_MIRROR_TENANT_LOGS');
+
+    this.logAllowPublicIngest = options.logAllowPublicIngest !== undefined
+      ? Boolean(options.logAllowPublicIngest)
+      : getBoolEnv('NODESTACK_LOG_PUBLIC_INGEST');
+
     // Chaos simulation feature flag (enabled by default in dev, gated in production)
     if (options.chaosEnabled !== undefined) {
       this.chaosEnabled = options.chaosEnabled;
@@ -227,5 +276,9 @@ export class ConfigService {
 
   public getAppSnapshotDir(slug: string): string {
     return path.join(this.appsDir, slug, '.snapshots');
+  }
+
+  public getAppLogsArchiveDir(slug: string): string {
+    return path.join(this.appsDir, slug, 'logs_archive');
   }
 }

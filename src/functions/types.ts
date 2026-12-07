@@ -126,6 +126,7 @@ export interface FunctionNetworkBridge {
 }
 
 export interface FunctionLogger {
+  debug?(...args: any[]): void;
   log(...args: any[]): void;
   info(...args: any[]): void;
   warn(...args: any[]): void;

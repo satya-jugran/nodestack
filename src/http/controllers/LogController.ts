@@ -1,29 +1,352 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
-import { LogService } from '../../logger/LogService';
+import {
+  LogLevel,
+  LogQueryOptions,
+  LogQuerySource,
+  LogService,
+} from '../../logger/LogService';
+import { hasLogIngestScope } from '../../auth/ApiKeyService';
+import { ConfigService } from '../../core/config/ConfigService';
+
+const VALID_LEVELS = new Set<LogLevel>(['debug', 'info', 'warn', 'error', 'fatal']);
+const MAX_INGEST_BATCH_SIZE = 100;
 
 export class LogController extends BaseController {
-  constructor(private logService: LogService) {
+  constructor(
+    private logService: LogService,
+    private config?: ConfigService
+  ) {
     super();
   }
 
+  private getLogsService(req: FastifyRequest): LogService {
+    return (req as any).appScope?.logs || this.logService;
+  }
+
   public async getLogs(
-    req: FastifyRequest<{ Querystring: { page?: number; perPage?: number } }>,
+    req: FastifyRequest<{
+      Querystring: {
+        page?: number;
+        perPage?: number;
+        category?: string;
+        stream?: string;
+        level?: string;
+        traceId?: string;
+        actorId?: string;
+        search?: string;
+        from?: string;
+        to?: string;
+        source?: LogQuerySource;
+        statusMin?: number;
+        statusMax?: number;
+      };
+    }>,
     reply: FastifyReply
   ): Promise<void> {
-    const logs: LogService = (req as any).appScope?.logs || this.logService;
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const perPage = Math.min(200, Math.max(1, Number(req.query.perPage) || 50));
-    const result = await logs.getLogs(page, perPage);
+    const logs = this.getLogsService(req);
+    const q = req.query || {};
+    const page = Math.max(1, Number(q.page) || 1);
+    const perPage = Math.min(200, Math.max(1, Number(q.perPage) || 50));
+
+    const hasFilters = Boolean(
+      q.category ||
+        q.stream ||
+        q.level ||
+        q.traceId ||
+        q.actorId ||
+        q.search ||
+        q.from ||
+        q.to ||
+        (q.source && q.source !== 'hot') ||
+        q.statusMin !== undefined ||
+        q.statusMax !== undefined
+    );
+
+    if (!hasFilters) {
+      const result = await logs.getLogs(page, perPage);
+      this.ok(reply, result);
+      return;
+    }
+
+    const queryOpts: LogQueryOptions = {
+      page,
+      perPage,
+      category: q.category,
+      stream: q.stream,
+      level: q.level,
+      traceId: q.traceId,
+      actorId: q.actorId,
+      search: q.search,
+      from: q.from,
+      to: q.to,
+      source: q.source === 'archive' || q.source === 'both' ? q.source : 'hot',
+      statusMin: q.statusMin !== undefined ? Number(q.statusMin) : undefined,
+      statusMax: q.statusMax !== undefined ? Number(q.statusMax) : undefined,
+    };
+
+    const result = await logs.queryLogs(queryOpts);
     this.ok(reply, result);
+  }
+
+  public async getGroups(
+    req: FastifyRequest<{ Querystring: { from?: string; to?: string; source?: LogQuerySource } }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    const logs = this.getLogsService(req);
+    const q = req.query || {};
+    const groups = await logs.getLogGroups({
+      from: q.from,
+      to: q.to,
+      source: q.source === 'archive' || q.source === 'both' ? q.source : 'hot',
+    });
+    this.ok(reply, { groups });
+  }
+
+  public async getHistogram(
+    req: FastifyRequest<{
+      Querystring: {
+        category?: string;
+        stream?: string;
+        level?: string;
+        traceId?: string;
+        search?: string;
+        from?: string;
+        to?: string;
+        source?: LogQuerySource;
+        buckets?: number;
+      };
+    }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    const logs = this.getLogsService(req);
+    const q = req.query || {};
+    const buckets = await logs.getHistogram({
+      category: q.category,
+      stream: q.stream,
+      level: q.level,
+      traceId: q.traceId,
+      search: q.search,
+      from: q.from,
+      to: q.to,
+      source: q.source === 'archive' || q.source === 'both' ? q.source : 'hot',
+      buckets: q.buckets ? Number(q.buckets) : 24,
+    });
+    let from = q.from || null;
+    let to = q.to || null;
+    let intervalMs = 0;
+    let spanMs = 0;
+    if (buckets.length >= 2) {
+      const t0 = Date.parse(buckets[0].timestamp);
+      const t1 = Date.parse(buckets[1].timestamp);
+      intervalMs = Math.max(0, t1 - t0);
+      spanMs = intervalMs * buckets.length;
+      if (!from) from = buckets[0].timestamp;
+      if (!to) to = new Date(t0 + spanMs).toISOString();
+    }
+    this.ok(reply, { buckets, from, to, intervalMs, spanMs });
+  }
+
+  public async getStats(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const logs = this.getLogsService(req);
+    const stats = await logs.getHealthStats();
+    this.ok(reply, stats);
+  }
+
+  public async getPolicies(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const logs = this.getLogsService(req);
+    const policies = await logs.getPolicies();
+    this.ok(reply, { policies });
+  }
+
+  public async updatePolicy(req: FastifyRequest<any>, reply: FastifyReply): Promise<void> {
+    const logs = this.getLogsService(req);
+    const body = (req.body || {}) as any;
+    if (!body.category || typeof body.category !== 'string') {
+      this.error(reply, 'Policy category is required', 400);
+      return;
+    }
+
+    try {
+      const policy = await logs.upsertPolicy({
+        category: body.category,
+        enabled: body.enabled,
+        minLevel: body.minLevel,
+        hotRetentionDays: body.hotRetentionDays,
+        archiveEnabled: body.archiveEnabled,
+        archiveRetentionDays: body.archiveRetentionDays,
+        sampleRate: body.sampleRate,
+        maxHotRows: body.maxHotRows,
+        maxArchiveRows: body.maxArchiveRows,
+        coldExportEnabled: body.coldExportEnabled,
+      });
+      this.ok(reply, { policy });
+    } catch (err: any) {
+      this.error(reply, err.message || 'Failed to update retention policy', 400);
+    }
+  }
+
+  public async runArchive(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const logs = this.getLogsService(req);
+    const result = await logs.runRetentionSweep();
+    this.ok(reply, result);
+  }
+
+  public async tail(
+    req: FastifyRequest<{
+      Querystring: {
+        category?: string;
+        stream?: string;
+        level?: string;
+        traceId?: string;
+        search?: string;
+      };
+    }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    const logs = this.getLogsService(req);
+    const q = req.query || {};
+
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+
+    const writeEvent = (event: string, data: any) => {
+      if (reply.raw.destroyed || reply.raw.writableEnded) return;
+      reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    writeEvent('connected', { ok: true, timestamp: new Date().toISOString() });
+
+    const unsubscribe = logs.subscribeTail(
+      {
+        category: q.category,
+        stream: q.stream,
+        level: q.level,
+        traceId: q.traceId,
+        search: q.search,
+      },
+      (entry) => {
+        writeEvent('log', entry);
+      }
+    );
+
+    const keepalive = setInterval(() => {
+      if (reply.raw.destroyed || reply.raw.writableEnded) return;
+      reply.raw.write(': keepalive\n\n');
+    }, 20000);
+    if (keepalive.unref) {
+      keepalive.unref();
+    }
+
+    const cleanup = () => {
+      clearInterval(keepalive);
+      unsubscribe();
+    };
+
+    req.raw.on('close', cleanup);
+    reply.raw.on('close', cleanup);
+  }
+
+  public async ingest(req: FastifyRequest<any>, reply: FastifyReply): Promise<void> {
+    const logs = this.getLogsService(req);
+    const cfg: ConfigService | undefined = (req as any).appScope?.config || this.config;
+    const allowPublic = Boolean(cfg?.logAllowPublicIngest);
+    const auth = req.auth;
+
+    if (!auth) {
+      if (!allowPublic) {
+        this.error(reply, 'Authentication or logs:write API key is required to ingest logs', 401);
+        return;
+      }
+    } else if (auth.isApiKey && !hasLogIngestScope(auth)) {
+      this.error(reply, 'API key lacks logs:write scope', 403);
+      return;
+    }
+
+    const rawBody = req.body;
+    if (!rawBody || typeof rawBody !== 'object') {
+      this.error(reply, 'Request body must be a JSON object or { entries: [...] }', 400);
+      return;
+    }
+
+    const entries: any[] = Array.isArray((rawBody as any).entries)
+      ? (rawBody as any).entries
+      : [rawBody];
+
+    if (entries.length === 0) {
+      this.error(reply, 'At least one log entry is required', 400);
+      return;
+    }
+
+    if (entries.length > MAX_INGEST_BATCH_SIZE) {
+      this.error(reply, `Batch size exceeds maximum limit of ${MAX_INGEST_BATCH_SIZE} entries`, 400);
+      return;
+    }
+
+    let accepted = 0;
+    let rejected = 0;
+    const appSlug = (req as any).appScope?.app?.slug || 'default';
+    const reqIp = req.ip || null;
+    const userAgent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined;
+
+    for (const item of entries) {
+      if (!item || typeof item !== 'object') {
+        rejected++;
+        continue;
+      }
+      const message = item.message !== undefined && item.message !== null ? String(item.message) : '';
+      if (!message.trim()) {
+        rejected++;
+        continue;
+      }
+
+      const rawLevel = String(item.level || 'info').trim().toLowerCase() as LogLevel;
+      const level: LogLevel = VALID_LEVELS.has(rawLevel) ? rawLevel : 'info';
+      const category = item.category ? String(item.category).trim().toLowerCase().slice(0, 64) : 'sdk';
+      const stream = item.stream ? String(item.stream).trim().slice(0, 128) : 'sdk';
+
+      logs.emit(
+        {
+          category: category || 'sdk',
+          stream: stream || 'sdk',
+          level,
+          message,
+          traceId: item.traceId ? String(item.traceId).slice(0, 128) : undefined,
+          requestId: item.requestId ? String(item.requestId).slice(0, 128) : undefined,
+          appSlug,
+          ip: reqIp || undefined,
+          authId: auth?.id,
+          authCollection: auth?.collection,
+          userAgent,
+          data: item.metadata !== undefined ? item.metadata : item.data,
+          created: typeof item.timestamp === 'string' && !Number.isNaN(Date.parse(item.timestamp))
+            ? new Date(item.timestamp).toISOString()
+            : undefined,
+        },
+        { skipConsole: true }
+      );
+      accepted++;
+    }
+
+    reply.status(202).send({
+      accepted,
+      rejected,
+    });
   }
 
   public async clearLogs(
     req: FastifyRequest<any>,
     reply: FastifyReply
   ): Promise<void> {
-    const logs: LogService = (req as any).appScope?.logs || this.logService;
+    const logs = this.getLogsService(req);
     const rawOlderThan = (req.query as any)?.olderThanDays;
+    const rawTarget = String((req.query as any)?.target || 'hot').toLowerCase();
+    const target: 'hot' | 'archive' | 'both' =
+      rawTarget === 'archive' || rawTarget === 'both' ? rawTarget : 'hot';
     let olderThanDays: number | undefined = undefined;
 
     if (rawOlderThan !== undefined && rawOlderThan !== null && String(rawOlderThan).trim() !== '') {
@@ -36,9 +359,13 @@ export class LogController extends BaseController {
     }
 
     try {
-      const deletedCount = await logs.clearLogs(olderThanDays);
+      const deletedCount = await logs.clearLogs(olderThanDays, target);
       if (olderThanDays !== undefined) {
-        this.ok(reply, { success: true, deletedCount, olderThanDays });
+        const payload: Record<string, any> = { success: true, deletedCount, olderThanDays };
+        if ((req.query as any)?.target !== undefined) {
+          payload.target = target;
+        }
+        this.ok(reply, payload);
       } else {
         this.noContent(reply);
       }

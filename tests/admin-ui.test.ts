@@ -1693,6 +1693,86 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     const modalRoot = doc.getElementById('modal-root');
     expect(modalRoot?.innerHTML).toBe('');
   });
+
+  it('should clear cached logs and reload Observability logs when switching applications via selectApp', async () => {
+    const bundled = AdminUIBundler.bundle(uiDir);
+    const appHeaderCalls: Array<{ url: string; appHeader: string | null }> = [];
+    let appsList: any[] = [
+      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true },
+      { id: 'app_shop', slug: 'shop-mvp', name: 'Shop MVP', isDefault: false },
+    ];
+
+    const dom = new JSDOM(bundled, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1:8090/_/logs',
+      beforeParse(win: any) {
+        win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
+          const headers = opts?.headers || {};
+          const appHeader = headers['x-nodestack-app'] || null;
+          if (url === '/api/apps') {
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: () => Promise.resolve({ items: appsList }),
+            });
+          }
+          if (url === '/api/collections') {
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: () => Promise.resolve([]),
+            });
+          }
+          if (url.startsWith('/api/logs')) {
+            appHeaderCalls.push({ url, appHeader });
+          }
+          if (url.startsWith('/api/logs?')) {
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: () => Promise.resolve({
+                items: [{
+                  id: appHeader === 'shop-mvp' ? 'shop_log_1' : 'default_log_1',
+                  message: appHeader === 'shop-mvp' ? 'Shop MVP log' : 'Default log',
+                  level: 'info',
+                  category: 'http',
+                  stream: 'api',
+                  created: new Date().toISOString(),
+                }],
+                totalItems: 1,
+                totalPages: 1,
+                page: 1,
+                perPage: 50,
+              }),
+            });
+          }
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [], groups: [], buckets: [], hasAdmins: true }),
+          });
+        });
+      },
+    });
+    const win = dom.window as any;
+
+    win.state.token = 'test-token';
+    win.state.apps = appsList;
+    win.state.activeApp = appsList[0];
+    await win.selectNav('logs');
+    appHeaderCalls.length = 0;
+
+    win.cwLogState.items = [{ id: 'old_log_1', message: 'Old app log', level: 'info', category: 'http', stream: 'api', created: new Date().toISOString() }];
+    win.cwLogState.traceId = 'tr_stale';
+
+    await win.selectApp('shop-mvp');
+
+    expect(win.state.activeApp.slug).toBe('shop-mvp');
+    expect(win.cwLogState.traceId).toBe('');
+    expect(appHeaderCalls.length).toBeGreaterThanOrEqual(1);
+    expect(appHeaderCalls.every((c) => c.appHeader === 'shop-mvp')).toBe(true);
+    expect(win.cwLogState.items.map((i: any) => i.id)).toEqual(['shop_log_1']);
+  });
 });
 
 describe('Admin Portal Appearance & Theming (System, Light, Dark)', () => {

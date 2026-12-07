@@ -84,6 +84,7 @@ export interface WebhookServiceOptions {
 export class WebhookService {
   private fetchFn?: typeof fetch;
   private requestTimeoutMs: number;
+  private logService?: any;
 
   constructor(
     private db: DatabaseService,
@@ -93,6 +94,10 @@ export class WebhookService {
     this.fetchFn = options.fetch;
     this.requestTimeoutMs = options.requestTimeoutMs || 10000;
     this.initTables();
+  }
+
+  public setLogService(logService: any): void {
+    this.logService = logService;
   }
 
   public setFetch(customFetch?: typeof fetch): void {
@@ -774,6 +779,30 @@ export class WebhookService {
       attempt,
       created: timestamp,
     };
+
+    if (this.logService) {
+      const level = status === 'success' ? 'info' : 'error';
+      this.logService.emit({
+        category: 'webhooks',
+        stream: `webhook:${webhook.name}`,
+        level,
+        message: status === 'success'
+          ? `Webhook '${webhook.name}' delivered (${responseStatus}) in ${durationMs}ms`
+          : `Webhook '${webhook.name}' failed (${responseStatus || 0}): ${errorMessage || 'Unknown error'}`,
+        duration: durationMs,
+        status: responseStatus || 0,
+        url: targetUrl,
+        data: {
+          webhookId: webhook.id,
+          deliveryId,
+          event: eventName,
+          collection: collectionName,
+          recordId,
+          attempt,
+          error: errorMessage,
+        },
+      }, { skipConsole: true });
+    }
 
     if (this.eventBus) {
       const eventName = status === 'success' ? 'webhook:delivered' : 'webhook:failed';

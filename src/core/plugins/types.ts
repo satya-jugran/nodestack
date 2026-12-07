@@ -5,6 +5,7 @@ import { DatabaseService } from '../../database/DatabaseService';
 import { SchemaService } from '../../schema/SchemaService';
 import { RecordService } from '../../records/RecordService';
 import { CreateCollectionDto, CollectionModel } from '../../schema/models/Collection';
+import type { ScopedLogger } from '../../logger/ScopedLogger';
 import {
   HookHandler,
   RecordBeforeEventContext,
@@ -147,6 +148,8 @@ export interface NodeStackPluginContext {
   readonly schema: SchemaService;
   /** Record Service for CRUD operations on collections */
   readonly records: RecordService;
+  /** Categorized plugin logger flowing into NodeStack Observability Logs */
+  readonly logger?: ScopedLogger;
   /** Sandboxed EventBus for event dispatching without destructive clear() */
   readonly eventBus: PluginEventBus;
   /** Auth prehandlers and policy helpers for securing plugin routes */

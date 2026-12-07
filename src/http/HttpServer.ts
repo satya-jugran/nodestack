@@ -5,6 +5,7 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import { ConfigService, CorsConfigOptions } from '../core/config/ConfigService';
 import { LogService } from '../logger/LogService';
+import { generateTraceId } from '../logger/LogContext';
 import { AuthMiddleware } from './middleware/AuthMiddleware';
 import { ChaosMiddleware } from './middleware/ChaosMiddleware';
 import { AuthController } from './controllers/AuthController';
@@ -151,6 +152,7 @@ export class HttpServer {
   private registrationRateLimitHook?: (req: any, reply: any) => Promise<any> | void;
   private verificationRateLimitHook?: (req: any, reply: any) => Promise<any> | void;
   private authRecordRegistrationRateLimitHook?: (req: any, reply: any) => Promise<any> | void;
+  private logIngestRateLimitHook?: (req: any, reply: any) => Promise<any> | void;
 
   private setupPlugins(): void {
     this.setupCors();
@@ -207,6 +209,17 @@ export class HttpServer {
             statusCode: 429,
             error: 'Too Many Requests',
             message: `Too many registration attempts. Please try again in ${Math.ceil(context.ttl / 1000)} seconds.`,
+          }),
+        });
+
+        this.logIngestRateLimitHook = (this.app as any).rateLimit({
+          max: 120,
+          timeWindow: 60000,
+          keyGenerator: (req: any) => req.auth?.apiKeyId || req.auth?.id || req.ip,
+          errorResponseBuilder: (_req: any, context: any) => ({
+            statusCode: 429,
+            error: 'Too Many Requests',
+            message: `Log ingestion rate limit exceeded. Retry in ${Math.ceil(context.ttl / 1000)} seconds.`,
           }),
         });
       }
@@ -465,6 +478,9 @@ export class HttpServer {
       (req as any)._startTime = process.hrtime();
       const reqId = (req.id as string) || (req.headers['x-request-id'] as string) || `req_${Math.random().toString(36).substring(2, 9)}`;
       (req as any)._reqId = reqId;
+      const traceIdHeader = req.headers['x-trace-id'];
+      const traceId = (typeof traceIdHeader === 'string' && traceIdHeader.trim()) ? traceIdHeader.trim() : generateTraceId();
+      (req as any)._traceId = traceId;
 
       // Resolve application scope
       if (this.appResolutionMiddleware) {
@@ -602,6 +618,11 @@ export class HttpServer {
       }
 
       const logEntry = {
+        category: 'http' as const,
+        stream: 'api',
+        traceId: (req as any)._traceId,
+        requestId: reqId,
+        appSlug: (req as any).appScope?.app?.slug || 'default',
         method: req.method,
         url: req.url,
         status: reply.statusCode,
@@ -614,7 +635,7 @@ export class HttpServer {
 
       const targetLogs = (req as any).appScope?.logs || this.logService;
       targetLogs.logRequest(logEntry);
-      if (targetLogs !== this.logService) {
+      if (targetLogs !== this.logService && this.config?.logMirrorTenantLogs) {
         this.logService.logRequest(logEntry, { skipConsole: true });
       }
     });
@@ -629,7 +650,7 @@ export class HttpServer {
   }
 
   private setupErrorHandler(): void {
-    this.app.setErrorHandler((error: any, _req: FastifyRequest, reply: FastifyReply) => {
+    this.app.setErrorHandler((error: any, req: FastifyRequest, reply: FastifyReply) => {
       if (error instanceof AppError) {
         return reply.status(error.statusCode).send({
           statusCode: error.statusCode,
@@ -642,6 +663,26 @@ export class HttpServer {
       const status = error.statusCode || 500;
       if (status >= 500) {
         console.error('[HttpServer] Internal error:', error);
+        const targetLogs = (req as any)?.appScope?.logs || this.logService;
+        targetLogs?.emit({
+          category: 'http',
+          stream: 'error-handler',
+          level: 'error',
+          message: error?.message || 'Internal server error',
+          traceId: (req as any)?._traceId,
+          requestId: (req as any)?._reqId,
+          appSlug: (req as any)?.appScope?.app?.slug || 'default',
+          method: req?.method || '',
+          url: req?.url || '',
+          status,
+          ip: req?.ip,
+          authId: req?.auth?.id,
+          authCollection: req?.auth?.collection,
+          data: {
+            code: error?.code,
+            stack: typeof error?.stack === 'string' ? error.stack.slice(0, 2000) : undefined,
+          },
+        }, { skipConsole: true });
       }
 
       return reply.status(status).send({
@@ -1314,19 +1355,48 @@ export class HttpServer {
     app.get('/api/realtime', (req, reply) => this.realtimeController.connect(req, reply));
     app.post('/api/realtime', (req, reply) => this.realtimeController.setSubscriptions(req, reply));
 
-    // 7. Request Logs (Admin only)
-    app.get('/api/logs', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.logController.getLogs(req, reply)
-    );
-    app.delete('/api/logs', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.logController.clearLogs(req, reply)
-    );
-    app.get('/api/apps/:appId/logs', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.logController.getLogs(req, reply)
-    );
-    app.delete('/api/apps/:appId/logs', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.logController.clearLogs(req, reply)
-    );
+    // 7. Observability Logs (Admin read/manage + Scoped SDK Ingest)
+    const logIngestRateLimit = async (req: any, reply: any) => {
+      if (this.logIngestRateLimitHook) {
+        return this.logIngestRateLimitHook(req, reply);
+      }
+    };
+
+    const registerLogRoutes = (prefix: string) => {
+      app.get(`${prefix}/logs`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.getLogs(req, reply)
+      );
+      app.get(`${prefix}/logs/groups`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.getGroups(req, reply)
+      );
+      app.get(`${prefix}/logs/histogram`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.getHistogram(req, reply)
+      );
+      app.get(`${prefix}/logs/stats`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.getStats(req, reply)
+      );
+      app.get(`${prefix}/logs/policies`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.getPolicies(req, reply)
+      );
+      app.put(`${prefix}/logs/policies`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.updatePolicy(req, reply)
+      );
+      app.post(`${prefix}/logs/archive`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.runArchive(req, reply)
+      );
+      app.get(`${prefix}/logs/tail`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.tail(req, reply)
+      );
+      app.post(`${prefix}/logs/ingest`, { preHandler: logIngestRateLimit }, (req: any, reply) =>
+        this.logController.ingest(req, reply)
+      );
+      app.delete(`${prefix}/logs`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.logController.clearLogs(req, reply)
+      );
+    };
+
+    registerLogRoutes('/api');
+    registerLogRoutes('/api/apps/:appId');
 
     // 7.5 Data Mutation Audit Logs (Admin only)
     if (this.auditLogController) {

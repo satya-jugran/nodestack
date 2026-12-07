@@ -14,6 +14,7 @@ import { FlowService } from './services/FlowService';
 import { QueueService } from './services/QueueService';
 import { CronService } from './services/CronService';
 import { ApiKeyService } from './services/ApiKeyService';
+import { LogService } from './services/LogService';
 import type {
   ClientOptions,
   SendOptions,
@@ -39,6 +40,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   public readonly functions: FunctionService;
   public readonly flows: FlowService;
   public readonly cron: CronService;
+  public readonly logs: LogService;
   public readonly appSlug?: string;
 
   private customFetch?: typeof fetch;
@@ -69,6 +71,10 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.functions = new FunctionService(this);
     this.flows = new FlowService(this);
     this.cron = new CronService(this);
+    this.logs = new LogService(this, {
+      EventSource: options.EventSource,
+      ...(options.logs || {}),
+    });
   }
 
   /**
@@ -291,13 +297,10 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   }
 
   /**
-   * Fetches request logs (Admin only).
+   * Fetches request logs (Admin only). Alias for `client.logs.query({ page, perPage })`.
    */
-  public async logs(page = 1, perPage = 50): Promise<any> {
-    return this.send('/api/logs', {
-      method: 'GET',
-      query: { page, perPage },
-    });
+  public async getLogs(page = 1, perPage = 50): Promise<any> {
+    return this.logs.query({ page, perPage });
   }
 
   /**
@@ -323,6 +326,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
       chaos: options.chaos !== undefined ? (options.chaos ? { ...options.chaos } : undefined) : (this.chaosOptions ? { ...this.chaosOptions } : undefined),
       app: slug,
       EventSource: options.EventSource || (this.realtime as any).customEventSource,
+      logs: options.logs,
     });
   }
 }

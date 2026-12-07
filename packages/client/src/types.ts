@@ -1,4 +1,5 @@
 import type { BaseAuthStore } from './auth/BaseAuthStore';
+import type { LogClientOptions } from './services/LogService';
 
 export interface BaseSystemFields {
   id: string;
@@ -104,6 +105,7 @@ export interface ClientOptions {
   timeout?: number;
   chaos?: ChaosOptions;
   app?: string;
+  logs?: LogClientOptions;
 }
 
 export interface AuthProviderInfo {

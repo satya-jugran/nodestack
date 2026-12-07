@@ -538,4 +538,71 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(lastMethod).toBe('DELETE');
     });
   });
+
+  describe('LogService Batch Ingestion & Query API', () => {
+    it('should batch logs, flush to /api/logs/ingest, and support admin query/stats/policies', async () => {
+      const calls: Array<{ url: string; method: string; body: any }> = [];
+      const mockFetch = async (input: any, init: any) => {
+        const url = String(input);
+        const method = init?.method || 'GET';
+        const body = init?.body ? JSON.parse(init.body) : undefined;
+        calls.push({ url, method, body });
+
+        const headers = { get: (k: string) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) };
+
+        if (url.endsWith('/logs/ingest')) {
+          return {
+            ok: true,
+            status: 202,
+            headers,
+            json: async () => ({ accepted: body?.entries?.length || 0, rejected: 0 }),
+          } as any;
+        }
+        if (url.includes('/logs/stats')) {
+          return {
+            ok: true,
+            status: 200,
+            headers,
+            json: async () => ({ hotCount: 10, archiveCount: 5, bufferSize: 0, hardBufferLimit: 5000, droppedCount: 0, sampledOutCount: 0, truncatedCount: 0, lastSweepAt: null, lastSweepResult: null }),
+          } as any;
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers,
+          json: async () => ({ items: [], totalItems: 0, totalPages: 1, page: 1, perPage: 50 }),
+        } as any;
+      };
+
+      const client = new NodeStackClient('http://127.0.0.1:8090', {
+        fetch: mockFetch as any,
+        apiKey: 'nsk_test_123',
+        logs: {
+          category: 'sdk',
+          stream: 'unit-test',
+          autoFlush: false,
+          maxBatchSize: 10,
+        },
+      });
+
+      client.logs.info('User signed in', { traceId: 'tr_1', metadata: { plan: 'pro' } });
+      client.logs.error('Payment failed', { traceId: 'tr_1' });
+      expect(client.logs.getPendingCount()).toBe(2);
+
+      const flushRes = await client.logs.flush();
+      expect(flushRes).toEqual({ accepted: 2, rejected: 0 });
+      expect(client.logs.getPendingCount()).toBe(0);
+      expect(calls[0].url).toBe('http://127.0.0.1:8090/api/logs/ingest');
+      expect(calls[0].method).toBe('POST');
+      expect(calls[0].body.entries).toHaveLength(2);
+      expect(calls[0].body.entries[0].stream).toBe('unit-test');
+
+      await client.logs.query({ category: 'sdk', level: 'error', source: 'both' });
+      expect(calls[1].url).toContain('/api/logs?category=sdk&level=error&source=both');
+
+      const stats = await client.logs.getStats();
+      expect(stats.hotCount).toBe(10);
+      await client.logs.dispose();
+    });
+  });
 });

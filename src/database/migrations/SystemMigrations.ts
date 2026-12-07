@@ -40,18 +40,62 @@ export class SystemMigrations {
       `),
       dialect.createTableIfNotExists('_logs', `
         id ${pk} PRIMARY KEY,
-        method ${txt} NOT NULL,
-        url ${txt} NOT NULL,
-        status ${num} NOT NULL,
-        duration ${num} NOT NULL,
+        category ${idx} NOT NULL DEFAULT 'http',
+        stream ${idx} NOT NULL DEFAULT 'http',
+        level ${idx} NOT NULL DEFAULT 'info',
+        message ${txt},
+        traceId ${idx},
+        requestId ${txt},
+        appSlug ${txt},
+        method ${txt} NOT NULL DEFAULT '',
+        url ${txt} NOT NULL DEFAULT '',
+        status ${num} NOT NULL DEFAULT 0,
+        duration ${num} NOT NULL DEFAULT 0,
         ip ${txt},
         authId ${txt},
         authCollection ${txt},
         userAgent ${txt},
         data ${txt},
-        created ${date} NOT NULL
+        created ${idx} NOT NULL
       `),
       dialect.createIndexIfNotExists('idx_logs_created', '_logs', 'created DESC'),
+      dialect.createTableIfNotExists('_logs_archive', `
+        id ${pk} PRIMARY KEY,
+        category ${idx} NOT NULL DEFAULT 'http',
+        stream ${idx} NOT NULL DEFAULT 'http',
+        level ${idx} NOT NULL DEFAULT 'info',
+        message ${txt},
+        traceId ${idx},
+        requestId ${txt},
+        appSlug ${txt},
+        method ${txt} NOT NULL DEFAULT '',
+        url ${txt} NOT NULL DEFAULT '',
+        status ${num} NOT NULL DEFAULT 0,
+        duration ${num} NOT NULL DEFAULT 0,
+        ip ${txt},
+        authId ${txt},
+        authCollection ${txt},
+        userAgent ${txt},
+        data ${txt},
+        created ${idx} NOT NULL,
+        archivedAt ${date} NOT NULL
+      `),
+      dialect.createIndexIfNotExists('idx_logs_arch_created', '_logs_archive', 'created DESC'),
+      dialect.createIndexIfNotExists('idx_logs_arch_cat_created', '_logs_archive', 'category, created DESC'),
+      dialect.createIndexIfNotExists('idx_logs_arch_trace', '_logs_archive', 'traceId'),
+      dialect.createTableIfNotExists('_log_policies', `
+        category ${pk} PRIMARY KEY,
+        enabled ${num} NOT NULL DEFAULT 1,
+        minLevel ${txt} NOT NULL DEFAULT 'info',
+        hotRetentionDays ${num} NOT NULL DEFAULT 7,
+        archiveEnabled ${num} NOT NULL DEFAULT 1,
+        archiveRetentionDays ${num} NOT NULL DEFAULT 30,
+        sampleRate ${num} NOT NULL DEFAULT 1,
+        maxHotRows ${num},
+        maxArchiveRows ${num},
+        coldExportEnabled ${num} NOT NULL DEFAULT 0,
+        updated ${date} NOT NULL
+      `),
       dialect.createTableIfNotExists('_params', `
         key ${pk} PRIMARY KEY,
         value ${txt} NOT NULL
@@ -354,6 +398,16 @@ export class SystemMigrations {
         for (const sql of statements) {
           target.execSync(sql);
         }
+        try { target.execSync(`ALTER TABLE _logs ADD COLUMN category ${idx} NOT NULL DEFAULT 'http'`); } catch {}
+        try { target.execSync(`ALTER TABLE _logs ADD COLUMN stream ${idx} NOT NULL DEFAULT 'http'`); } catch {}
+        try { target.execSync(`ALTER TABLE _logs ADD COLUMN level ${idx} NOT NULL DEFAULT 'info'`); } catch {}
+        try { target.execSync(`ALTER TABLE _logs ADD COLUMN message ${txt}`); } catch {}
+        try { target.execSync(`ALTER TABLE _logs ADD COLUMN traceId ${idx}`); } catch {}
+        try { target.execSync(`ALTER TABLE _logs ADD COLUMN requestId ${txt}`); } catch {}
+        try { target.execSync(`ALTER TABLE _logs ADD COLUMN appSlug ${txt}`); } catch {}
+        try { target.execSync(dialect.createIndexIfNotExists('idx_logs_cat_level_created', '_logs', 'category, level, created DESC')); } catch {}
+        try { target.execSync(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', 'stream, created DESC')); } catch {}
+        try { target.execSync(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', 'traceId')); } catch {}
         try { target.execSync(`ALTER TABLE _admins ADD COLUMN verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN invokeRule ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronSchedule ${txt}`); } catch {}
@@ -442,6 +496,16 @@ export class SystemMigrations {
     });
 
     if (dialect.name === 'postgres') {
+      try { await driver.exec(`ALTER TABLE "_logs" ADD COLUMN IF NOT EXISTS "category" ${idx} NOT NULL DEFAULT 'http'`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_logs" ADD COLUMN IF NOT EXISTS "stream" ${idx} NOT NULL DEFAULT 'http'`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_logs" ADD COLUMN IF NOT EXISTS "level" ${idx} NOT NULL DEFAULT 'info'`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_logs" ADD COLUMN IF NOT EXISTS "message" ${txt}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_logs" ADD COLUMN IF NOT EXISTS "traceId" ${idx}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_logs" ADD COLUMN IF NOT EXISTS "requestId" ${txt}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_logs" ADD COLUMN IF NOT EXISTS "appSlug" ${txt}`); } catch {}
+      try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_cat_level_created', '_logs', '"category", "level", "created" DESC')); } catch {}
+      try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', '"stream", "created" DESC')); } catch {}
+      try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', '"traceId"')); } catch {}
       try { await driver.exec(`ALTER TABLE "_admins" ADD COLUMN IF NOT EXISTS "verified" ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "invokeRule" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "cronSchedule" ${txt}`); } catch {}
@@ -455,6 +519,16 @@ export class SystemMigrations {
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronMissedPolicy" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronInput" ${txt}`); } catch {}
     } else {
+      try { await driver.exec(dialect.addColumnSql('_logs', `category ${idx} NOT NULL DEFAULT 'http'`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_logs', `stream ${idx} NOT NULL DEFAULT 'http'`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_logs', `level ${idx} NOT NULL DEFAULT 'info'`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_logs', `message ${txt}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_logs', `traceId ${idx}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_logs', `requestId ${txt}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_logs', `appSlug ${txt}`)); } catch {}
+      try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_cat_level_created', '_logs', 'category, level, created DESC')); } catch {}
+      try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', 'stream, created DESC')); } catch {}
+      try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', 'traceId')); } catch {}
       try { await driver.exec(dialect.addColumnSql('_admins', `verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `invokeRule ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `cronSchedule ${txt}`)); } catch {}

@@ -180,6 +180,32 @@ async function selectApp(slugOrId) {
   if (typeof closeScheduleDrawer === 'function') {
     closeScheduleDrawer();
   }
+  const wasLiveTail = typeof cwLogState !== 'undefined' ? Boolean(cwLogState.liveTail) : false;
+  if (typeof stopLiveTail === 'function') {
+    stopLiveTail();
+  }
+  if (typeof closeLogRetentionModal === 'function') {
+    closeLogRetentionModal();
+  }
+  if (typeof cwLogState !== 'undefined') {
+    cwLogState.page = 1;
+    cwLogState.totalItems = 0;
+    cwLogState.totalPages = 1;
+    cwLogState.stream = 'all';
+    cwLogState.traceId = '';
+    cwLogState.items = [];
+    cwLogState.groups = [];
+    cwLogState.histogram = [];
+    if (cwLogState.expandedIds && typeof cwLogState.expandedIds.clear === 'function') {
+      cwLogState.expandedIds.clear();
+    }
+  }
+  if (typeof auditState !== 'undefined') {
+    auditState.page = 1;
+    auditState.collection = '';
+    auditState.totalItems = 0;
+    auditState.totalPages = 1;
+  }
 
   try {
     if (typeof loadCollections === 'function') {
@@ -257,6 +283,16 @@ async function selectApp(slugOrId) {
     } else if (state.activeNav === 'analytics' && typeof renderAnalyticsView === 'function') {
       renderAnalyticsView();
       if (typeof loadAnalytics === 'function') loadAnalytics();
+    } else if (state.activeNav === 'logs') {
+      if (typeof renderLogsView === 'function') renderLogsView();
+      if (typeof loadLogsSubTab === 'function') {
+        await loadLogsSubTab();
+      } else if (typeof loadLogs === 'function') {
+        await loadLogs();
+      }
+      if (wasLiveTail && (!auditState || auditState.subTab !== 'audit') && typeof startLiveTail === 'function') {
+        startLiveTail();
+      }
     } else if (state.activeNav === 'plugins' && typeof renderPluginsHubView === 'function') {
       renderPluginsHubView();
     } else if (state.pluginNavItems && state.pluginNavItems.some(i => i.id === state.activeNav)) {

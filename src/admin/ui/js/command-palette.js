@@ -148,12 +148,12 @@ function getAllCommandPaletteItems() {
 
   items.push({
     id: 'nav-logs',
-    title: 'Audit Logs',
-    description: 'Live HTTP request activity, errors and slow queries',
+    title: 'Observability',
+    description: 'Logs explorer, live tail, retention policies and audit trail',
     category: 'Navigation',
     badge: 'PAGE',
     icon: '📝',
-    keywords: ['audit', 'logs', 'traffic', 'requests', 'errors', 'debug'],
+    keywords: ['observability', 'logs', 'cloudwatch', 'tail', 'audit', 'traffic', 'requests', 'errors', 'debug'],
     action: () => selectNav('logs')
   });
 

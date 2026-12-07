@@ -17,7 +17,7 @@ export class AdminUIBundler {
     // 1. Inline CSS files if css directory exists
     const cssDir = path.join(uiDir, 'css');
     if (fs.existsSync(cssDir)) {
-      const cssFiles = ['codemirror.css', 'main.css', 'rules.css', 'analytics.css', 'webhooks.css', 'flows.css'];
+      const cssFiles = ['codemirror.css', 'main.css', 'rules.css', 'analytics.css', 'webhooks.css', 'flows.css', 'logs.css'];
       let combinedCss = '';
       for (const file of cssFiles) {
         const filePath = path.join(cssDir, file);
@@ -49,6 +49,7 @@ export class AdminUIBundler {
         'modals.js',
         'snapshots.js',
         'analytics.js',
+        'logs.js',
         'views.js',
         'collections.js',
         'plugins.js',

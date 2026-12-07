@@ -56,5 +56,22 @@ export {
   ClaimJobsOptions,
 } from './services/QueueService';
 
+export {
+  LogService,
+  LogLevel,
+  LogIngestEntry,
+  LogEntryModel,
+  LogQueryOptions,
+  LogStreamSummary,
+  LogGroupSummary,
+  LogHistogramBucket,
+  LogRetentionPolicy,
+  UpdateLogRetentionPolicyDto,
+  LogRetentionRunResult,
+  LogHealthStats,
+  LogClientOptions,
+  LogTailOptions,
+} from './services/LogService';
+
 // Types & Models
 export * from './types';
