@@ -27,7 +27,7 @@ Create an `index.ts` file:
 import { NodeStack } from '@nodestackapp/server';
 
 const app = new NodeStack({
-  dataDir: './nodestack_data',
+  dataDir: './.nodestack/data',
   port: 8090,
   host: '127.0.0.1',
 });

@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
 import {
+  PROJECT_DATA_DIR,
   SUPPORTED_CONFIG_KEYS,
   initProjectConfig,
   isSupportedConfigKey,
@@ -20,7 +21,7 @@ export function registerConfigCommands(program: Command): void {
 
     if (isInteractive && (!dataDir || !http || !appSlug)) {
       if (!dataDir) {
-        dataDir = (await promptLine('Data directory (./nodestack_data): ')).trim() || './nodestack_data';
+        dataDir = (await promptLine(`Data directory (${PROJECT_DATA_DIR}): `)).trim() || PROJECT_DATA_DIR;
       }
       if (!http) {
         http = (await promptLine('HTTP bind address (0.0.0.0:8090): ')).trim() || '0.0.0.0:8090';
@@ -34,7 +35,7 @@ export function registerConfigCommands(program: Command): void {
       const loaded = initProjectConfig(
         process.cwd(),
         {
-          dataDir: dataDir || './nodestack_data',
+          dataDir: dataDir || PROJECT_DATA_DIR,
           http: http || '0.0.0.0:8090',
           app: appSlug || 'default',
           ...(options.dev !== undefined ? { dev: Boolean(options.dev) } : {}),
@@ -61,7 +62,7 @@ export function registerConfigCommands(program: Command): void {
   const addInitOptions = (cmd: Command) =>
     cmd
       .description('Initialize .nodestack/config.json for the current project')
-      .option('--data-dir <path>', 'Data directory path (default: "./nodestack_data")')
+      .option('--data-dir <path>', `Data directory path (default: "${PROJECT_DATA_DIR}")`)
       .option('--http <address>', 'Default server bind address (default: "0.0.0.0:8090")')
       .option('-a, --app <slug>', 'Default application slug (default: "default")')
       .option('--dev', 'Enable development mode by default')

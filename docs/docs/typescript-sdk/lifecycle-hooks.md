@@ -29,7 +29,7 @@ For any collection:
 ```typescript
 import { NodeStack } from '@nodestackapp/server';
 
-const app = new NodeStack({ dataDir: './nodestack_data' });
+const app = new NodeStack({ dataDir: './.nodestack/data' });
 
 // Before creating an article
 app.onRecordBeforeCreate('articles', async (event) => {

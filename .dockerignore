@@ -1,6 +1,6 @@
 node_modules
 dist
-nodestack_data
+.nodestack
 nb_data
 demo_data
 tmp_typegen_test_*

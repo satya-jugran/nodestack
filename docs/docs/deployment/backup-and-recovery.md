@@ -7,7 +7,7 @@ description: Safe SQLite backups and disaster recovery
 
 Backup & Recovery
 
-Because NodeStack stores all application state inside a single `nodestack_data` directory, disaster recovery and backups are straightforward.
+Because NodeStack stores all application state inside a single `dataDir` directory (`~/.nodestack/data` globally or `./.nodestack/data` per project), disaster recovery and backups are straightforward.
 
 ---
 
@@ -17,7 +17,7 @@ SQLite WAL mode allows backing up the database file safely while the server is a
 
 ### Using SQLite CLI (`.backup`)
 ```bash
-sqlite3 ./nodestack_data/data.db ".backup './backups/backup-$(date +%Y%m%d%H%M).db'"
+sqlite3 ./.nodestack/data/data.db ".backup './backups/backup-$(date +%Y%m%d%H%M).db'"
 ```
 
 ---

@@ -24,7 +24,7 @@ curl -X POST http://localhost:8090/api/collections/documents/records \
 
 The server:
 1. Validates the file extension and detected magic-number MIME type against schema constraints.
-2. Generates an obfuscated unique filename on disk inside `./nodestack_data/storage/`.
+2. Generates an obfuscated unique filename on disk inside `<dataDir>/storage/` (e.g. `./.nodestack/data/storage/`).
 3. Stores the filename string in the record's `attachment` field.
 
 ---

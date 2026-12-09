@@ -2,7 +2,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import { loadEnvFile, getBoolEnv } from './EnvLoader';
-import { tryLoadProjectConfig } from './ProjectConfig';
+import { tryLoadProjectConfig, getGlobalDefaultDataDir } from './ProjectConfig';
 import { loadOrCreateSecret } from '../crypto/secret';
 
 export type CorsOrigin =
@@ -94,7 +94,7 @@ export class ConfigService {
         process.env.NODESTACK_DATA_DIR ||
         process.env.NODEBASE_DATA_DIR ||
         discoveredProjectConfig?.resolvedDataDir ||
-        './nodestack_data'
+        getGlobalDefaultDataDir()
     );
     this.port = options.port || Number(process.env.NODESTACK_PORT || process.env.NODEBASE_PORT) || 8090;
     this.host = options.host || process.env.NODESTACK_HOST || process.env.NODEBASE_HOST || '0.0.0.0';

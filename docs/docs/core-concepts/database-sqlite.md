@@ -91,7 +91,7 @@ When running on SQLite, NodeStack configures SQLite for high-throughput concurre
 When using SQLite, database files live in your configured `dataDir`:
 
 ```
-nodestack_data/
+.nodestack/data/
 ├── data.db          # Main database file
 ├── data.db-shm      # Shared-memory index
 └── data.db-wal      # Write-ahead log

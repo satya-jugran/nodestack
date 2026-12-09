@@ -11,17 +11,16 @@ Get a complete backend running on your machine in less than a minute.
 
 ---
 
-## 1. Initialize & Launch with NPX
+## 1. Launch with NPX (Zero Config)
 
-Initialize your project configuration (`.nodestack/config.json`) once, then start the server:
+Start NodeStack immediately from anywhere with a single command:
 
 ```bash
-npx @nodestackapp/server init
-npx @nodestackapp/server start
+npx @nodestackapp/server
 ```
 
 This immediately:
-1. Provisions embedded SQLite database files in `./nodestack_data/`.
+1. Uses your global default data directory (`~/.nodestack/data/`)—or run `npx @nodestackapp/server init` inside a project folder to isolate project data and config under `./.nodestack/`.
 2. Starts the HTTP Fastify server on `http://127.0.0.1:8090`.
 3. Serves the embedded Web Admin Dashboard at `http://127.0.0.1:8090/_/`.
 

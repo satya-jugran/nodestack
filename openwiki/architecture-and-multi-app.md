@@ -81,7 +81,7 @@ Before resolving configuration properties, `ConfigService` invokes `loadEnvFile(
 
 | Option / Property | Env Variable(s) | Default | Description |
 |---|---|---|---|
-| `dataDir` | `NODESTACK_DATA_DIR`, `NODEBASE_DATA_DIR` | `./nodestack_data` | Root directory for all system and app data |
+| `dataDir` | `NODESTACK_DATA_DIR`, `NODEBASE_DATA_DIR` | `~/.nodestack/data` (or `./.nodestack/data` via `init`) | Root directory for all system and app data |
 | `port` | `NODESTACK_PORT`, `NODEBASE_PORT` | `8090` | HTTP server listen port |
 | `host` | `NODESTACK_HOST`, `NODEBASE_HOST` | `'0.0.0.0'` | HTTP server bind address |
 | `jwtSecret` | `NODESTACK_JWT_SECRET`, `NODEBASE_JWT_SECRET` | Auto-generated | 32-byte hex secret persisted to `<dataDir>/.secret` |

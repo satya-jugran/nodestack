@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { getGlobalDefaultDataDir } from '../../core/config/ProjectConfig';
 import { IDatabaseDriver } from './IDatabaseDriver';
 import { NodeSqliteDriver } from './NodeSqliteDriver';
 import { PostgresDriver } from './PostgresDriver';
@@ -83,7 +84,7 @@ export class DriverRegistry {
     }
 
     const canonicalDataDir = path.resolve(
-      dataDir || DriverRegistry.defaultDataDir || process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || './nodestack_data'
+      dataDir || DriverRegistry.defaultDataDir || process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || getGlobalDefaultDataDir()
     );
     const canonicalAppsDir = path.resolve(
       appsDir || DriverRegistry.defaultAppsDir || path.join(canonicalDataDir, 'apps')
@@ -142,7 +143,7 @@ export class DriverRegistry {
           dataDir = DriverRegistry.defaultDataDir;
           appsDir = appsDir || DriverRegistry.defaultAppsDir || path.join(dataDir, 'apps');
         } else {
-          dataDir = process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || path.resolve('./nodestack_data');
+          dataDir = process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || getGlobalDefaultDataDir();
           appsDir = appsDir || path.join(dataDir, 'apps');
         }
 
@@ -293,7 +294,7 @@ export class DriverRegistry {
           config.appsDir = config.appsDir || path.join(config.dataDir, 'apps');
           config.dbPath = config.dbPath || path.join(config.appsDir, 'default', 'data.db');
         } else {
-          const defaultDataDir = DriverRegistry.defaultDataDir || process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || path.resolve('./nodestack_data');
+          const defaultDataDir = DriverRegistry.defaultDataDir || process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || getGlobalDefaultDataDir();
           config.dataDir = defaultDataDir;
           config.appsDir = config.appsDir || DriverRegistry.defaultAppsDir || (config.dataDir ? path.join(config.dataDir, 'apps') : undefined);
           config.dbPath = config.dbPath || (config.appsDir ? path.join(config.appsDir, 'default', 'data.db') : undefined) || DriverRegistry.defaultDbPath;

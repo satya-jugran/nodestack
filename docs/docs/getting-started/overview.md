@@ -104,14 +104,17 @@ graph TD
 
 ### Storage on Disk
 
-NodeStack stores all data inside a single directory (`./nodestack_data` by default):
+NodeStack stores all state inside a single `dataDir` (`~/.nodestack/data` globally by default, or `./.nodestack/data` per project via `nodestack init`):
 
 ```
-nodestack_data/
-├── data.db          # Primary SQLite database file (WAL mode enabled)
-├── data.db-shm      # SQLite shared-memory file
-├── data.db-wal      # SQLite write-ahead log file
-└── storage/         # Uploaded multipart binary files
+.nodestack/
+├── config.json          # Project config (optional, safe to commit)
+├── .gitignore           # Auto-created ignoring data/
+└── data/
+    ├── data.db          # Primary SQLite database file (WAL mode enabled)
+    ├── data.db-shm      # SQLite shared-memory file
+    ├── data.db-wal      # SQLite write-ahead log file
+    └── storage/         # Uploaded multipart binary files
 ```
 
 Moving, snapshotting, or backing up your backend is as simple as copying this folder.

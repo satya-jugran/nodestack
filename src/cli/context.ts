@@ -3,10 +3,17 @@ import chalk from 'chalk';
 import * as path from 'path';
 import * as readline from 'readline';
 import { loadEnvFile } from '../core/config/EnvLoader';
-import { LoadedProjectConfig, loadProjectConfig } from '../core/config/ProjectConfig';
+import {
+  LoadedProjectConfig,
+  getGlobalDefaultDataDir,
+  loadProjectConfig,
+} from '../core/config/ProjectConfig';
+
+export type DataDirSource = 'flag' | 'env' | 'project-config' | 'global-default';
 
 export interface ResolvedCliContext {
   dataDir: string;
+  dataDirSource: DataDirSource;
   http?: string;
   app?: string;
   dev?: boolean;
@@ -36,27 +43,25 @@ export function resolveCliContext(cmd: Command): ResolvedCliContext {
     process.exit(1);
   }
 
-  if (!explicitDir && !envDir && !projectConfig) {
-    console.error(
-      chalk.red('\n✗ No NodeStack configuration found (.nodestack/config.json).')
-    );
-    console.error(
-      chalk.yellow(
-        "  Run 'nodestack init' (or 'nodestack config init') to configure your project first,\n" +
-        "  or pass '-d, --dir <path>' / set NODESTACK_DATA_DIR.\n"
-      )
-    );
-    process.exit(1);
-  }
+  const dataDirSource: DataDirSource = explicitDir
+    ? 'flag'
+    : envDir
+      ? 'env'
+      : projectConfig
+        ? 'project-config'
+        : 'global-default';
 
   const dataDir = explicitDir
     ? path.resolve(explicitDir)
     : envDir
       ? path.resolve(envDir)
-      : projectConfig!.resolvedDataDir;
+      : projectConfig
+        ? projectConfig.resolvedDataDir
+        : getGlobalDefaultDataDir();
 
   return {
     dataDir,
+    dataDirSource,
     http: globals.http ?? projectConfig?.raw.http,
     app: globals.app ?? projectConfig?.raw.app,
     dev: globals.dev !== undefined ? Boolean(globals.dev) : projectConfig?.raw.dev,

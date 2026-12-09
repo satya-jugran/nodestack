@@ -17,7 +17,7 @@ You can deploy NodeStack directly to Railway with zero configuration:
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template?template=https%3A%2F%2Fgithub.com%2Fsatya-jugran%2Fnodestack)
 
-Railway will automatically build the container via `Dockerfile`, attach persistent volume storage to `/app/nodestack_data`, and provide a production HTTPS domain.
+Railway will automatically build the container via `Dockerfile`, attach persistent volume storage to `/app/.nodestack/data`, and provide a production HTTPS domain.
 
 ---
 
@@ -53,7 +53,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NODESTACK_HOST=0.0.0.0
 ENV NODESTACK_PORT=8090
-ENV NODESTACK_DATA_DIR=/app/nodestack_data
+ENV NODESTACK_DATA_DIR=/app/.nodestack/data
 
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
@@ -62,7 +62,7 @@ COPY --from=builder /app/bin ./bin
 COPY --from=builder /app/packages ./packages
 
 EXPOSE 8090
-VOLUME ["/app/nodestack_data"]
+VOLUME ["/app/.nodestack/data"]
 
 CMD ["node", "bin/nodestack.js", "start"]
 ```
@@ -86,10 +86,10 @@ services:
     environment:
       - NODESTACK_PORT=8090
       - NODESTACK_HOST=0.0.0.0
-      - NODESTACK_DATA_DIR=/app/nodestack_data
+      - NODESTACK_DATA_DIR=/app/.nodestack/data
       - NODESTACK_JWT_SECRET=${JWT_SECRET}
     volumes:
-      - nodestack_volume:/app/nodestack_data
+      - nodestack_volume:/app/.nodestack/data
 
 volumes:
   nodestack_volume:

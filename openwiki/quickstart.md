@@ -67,12 +67,12 @@ NodeStack (`@nodestackapp/server` v2.9.0) is a TypeScript-native embedded backen
 
 ## CLI Quickstart (`npx nodestack`)
 
-The CLI entrypoint (`src/cli/cli.ts`, exposed as the `nodestack` binary in `package.json`) starts the server or runs offline database management tasks against `--dir <path>` (default `./nodestack_data`).
+The CLI entrypoint (`src/cli/cli.ts`, exposed as the `nodestack` binary in `package.json`) starts the server or runs database management tasks, resolving `dataDir` in order: `--dir <path>`, `NODESTACK_DATA_DIR`, local `.nodestack/config.json`, or global default `~/.nodestack/data`.
 
 ### Starting the Server
 
 ```bash
-# Start server on 0.0.0.0:8090 with default ./nodestack_data directory
+# Start server on 0.0.0.0:8090 (uses local .nodestack/config.json if present, or global ~/.nodestack/data)
 npx nodestack start
 
 # Start on a custom host/port with a pre-seeded starter template (ecommerce, blog, crm)
@@ -91,7 +91,7 @@ Once running:
 
 | Command | Aliases | Description |
 | :--- | :--- | :--- |
-| `nodestack init` | `config init` | Initializes `.nodestack/config.json` (`ProjectConfig.ts`) with `dataDir`, `http`, `app`, and `dev` defaults |
+| `nodestack init` | `config init` | Initializes `.nodestack/config.json` (default `dataDir: "./.nodestack/data"`) and `.nodestack/.gitignore` (`data/`) |
 | `nodestack config [action]` | `config show/ls` | Manages `.nodestack/config.json` project configuration (`show`, `init`, `get`, `set`, `unset`, `path`) |
 | `nodestack start` | `serve` (default) | Starts the HTTP server and Admin UI (`-d, --dir`, `-h, --http`, `--dev`, `-t, --template`, `--overwrite`, `--mock-delay`, `--mock-fail-rate`, `--mock-error`, `--mock-jitter`) |
 | `nodestack superuser create [email] [password]` | `admin create` | Creates a superuser/admin account (prompts interactively if arguments are omitted) |
@@ -114,7 +114,7 @@ On startup, `NodeStack` calls `EnvLoader.load()` (`src/core/config/EnvLoader.ts`
 
 | Environment Variable | Constructor Option | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `NODESTACK_DATA_DIR` | `dataDir` | `./nodestack_data` | Root directory for `data.db`, `storage/`, `.snapshots/`, `.jwt_secret`, `.master_key`, and multi-tenant `apps/` |
+| `NODESTACK_DATA_DIR` | `dataDir` | `~/.nodestack/data` (or `./.nodestack/data` via `init`) | Root directory for `data.db`, `storage/`, `.snapshots/`, `.jwt_secret`, `.master_key`, and multi-tenant `apps/` |
 | `NODESTACK_HOST` or `HOST` | `host` | `0.0.0.0` | HTTP bind host |
 | `NODESTACK_PORT` or `PORT` | `port` | `8090` | HTTP bind port |
 | `JWT_SECRET` | `jwtSecret` | `<dataDir>/.jwt_secret` | Secret for signing HS256 JWTs (auto-generated and persisted with `0600` permissions if unset) |
@@ -133,7 +133,7 @@ import { NodeStack } from 'nodestack';
 
 async function main() {
   const app = new NodeStack({
-    dataDir: './nodestack_data',
+    dataDir: './.nodestack/data',
     port: 8090,
     dev: true,
   });

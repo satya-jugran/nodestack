@@ -1,10 +1,20 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 export const PROJECT_CONFIG_DIR = '.nodestack';
 export const PROJECT_CONFIG_FILE = 'config.json';
+export const PROJECT_DATA_DIR = './.nodestack/data';
 export const SUPPORTED_CONFIG_KEYS = ['dataDir', 'http', 'app', 'dev'] as const;
 export type ProjectConfigKey = (typeof SUPPORTED_CONFIG_KEYS)[number];
+
+/**
+ * Returns the global default data directory (`~/.nodestack/data`) used when
+ * no `--dir` flag, `NODESTACK_DATA_DIR` env var, or local `.nodestack/config.json` is active.
+ */
+export function getGlobalDefaultDataDir(): string {
+  return path.join(os.homedir(), PROJECT_CONFIG_DIR, 'data');
+}
 
 export interface NodeStackProjectConfig {
   dataDir: string;
@@ -189,8 +199,17 @@ function readAndValidateProjectConfig(configPath: string): LoadedProjectConfig {
 }
 
 function writeProjectConfig(configPath: string, raw: NodeStackProjectConfig): LoadedProjectConfig {
-  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const configDir = path.dirname(configPath);
+  fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(configPath, JSON.stringify(raw, null, 2) + '\n', 'utf-8');
+
+  if (path.basename(configDir) === PROJECT_CONFIG_DIR) {
+    const gitignorePath = path.join(configDir, '.gitignore');
+    if (!fs.existsSync(gitignorePath)) {
+      fs.writeFileSync(gitignorePath, 'data/\n', 'utf-8');
+    }
+  }
+
   const projectRoot = getProjectRootForConfigPath(configPath);
   return {
     configPath,
@@ -224,7 +243,7 @@ export function initProjectConfig(
     );
   }
 
-  const dataDir = (values.dataDir ?? './nodestack_data').trim();
+  const dataDir = (values.dataDir ?? PROJECT_DATA_DIR).trim();
   if (!dataDir) {
     throw new Error("'dataDir' must be a non-empty path.");
   }

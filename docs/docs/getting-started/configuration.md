@@ -15,7 +15,7 @@ NodeStack can be configured via environment variables, CLI flags, or programmati
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `NODESTACK_DATA_DIR` | `./nodestack_data` | Directory where SQLite database and uploaded files are stored. |
+| `NODESTACK_DATA_DIR` | `~/.nodestack/data` | Directory where SQLite database and uploaded files are stored (`./.nodestack/data` when initialized per-project). |
 | `NODESTACK_PORT` | `8090` | HTTP port for the API server and Web Admin UI. |
 | `NODESTACK_HOST` | `127.0.0.1` | Network interface to bind to (`0.0.0.0` for all interfaces/containers). |
 | `NODESTACK_JWT_SECRET` | Auto-generated | Secret key used to sign and verify authentication tokens. |
@@ -26,15 +26,21 @@ NodeStack can be configured via environment variables, CLI flags, or programmati
 
 ---
 
-## Project Configuration (`.nodestack/config.json`)
+## Project Configuration (`.nodestack/`)
 
-Initialize a project configuration once in your workspace root:
+NodeStack resolves `dataDir` in strict order:
+1. `-d, --dir <path>` CLI flag
+2. `NODESTACK_DATA_DIR` environment variable
+3. Project-local `.nodestack/config.json` (walking up from the current directory)
+4. Global default: `~/.nodestack/data`
+
+When you want isolated project-local storage and saved CLI defaults (`dataDir`, `http`, `app`, `dev`), initialize `.nodestack/` once in your workspace root:
 
 ```bash
 npx @nodestackapp/server init
 ```
 
-This creates `.nodestack/config.json` with your default `dataDir`, `http`, and `app` settings so all CLI commands work without repeating `-d, --dir`:
+This creates `.nodestack/config.json` (defaulting `dataDir` to `./.nodestack/data`) and `.nodestack/.gitignore` (ignoring `data/`) so all CLI commands work without repeating `-d, --dir`:
 
 ```bash
 # View current configuration

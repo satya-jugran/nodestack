@@ -101,5 +101,17 @@ export function registerStartCommand(program: Command): void {
       }
 
       await app.start(port, host);
+
+      if (ctx.dataDirSource === 'global-default') {
+        console.log(
+          chalk.cyan(
+            `\n  ℹ Running with global default data directory (${ctx.dataDir})\n` +
+            `    Tip: Run ${chalk.bold('npx @nodestackapp/server init')} inside a project folder to:\n` +
+            `         • Isolate project data in ./.nodestack/data (or any custom --data-dir)\n` +
+            `         • Save default host/port, app slug, and dev mode in .nodestack/config.json\n` +
+            `         • Share project config with your team (auto-gitignores data/)`
+          )
+        );
+      }
     });
 }

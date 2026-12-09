@@ -123,17 +123,17 @@ NodeStack delivers an instant, complete backend stack in a **single Node.js proc
 Devs hate cloning repos just to try them. Launch NodeStack immediately without touching your terminal:
 
 * **[Open in GitHub Codespaces](https://codespaces.new/satya-jugran/nodestack?quickstart=1)**: Boots a dedicated Node.js 24 cloud VM with VS Code in your browser, compiles the server, and automatically pops open the Admin UI (`http://localhost:8090/_/`) in an embedded preview.
-* **[Deploy on Railway](https://railway.com/new/template?template=https%3A%2F%2Fgithub.com%2Fsatya-jugran%2Fnodestack)**: 1-click cloud deploy with persistent volume storage for your embedded SQLite database (`nodestack_data`).
+* **[Deploy on Railway](https://railway.com/new/template?template=https%3A%2F%2Fgithub.com%2Fsatya-jugran%2Fnodestack)**: 1-click cloud deploy with persistent volume storage for your embedded SQLite database (`.nodestack/data`).
 
 ---
 
 ### 1. Launch with NPX (Instant Backend)
 
 ```bash
-npx @nodestackapp/server start
+npx @nodestackapp/server
 ```
 
-Visit **`http://localhost:8090/_/`** to complete the first-time admin setup and start designing your schema.
+Visit **`http://localhost:8090/_/`** to complete the first-time admin setup and start designing your schema. By default, data is stored globally at `~/.nodestack/data`; run `npx @nodestackapp/server init` in a project directory to isolate data and config under `./.nodestack/`.
 
 ### 2. Create an Admin / Superuser via CLI
 
@@ -151,7 +151,7 @@ NodeStack is also an importable framework that integrates into your application:
 import { NodeStack } from '@nodestackapp/server';
 
 const app = new NodeStack({
-  dataDir: './nodestack_data',
+  dataDir: './.nodestack/data',
   port: 8090,
 });
 
@@ -225,7 +225,7 @@ A modern, full-featured retail storefront showcasing NodeStack's multi-tenancy, 
 ```bash
 # 1. Start the NodeStack backend with e-commerce template (Port 8090)
 # Instant NPX (no cloning required):
-npx @nodestackapp/server start --template ecommerce
+npx @nodestackapp/server --template ecommerce
 
 # Or locally from this repo:
 npm run demo:backend

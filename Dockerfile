@@ -41,7 +41,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NODESTACK_HOST=0.0.0.0
 ENV NODESTACK_PORT=8090
-ENV NODESTACK_DATA_DIR=/app/nodestack_data
+ENV NODESTACK_DATA_DIR=/app/.nodestack/data
 
 # Copy production artifacts from builder
 COPY --from=builder /app/package.json ./package.json
@@ -54,7 +54,7 @@ COPY --from=builder /app/packages ./packages
 EXPOSE 8090
 
 # Persistent volume for SQLite database and uploaded files
-VOLUME ["/app/nodestack_data"]
+VOLUME ["/app/.nodestack/data"]
 
 # Start NodeStack server
 CMD ["node", "bin/nodestack.js", "start"]

@@ -15,11 +15,13 @@ export { loadEnvFile, getBoolEnv, getIntEnv, getStringEnv } from './core/config/
 export {
   PROJECT_CONFIG_DIR,
   PROJECT_CONFIG_FILE,
+  PROJECT_DATA_DIR,
   SUPPORTED_CONFIG_KEYS,
   ProjectConfigKey,
   NodeStackProjectConfig,
   LoadedProjectConfig,
   InitProjectConfigOptions,
+  getGlobalDefaultDataDir,
   isSupportedConfigKey,
   findProjectConfigPath,
   loadProjectConfig,
