@@ -128,7 +128,7 @@ When a webhook triggers (`executeDelivery`):
    - For methods with bodies (`POST`, `PUT`, `PATCH`, `DELETE`), the JSON payload is sent as the request body with `Content-Type: application/json`.
    - For body-free methods (`GET`, `HEAD`), `event`, `collection`, `action`, `recordId`, and `timestamp` are appended as URL query parameters.
 2. **HMAC-SHA256 Signature (`computeSignature`)**: If `webhook.secret` is non-empty, computes `sha256=<hex>` using `crypto.createHmac('sha256', secret)` over the request body (or over `targetUrl.searchParams.toString()` for `GET`/`HEAD`) and attaches it in the `X-NodeStack-Signature` header.
-3. **SSRF Guard**: Dispatches the HTTP request with `User-Agent: NodeStack-Webhooks/2.9.0` via `SsrfGuard.createGuardedFetch()` with a configurable `requestTimeoutMs` (default `10,000` ms) to block private/loopback IP ranges and DNS rebinding attacks.
+3. **SSRF Guard**: Dispatches the HTTP request with `User-Agent: NodeStack-Webhooks/2.10.0` via `SsrfGuard.createGuardedFetch()` with a configurable `requestTimeoutMs` (default `10,000` ms) to block private/loopback IP ranges and DNS rebinding attacks.
 4. **Delivery Logging**: Records the delivery outcome (`status: 'success' | 'failed'`, `statusCode`, `duration`, `attempt`, request headers/body, and response body truncated at `10,000` characters) in `_webhook_deliveries`.
 
 Additional management methods include `retryDelivery(deliveryId)` (which increments `attempt` and re-sends the recorded request payload), `testWebhook(webhookId)` (which fires a synthetic `webhook.test` payload), and `clearDeliveries(olderThanDays?)`.

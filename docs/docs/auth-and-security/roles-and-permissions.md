@@ -207,7 +207,7 @@ Authorization in NodeStack is deeply woven into all runtime components:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│                   NodeStack Core Engine (v2.9.0)                       │
+│                   NodeStack Core Engine (v2.10.0)                      │
 ├────────────────────┬───────────────────────────────────────────────────┤
 │ Subsystem          │ Authorization Enforcement Mechanism               │
 ├────────────────────┼───────────────────────────────────────────────────┤

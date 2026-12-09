@@ -118,7 +118,7 @@ All controllers inherit from `BaseController` (`src/http/controllers/BaseControl
 | `RealtimeController` | `GET/POST .../realtime` | Server-Sent Events (SSE) connection establishment and topic subscription management. |
 | `FileController` | `GET .../files/:collection/:recordId/:filename` | Streams stored record files with MIME type detection and path traversal protection. |
 | `AuditLogController` | `GET .../audit-logs`, `GET .../collections/:collection/records/:id/history`, `POST .../audit-logs/prune` | Queries global and per-record data mutation audit trails. |
-| `LogController` / `AnalyticsController` / `HealthController` / `TemplateController` | `GET/DELETE .../logs`, `GET .../logs/groups\|histogram\|stats\|policies\|tail`, `PUT .../logs/policies`, `POST .../logs/archive\|ingest`, `GET .../metrics`, `GET /api/health`, `GET /api/settings`, `GET/POST .../templates` | Structured observability logs, retention policies, live SSE tailing, batch ingest, system/latency analytics, health probes (`version: '2.9.0'`), TypeScript definitions (`/api/types.d.ts`), and starter template installation. |
+| `LogController` / `AnalyticsController` / `HealthController` / `TemplateController` | `GET/DELETE .../logs`, `GET .../logs/groups\|histogram\|stats\|policies\|tail`, `PUT .../logs/policies`, `POST .../logs/archive\|ingest`, `GET .../metrics`, `GET /api/health`, `GET /api/settings`, `GET/POST .../templates` | Structured observability logs, retention policies, live SSE tailing, batch ingest, system/latency analytics, health probes (`version: '2.10.0'`), TypeScript definitions (`/api/types.d.ts`), and starter template installation. |
 
 ---
 

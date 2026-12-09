@@ -54,7 +54,7 @@
     },
     {
       "id": "claim_823a9449b0cb4eac8000e27cefee3afb",
-      "statement": "package.json (v2.9.0) defines scripts for building the TypeScript server and AdminUIBundler UI (npm run build:server), client SDK (npm run build:client), official plugins (npm run build:plugins), Docusaurus docs (npm run docs:build), running Vitest (npm test), and bundling a Node.js Single Executable Application via src/cli/sea-entry.ts (npm run build:sea).",
+      "statement": "package.json (v2.10.0) defines scripts for building the TypeScript server and AdminUIBundler UI (npm run build:server), client SDK (npm run build:client), official plugins (npm run build:plugins), Docusaurus docs (npm run docs:build), running Vitest (npm test), and bundling a Node.js Single Executable Application via src/cli/sea-entry.ts (npm run build:sea).",
       "evidence": [
         {
           "resource": "repo://package.json",

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.10.0] - 2026-12-09
+
+Release v2.10.0 unifies NodeStack configuration and runtime data under a single `.nodestack/` directory (`config.json`, `.gitignore`, and `data/`), introduces a zero-config global default (`~/.nodestack/data`) so `npx @nodestackapp/server` runs anywhere without a prior `init` step, and adds a highlighted startup tip when running on the global default.
+
+### Changed
+
+* **Unified `.nodestack/` Layout & Global Default (`~/.nodestack/data`)**:
+  * Consolidated CLI, `ConfigService`, and `DriverRegistry` defaults to resolve `dataDir` in strict order: `-d, --dir` flag → `NODESTACK_DATA_DIR` env var → project-local `.nodestack/config.json` (walking upward) → global `~/.nodestack/data` (`getGlobalDefaultDataDir()`).
+  * Updated `nodestack init` (`PROJECT_DATA_DIR`) to store project-local databases and files inside `./.nodestack/data` instead of `./nodestack_data`, and automatically generate `.nodestack/.gitignore` (`data/`) when writing `.nodestack/config.json`.
+  * Removed the hard exit on unconfigured directories for server and management commands (`nodestack start`, `collection`, `db`, `superuser`, etc.) while keeping `nodestack config show/get/set/unset/path` strict when no `.nodestack/config.json` exists.
+  * Updated `Dockerfile` (`NODESTACK_DATA_DIR=/app/.nodestack/data`, `VOLUME ["/app/.nodestack/data"]`), `.dockerignore`, `package.json` dev scripts, documentation, and ecosystem infographic.
+
+### Added
+
+* **Zero-Config Startup Tip (`start.ts`, `context.ts`)**:
+  * Added `dataDirSource` (`'flag' | 'env' | 'project-config' | 'global-default'`) to `ResolvedCliContext`.
+  * Displays a highlighted tip on `nodestack start` when using the global `~/.nodestack/data` default, explaining how `npx @nodestackapp/server init` isolates project data and saves defaults in `.nodestack/config.json`.
+
+---
+
 ## [2.9.0] - 2026-12-09
 
 Release v2.9.0 introduces the **Observability Logging Platform** across the core runtime, HTTP API, Admin UI, and TypeScript Client SDK—providing structured multi-category logging, hot/archive retention policies, trace context propagation, real-time SSE log tailing, and a dedicated Admin UI **Logs Explorer**; and modularizes the **CLI** with declarative `.nodestack/config.json` project configuration via `nodestack init` and `nodestack config`.

@@ -27,7 +27,7 @@ generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 
 # Quickstart & Repository Overview
 
-NodeStack (`@nodestackapp/server` v2.9.0) is a TypeScript-native embedded backend stack built on `node:sqlite` (with PostgreSQL and MSSQL support) and Fastify. It combines dynamic collections and SQL views, JWT authentication, collection access rules, serverless functions, recurring cron schedules, workflow automation flows, durable background queues, realtime SSE, outbound webhooks, point-in-time snapshots, structured observability logging, and a bundled single-file Admin UI into a single package and CLI.
+NodeStack (`@nodestackapp/server` v2.10.0) is a TypeScript-native embedded backend stack built on `node:sqlite` (with PostgreSQL and MSSQL support) and Fastify. It combines dynamic collections and SQL views, JWT authentication, collection access rules, serverless functions, recurring cron schedules, workflow automation flows, durable background queues, realtime SSE, outbound webhooks, point-in-time snapshots, structured observability logging, and a bundled single-file Admin UI into a single package and CLI.
 
 ---
 
