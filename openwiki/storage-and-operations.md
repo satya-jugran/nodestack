@@ -128,7 +128,7 @@ When a webhook triggers (`executeDelivery`):
    - For methods with bodies (`POST`, `PUT`, `PATCH`, `DELETE`), the JSON payload is sent as the request body with `Content-Type: application/json`.
    - For body-free methods (`GET`, `HEAD`), `event`, `collection`, `action`, `recordId`, and `timestamp` are appended as URL query parameters.
 2. **HMAC-SHA256 Signature (`computeSignature`)**: If `webhook.secret` is non-empty, computes `sha256=<hex>` using `crypto.createHmac('sha256', secret)` over the request body (or over `targetUrl.searchParams.toString()` for `GET`/`HEAD`) and attaches it in the `X-NodeStack-Signature` header.
-3. **SSRF Guard**: Dispatches the HTTP request with `User-Agent: NodeStack-Webhooks/2.8.0` via `SsrfGuard.createGuardedFetch()` with a configurable `requestTimeoutMs` (default `10,000` ms) to block private/loopback IP ranges and DNS rebinding attacks.
+3. **SSRF Guard**: Dispatches the HTTP request with `User-Agent: NodeStack-Webhooks/2.9.0` via `SsrfGuard.createGuardedFetch()` with a configurable `requestTimeoutMs` (default `10,000` ms) to block private/loopback IP ranges and DNS rebinding attacks.
 4. **Delivery Logging**: Records the delivery outcome (`status: 'success' | 'failed'`, `statusCode`, `duration`, `attempt`, request headers/body, and response body truncated at `10,000` characters) in `_webhook_deliveries`.
 
 Additional management methods include `retryDelivery(deliveryId)` (which increments `attempt` and re-sends the recorded request payload), `testWebhook(webhookId)` (which fires a synthetic `webhook.test` payload), and `clearDeliveries(olderThanDays?)`.
@@ -190,13 +190,13 @@ All snapshot mutations (`createSnapshot`, `restoreSnapshot`, `deleteSnapshot`, `
 
 ## Analytics & Request Logging
 
-### `LogService` (`src/logger/LogService.ts`)
+### `LogService` & `LogRetentionService` (`src/logger/`)
 
-`LogService` records HTTP requests into the `_logs` table while minimizing SQLite write contention:
-- **In-Memory Write Buffer**: `logRequest(entry)` pushes `LogEntry` items (`id`, `method`, `url`, `status`, `duration`, `ip`, `userAgent`, `created`) into an in-memory buffer and prints color-coded output to stdout (skipping static `/_/` UI asset requests).
-- **Batch Flushing & Shutdown**: A background timer flushes the buffer inside a single async `db.transaction(...)` every `250ms` (`flushIntervalMs`) or immediately when the buffer reaches `50` entries (`maxBufferSize`), and `await dispose()` awaits final log flushing on shutdown.
-- **Read Consistency**: `getLogs()` and `AnalyticsService.getMetrics()` call `flush()` before querying `_logs` so recent requests are immediately visible.
-- **Maintenance**: Supports `pruneLogs(olderThanDays)` and `clearLogs(olderThanDays?)`.
+`LogService` (`src/logger/LogService.ts`) and `LogRetentionService` (`src/logger/LogRetentionService.ts`) provide structured multi-category observability logging (`debug`, `info`, `warn`, `error`, `fatal` across `http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with `LogContext` / `ScopedLogger` trace propagation:
+- **In-Memory Write Buffer & URL Redaction**: Buffers incoming HTTP and subsystem log entries, redacts sensitive URL parameters, skips CORS preflight logs, and flushes in batches inside async transactions; `await dispose()` awaits final log flushing on shutdown.
+- **Querying, Histograms & Live SSE Tail**: Supports filtering by `category`, `stream`, `level`, `traceId`, `actorId`, `search`, `from`/`to`, `source` (`hot` / `archive` / `both`), `statusMin`/`statusMax`, and duration comparison operators (`durationOp`: `gt`, `gte`, `lt`, `lte`, `eq`, `neq` with `durationMs`), plus category/stream grouping, time-bucketed histograms, and live SSE tailing (`subscribeTail`).
+- **Hot/Archive Retention Policies**: `LogRetentionService` preloads per-category retention policies on startup (`hotRetentionDays`, `archiveEnabled`, `archiveRetentionDays`, `sampleRate`, `maxHotRows`, `maxArchiveRows`, `coldExportEnabled`) and runs hot-to-archive sweeps (`runRetentionSweep()`).
+- **Batch Ingestion**: `ingest` accepts up to `100` entries per batch (authenticated via user/admin token or `logs:write` API key) and counts dropped entries as `rejected`.
 
 ### `AnalyticsService` (`src/analytics/AnalyticsService.ts`)
 

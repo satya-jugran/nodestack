@@ -118,7 +118,7 @@ All controllers inherit from `BaseController` (`src/http/controllers/BaseControl
 | `RealtimeController` | `GET/POST .../realtime` | Server-Sent Events (SSE) connection establishment and topic subscription management. |
 | `FileController` | `GET .../files/:collection/:recordId/:filename` | Streams stored record files with MIME type detection and path traversal protection. |
 | `AuditLogController` | `GET .../audit-logs`, `GET .../collections/:collection/records/:id/history`, `POST .../audit-logs/prune` | Queries global and per-record data mutation audit trails. |
-| `LogController` / `AnalyticsController` / `HealthController` / `TemplateController` | `GET/DELETE .../logs`, `GET .../metrics`, `GET /api/health`, `GET /api/settings`, `GET/POST .../templates` | Request logs, system/latency analytics, health probes (`version: '2.8.0'`), TypeScript definitions (`/api/types.d.ts`), and starter template installation. |
+| `LogController` / `AnalyticsController` / `HealthController` / `TemplateController` | `GET/DELETE .../logs`, `GET .../logs/groups\|histogram\|stats\|policies\|tail`, `PUT .../logs/policies`, `POST .../logs/archive\|ingest`, `GET .../metrics`, `GET /api/health`, `GET /api/settings`, `GET/POST .../templates` | Structured observability logs, retention policies, live SSE tailing, batch ingest, system/latency analytics, health probes (`version: '2.9.0'`), TypeScript definitions (`/api/types.d.ts`), and starter template installation. |
 
 ---
 
@@ -129,8 +129,8 @@ All controllers inherit from `BaseController` (`src/http/controllers/BaseControl
 `AdminUIBundler.bundle(uiDir)` (`src/admin/AdminUIBundler.ts`) compiles the modular frontend source tree under `src/admin/ui/` into a single, self-contained HTML string with zero external local asset dependencies:
 
 1. Reads `src/admin/ui/index.html`.
-2. Concatenates and inlines the 6 CSS stylesheets from `src/admin/ui/css/` (`codemirror.css`, `main.css`, `rules.css`, `analytics.css`, `webhooks.css`, `flows.css`) into a `<style>` block before `</head>`.
-3. Concatenates and inlines the 31 JavaScript modules from `src/admin/ui/js/` (`codemirror.js`, `state.js`, `theme.js`, `api.js`, `apps.js`, `rules.js`, `schema.js`, `records.js`, `view-designer.js`, `modals.js`, `snapshots.js`, `analytics.js`, `views.js`, `collections.js`, `plugins.js`, `plugin-tester.js`, `command-palette.js`, `webhooks.js`, `functions.js`, `functions-tester.js`, `functions-workbench.js`, `flows.js`, `flows-designer.js`, `flows-designer-forms.js`, `flows-designer-modal.js`, `flows-designer-diagram.js`, `queues.js`, `cron.js`, `api-keys.js`, `database.js`, `app.js`) into a `<script>` block before `</body>`.
+2. Concatenates and inlines the 7 CSS stylesheets from `src/admin/ui/css/` (`codemirror.css`, `main.css`, `rules.css`, `analytics.css`, `logs.css`, `webhooks.css`, `flows.css`) into a `<style>` block before `</head>`.
+3. Concatenates and inlines the 32 JavaScript modules from `src/admin/ui/js/` (`codemirror.js`, `state.js`, `theme.js`, `api.js`, `apps.js`, `rules.js`, `schema.js`, `records.js`, `view-designer.js`, `modals.js`, `snapshots.js`, `analytics.js`, `logs.js`, `views.js`, `collections.js`, `plugins.js`, `plugin-tester.js`, `command-palette.js`, `webhooks.js`, `functions.js`, `functions-tester.js`, `functions-workbench.js`, `flows.js`, `flows-designer.js`, `flows-designer-forms.js`, `flows-designer-modal.js`, `flows-designer-diagram.js`, `queues.js`, `cron.js`, `api-keys.js`, `database.js`, `app.js`) into a `<script>` block before `</body>`.
 
 ### `AdminUIService`
 

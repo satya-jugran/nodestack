@@ -81,7 +81,7 @@ Each function in `_functions` configures:
   - Enforces heap limits via `vm.runtime.setMemoryLimit(memoryLimitBytes)` and CPU deadlines via `vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))`, returning `{ status: 'timeout', statusCode: 504 }` when interrupted.
   - Captures up to `50` console log lines (truncating individual entries at `500` characters).
   - Normalizes ES module (`export default async function(core, ctx)`), CommonJS (`module.exports = ...`), anonymous/arrow functions, and top-level return statements via `prepareUserCode()`.
-  - Exposes a Promise-based host bridge (`__raw_host_invoke` / `__resolve_host_call`) inside the guest VM under `globalThis.core` (`version: '2.8.0'`) and `globalThis.ctx`:
+  - Exposes a Promise-based host bridge (`__raw_host_invoke` / `__resolve_host_call`) inside the guest VM under `globalThis.core` (`version: '2.9.0'`) and `globalThis.ctx`:
     - `core.sdk.collection(name).get / list / create / update / delete`
     - `core.sdk.queue` / `core.queue` / `ctx.queue` (`send`, `claim`, `complete`, `fail`, `touch`, `getJob` — blocking access to reserved `_system:*` queues from user functions)
     - `core.network.http.fetch / get / post` and global `fetch`

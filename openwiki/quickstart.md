@@ -27,7 +27,7 @@ generated: { by: "doc-gen", at: "2026-11-30T08:06:46.481Z" }
 
 # Quickstart & Repository Overview
 
-NodeStack (`@nodestackapp/server` v2.8.0) is a TypeScript-native embedded backend stack built on `node:sqlite` (with PostgreSQL and MSSQL support) and Fastify. It combines dynamic collections and SQL views, JWT authentication, collection access rules, serverless functions, recurring cron schedules, workflow automation flows, durable background queues, realtime SSE, outbound webhooks, point-in-time snapshots, and a bundled single-file Admin UI into a single package and CLI.
+NodeStack (`@nodestackapp/server` v2.9.0) is a TypeScript-native embedded backend stack built on `node:sqlite` (with PostgreSQL and MSSQL support) and Fastify. It combines dynamic collections and SQL views, JWT authentication, collection access rules, serverless functions, recurring cron schedules, workflow automation flows, durable background queues, realtime SSE, outbound webhooks, point-in-time snapshots, structured observability logging, and a bundled single-file Admin UI into a single package and CLI.
 
 ---
 
@@ -49,14 +49,14 @@ NodeStack (`@nodestackapp/server` v2.8.0) is a TypeScript-native embedded backen
 | :--- | :--- |
 | `src/index.ts` | Public library entrypoint exporting `NodeStack`, core services, error classes, and types |
 | `src/NodeStack.ts` | Top-level `NodeStack` class orchestrating `AppManager`, `HttpServer`, lifecycle hooks, and multi-app routing |
-| `src/cli/cli.ts` | Commander-based CLI (`nodestack`) implementing `start`, `superuser`, `typegen`, `openapi`, `mock`, `import-json`, `template`, `collection`, and `snapshots` |
+| `src/cli/cli.ts` & `src/cli/commands/` | Commander-based CLI (`nodestack`) modularized into `src/cli/commands/*` implementing `init`, `config`, `start`, `superuser`, `typegen`, `openapi`, `mock`, `import-json`, `template`, `collection`, `snapshots`, `api-keys`, and `db` |
 | `src/cli/sea-entry.ts` | Entrypoint for the bundled Node.js Single Executable Application (`nodestack.exe` / binary) |
 | `src/core/` | Core infrastructure: `AppContext`, `AppManager`, `MaintenanceGate`, `EventBus`, `ConfigService`, `EnvLoader`, `CryptoService`, `RateLimiter`, `SsrfGuard` |
 | `src/db/`, `src/schema/`, `src/records/`, `src/query/` | SQLite connection layer (`DatabaseService`), collection DDL (`SchemaService`), record CRUD (`RecordService`), and filter parser (`QueryParser`) |
 | `src/auth/`, `src/rules/` | Authentication (`AuthService`, `OAuthService`) and rule evaluation (`RuleEngine`) |
 | `src/functions/`, `src/flows/`, `src/queues/` | Sandboxed functions (`FunctionService`, `CronScheduler`), automation DAGs (`FlowService`), and durable queues (`QueueService`) |
 | `src/files/`, `src/realtime/`, `src/webhooks/`, `src/snapshots/` | Local file storage, SSE subscriptions, outbound webhooks, and point-in-time snapshots |
-| `src/audit/`, `src/analytics/`, `src/logger/` | Audit logs (`AuditLogService`), system/traffic analytics (`AnalyticsService`), and buffered HTTP request logs (`LogService`) |
+| `src/audit/`, `src/analytics/`, `src/logger/` | Audit logs (`AuditLogService`), system/traffic analytics (`AnalyticsService`), and structured observability logging & retention (`LogService`, `LogRetentionService`, `LogContext`, `ScopedLogger`) |
 | `src/plugins/`, `src/templates/`, `src/mock/`, `src/typegen/`, `src/docs/` | Plugin catalog & SDK, starter templates, Faker mock generator, TypeScript generator, and OpenAPI 3.0 generator |
 | `src/admin/ui/` | Modular HTML/CSS/JS Admin UI (`/_/`), bundled by `AdminUIBundler` into `dist/admin/ui/index.html` |
 | `packages/client/` | Official isomorphic TypeScript/JavaScript SDK (`nodestack-client`) |
@@ -91,6 +91,8 @@ Once running:
 
 | Command | Aliases | Description |
 | :--- | :--- | :--- |
+| `nodestack init` | `config init` | Initializes `.nodestack/config.json` (`ProjectConfig.ts`) with `dataDir`, `http`, `app`, and `dev` defaults |
+| `nodestack config [action]` | `config show/ls` | Manages `.nodestack/config.json` project configuration (`show`, `init`, `get`, `set`, `unset`, `path`) |
 | `nodestack start` | `serve` (default) | Starts the HTTP server and Admin UI (`-d, --dir`, `-h, --http`, `--dev`, `-t, --template`, `--overwrite`, `--mock-delay`, `--mock-fail-rate`, `--mock-error`, `--mock-jitter`) |
 | `nodestack superuser create [email] [password]` | `admin create` | Creates a superuser/admin account (prompts interactively if arguments are omitted) |
 | `nodestack superuser reset-password [email] [newPassword]` | `admin passwd` | Resets an existing superuser's password |
