@@ -122,23 +122,12 @@ function getAllCommandPaletteItems() {
     icon: '🔑',
     keywords: ['api', 'keys', 'tokens', 'm2m', 'scopes', 'permissions', 'auth'],
     action: () => selectNav('api-keys')
-  },
-  {
-    id: 'nav-analytics',
-    title: 'Analytics',
-    description: 'Realtime telemetry, latency and request throughput',
-    category: 'Navigation',
-    badge: 'PAGE',
-    icon: '📊',
-    keywords: ['metrics', 'analytics', 'telemetry', 'stats', 'traffic', 'latency', 'uptime', 'system'],
-    action: () => selectNav('analytics')
   });
 
   items.push({
     id: 'nav-snapshots',
     title: 'Snapshots',
     description: 'Capture or restore application state snapshots',
-
     category: 'Navigation',
     badge: 'PAGE',
     icon: '📸',
@@ -149,12 +138,27 @@ function getAllCommandPaletteItems() {
   items.push({
     id: 'nav-logs',
     title: 'Observability',
-    description: 'Logs explorer, live tail, retention policies and audit trail',
+    description: 'Metrics, logs explorer, live tail, retention policies and audit trail',
     category: 'Navigation',
     badge: 'PAGE',
     icon: '📝',
-    keywords: ['observability', 'logs', 'tail', 'audit', 'traffic', 'requests', 'errors', 'debug'],
+    keywords: ['observability', 'metrics', 'analytics', 'telemetry', 'latency', 'uptime', 'logs', 'tail', 'audit', 'traffic', 'requests', 'errors', 'debug'],
     action: () => selectNav('logs')
+  });
+
+  items.push({
+    id: 'nav-logs-metrics',
+    title: 'Observability: Metrics',
+    description: 'Realtime telemetry, latency, uptime, storage and request throughput',
+    category: 'Navigation',
+    badge: 'TAB',
+    icon: '📊',
+    keywords: ['metrics', 'analytics', 'telemetry', 'stats', 'traffic', 'latency', 'uptime', 'throughput'],
+    action: () => {
+      if (typeof auditState !== 'undefined') auditState.subTab = 'metrics';
+      selectNav('logs', false);
+      if (typeof switchLogsSubTab === 'function') switchLogsSubTab('metrics');
+    }
   });
 
     items.push({

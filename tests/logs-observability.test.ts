@@ -464,21 +464,87 @@ describe('Observability Logs Subsystem', () => {
       expect(healthLogs.some((l) => l.method === 'OPTIONS' && l.status === 404)).toBe(true);
     });
 
-    it('should bundle Observability UI with Logs and Audit Trail tabs and page-scoped actions', () => {
+    it('should bundle Observability UI with Metrics, Logs, and Audit Trail tabs and page-scoped actions', () => {
       const uiDir = path.resolve(__dirname, '../src/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
       expect(bundled).toContain('.cw-toolbar');
+      expect(bundled).toContain('renderMetricsContentShell');
       expect(bundled).toContain('renderLogsExplorerShell');
       expect(bundled).toContain('openLogRetentionModal');
       expect(bundled).toContain('Observability');
+      expect(bundled).toContain('<span>Metrics</span>');
       expect(bundled).toContain('<span>Logs</span>');
       expect(bundled).toContain('<span>Audit Trail</span>');
       expect(bundled).toContain('observability-page-actions');
       expect(bundled).toContain("state.activeNav === 'logs'");
+      expect(bundled).not.toContain('id="nav-analytics"');
       expect(bundled).not.toContain("filterByTrace('${");
       expect(bundled).not.toContain("toggleCwRowDetail('${");
       expect(bundled).not.toContain("saveCwRetentionPolicy('${");
       expect(bundled).not.toContain('copyToClipboard(${');
+    });
+
+    it('should default Observability to Metrics tab and switch actions and breadcrumbs across Metrics, Logs, and Audit Trail', { timeout: 15000 }, async () => {
+      const { JSDOM } = await import('jsdom');
+      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const bundled = AdminUIBundler.bundle(uiDir);
+      const dom = new JSDOM(bundled, {
+        runScripts: 'dangerously',
+        url: 'http://127.0.0.1:8090/_/',
+        beforeParse(win: any) {
+          win.fetch = async (url: string) => {
+            if (url.startsWith('/api/metrics')) {
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                  database: { totalRecords: 42, sizeFormatted: '512 KB', collectionsBreakdown: [{ collection: 'orders', count: 42, percentage: 100 }] },
+                  realtime: { connectedClients: 2 },
+                  traffic24h: { totalRequests: 128, series: [] },
+                  system: { uptime: 95 },
+                }),
+              };
+            }
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ items: [], totalItems: 0, totalPages: 1, page: 1, perPage: 50, groups: [], buckets: [], hasAdmins: true }),
+            };
+          };
+        },
+      });
+
+      const win = dom.window as any;
+      const doc = dom.window.document;
+      await new Promise((r) => setTimeout(r, 20));
+      win.state.token = 'test-token';
+      await win.selectNav('logs');
+
+      expect(win.auditState.subTab).toBe('metrics');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
+
+      const tabLabels = Array.from(doc.querySelectorAll('.audit-subtabs-bar .audit-subtab-btn')).map((b: any) => b.textContent.trim());
+      expect(tabLabels).toEqual(['Metrics', 'Logs', 'Audit Trail']);
+
+      const metricsCrumbs = Array.from(doc.querySelectorAll('#breadcrumb-trail .breadcrumb-item')).map((el: any) => el.textContent.replace('/', '').trim());
+      expect(metricsCrumbs).toEqual(['NodeStack', 'Observability', 'Metrics']);
+      expect(doc.getElementById('analytics-autorefresh-btn')).not.toBeNull();
+      expect(doc.querySelector('#logs-content-area .analytics-container')).not.toBeNull();
+      await win.loadAnalytics();
+      expect(doc.getElementById('kpi-records-count')?.textContent?.trim()).toBe('42');
+      expect(doc.getElementById('analytics-uptime-val')?.textContent?.trim()).toBe('1m 35s');
+
+      await win.switchLogsSubTab('traffic');
+      const logsCrumbs = Array.from(doc.querySelectorAll('#breadcrumb-trail .breadcrumb-item')).map((el: any) => el.textContent.replace('/', '').trim());
+      expect(logsCrumbs).toEqual(['NodeStack', 'Observability', 'Logs']);
+      expect(doc.getElementById('observability-page-actions')?.textContent).toContain('Retention & Health');
+
+      await win.switchLogsSubTab('audit');
+      const auditCrumbs = Array.from(doc.querySelectorAll('#breadcrumb-trail .breadcrumb-item')).map((el: any) => el.textContent.replace('/', '').trim());
+      expect(auditCrumbs).toEqual(['NodeStack', 'Observability', 'Audit Trail']);
+      expect(doc.getElementById('observability-page-actions')?.textContent).toContain('Refresh Audit');
+
+      win.stopAnalyticsAutoRefresh();
     });
 
     it('should safely handle malicious traceId and category values via data attributes without XSS execution', { timeout: 15000 }, async () => {
@@ -527,6 +593,7 @@ describe('Observability Logs Subsystem', () => {
       const doc = dom.window.document;
       win.state.token = 'test-token';
       await win.selectNav('logs');
+      await win.switchLogsSubTab('traffic');
       await win.loadLogs();
 
       const row = doc.querySelector('#logs-body tr.cw-log-row') as HTMLElement;
@@ -627,6 +694,7 @@ describe('Observability Logs Subsystem', () => {
       const doc = dom.window.document;
       win.state.token = 'test-token';
       await win.selectNav('logs');
+      await win.switchLogsSubTab('traffic');
 
       const opSel = doc.getElementById('cw-filter-duration-op') as HTMLSelectElement;
       const msInput = doc.getElementById('cw-filter-duration-ms') as HTMLInputElement;
@@ -644,6 +712,117 @@ describe('Observability Logs Subsystem', () => {
       expect(logsCall).toContain('durationMs=150');
       expect(histCall).toContain('durationOp=gt');
       expect(histCall).toContain('durationMs=150');
+    });
+
+    it('should allow selecting multiple log groups via checkboxes in the Group dropdown and query comma-separated categories', { timeout: 15000 }, async () => {
+      const { JSDOM } = await import('jsdom');
+      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const bundled = AdminUIBundler.bundle(uiDir);
+      const requestedUrls: string[] = [];
+
+      const dom = new JSDOM(bundled, {
+        runScripts: 'dangerously',
+        url: 'http://127.0.0.1:8090/_/logs',
+        beforeParse(win: any) {
+          win.fetch = async (url: string) => {
+            requestedUrls.push(url);
+            if (url.startsWith('/api/logs/groups')) {
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                  groups: [
+                    { category: 'http', count: 12, errorCount: 1, lastSeen: new Date().toISOString(), streams: [{ stream: 'api', count: 12, errorCount: 1, lastSeen: '' }] },
+                    { category: 'auth', count: 4, errorCount: 0, lastSeen: new Date().toISOString(), streams: [{ stream: 'admins', count: 4, errorCount: 0, lastSeen: '' }] },
+                    { category: 'sdk', count: 3, errorCount: 0, lastSeen: new Date().toISOString(), streams: [{ stream: 'web', count: 3, errorCount: 0, lastSeen: '' }] },
+                  ],
+                }),
+              };
+            }
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ items: [], totalItems: 0, totalPages: 1, page: 1, perPage: 50, buckets: [], hasAdmins: true }),
+            };
+          };
+        },
+      });
+
+      const win = dom.window as any;
+      const doc = dom.window.document;
+      await new Promise((r) => setTimeout(r, 20));
+      win.state.token = 'test-token';
+      await win.selectNav('logs');
+      await win.switchLogsSubTab('traffic');
+
+      const triggerBtn = doc.getElementById('cw-filter-category-btn') as HTMLButtonElement;
+      const triggerLabel = doc.getElementById('cw-filter-category-label') as HTMLElement;
+      const menu = doc.getElementById('cw-filter-category-menu') as HTMLElement;
+      expect(triggerBtn).not.toBeNull();
+      expect(menu.hidden).toBe(true);
+      expect(triggerLabel.textContent).toBe('All Log Groups');
+
+      // Open dropdown menu
+      triggerBtn.click();
+      expect(menu.hidden).toBe(false);
+      expect(triggerBtn.getAttribute('aria-expanded')).toBe('true');
+
+      // Toggle 'http' checkbox — menu stays open for multi-selection
+      requestedUrls.length = 0;
+      const httpCb = menu.querySelector('input.cw-group-checkbox[value="http"]') as HTMLInputElement;
+      httpCb.checked = true;
+      httpCb.dispatchEvent(new win.Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+
+      expect(menu.hidden).toBe(false);
+      expect(triggerLabel.textContent).toBe('http');
+      expect((doc.getElementById('cw-group-all-checkbox') as HTMLInputElement).checked).toBe(false);
+
+      // Add 'auth' checkbox
+      requestedUrls.length = 0;
+      const authCb = menu.querySelector('input.cw-group-checkbox[value="auth"]') as HTMLInputElement;
+      authCb.checked = true;
+      authCb.dispatchEvent(new win.Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+
+      expect(menu.hidden).toBe(false);
+      expect(triggerLabel.textContent).toBe('auth, http');
+      const multiLogsUrl = requestedUrls.find((u) => u.startsWith('/api/logs?'));
+      const multiHistUrl = requestedUrls.find((u) => u.startsWith('/api/logs/histogram?'));
+      expect(decodeURIComponent(multiLogsUrl || '')).toContain('category=auth,http');
+      expect(decodeURIComponent(multiHistUrl || '')).toContain('category=auth,http');
+
+      // Streams dropdown aggregates streams from both selected groups
+      const streamOptionVals = Array.from(doc.querySelectorAll('#cw-filter-stream option')).map((o: any) => o.value);
+      expect(streamOptionVals).toContain('api');
+      expect(streamOptionVals).toContain('admins');
+      expect(streamOptionVals).not.toContain('web');
+
+      // Add a 3rd group ('sdk') -> compact count label
+      const sdkCb = menu.querySelector('input.cw-group-checkbox[value="sdk"]') as HTMLInputElement;
+      sdkCb.checked = true;
+      sdkCb.dispatchEvent(new win.Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(triggerLabel.textContent).toBe('3 Log Groups');
+
+      // Click 'All Log Groups' reset checkbox -> clears selections and omits category filter
+      requestedUrls.length = 0;
+      const allCb = doc.getElementById('cw-group-all-checkbox') as HTMLInputElement;
+      allCb.checked = true;
+      allCb.dispatchEvent(new win.Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 15));
+
+      expect(triggerLabel.textContent).toBe('All Log Groups');
+      expect(win.cwLogState.categories.size).toBe(0);
+      expect(win.cwLogState.category).toBe('all');
+      const resetLogsUrl = requestedUrls.find((u) => u.startsWith('/api/logs?'));
+      expect(resetLogsUrl).not.toContain('category=');
+
+      // Escape closes dropdown and restores focus to trigger button
+      menu.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(menu.hidden).toBe(true);
+      expect(triggerBtn.getAttribute('aria-expanded')).toBe('false');
+      expect(doc.activeElement).toBe(triggerBtn);
     });
 
     it('should authenticate Live Tail via Authorization header without placing JWT in URL and redact auth query params in _logs', { timeout: 15000 }, async () => {
@@ -726,6 +905,7 @@ describe('Observability Logs Subsystem', () => {
       win.state.token = 'admin-jwt-secret-xyz';
       win.state.activeApp = { id: 'app_ecommerce_demo', slug: 'ecommerce-demo', name: 'E-Commerce Demo' };
       await win.selectNav('logs');
+      await win.switchLogsSubTab('traffic');
       await win.loadLogs();
 
       win.startLiveTail();

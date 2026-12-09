@@ -7,21 +7,17 @@ let analyticsState = {
   refreshIntervalMs: 10000,
 };
 
-function renderAnalyticsView() {
-  const main = document.getElementById('page-view-analytics') || document.getElementById('main-body');
-  if (!main) return;
-
+function renderMetricsContentHtml() {
   const curDbProvider = (typeof databaseState !== 'undefined' && databaseState.status?.provider ? databaseState.status.provider : 'sqlite').toLowerCase();
   const isPg = curDbProvider === 'postgres';
   const isMssql = curDbProvider === 'mssql';
   const isSqlite = !isPg && !isMssql;
 
-  main.innerHTML = `
+  return `
     <div class="analytics-container">
-      <!-- Top Title and Controls Bar -->
+      <!-- Status Strip -->
       <div class="analytics-top-header">
         <div class="analytics-header-title">
-          <h2>Analytics</h2>
           <span id="analytics-app-badge" class="badge badge-app-active">
             ${typeof state !== 'undefined' && state.activeApp ? escapeHtml(state.activeApp.name) : 'Default App'}
           </span>
@@ -34,16 +30,6 @@ function renderAnalyticsView() {
             <span class="uptime-label">Uptime:</span>
             <span id="analytics-uptime-val" class="uptime-val">--</span>
           </span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 0.75rem;">
-          <button id="analytics-autorefresh-btn" class="btn btn-secondary btn-sm" onclick="toggleAnalyticsAutoRefresh()">
-            <span id="autorefresh-indicator" style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#10b981; margin-right:6px;"></span>
-            <span id="autorefresh-label">Auto-Refresh: 10s</span>
-          </button>
-          <button class="btn btn-secondary btn-sm" onclick="loadAnalytics()" title="Refresh metrics">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-            Refresh
-          </button>
         </div>
       </div>
 
@@ -195,6 +181,12 @@ function renderAnalyticsView() {
       </div>
     </div>
   `;
+}
+
+function renderAnalyticsView() {
+  const main = document.getElementById('logs-content-area') || document.getElementById('main-body');
+  if (!main) return;
+  main.innerHTML = renderMetricsContentHtml();
 }
 
 async function loadAnalytics() {
@@ -691,7 +683,7 @@ function toggleAnalyticsAutoRefresh() {
 function startAnalyticsAutoRefresh() {
   stopAnalyticsAutoRefresh();
   analyticsState.refreshTimer = setInterval(() => {
-    if (state.activeNav === 'analytics') {
+    if (state.activeNav === 'logs' && typeof auditState !== 'undefined' && auditState.subTab === 'metrics') {
       loadAnalytics();
     }
   }, analyticsState.refreshIntervalMs);

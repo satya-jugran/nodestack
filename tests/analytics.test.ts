@@ -295,10 +295,12 @@ describe('Analytics & Metrics Subsystem', () => {
 
       // Should include inlined JS
       expect(bundled).toContain('renderAnalyticsView');
+      expect(bundled).toContain('renderMetricsContentHtml');
       expect(bundled).toContain('loadAnalytics');
       expect(bundled).toContain('drawThroughputChart');
       expect(bundled).toContain('drawErrorRateChart');
-      expect(bundled).toContain('nav-analytics');
+      expect(bundled).toContain('nav-logs');
+      expect(bundled).not.toContain('id="nav-analytics"');
     });
   });
 });

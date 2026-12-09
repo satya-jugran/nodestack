@@ -1760,6 +1760,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     win.state.apps = appsList;
     win.state.activeApp = appsList[0];
     await win.selectNav('logs');
+    await win.switchLogsSubTab('traffic');
     appHeaderCalls.length = 0;
 
     win.cwLogState.items = [{ id: 'old_log_1', message: 'Old app log', level: 'info', category: 'http', stream: 'api', created: new Date().toISOString() }];

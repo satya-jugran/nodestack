@@ -203,21 +203,23 @@ async function parseUrlAndNavigate(initial = false) {
       await selectNav('plugins', false);
     }
   } else if (root === 'analytics') {
-    await selectNav('analytics', false);
+    if (typeof auditState !== 'undefined') {
+      auditState.subTab = 'metrics';
+    }
+    await selectNav('logs', false);
+    if (typeof switchLogsSubTab === 'function') switchLogsSubTab('metrics', false);
+    updateUrl('/_/logs/metrics', true);
   } else if (root === 'api-keys') {
     await selectNav('api-keys', false);
   } else if (root === 'snapshots') {
     await selectNav('snapshots', false);
   } else if (root === 'logs') {
+    const subTab = (parts[1] === 'audit') ? 'audit' : (parts[1] === 'metrics' ? 'metrics' : 'traffic');
     if (typeof auditState !== 'undefined') {
-      auditState.subTab = (parts[1] === 'audit') ? 'audit' : 'traffic';
+      auditState.subTab = subTab;
     }
     await selectNav('logs', false);
-    if (parts[1] === 'audit') {
-      if (typeof switchLogsSubTab === 'function') switchLogsSubTab('audit', false);
-    } else {
-      if (typeof switchLogsSubTab === 'function') switchLogsSubTab('traffic', false);
-    }
+    if (typeof switchLogsSubTab === 'function') switchLogsSubTab(subTab, false);
   } else if (root === "database") {
     await selectNav("database", false);
   } else if (state.pluginNavItems && state.pluginNavItems.some(p => p.id === root)) {
@@ -255,7 +257,7 @@ function initRouter() {
 
 
 function showPageView(viewName) {
-  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'api-keys', 'analytics', 'snapshots', 'database', 'logs'];
+  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'api-keys', 'snapshots', 'database', 'logs'];
   for (const v of views) {
     const el = document.getElementById('page-view-' + v);
     if (el) {
@@ -269,7 +271,7 @@ function showPageView(viewName) {
 }
 
 function clearSidebarNavActive() {
-  const navIds = ['nav-home', 'nav-collections', 'nav-plugins', 'nav-webhooks', 'nav-functions', 'nav-flows', 'nav-queues', 'nav-schedules', 'nav-api-keys', 'nav-analytics', 'nav-snapshots', 'nav-database', 'nav-logs'];
+  const navIds = ['nav-home', 'nav-collections', 'nav-plugins', 'nav-webhooks', 'nav-functions', 'nav-flows', 'nav-queues', 'nav-schedules', 'nav-api-keys', 'nav-snapshots', 'nav-database', 'nav-logs'];
   for (const id of navIds) {
     document.getElementById(id)?.classList.remove('active');
   }
@@ -293,9 +295,15 @@ async function selectNav(nav, pushState = true) {
       return;
     }
   }
+  if (nav === 'analytics') {
+    if (typeof auditState !== 'undefined') {
+      auditState.subTab = 'metrics';
+    }
+    return selectNav('logs', pushState);
+  }
   state.activeNav = nav;
 
-  if (typeof stopAnalyticsAutoRefresh === 'function') {
+  if (nav !== 'logs' && typeof stopAnalyticsAutoRefresh === 'function') {
     stopAnalyticsAutoRefresh();
   }
   if (nav !== 'logs' && typeof stopLiveTail === 'function') {
@@ -474,20 +482,6 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('view-actions').innerHTML = '';
     if (typeof renderApiKeysView === 'function') renderApiKeysView();
     if (typeof loadApiKeys === 'function') loadApiKeys();
-  } else if (nav === 'analytics') {
-    state.activeCollection = null;
-    if (typeof renderCollectionsList === 'function') renderCollectionsList();
-    showPageView('analytics');
-    document.getElementById('collection-tabs').style.display = 'none';
-    document.getElementById('view-badge').style.display = 'none';
-    document.getElementById('nav-analytics')?.classList.add('active');
-    document.getElementById('view-title').textContent = 'Analytics';
-    document.getElementById('view-actions').innerHTML = '';
-    if (typeof renderAnalyticsView === 'function') renderAnalyticsView();
-    if (typeof loadAnalytics === 'function') loadAnalytics();
-    if (typeof analyticsState !== 'undefined' && analyticsState.autoRefreshEnabled && typeof startAnalyticsAutoRefresh === 'function') {
-      startAnalyticsAutoRefresh();
-    }
   } else if (nav === 'snapshots') {
     state.activeCollection = null;
     if (typeof renderCollectionsList === 'function') renderCollectionsList();
@@ -525,7 +519,7 @@ async function selectNav(nav, pushState = true) {
   } else if (nav === 'logs') {
     state.activeCollection = null;
     if (pushState && typeof auditState !== 'undefined') {
-      auditState.subTab = 'traffic';
+      auditState.subTab = 'metrics';
     }
     if (typeof renderCollectionsList === 'function') renderCollectionsList();
     showPageView('logs');
@@ -538,6 +532,12 @@ async function selectNav(nav, pushState = true) {
       loadLogsSubTab();
     } else if (typeof loadLogs === 'function') {
       loadLogs();
+    }
+    const activeSubTab = typeof auditState !== 'undefined' ? auditState.subTab : 'metrics';
+    if (activeSubTab === 'metrics' && typeof analyticsState !== 'undefined' && analyticsState.autoRefreshEnabled && typeof startAnalyticsAutoRefresh === 'function') {
+      startAnalyticsAutoRefresh();
+    } else if (activeSubTab !== 'metrics' && typeof stopAnalyticsAutoRefresh === 'function') {
+      stopAnalyticsAutoRefresh();
     }
 
   } else if (state.pluginNavItems && state.pluginNavItems.some(p => p.id === nav || (nav === 'resend' && p.id === 'resend-email'))) {
@@ -569,14 +569,13 @@ async function selectNav(nav, pushState = true) {
       updateUrl('/_/schedules');
     } else if (nav === 'api-keys') {
       updateUrl('/_/api-keys');
-    } else if (nav === 'analytics') {
-      updateUrl('/_/analytics');
     } else if (nav === 'snapshots') {
       updateUrl('/_/snapshots');
     } else if (nav === 'database') {
       updateUrl('/_/database');
     } else if (nav === 'logs') {
-      updateUrl('/_/logs');
+      const subTab = typeof auditState !== 'undefined' ? auditState.subTab : 'metrics';
+      updateUrl(subTab === 'audit' ? '/_/logs/audit' : (subTab === 'traffic' ? '/_/logs' : '/_/logs/metrics'));
     } else if (nav === 'plugins') {
       updateUrl('/_/plugins');
     } else if (state.pluginNavItems && state.pluginNavItems.some(p => p.id === nav || (nav === 'resend' && p.id === 'resend-email'))) {

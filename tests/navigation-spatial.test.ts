@@ -162,22 +162,22 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(userHeaderExpanded.getAttribute('aria-expanded')).toBe('true');
     });
 
-    it('should fix active state bug: clicking a collection removes .active from Analytics and Snapshots tabs', async () => {
+    it('should fix active state bug: clicking a collection removes .active from Observability and Snapshots tabs', async () => {
       const { win, doc } = createTestDOM();
 
-      // First set Analytics tab active
+      // Selecting legacy 'analytics' or 'logs' activates Observability (nav-logs)
       await win.selectNav('analytics');
-      expect(doc.getElementById('nav-analytics')?.classList.contains('active')).toBe(true);
+      expect(doc.getElementById('nav-analytics')).toBeNull();
+      expect(doc.getElementById('nav-logs')?.classList.contains('active')).toBe(true);
       expect(doc.getElementById('nav-snapshots')?.classList.contains('active')).toBe(false);
 
       // Now click/select "products" collection
       await win.selectCollection('products');
 
-      // Analytics must NOT have .active anymore!
-      expect(doc.getElementById('nav-analytics')?.classList.contains('active')).toBe(false);
+      // Observability must NOT have .active anymore!
+      expect(doc.getElementById('nav-logs')?.classList.contains('active')).toBe(false);
       expect(doc.getElementById('nav-snapshots')?.classList.contains('active')).toBe(false);
       expect(doc.getElementById('nav-home')?.classList.contains('active')).toBe(false);
-      expect(doc.getElementById('nav-logs')?.classList.contains('active')).toBe(false);
       expect(doc.getElementById('nav-settings')).toBeNull();
 
       // Products collection item must have .active
@@ -193,12 +193,12 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       // Select "_admins" collection
       await win.selectCollection('_admins');
       expect(doc.getElementById('nav-snapshots')?.classList.contains('active')).toBe(false);
-      expect(doc.getElementById('nav-analytics')?.classList.contains('active')).toBe(false);
+      expect(doc.getElementById('nav-logs')?.classList.contains('active')).toBe(false);
       const adminColItem = doc.querySelector('.collection-item.active');
       expect(adminColItem?.textContent).toContain('_admins');
     });
 
-    it('should have primary sidebar navigation items in order: Overview, Analytics, Collections, Webhooks, Functions, Plugins, Snapshots, Database, Observability', () => {
+    it('should have primary sidebar navigation items in order: Overview, Collections, Webhooks, Functions, Flows, Queues, Schedules, API Keys, Plugins, Snapshots, Database, Observability', () => {
       const { doc } = createTestDOM();
 
       const topNav = doc.querySelector('.sidebar > div[style*="flex-direction: column"]') as HTMLElement;
@@ -209,7 +209,6 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
 
       expect(navItems).toEqual([
         { id: 'nav-home', label: 'Overview' },
-        { id: 'nav-analytics', label: 'Analytics' },
         { id: 'nav-collections', label: 'Collections' },
         { id: 'nav-webhooks', label: 'Webhooks' },
         { id: 'nav-functions', label: 'Functions' },
@@ -247,10 +246,12 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
         return {};
       });
 
-      await win.selectNav('analytics');
+      await win.selectNav('logs');
       const uptimeTag = doc.getElementById('analytics-uptime-tag');
       const uptimeVal = doc.getElementById('analytics-uptime-val');
 
+      expect(win.state.activeNav).toBe('logs');
+      expect(win.auditState.subTab).toBe('metrics');
       expect(uptimeTag).not.toBeNull();
       expect(uptimeVal).not.toBeNull();
       expect(uptimeVal?.textContent).toBe('1h 1m 5s');
@@ -413,7 +414,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(items).toEqual(['NodeStack', 'Collections', 'manager_order_insights', 'Edit SQL View']);
     });
 
-    it('should render "NodeStack / Observability" when in observability logs view', async () => {
+    it('should render "NodeStack / Observability / <SubTab>" breadcrumbs in Observability views', async () => {
       const { win, doc } = createTestDOM();
 
       await win.selectNav('logs');
@@ -421,9 +422,17 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       const trail = doc.getElementById('breadcrumb-trail') as HTMLElement;
       expect(trail).not.toBeNull();
 
-      const items = Array.from(trail.querySelectorAll('.breadcrumb-item')).map((el: any) => el.textContent.replace('/', '').trim());
-      expect(items).toEqual(['NodeStack', 'Observability']);
+      let items = Array.from(trail.querySelectorAll('.breadcrumb-item')).map((el: any) => el.textContent.replace('/', '').trim());
+      expect(items).toEqual(['NodeStack', 'Observability', 'Metrics']);
       expect(doc.getElementById('view-title')?.textContent).toBe('Observability');
+
+      win.switchLogsSubTab('traffic');
+      items = Array.from(trail.querySelectorAll('.breadcrumb-item')).map((el: any) => el.textContent.replace('/', '').trim());
+      expect(items).toEqual(['NodeStack', 'Observability', 'Logs']);
+
+      win.switchLogsSubTab('audit');
+      items = Array.from(trail.querySelectorAll('.breadcrumb-item')).map((el: any) => el.textContent.replace('/', '').trim());
+      expect(items).toEqual(['NodeStack', 'Observability', 'Audit Trail']);
     });
   });
 
@@ -477,7 +486,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.state.activeNav).toBe('collection');
     });
 
-    it('should jump to Analytics when typing "metrics" and pressing Enter', async () => {
+    it('should jump to Observability Metrics when typing "metrics" and pressing Enter', async () => {
       const { win, doc } = createTestDOM();
 
       win.openCommandPalette();
@@ -490,16 +499,17 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       const results = doc.querySelectorAll('.command-palette-item');
       expect(results.length).toBeGreaterThan(0);
 
-      // Top result should be "Analytics & Metrics"
+      // Top result should be "Observability"
       const topTitle = results[0].querySelector('.command-palette-item-title')?.textContent;
-      expect(topTitle).toBe('Analytics');
+      expect(topTitle).toBe('Observability');
 
       // Press Enter
       input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 
-      // Palette should close and active nav should be "analytics"
+      // Palette should close and active nav should be "logs" (Metrics subtab)
       expect(doc.getElementById('command-palette-backdrop')).toBeNull();
-      expect(win.state.activeNav).toBe('analytics');
+      expect(win.state.activeNav).toBe('logs');
+      expect(win.auditState.subTab).toBe('metrics');
     });
 
     it('should jump to Observability when typing "audit" and pressing Enter', async () => {
@@ -797,13 +807,19 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.location.pathname).toBe('/_/webhooks');
 
       await win.selectNav('analytics');
-      expect(win.location.pathname).toBe('/_/analytics');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
 
       await win.selectNav('snapshots');
       expect(win.location.pathname).toBe('/_/snapshots');
 
       await win.selectNav('logs');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
+
+      win.switchLogsSubTab('traffic');
       expect(win.location.pathname).toBe('/_/logs');
+
+      win.switchLogsSubTab('audit');
+      expect(win.location.pathname).toBe('/_/logs/audit');
 
       await win.selectNav('home');
       expect(win.location.pathname).toBe('/_/');
@@ -844,7 +860,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.location.pathname).toBe('/_/webhooks');
 
       await win.selectNav('logs');
-      expect(win.location.pathname).toBe('/_/logs');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
 
       win.switchLogsSubTab('audit');
       expect(win.location.pathname).toBe('/_/logs/audit');
@@ -892,8 +908,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.webhooksState.subTab).toBe('deliveries');
 
       await win.selectNav('logs');
-      expect(win.location.pathname).toBe('/_/logs');
-      expect(win.auditState.subTab).toBe('traffic');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
+      expect(win.auditState.subTab).toBe('metrics');
 
       await win.selectNav('webhooks');
       expect(win.location.pathname).toBe('/_/webhooks');
@@ -908,8 +924,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.location.pathname).toBe('/_/');
 
       await win.selectNav('logs');
-      expect(win.location.pathname).toBe('/_/logs');
-      expect(win.auditState.subTab).toBe('traffic');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
+      expect(win.auditState.subTab).toBe('metrics');
 
       // 5. Flows: Go to Flows -> executions -> click Home -> click Flows
       await win.selectNav('flows');
@@ -956,6 +972,18 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.state.activeNav).toBe('logs');
       expect(win.auditState.subTab).toBe('audit');
 
+      // Deep link to logs traffic tab
+      win.history.pushState(null, '', '/_/logs');
+      await win.parseUrlAndNavigate(true);
+      expect(win.state.activeNav).toBe('logs');
+      expect(win.auditState.subTab).toBe('traffic');
+
+      // Legacy /_/analytics redirects to Observability -> Metrics
+      win.history.pushState(null, '', '/_/analytics');
+      await win.parseUrlAndNavigate(true);
+      expect(win.state.activeNav).toBe('logs');
+      expect(win.auditState.subTab).toBe('metrics');
+
       // Deep link to root /_/
       win.history.pushState(null, '', '/_/');
       await win.parseUrlAndNavigate(true);
@@ -970,9 +998,9 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       await win.selectNav('home');
       expect(win.location.pathname).toBe('/_/');
 
-      // Navigate to analytics
+      // Navigate to analytics (redirects to Observability -> Metrics)
       await win.selectNav('analytics');
-      expect(win.location.pathname).toBe('/_/analytics');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
 
       // Navigate to snapshots
       await win.selectNav('snapshots');
@@ -981,8 +1009,9 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       // Simulate browser Back button (async in JSDOM)
       win.history.back();
       await new Promise(r => setTimeout(r, 50));
-      expect(win.location.pathname).toBe('/_/analytics');
-      expect(win.state.activeNav).toBe('analytics');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
+      expect(win.state.activeNav).toBe('logs');
+      expect(win.auditState.subTab).toBe('metrics');
 
       // Simulate browser Back button again
       win.history.back();
@@ -993,12 +1022,16 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       // Simulate browser Forward button
       win.history.forward();
       await new Promise(r => setTimeout(r, 50));
-      expect(win.location.pathname).toBe('/_/analytics');
-      expect(win.state.activeNav).toBe('analytics');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
+      expect(win.state.activeNav).toBe('logs');
 
-      // Navigate to logs and switch to audit subtab
+      // Navigate to logs (defaults to metrics) and switch to traffic & audit subtabs
       await win.selectNav('logs');
+      expect(win.location.pathname).toBe('/_/logs/metrics');
+      expect(win.auditState.subTab).toBe('metrics');
+      win.switchLogsSubTab('traffic');
       expect(win.location.pathname).toBe('/_/logs');
+      expect(win.auditState.subTab).toBe('traffic');
       win.switchLogsSubTab('audit');
       expect(win.location.pathname).toBe('/_/logs/audit');
       expect(win.auditState.subTab).toBe('audit');

@@ -260,7 +260,7 @@
                   <span>Peak: <strong id="home-snap-peak" style="color: var(--text-heading); font-family: var(--font-mono); font-weight: 700;">--</strong></span>
                 </div>
               </div>
-              <button class="btn btn-secondary btn-sm" onclick="selectNav('analytics')" style="padding: 2px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" title="Open in-depth analytics">
+              <button class="btn btn-secondary btn-sm" onclick="selectNav('logs')" style="padding: 2px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" title="Open in-depth observability metrics">
                 <span>Full Metrics</span><span>➔</span>
               </button>
             </div>
@@ -569,7 +569,7 @@
     }
 
     let auditState = {
-      subTab: 'traffic', // 'traffic' | 'audit'
+      subTab: 'metrics', // 'metrics' | 'traffic' | 'audit'
       collection: '',
       action: 'all',
       search: '',
@@ -585,8 +585,10 @@
     function loadLogsSubTab() {
       if (typeof auditState !== 'undefined' && auditState.subTab === 'audit') {
         if (typeof loadAuditLogs === 'function') return loadAuditLogs();
-      } else {
+      } else if (typeof auditState !== 'undefined' && auditState.subTab === 'traffic') {
         if (typeof loadLogs === 'function') return loadLogs();
+      } else {
+        if (typeof loadAnalytics === 'function') return loadAnalytics();
       }
     }
     if (typeof window !== 'undefined') {
@@ -598,9 +600,12 @@
       if (subTab !== 'traffic' && typeof stopLiveTail === 'function') {
         stopLiveTail();
       }
+      if (subTab !== 'metrics' && typeof stopAnalyticsAutoRefresh === 'function') {
+        stopAnalyticsAutoRefresh();
+      }
       auditState.subTab = subTab;
       if (pushState && typeof updateUrl === 'function') {
-        const path = (subTab === 'audit') ? '/_/logs/audit' : '/_/logs';
+        const path = (subTab === 'audit') ? '/_/logs/audit' : (subTab === 'traffic' ? '/_/logs' : '/_/logs/metrics');
         updateUrl(path);
       }
       if (typeof updateBreadcrumbs === 'function') {
@@ -608,11 +613,17 @@
       }
       renderLogsView();
       loadLogsSubTab();
+      if (subTab === 'metrics' && typeof analyticsState !== 'undefined' && analyticsState.autoRefreshEnabled && typeof startAnalyticsAutoRefresh === 'function') {
+        startAnalyticsAutoRefresh();
+      }
     }
 
     function renderLogsView() {
       const main = document.getElementById('page-view-logs') || document.getElementById('main-body');
-      const isAudit = auditState.subTab === 'audit';
+      const subTab = auditState.subTab || 'metrics';
+      const isMetrics = subTab === 'metrics';
+      const isTraffic = subTab === 'traffic';
+      const isAudit = subTab === 'audit';
 
       // Keep main header clean; actions live inside the Observability page
       const viewActions = document.getElementById('view-actions');
@@ -620,21 +631,34 @@
         viewActions.innerHTML = '';
       }
 
-      const pageActionsHtml = isAudit
+      const autoEnabled = typeof analyticsState !== 'undefined' ? Boolean(analyticsState.autoRefreshEnabled) : true;
+      const pageActionsHtml = isMetrics
         ? `
-            <button class="btn btn-secondary btn-sm" onclick="loadAuditLogs()">Refresh Audit</button>
-            <button class="btn btn-danger btn-sm" onclick="handlePruneAuditLogs()">Prune &gt; 90 Days</button>
+            <button id="analytics-autorefresh-btn" class="btn btn-secondary btn-sm" onclick="toggleAnalyticsAutoRefresh()">
+              <span id="autorefresh-indicator" style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${autoEnabled ? '#10b981' : '#6b7280'}; margin-right:6px;"></span>
+              <span id="autorefresh-label">${autoEnabled ? 'Auto-Refresh: 10s' : 'Auto-Refresh: Paused'}</span>
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadAnalytics()" title="Refresh metrics">Refresh</button>
           `
-        : `
-            <button class="btn btn-secondary btn-sm" onclick="openLogRetentionModal()">Retention &amp; Health</button>
-            <button class="btn btn-secondary btn-sm" onclick="loadLogs()">Refresh</button>
-            <button class="btn btn-danger btn-sm" onclick="clearLogs()">Clear Logs</button>
-          `;
+        : isAudit
+          ? `
+              <button class="btn btn-secondary btn-sm" onclick="loadAuditLogs()">Refresh Audit</button>
+              <button class="btn btn-danger btn-sm" onclick="handlePruneAuditLogs()">Prune &gt; 90 Days</button>
+            `
+          : `
+              <button class="btn btn-secondary btn-sm" onclick="openLogRetentionModal()">Retention &amp; Health</button>
+              <button class="btn btn-secondary btn-sm" onclick="loadLogs()">Refresh</button>
+              <button class="btn btn-danger btn-sm" onclick="clearLogs()">Clear Logs</button>
+            `;
 
       main.innerHTML = `
         <div class="audit-subtabs-bar" style="flex-wrap:wrap; justify-content:space-between;">
           <div style="display:flex; align-items:center; gap:8px;">
-            <button class="audit-subtab-btn ${!isAudit ? 'active' : ''}" onclick="switchLogsSubTab('traffic')">
+            <button class="audit-subtab-btn ${isMetrics ? 'active' : ''}" onclick="switchLogsSubTab('metrics')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              <span>Metrics</span>
+            </button>
+            <button class="audit-subtab-btn ${isTraffic ? 'active' : ''}" onclick="switchLogsSubTab('traffic')">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
               <span>Logs</span>
             </button>
@@ -649,9 +673,16 @@
         </div>
 
         <div id="logs-content-area">
-          ${isAudit ? renderAuditLogsContentShell() : renderTrafficLogsContentShell()}
+          ${isMetrics ? renderMetricsContentShell() : (isAudit ? renderAuditLogsContentShell() : renderTrafficLogsContentShell())}
         </div>
       `;
+    }
+
+    function renderMetricsContentShell() {
+      if (typeof renderMetricsContentHtml === 'function') {
+        return renderMetricsContentHtml();
+      }
+      return '<div style="padding:2rem; text-align:center; color:var(--text-muted);">Loading metrics...</div>';
     }
 
     function renderTrafficLogsContentShell() {

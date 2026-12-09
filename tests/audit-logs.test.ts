@@ -373,32 +373,50 @@ describe('Audit Log & Change History System', () => {
       });
       const win = dom.window as any;
 
+      win.loadAnalytics = vi.fn();
       win.loadLogs = vi.fn();
       win.loadAuditLogs = vi.fn();
 
-      // Case 1: Initial navigation to logs with default 'traffic' subtab
-      win.auditState.subTab = 'traffic';
+      // Case 1: Initial navigation to Observability defaults to 'metrics' subtab
       win.selectNav('logs');
-      expect(win.loadLogs).toHaveBeenCalledTimes(1);
+      expect(win.auditState.subTab).toBe('metrics');
+      expect(win.loadAnalytics).toHaveBeenCalledTimes(1);
+      expect(win.loadLogs).toHaveBeenCalledTimes(0);
       expect(win.loadAuditLogs).toHaveBeenCalledTimes(0);
 
       // Reset mocks
+      win.loadAnalytics.mockClear();
       win.loadLogs.mockClear();
       win.loadAuditLogs.mockClear();
 
-      // Case 2: Switch to 'audit' subtab
+      // Case 2: Switch to 'traffic' (Logs) subtab
+      win.switchLogsSubTab('traffic');
+      expect(win.auditState.subTab).toBe('traffic');
+      expect(win.loadLogs).toHaveBeenCalledTimes(1);
+      expect(win.loadAnalytics).toHaveBeenCalledTimes(0);
+      expect(win.loadAuditLogs).toHaveBeenCalledTimes(0);
+
+      // Reset mocks
+      win.loadAnalytics.mockClear();
+      win.loadLogs.mockClear();
+      win.loadAuditLogs.mockClear();
+
+      // Case 3: Switch to 'audit' subtab
       win.switchLogsSubTab('audit');
       expect(win.auditState.subTab).toBe('audit');
       expect(win.loadAuditLogs).toHaveBeenCalledTimes(1);
+      expect(win.loadAnalytics).toHaveBeenCalledTimes(0);
       expect(win.loadLogs).toHaveBeenCalledTimes(0);
 
       // Reset mocks
+      win.loadAnalytics.mockClear();
       win.loadLogs.mockClear();
       win.loadAuditLogs.mockClear();
 
-      // Case 3: Re-navigate to logs when audit subtab is already active (e.g., via router with pushState=false)
+      // Case 4: Re-navigate to logs when audit subtab is already active (e.g., via router with pushState=false)
       win.selectNav('logs', false);
       expect(win.loadAuditLogs).toHaveBeenCalledTimes(1);
+      expect(win.loadAnalytics).toHaveBeenCalledTimes(0);
       expect(win.loadLogs).toHaveBeenCalledTimes(0);
     }, 15000);
   });

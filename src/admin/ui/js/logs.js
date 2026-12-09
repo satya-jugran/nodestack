@@ -6,6 +6,7 @@ const cwLogState = {
   totalItems: 0,
   totalPages: 1,
   category: 'all',
+  categories: new Set(),
   stream: 'all',
   levels: new Set(['debug', 'info', 'warn', 'error', 'fatal']),
   range: '24h',
@@ -25,6 +26,317 @@ const cwLogState = {
 
 if (typeof window !== 'undefined') {
   window.cwLogState = cwLogState;
+}
+
+function getSelectedLogCategories() {
+  if (cwLogState.categories instanceof Set && cwLogState.categories.size > 0) {
+    return Array.from(cwLogState.categories).sort();
+  }
+  if (cwLogState.category && cwLogState.category !== 'all') {
+    const parsed = String(cwLogState.category)
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (parsed.length > 0) {
+      cwLogState.categories = new Set(parsed);
+      return Array.from(cwLogState.categories).sort();
+    }
+  }
+  return [];
+}
+
+function getAllKnownLogGroups() {
+  const knownCategories = [
+    'http',
+    'auth',
+    'functions',
+    'flows',
+    'queue',
+    'cron',
+    'webhooks',
+    'plugins',
+    'system',
+    'sdk',
+  ];
+  const groupNames = new Set(knownCategories);
+  for (const g of cwLogState.groups || []) {
+    if (g.category) groupNames.add(String(g.category).toLowerCase());
+  }
+  for (const cat of getSelectedLogCategories()) {
+    groupNames.add(cat);
+  }
+  return Array.from(groupNames).sort();
+}
+
+function getLogGroupTriggerMeta(selected) {
+  if (!selected || selected.length === 0) {
+    return { text: 'All Log Groups', title: 'All Log Groups' };
+  }
+  const joined = selected.join(', ');
+  if (selected.length === 1) {
+    return { text: selected[0], title: `Selected: ${joined}` };
+  }
+  if (selected.length === 2 && joined.length <= 20) {
+    return { text: joined, title: `Selected: ${joined}` };
+  }
+  return { text: `${selected.length} Log Groups`, title: `Selected: ${joined}` };
+}
+
+function getMatchingStreamsForSelectedCategories() {
+  const selected = getSelectedLogCategories();
+  if (selected.length === 0) return [];
+  const selectedSet = new Set(selected);
+  const streamCounts = new Map();
+  for (const g of cwLogState.groups || []) {
+    if (!g?.category || !selectedSet.has(String(g.category).toLowerCase())) continue;
+    for (const s of g.streams || []) {
+      if (!s?.stream) continue;
+      streamCounts.set(s.stream, (streamCounts.get(s.stream) || 0) + Number(s.count || 0));
+    }
+  }
+  return Array.from(streamCounts.entries())
+    .map(([stream, count]) => ({ stream, count }))
+    .sort((a, b) => b.count - a.count);
+}
+
+function renderLogGroupOptionsHtml() {
+  const selectedSet = new Set(getSelectedLogCategories());
+  const isAll = selectedSet.size === 0;
+  const countsByCat = new Map();
+  let totalCount = 0;
+  for (const g of cwLogState.groups || []) {
+    if (g?.category) {
+      const c = Number(g.count || 0);
+      countsByCat.set(String(g.category).toLowerCase(), c);
+      totalCount += c;
+    }
+  }
+  const groupNames = getAllKnownLogGroups();
+
+  return `
+    <label class="cw-multiselect-option cw-multiselect-all">
+      <input type="checkbox" id="cw-group-all-checkbox" ${isAll ? 'checked' : ''} onchange="handleCwGroupResetAll(this)">
+      <span class="cw-multiselect-name">All Log Groups</span>
+      ${totalCount > 0 ? `<span class="cw-multiselect-count" data-group-count="__all__">${totalCount.toLocaleString()}</span>` : ''}
+    </label>
+    <hr class="cw-multiselect-sep" aria-hidden="true">
+    ${groupNames.map((cat) => {
+      const cnt = countsByCat.get(cat) || 0;
+      return `
+        <label class="cw-multiselect-option">
+          <input type="checkbox" class="cw-group-checkbox" value="${escapeHtml(cat)}" ${selectedSet.has(cat) ? 'checked' : ''} onchange="handleCwGroupToggle(this.value, this.checked)">
+          <span class="cw-multiselect-name">${escapeHtml(cat)}</span>
+          <span class="cw-multiselect-count" data-group-count="${escapeHtml(cat)}">${cnt > 0 ? cnt.toLocaleString() : '0'}</span>
+        </label>
+      `;
+    }).join('')}
+  `;
+}
+
+function syncStreamOptionsDom() {
+  const streamSel = document.getElementById('cw-filter-stream');
+  if (!streamSel) return;
+  const availableStreams = getMatchingStreamsForSelectedCategories();
+  if (cwLogState.stream !== 'all' && !availableStreams.some((s) => s.stream === cwLogState.stream)) {
+    cwLogState.stream = 'all';
+  }
+  const opts = [`<option value="all" ${cwLogState.stream === 'all' ? 'selected' : ''}>All Streams</option>`];
+  for (const s of availableStreams) {
+    opts.push(`<option value="${escapeHtml(s.stream)}" ${cwLogState.stream === s.stream ? 'selected' : ''}>${escapeHtml(s.stream)} (${s.count})</option>`);
+  }
+  streamSel.innerHTML = opts.join('');
+}
+
+function syncLogGroupMenuDom() {
+  const selected = getSelectedLogCategories();
+  const selectedSet = new Set(selected);
+  const triggerBtn = document.getElementById('cw-filter-category-btn');
+  const labelEl = document.getElementById('cw-filter-category-label');
+  const meta = getLogGroupTriggerMeta(selected);
+  if (labelEl) labelEl.textContent = meta.text;
+  if (triggerBtn) triggerBtn.title = meta.title;
+
+  const allCb = document.getElementById('cw-group-all-checkbox');
+  if (allCb) allCb.checked = selected.length === 0;
+
+  const cbs = document.querySelectorAll('#cw-filter-category-menu .cw-group-checkbox');
+  for (const cb of cbs) {
+    cb.checked = selectedSet.has(String(cb.value || '').toLowerCase());
+  }
+}
+
+function updateLogGroupCountsDom() {
+  const menu = document.getElementById('cw-filter-category-menu');
+  if (!menu) return;
+
+  const countsByCat = new Map();
+  let totalCount = 0;
+  for (const g of cwLogState.groups || []) {
+    if (g?.category) {
+      const c = Number(g.count || 0);
+      countsByCat.set(String(g.category).toLowerCase(), c);
+      totalCount += c;
+    }
+  }
+
+  // If menu is closed or not actively focused, safe to re-render with any new dynamic groups
+  const menuHasFocus = typeof document !== 'undefined' && menu.contains(document.activeElement);
+  if (menu.hidden || !menuHasFocus) {
+    menu.innerHTML = renderLogGroupOptionsHtml();
+    return;
+  }
+
+  const badges = menu.querySelectorAll('[data-group-count]');
+  for (const badge of badges) {
+    const key = badge.getAttribute('data-group-count');
+    if (key === '__all__') {
+      if (totalCount > 0) badge.textContent = totalCount.toLocaleString();
+      continue;
+    }
+    const cnt = countsByCat.get(key) || 0;
+    badge.textContent = cnt > 0 ? cnt.toLocaleString() : '0';
+  }
+}
+
+function openCwGroupMenu() {
+  const btn = document.getElementById('cw-filter-category-btn');
+  const menu = document.getElementById('cw-filter-category-menu');
+  if (!btn || !menu) return;
+  menu.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+}
+
+function closeCwGroupMenu(restoreFocus = false) {
+  const btn = document.getElementById('cw-filter-category-btn');
+  const menu = document.getElementById('cw-filter-category-menu');
+  if (menu) menu.hidden = true;
+  if (btn) {
+    btn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && typeof btn.focus === 'function') {
+      btn.focus();
+    }
+  }
+}
+
+function toggleCwGroupMenu(event) {
+  if (event && typeof event.stopPropagation === 'function') {
+    event.stopPropagation();
+  }
+  const menu = document.getElementById('cw-filter-category-menu');
+  if (!menu) return;
+  if (menu.hidden) {
+    openCwGroupMenu();
+  } else {
+    closeCwGroupMenu(false);
+  }
+}
+
+function handleCwGroupKeydown(event) {
+  const menu = document.getElementById('cw-filter-category-menu');
+  const btn = document.getElementById('cw-filter-category-btn');
+  if (!menu || !btn) return;
+
+  const isTrigger = event.target === btn || (typeof btn.contains === 'function' && btn.contains(event.target));
+  if (isTrigger) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      openCwGroupMenu();
+      const firstCb = menu.querySelector('input[type="checkbox"]');
+      if (firstCb && typeof firstCb.focus === 'function') firstCb.focus();
+    } else if (event.key === 'Escape' && !menu.hidden) {
+      event.preventDefault();
+      closeCwGroupMenu(true);
+    }
+    return;
+  }
+
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeCwGroupMenu(true);
+    return;
+  }
+
+  const checkboxes = Array.from(menu.querySelectorAll('input[type="checkbox"]'));
+  if (checkboxes.length === 0) return;
+  const idx = checkboxes.indexOf(event.target);
+
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+    event.preventDefault();
+    let nextIdx = 0;
+    if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = checkboxes.length - 1;
+    else if (event.key === 'ArrowDown') nextIdx = idx < 0 ? 0 : (idx + 1) % checkboxes.length;
+    else if (event.key === 'ArrowUp') nextIdx = idx < 0 ? checkboxes.length - 1 : (idx - 1 + checkboxes.length) % checkboxes.length;
+    checkboxes[nextIdx].focus();
+  } else if (event.key === 'Enter' && idx >= 0) {
+    event.preventDefault();
+    const cb = checkboxes[idx];
+    cb.checked = !cb.checked;
+    if (cb.id === 'cw-group-all-checkbox') {
+      handleCwGroupResetAll(cb);
+    } else {
+      handleCwGroupToggle(cb.value, cb.checked);
+    }
+  }
+}
+
+function handleCwGroupResetAll(checkbox) {
+  if (!(cwLogState.categories instanceof Set)) {
+    cwLogState.categories = new Set();
+  }
+  cwLogState.categories.clear();
+  cwLogState.category = 'all';
+  if (checkbox) checkbox.checked = true;
+  cwLogState.stream = 'all';
+  cwLogState.page = 1;
+
+  syncLogGroupMenuDom();
+  syncStreamOptionsDom();
+
+  if (cwLogState.liveTail) {
+    restartLiveTail();
+  } else {
+    loadLogs();
+  }
+}
+
+function handleCwGroupToggle(category, isChecked) {
+  const normalized = String(category || '').trim().toLowerCase();
+  if (!normalized) return;
+  if (!(cwLogState.categories instanceof Set)) {
+    cwLogState.categories = new Set(getSelectedLogCategories());
+  }
+
+  if (isChecked) {
+    cwLogState.categories.add(normalized);
+  } else {
+    cwLogState.categories.delete(normalized);
+  }
+
+  const selected = Array.from(cwLogState.categories).sort();
+  cwLogState.category = selected.length > 0 ? selected.join(',') : 'all';
+  cwLogState.page = 1;
+
+  syncLogGroupMenuDom();
+  syncStreamOptionsDom();
+
+  if (cwLogState.liveTail) {
+    restartLiveTail();
+  } else {
+    loadLogs();
+  }
+}
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined' && !window.__cwGroupOutsideClickBound) {
+  window.__cwGroupOutsideClickBound = true;
+  document.addEventListener('click', (event) => {
+    const wrapper = document.getElementById('cw-filter-category');
+    const menu = document.getElementById('cw-filter-category-menu');
+    if (!wrapper || !menu || menu.hidden) return;
+    if (!wrapper.contains(event.target)) {
+      closeCwGroupMenu(false);
+    }
+  });
 }
 
 function getRangeBounds(range) {
@@ -49,8 +361,9 @@ function buildLogsQueryParams(includePaging = true) {
     params.set('page', String(cwLogState.page));
     params.set('perPage', String(cwLogState.perPage));
   }
-  if (cwLogState.category && cwLogState.category !== 'all') {
-    params.set('category', cwLogState.category);
+  const selectedCats = getSelectedLogCategories();
+  if (selectedCats.length > 0) {
+    params.set('category', selectedCats.join(','));
   }
   if (cwLogState.stream && cwLogState.stream !== 'all') {
     params.set('stream', cwLogState.stream);
@@ -81,35 +394,24 @@ function buildLogsQueryParams(includePaging = true) {
 }
 
 function renderLogsExplorerShell() {
-  const knownCategories = [
-    'http',
-    'auth',
-    'functions',
-    'flows',
-    'queue',
-    'cron',
-    'webhooks',
-    'plugins',
-    'system',
-    'sdk',
-  ];
-  const groupNames = new Set(knownCategories);
-  for (const g of cwLogState.groups || []) {
-    if (g.category) groupNames.add(g.category);
-  }
-
-  const activeGroup = (cwLogState.groups || []).find((g) => g.category === cwLogState.category);
-  const availableStreams = activeGroup ? activeGroup.streams || [] : [];
+  const selectedCats = getSelectedLogCategories();
+  const groupMeta = getLogGroupTriggerMeta(selectedCats);
+  const availableStreams = getMatchingStreamsForSelectedCategories();
 
   return `
     <div class="cw-container">
       <div class="cw-toolbar">
         <div class="cw-filter-group">
           <span class="cw-filter-label">Group</span>
-          <select class="form-input" id="cw-filter-category" style="padding:4px 8px; font-size:12px; width:auto;" onchange="handleCwFilterChange()">
-            <option value="all" ${cwLogState.category === 'all' ? 'selected' : ''}>All Log Groups</option>
-            ${Array.from(groupNames).sort().map((cat) => `<option value="${escapeHtml(cat)}" ${cwLogState.category === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`).join('')}
-          </select>
+          <div class="cw-multiselect" id="cw-filter-category" onkeydown="handleCwGroupKeydown(event)">
+            <button type="button" class="form-input cw-multiselect-trigger" id="cw-filter-category-btn" aria-haspopup="true" aria-expanded="false" aria-controls="cw-filter-category-menu" title="${escapeHtml(groupMeta.title)}" onclick="toggleCwGroupMenu(event)">
+              <span class="cw-multiselect-trigger-text" id="cw-filter-category-label">${escapeHtml(groupMeta.text)}</span>
+              <svg class="cw-multiselect-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="cw-multiselect-menu" id="cw-filter-category-menu" role="group" aria-label="Log Groups" hidden>
+              ${renderLogGroupOptionsHtml()}
+            </div>
+          </div>
         </div>
 
         <div class="cw-filter-group">
@@ -228,7 +530,6 @@ function renderLogsExplorerShell() {
 }
 
 function handleCwFilterChange() {
-  const catEl = document.getElementById('cw-filter-category');
   const streamEl = document.getElementById('cw-filter-stream');
   const rangeEl = document.getElementById('cw-filter-range');
   const srcEl = document.getElementById('cw-filter-source');
@@ -236,13 +537,7 @@ function handleCwFilterChange() {
   const durMsEl = document.getElementById('cw-filter-duration-ms');
   const searchEl = document.getElementById('cw-filter-search');
 
-  if (catEl) {
-    if (catEl.value !== cwLogState.category) {
-      cwLogState.stream = 'all';
-    }
-    cwLogState.category = catEl.value;
-  }
-  if (streamEl && catEl && catEl.value === cwLogState.category) {
+  if (streamEl) {
     cwLogState.stream = streamEl.value;
   }
   if (rangeEl) cwLogState.range = rangeEl.value;
@@ -537,17 +832,8 @@ async function loadLogs() {
     cwLogState.groups = groupsRes?.groups || [];
     cwLogState.histogram = histRes?.buckets || [];
 
-    const streamSel = document.getElementById('cw-filter-stream');
-    if (streamSel && cwLogState.category !== 'all') {
-      const grp = cwLogState.groups.find((g) => g.category === cwLogState.category);
-      if (grp && Array.isArray(grp.streams)) {
-        const opts = ['<option value="all">All Streams</option>'];
-        for (const s of grp.streams) {
-          opts.push(`<option value="${escapeHtml(s.stream)}" ${cwLogState.stream === s.stream ? 'selected' : ''}>${escapeHtml(s.stream)} (${s.count})</option>`);
-        }
-        streamSel.innerHTML = opts.join('');
-      }
-    }
+    updateLogGroupCountsDom();
+    syncStreamOptionsDom();
 
     const pageInfo = document.getElementById('cw-logs-page-info');
     const btnPrev = document.getElementById('btn-cw-prev');
@@ -612,7 +898,8 @@ function startLiveTail() {
   }
 
   const params = new URLSearchParams();
-  if (cwLogState.category && cwLogState.category !== 'all') params.set('category', cwLogState.category);
+  const selectedCats = getSelectedLogCategories();
+  if (selectedCats.length > 0) params.set('category', selectedCats.join(','));
   if (cwLogState.stream && cwLogState.stream !== 'all') params.set('stream', cwLogState.stream);
   if (cwLogState.levels.size > 0 && cwLogState.levels.size < 5) {
     params.set('level', Array.from(cwLogState.levels).join(','));
@@ -887,4 +1174,11 @@ if (typeof window !== 'undefined') {
   window.closeLogRetentionModal = closeLogRetentionModal;
   window.saveCwRetentionPolicy = saveCwRetentionPolicy;
   window.triggerLogArchiveSweep = triggerLogArchiveSweep;
+  window.toggleCwGroupMenu = toggleCwGroupMenu;
+  window.openCwGroupMenu = openCwGroupMenu;
+  window.closeCwGroupMenu = closeCwGroupMenu;
+  window.handleCwGroupKeydown = handleCwGroupKeydown;
+  window.handleCwGroupToggle = handleCwGroupToggle;
+  window.handleCwGroupResetAll = handleCwGroupResetAll;
+  window.getSelectedLogCategories = getSelectedLogCategories;
 }

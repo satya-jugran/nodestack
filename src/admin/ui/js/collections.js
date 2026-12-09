@@ -426,14 +426,22 @@ function updateBreadcrumbs() {
     crumbs.push({ label: 'API Keys', active: true });
   } else if (state.activeNav === 'home') {
     crumbs.push({ label: 'Overview', active: true });
-  } else if (state.activeNav === 'analytics') {
-    crumbs.push({ label: 'Analytics', active: true });
   } else if (state.activeNav === 'snapshots') {
     crumbs.push({ label: 'Snapshots', active: true });
   } else if (state.activeNav === 'database') {
     crumbs.push({ label: 'Database Engine', active: true });
   } else if (state.activeNav === 'logs') {
-    crumbs.push({ label: 'Observability', active: true });
+    const subTab = typeof auditState !== 'undefined' ? auditState.subTab : 'metrics';
+    crumbs.push({
+      label: 'Observability',
+      clickable: true,
+      action: () => {
+        if (typeof switchLogsSubTab === 'function') switchLogsSubTab('metrics');
+        else selectNav('logs');
+      }
+    });
+    const subLabel = subTab === 'audit' ? 'Audit Trail' : (subTab === 'traffic' ? 'Logs' : 'Metrics');
+    crumbs.push({ label: subLabel, active: true });
 
   } else if (state.pluginNavItems && state.pluginNavItems.some(p => p.id === state.activeNav)) {
     const item = state.pluginNavItems.find(p => p.id === state.activeNav);

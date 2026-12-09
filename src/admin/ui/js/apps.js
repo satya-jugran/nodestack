@@ -280,9 +280,6 @@ async function selectApp(slugOrId) {
       renderFunctionsView();
     } else if (state.activeNav === 'collection' && typeof renderCollectionsHubView === 'function') {
       renderCollectionsHubView();
-    } else if (state.activeNav === 'analytics' && typeof renderAnalyticsView === 'function') {
-      renderAnalyticsView();
-      if (typeof loadAnalytics === 'function') loadAnalytics();
     } else if (state.activeNav === 'logs') {
       if (typeof renderLogsView === 'function') renderLogsView();
       if (typeof loadLogsSubTab === 'function') {
@@ -290,7 +287,7 @@ async function selectApp(slugOrId) {
       } else if (typeof loadLogs === 'function') {
         await loadLogs();
       }
-      if (wasLiveTail && (!auditState || auditState.subTab !== 'audit') && typeof startLiveTail === 'function') {
+      if (wasLiveTail && (!auditState || auditState.subTab === 'traffic') && typeof startLiveTail === 'function') {
         startLiveTail();
       }
     } else if (state.activeNav === 'plugins' && typeof renderPluginsHubView === 'function') {
