@@ -1036,6 +1036,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     });
 
     it('should serialize overlapping async syncCollection calls and not start second driver call until first completes', async () => {
+      await app.defaultApp.ensureInitialized();
       const col: any = { id: 'c1', name: 'articles', schema: [{ name: 'title', type: 'text' }] };
       const driver = app.fts.getFtsDriver();
       let callCount = 0;
