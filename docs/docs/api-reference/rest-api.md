@@ -215,3 +215,18 @@ GET /_/openapi.json
 | `GET` | `/api/cron/runs` | Retrieve paginated execution run logs and output diagnostics (`cron:read`). |
 | `DELETE` | `/api/cron/runs` | Clear historical execution logs (`cron:write`). |
 | Any | `/api/apps/:appId/cron/*` | Tenant-scoped routes for all scheduler operations. |
+
+### Observability & Logs (v2.9.0)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/logs` | Query structured logs with filters (`category`, `stream`, `level`, `traceId`, `actorId`, `search`, `from`, `to`, `source`, `statusMin`/`statusMax`, `durationOp`/`durationMs`) (Superuser). |
+| `GET` | `/api/logs/groups` | List log categories and streams with counts, error counts, and last-seen timestamps (Superuser). |
+| `GET` | `/api/logs/histogram` | Retrieve time-bucketed log counts by severity level (`debug`, `info`, `warn`, `error`, `fatal`) (Superuser). |
+| `GET` | `/api/logs/stats` | Retrieve log health stats, hot/archive row counts, and retention status (Superuser). |
+| `GET` | `/api/logs/policies` | List configured per-category log retention policies (Superuser). |
+| `PUT` | `/api/logs/policies` | Create or update a category retention policy (`hotRetentionDays`, `archiveEnabled`, `archiveRetentionDays`, `sampleRate`, `maxHotRows`, `maxArchiveRows`) (Superuser). |
+| `POST` | `/api/logs/archive` | Trigger an immediate hot-to-archive retention sweep (Superuser). |
+| `GET` | `/api/logs/tail` | Stream live log entries in real time over Server-Sent Events (SSE) with filter query parameters (Superuser). |
+| `POST` | `/api/logs/ingest` | Ingest a single log entry or batch (`{ entries: [...] }`, max 100) using auth token or `logs:write` API key. |
+| `DELETE` | `/api/logs` | Clear stored logs (Superuser). |
+| Any | `/api/apps/:appId/logs/*` | Tenant-scoped routes for all observability log operations. |

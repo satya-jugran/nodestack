@@ -24,6 +24,8 @@ Building modern web and mobile apps often requires juggling separate database en
 
 NodeStack packages this entire backend architecture into a **single Node.js process**:
 
+- **Observability Logging Platform (v2.9.0)**: Structured multi-category logging (`http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with cross-request trace context propagation, hot/archive retention policies, duration comparison filters, batch ingestion, live SSE tailing, `client.logs` SDK support, and a dedicated Admin UI **Logs Explorer**.
+- **Project Configuration & Modular CLI (v2.9.0)**: Declarative `.nodestack/config.json` project setup via `nodestack init` and `nodestack config` (`show`, `get`, `set`, `unset`, `path`) backed by a modularized CLI command architecture.
 - **SQL View Collections & View Designer (v2.8.0)**: Declarative read-only SQL views (`type: 'view'`) across SQLite, PostgreSQL, and MSSQL with AST query validation, auth privacy enforcement, automatic schema inference & wildcard drift sync, rollback-isolated dry-run previews, and dependency-safe `force`/`cascade` operations.
 - **Unified Asynchronous Database Drivers (v2.8.0)**: Standardized async `IDatabaseDriver` contract across SQLite, PostgreSQL, and MSSQL with serialized schema mutations and atomic system migrations.
 - **Built-in Job Scheduler & Cron Engine (v2.7.0)**: App-scoped recurring task execution with 5-field cron syntax, standard macros, priority timer wheel, missed-run catchup policies (`skip`, `catch_up_once`, `catch_up_all`), and native multi-target dispatching to Functions, Flows, and Snapshots.

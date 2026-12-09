@@ -39,6 +39,7 @@ const sidebars: SidebarsConfig = {
         'auth-and-security/api-keys',
         'auth-and-security/session-revocation',
         'auth-and-security/audit-logging',
+        'auth-and-security/observability-logs',
       ],
     },
     {

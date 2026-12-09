@@ -60,7 +60,6 @@ const FeatureList: FeatureItem[] = [
   },
   {
     title: 'SQL Views, CRUD & Realtime SSE',
-    badge: 'v2.8.0',
     description: (
       <>
         Read-only SQL view collections with AST security &amp; dependency resolution, automatic REST endpoints, visual designers, and live SSE change streams with row-level security.
@@ -76,10 +75,11 @@ const FeatureList: FeatureItem[] = [
     ),
   },
   {
-    title: 'FTS5 Search & Audit Logs',
+    title: 'Logs, Audit Trail & FTS5 Search',
+    badge: 'v2.9.0',
     description: (
       <>
-        Embedded BM25 relevance ranking with highlighted snippets, multi-engine language drift detection, and immutable field-level change history diffs.
+        Structured observability logs with live SSE tailing, hot/archive retention &amp; trace IDs, immutable audit diffs, and embedded FTS5 BM25 search.
       </>
     ),
   },

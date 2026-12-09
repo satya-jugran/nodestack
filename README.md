@@ -5,7 +5,7 @@
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-blue.svg)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24.0-green.svg)](https://nodejs.org/)
-[![Version](https://img.shields.io/badge/version-2.8.0-blue.svg)](https://github.com/satya-jugran/nodestack/releases)
+[![Version](https://img.shields.io/badge/version-2.9.0-blue.svg)](https://github.com/satya-jugran/nodestack/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Documentation](https://img.shields.io/badge/docs-online-blue.svg)](https://satya-jugran.github.io/nodestack/)
 
@@ -41,6 +41,8 @@ NodeStack delivers an instant, complete backend stack in a **single Node.js proc
   <img width="850" alt="NodeStack Single-Process Architecture & Solution Map" src="./assets/nodestack-infographic.png" />
 </p>
 
+* **Observability Logging Platform (v2.9.0)**: Structured multi-category logging (`http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with trace context propagation, hot/archive retention policies, duration comparison filters, batch ingestion, live SSE log tailing, `client.logs` SDK support, and a dedicated Admin UI **Logs Explorer**.
+* **Project Configuration & Modular CLI (v2.9.0)**: Declarative `.nodestack/config.json` project setup via `nodestack init` and `nodestack config` (`show`, `get`, `set`, `unset`, `path`) alongside a modularized CLI command architecture.
 * **SQL View Collections & Visual View Designer (v2.8.0)**: Read-only SQL view collections (`type: 'view'`) across SQLite, PostgreSQL, and MSSQL with AST-level query validation, auth column/email leak protection, automatic schema inference & wildcard drift sync, deterministic aggregate pagination, dry-run previews, and dependency-safe `force`/`cascade` collection updates and deletions.
 * **Unified Async Database Drivers (v2.8.0)**: Standardized asynchronous `IDatabaseDriver` interface across SQLite, PostgreSQL, and MSSQL with serialized schema mutations and atomic system migrations.
 * **Built-in Job Scheduler & Cron Engine (v2.7.0)**: Recurring cron jobs and delayed task automation with standard 5-field syntax, macros, priority wake-up wheel, missed-run catchup policies, execution concurrency controls, and direct integration with Functions, Flows, and Snapshots.

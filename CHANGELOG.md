@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.9.0] - 2026-12-09
+
+Release v2.9.0 introduces the **Observability Logging Platform** across the core runtime, HTTP API, Admin UI, and TypeScript Client SDK—providing structured multi-category logging, hot/archive retention policies, trace context propagation, real-time SSE log tailing, and a dedicated Admin UI **Logs Explorer**; and modularizes the **CLI** with declarative `.nodestack/config.json` project configuration via `nodestack init` and `nodestack config`.
+
+### Added
+
+#### 1. Observability Logging Platform (PR #53)
+* **Structured Core Logging & Retention (`src/logger/`)**:
+  * Expanded `LogService` and added `LogRetentionService`, `LogContext`, `ScopedLogger`, and structured log types (`debug`, `info`, `warn`, `error`, `fatal` across `http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, and `sdk` categories).
+  * Added configurable hot/archive retention policies (`hotRetentionDays`, `archiveEnabled`, `archiveRetentionDays`, `sampleRate`, `maxHotRows`, `maxArchiveRows`, `coldExportEnabled`) backed by system migrations (`SystemMigrations.ts`) and preloaded on startup (`AppScope.ts`, `LogRetentionService.ts`).
+  * Instrumented `HttpServer`, `AuthService`, `ApiKeyService`, `FunctionService`, `QuickJsWasmRuntime`, `CronService`, `FlowService`, `QueueService`, `WebhookService`, `AnalyticsService`, and `PluginManager` with structured logging and cross-request trace context propagation (`traceId`, `requestId`).
+* **Observability HTTP API & OpenAPI (`LogController`, `OpenApiGenerator`)**:
+  * Exposed `/api/logs` and `/api/apps/:appId/logs` endpoints for filtered querying (`category`, `stream`, `level`, `traceId`, `actorId`, `search`, `from`, `to`, `source: hot | archive | both`, `statusMin`/`statusMax`, and `durationOp`/`durationMs` comparison operators `gt`, `gte`, `lt`, `lte`, `eq`, `neq`), `/logs/groups`, `/logs/histogram`, `/logs/stats`, `/logs/policies`, `/logs/archive`, `/logs/tail` (SSE), and `/logs/ingest` (up to 100 entries per batch).
+* **TypeScript Client SDK (`packages/client`)**:
+  * Added `LogService` (`packages/client/src/services/LogService.ts`) and restored the callable `client.logs` API (`Client.ts`), supporting log querying, groups, histograms, stats, policies, archive sweeps, batch ingestion, and live SSE tailing with `apiKey` authentication.
+* **Admin UI Logs Explorer & Observability UX (`src/admin/ui/`)**:
+  * Added `logs.js` and `logs.css` with level/category/stream filtering, duration operator filters, interactive log volume histograms, trace inspection, retention policy management, live SSE tailing, and refined observability navigation across `app.js`, `analytics.js`, `views.js`, and `command-palette.js`.
+
+#### 2. CLI Modularization & Project Configuration (`38d18bc`)
+* **Project Config (`ProjectConfig.ts`, `nodestack init`, `nodestack config`)**:
+  * Added `.nodestack/config.json` project configuration support with `nodestack init` and `nodestack config` (`show`, `init`, `get`, `set`, `unset`, `path`) commands, plus `ConfigService` integration.
+  * Refactored `src/cli/cli.ts` into modular command files under `src/cli/commands/` (`apiKeys.ts`, `codegen.ts`, `collection.ts`, `config.ts`, `data.ts`, `db.ts`, `snapshots.ts`, `start.ts`, `superuser.ts`) and `src/cli/context.ts`.
+
+### Fixed
+
+* **Observability Security & Reliability**:
+  * Prevented XSS in Admin UI log handlers (`logs.js`).
+  * Switched log UI and client requests to header-based authentication and redacted sensitive URLs in `LogService.ts`.
+  * Skipped CORS preflight requests from HTTP logs and counted dropped/filtered log entries as `rejected` in `LogController.ts` / `LogService.ts`.
+
+---
+
 ## [2.8.0] - 2026-11-30
 
 Release v2.8.0 introduces **SQL View Collections** with AST-level query validation, column lineage & auth-privacy security, automatic schema inference, a visual Admin UI **View Designer**, and transaction-aware **View Dependency Resolution** (`force` and `cascade`); unifies all **Database Drivers (`SQLite`, `PostgreSQL`, `MSSQL`) to an Asynchronous Interface**; hardens view schema drift synchronization, deterministic aggregate pagination, and serialized schema mutations; and expands the **E-Commerce Demo & Template** with Store Manager Mode, insights SQL views, variants, faceted filters, and order tracking.

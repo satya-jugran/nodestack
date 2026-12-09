@@ -18,6 +18,7 @@ The `nodestack-client` is a zero-dependency, isomorphic TypeScript & JavaScript 
 **Fluent CRUD Operations**: `getList`, `getFullList`, `getFirstListItem`, `create`, `update`, `delete`.
 **Application Snapshots**: Programmatic checkpoint management with `client.snapshots` (create, restore, drift checks, FIFO eviction).
 **FTS5 Full-Text Search**: Built-in support for BM25 ranking, prefix queries, and highlighted snippet excerpts.
+**Observability Logs (v2.9.0)**: Query structured logs, inspect category/stream groups and histograms, manage retention policies, ingest client log batches, and tail live logs via SSE (`client.logs`).
 **SQL View Collections (v2.8.0)**: Query read-only SQL view collections with standard record endpoints and manage view dependencies via `client.collections.update(..., { force, cascade })` and `delete(..., { force, cascade })`.
 **API Keys & Permissions Simulator (v2.6.0)**: Manage API keys and simulate permission authorization (`client.apiKeys.simulate(...)`).
 **Scheduler & Recurring Jobs (v2.7.0)**: Programmatic cron schedules, dry-run previews, on-demand triggers, and execution history (`client.cron`).
