@@ -158,6 +158,9 @@ export class AuthMiddleware {
       }
 
       if (!req.auth) {
+        if (this.isInitialSetupRequest(req) && !(await authService.hasAdmins())) {
+          return;
+        }
         if (reply && !reply.sent) {
           reply.status(401).send({
             statusCode: 401,
@@ -204,39 +207,41 @@ export class AuthMiddleware {
     };
   }
 
+  private isInitialSetupRequest(req: FastifyRequest): boolean {
+    const method = (req.method || '').toUpperCase();
+    const rawUrl = req.raw?.url || req.url || '';
+    const pathname = (rawUrl.split('?')[0] || '').replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
+    const routerPath = (req as any).routerPath || '';
+
+    const isInitialAdminCreation =
+      method === 'POST' &&
+      (pathname === '/api/admins' ||
+        pathname === '/api/admins/create-initial' ||
+        routerPath === '/api/admins' ||
+        routerPath === '/api/admins/create-initial' ||
+        /^\/api\/apps\/[^/]+\/admins(\/create-initial)?$/.test(pathname));
+
+    const isInitialSetupRoute =
+      method === 'POST' &&
+      (pathname === '/api/templates/apply' ||
+        /^\/api\/templates\/[^/]+\/apply$/.test(pathname) ||
+        /^\/api\/apps\/[^/]+\/templates(\/[^/]+)?\/apply$/.test(pathname) ||
+        routerPath === '/api/templates/apply' ||
+        routerPath === '/api/templates/:template/apply' ||
+        routerPath === '/api/apps/:appId/templates/apply' ||
+        routerPath === '/api/apps/:appId/templates/:template/apply');
+
+    return isInitialAdminCreation || isInitialSetupRoute;
+  }
+
   public requireAdminOrInitialSetup() {
     return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
       await this.handle(req, reply);
       if (reply.sent) return;
       const authService = this.getAuthService(req);
       const hasAdmins = await authService.hasAdmins();
-      if (!hasAdmins) {
-        const method = (req.method || '').toUpperCase();
-        const rawUrl = req.raw?.url || req.url || '';
-        const pathname = (rawUrl.split('?')[0] || '').replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
-        const routerPath = (req as any).routerPath || '';
-
-        const isInitialAdminCreation =
-          method === 'POST' &&
-          (pathname === '/api/admins' ||
-            pathname === '/api/admins/create-initial' ||
-            routerPath === '/api/admins' ||
-            routerPath === '/api/admins/create-initial' ||
-            /^\/api\/apps\/[^/]+\/admins(\/create-initial)?$/.test(pathname));
-
-        const isInitialSetupRoute =
-          method === 'POST' &&
-          (pathname === '/api/templates/apply' ||
-            /^\/api\/templates\/[^/]+\/apply$/.test(pathname) ||
-            /^\/api\/apps\/[^/]+\/templates(\/[^/]+)?\/apply$/.test(pathname) ||
-            routerPath === '/api/templates/apply' ||
-            routerPath === '/api/templates/:template/apply' ||
-            routerPath === '/api/apps/:appId/templates/apply' ||
-            routerPath === '/api/apps/:appId/templates/:template/apply');
-
-        if (isInitialAdminCreation || isInitialSetupRoute) {
-          return;
-        }
+      if (!hasAdmins && this.isInitialSetupRequest(req)) {
+        return;
       }
       const isAuthorized =
         Boolean(req.auth?.isAdmin) ||

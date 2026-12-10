@@ -14,7 +14,8 @@
         headers['Content-Type'] = 'application/json';
       }
 
-      if (state.token) {
+      const isAuthEndpoint = path.includes('auth-with-password') || path.includes('create-initial');
+      if (state.token && !isAuthEndpoint) {
         headers['Authorization'] = `Bearer ${state.token}`;
       }
 
@@ -30,7 +31,6 @@
       }
 
       const res = await fetch(path, { ...options, headers });
-      const isAuthEndpoint = path.includes('auth-with-password') || path.includes('create-initial');
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -43,7 +43,13 @@
           Boolean(state.token) &&
           (
             (res.status === 403 && (errorMsg === 'Only admins are authorized to access this resource' || errorMsg.includes('Only admins are authorized'))) ||
-            (res.status === 401 && (errorMsg === 'Authentication required to access this resource' || errorMsg === 'Invalid token' || errorMsg === 'Token expired' || errorMsg === 'jwt expired'))
+            (res.status === 401 && (
+              errorMsg === 'Authentication required to access this resource' ||
+              errorMsg === 'Invalid or expired authentication token' ||
+              errorMsg === 'Invalid token' ||
+              errorMsg === 'Token expired' ||
+              errorMsg === 'jwt expired'
+            ))
           );
 
         if (isCoreAuthSessionExpired) {
@@ -186,6 +192,12 @@
         const res = await fetch('/api/admins/has-admins');
         const data = await res.json();
         if (!data.hasAdmins) {
+          state.token = '';
+          state.admin = null;
+          localStorage.removeItem('nodestack_token');
+          localStorage.removeItem('nodestack_admin');
+          localStorage.removeItem('nb_token');
+          localStorage.removeItem('nb_admin');
           openOnboardingModal();
           return;
         }

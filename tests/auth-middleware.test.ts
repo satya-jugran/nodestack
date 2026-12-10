@@ -362,4 +362,66 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       }
     });
   });
+
+  describe('4. First-time Onboarding with Stale Authorization Token', () => {
+    const onboardingDir = path.resolve(__dirname, '../.test_onboarding_stale_token_data');
+    let freshApp: NodeStack;
+    let freshUrl: string;
+
+    beforeAll(async () => {
+      if (fs.existsSync(onboardingDir)) {
+        fs.rmSync(onboardingDir, { recursive: true, force: true });
+      }
+      freshApp = new NodeStack({
+        dataDir: onboardingDir,
+        host: '127.0.0.1',
+        port: 0,
+      });
+      const address = await freshApp.start(0, '127.0.0.1');
+      freshUrl = address.replace(/\/+$/, '');
+    });
+
+    afterAll(async () => {
+      if (freshApp) {
+        await freshApp.stop();
+      }
+      if (fs.existsSync(onboardingDir)) {
+        try {
+          fs.rmSync(onboardingDir, { recursive: true, force: true });
+        } catch {}
+      }
+    });
+
+    it('allows initial admin creation despite stale Bearer token, then rejects invalid tokens once admin exists', async () => {
+      const staleHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.stale_payload.invalid_sig',
+      };
+
+      // 1. First-time onboarding succeeds even when browser/client sends a stale JWT
+      const firstRes = await fetch(`${freshUrl}/api/admins/create-initial`, {
+        method: 'POST',
+        headers: staleHeaders,
+        body: JSON.stringify({
+          email: 'owner@nodestack.test',
+          password: 'InitialPassword123!',
+        }),
+      });
+      expect(firstRes.status).toBe(201);
+      const firstBody = (await firstRes.json()) as any;
+      expect(firstBody.token).toBeTruthy();
+      expect(firstBody.admin?.email).toBe('owner@nodestack.test');
+
+      // 2. Once an admin exists, sending an invalid Bearer token is rejected with 401 immediately
+      const secondRes = await fetch(`${freshUrl}/api/admins/create-initial`, {
+        method: 'POST',
+        headers: staleHeaders,
+        body: JSON.stringify({
+          email: 'second@nodestack.test',
+          password: 'SecondPassword123!',
+        }),
+      });
+      expect(secondRes.status).toBe(401);
+    });
+  });
 });
