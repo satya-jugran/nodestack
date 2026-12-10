@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.10.1] - 2026-12-10
+
+Patch release v2.10.1 fixes a first-time onboarding issue where a stale `Authorization` token left in browser `localStorage` from a prior instance blocked initial superuser creation with `401 Invalid or expired authentication token`.
+
+### Fixed
+
+* **First-Time Onboarding with Stale Auth Token (`src/admin/ui/js/api.js`, `src/http/middleware/AuthMiddleware.ts`)**:
+  * Cleared stale `nodestack_token` / `nb_token` entries from `localStorage` in the Admin UI `init()` flow whenever `hasAdmins` is `false`, skipped attaching `Authorization` headers on `auth-with-password` and `create-initial` requests, and recognized `'Invalid or expired authentication token'` for automatic session cleanup.
+  * Updated `AuthMiddleware.handle()` to allow initial setup routes (`isInitialSetupRequest(req)`) through when `!hasAdmins` even if a stale/expired Bearer token header is present, while keeping immediate `401` rejection active once an admin exists.
+  * Added regression coverage in `tests/auth-middleware.test.ts`.
+
+---
+
 ## [2.10.0] - 2026-12-09
 
 Release v2.10.0 unifies NodeStack configuration and runtime data under a single `.nodestack/` directory (`config.json`, `.gitignore`, and `data/`), introduces a zero-config global default (`~/.nodestack/data`) so `npx @nodestackapp/server` runs anywhere without a prior `init` step, and adds a highlighted startup tip when running on the global default.

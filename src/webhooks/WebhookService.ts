@@ -635,7 +635,7 @@ export class WebhookService {
 
     // Prepare Request Headers
     const requestHeaders: Record<string, string> = {
-      'User-Agent': 'NodeStack-Webhooks/2.10.0',
+      'User-Agent': 'NodeStack-Webhooks/2.10.1',
       ...(webhook.headers || {}),
     };
 
