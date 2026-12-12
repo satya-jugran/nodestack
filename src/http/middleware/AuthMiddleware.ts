@@ -182,13 +182,26 @@ export class AuthMiddleware {
         return false;
       };
 
+      const verifyAndAttachExternal = async (): Promise<void> => {
+        if (!verifiedExternalAuth) {
+          throw new Error('External OIDC verifier is not configured for this application');
+        }
+        const extClaims = await verifiedExternalAuth.verify(token!, req);
+        if (appScope?.identities && extClaims.issuer && extClaims.subject) {
+          const identity = await appScope.identities.resolveOrCreate(
+            extClaims.issuer,
+            extClaims.subject,
+            extClaims.email
+          );
+          extClaims.identityId = identity.id;
+        }
+        req.auth = extClaims;
+        usedExternalAuth = true;
+      };
+
       if (authMode === 'external_oidc') {
         try {
-          if (!verifiedExternalAuth) {
-            throw new Error('External OIDC verifier is not configured for this application');
-          }
-          req.auth = await verifiedExternalAuth.verify(token, req);
-          usedExternalAuth = true;
+          await verifyAndAttachExternal();
         } catch (err: any) {
           authError = err;
           await trySuperAdminFallback(false);
@@ -209,8 +222,7 @@ export class AuthMiddleware {
 
         if (routeToExternal && verifiedExternalAuth) {
           try {
-            req.auth = await verifiedExternalAuth.verify(token, req);
-            usedExternalAuth = true;
+            await verifyAndAttachExternal();
           } catch (err: any) {
             authError = err;
             await trySuperAdminFallback(false);

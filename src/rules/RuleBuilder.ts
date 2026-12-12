@@ -36,6 +36,7 @@ export const SUPPORTED_OPERATORS: OperatorOption[] = [
 
 export const COMMON_AUTH_FIELDS = [
   { value: '@request.auth.id', label: '@request.auth.id (User ID)' },
+  { value: '@request.auth.identityId', label: '@request.auth.identityId (Internal Identity ID)' },
   { value: '@request.auth.email', label: '@request.auth.email (User Email)' },
   { value: '@request.auth.role', label: '@request.auth.role (User Role)' },
   { value: '@request.auth.roles', label: '@request.auth.roles (Roles Array)' },

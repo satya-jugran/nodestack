@@ -13,6 +13,7 @@ import { RuleEngine } from '../rules/RuleEngine';
 import { AuthService } from '../auth/AuthService';
 import { ApiKeyService } from '../auth/ApiKeyService';
 import { ExternalOidcVerifier } from '../auth/ExternalOidcVerifier';
+import { ExternalIdentityService, EXTERNAL_IDENTITIES_COLLECTION } from '../auth/ExternalIdentityService';
 import { FileStorageService } from '../files/FileStorageService';
 import { RealtimeService } from '../realtime/RealtimeService';
 import { LogService } from '../logger/LogService';
@@ -46,6 +47,7 @@ export class AppScope {
   public readonly ruleEngine: RuleEngine;
   public readonly auth: AuthService;
   public readonly apiKeys: ApiKeyService;
+  public readonly identities: ExternalIdentityService;
   public externalAuth?: ExternalOidcVerifier;
   public readonly files: FileStorageService;
   public readonly realtime: RealtimeService;
@@ -82,6 +84,7 @@ export class AppScope {
 
     this.fts = new FtsService(this.db);
     this.schema = new SchemaService(this.db, this.fts);
+    this.identities = new ExternalIdentityService(this.db, this.schema);
     this.initPromise = this.doInit();
     this.initPromise.catch(() => {});
 
@@ -238,15 +241,19 @@ export class AppScope {
       this.flows
     );
 
-    // Resync queues, cron, and flow queues after a snapshot restore / demo reset
+    // Resync queues, cron, flow queues, and external identities after a snapshot restore / demo reset
     this.eventBus.on('snapshot:restore', async () => {
       try {
+        this.identities.clearCache();
+        if (this.app.authMode !== 'local') {
+          await this.identities.ensureCollection();
+        }
         this.flows.initTables();
         await this.queue.resetAfterRestore();
         this.flows.syncAllFlowQueues();
         await this.cron.resetAfterRestore();
       } catch (err: any) {
-        console.warn(`[AppScope] Failed to reconcile queues/cron after snapshot:restore: ${err.message}`);
+        console.warn(`[AppScope] Failed to reconcile after snapshot:restore: ${err.message}`);
       }
     });
 
@@ -255,9 +262,15 @@ export class AppScope {
       await this.auditLogs.handleRecordEvent('create', ctx);
     });
     this.eventBus.onRecordAfterUpdate(async (ctx) => {
+      if (ctx.collection === EXTERNAL_IDENTITIES_COLLECTION) {
+        this.identities.invalidateByRecord(ctx.record);
+      }
       await this.auditLogs.handleRecordEvent('update', ctx);
     });
     this.eventBus.onRecordAfterDelete(async (ctx) => {
+      if (ctx.collection === EXTERNAL_IDENTITIES_COLLECTION) {
+        this.identities.invalidateByRecord(ctx.record);
+      }
       await this.auditLogs.handleRecordEvent('delete', ctx);
     });
 
@@ -302,7 +315,7 @@ export class AppScope {
     return undefined;
   }
 
-  public reloadAuthConfig(updatedApp: AppModel): void {
+  public async reloadAuthConfig(updatedApp: AppModel): Promise<void> {
     const prevAuthMode = this.app.authMode || 'local';
     const prevOidcJson = JSON.stringify(this.app.authConfig?.oidc || null);
     const nextAuthMode = updatedApp.authMode || 'local';
@@ -313,7 +326,13 @@ export class AppScope {
     this.externalAuth = this.createExternalAuthVerifier(updatedApp);
 
     if (prevAuthMode !== nextAuthMode || prevOidcJson !== nextOidcJson) {
+      this.identities.clearCache();
       this.realtime.revokeClientsByIdentity({ authProvider: 'external_oidc' });
+    }
+
+    if (nextAuthMode !== 'local') {
+      await this.ensureInitialized();
+      await this.identities.ensureCollection();
     }
   }
 
@@ -341,6 +360,10 @@ export class AppScope {
     await this.db.init();
     this.fts.refreshDriver();
     this.cron?.onDriverSwitched(this.db);
+    this.identities.clearCache();
+    if (this.app.authMode !== 'local') {
+      await this.identities.ensureCollection();
+    }
     await this.logs.getRetentionService()?.ensurePoliciesLoaded(true);
     const cols = await this.schema.getAllCollections();
     await this.fts.syncAll(cols);
@@ -533,6 +556,7 @@ export class AppScope {
     try {
       this.externalAuth?.dispose();
       this.externalAuth = undefined;
+      this.identities.clearCache();
     } catch {
       // ignore
     }

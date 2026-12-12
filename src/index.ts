@@ -108,6 +108,11 @@ export {
   peekUnverifiedJwt,
 } from './auth/ExternalOidcVerifier';
 export {
+  ExternalIdentityService,
+  EXTERNAL_IDENTITIES_COLLECTION,
+  ExternalIdentityRecord,
+} from './auth/ExternalIdentityService';
+export {
   ApiKeyService,
   ApiKeyModel,
   SafeApiKeyModel,

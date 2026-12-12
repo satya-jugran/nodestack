@@ -34,6 +34,7 @@ export interface AuthClaims {
   appId?: string;
   appSlug?: string;
   authProvider?: 'local' | 'external_oidc' | 'api_key';
+  identityId?: string;
   issuer?: string;
   subject?: string;
   roles?: string[];
@@ -66,6 +67,7 @@ const RESERVED_AUTH_CLAIM_KEYS = new Set([
   'appId',
   'appSlug',
   'authProvider',
+  'identityId',
   'issuer',
   'subject',
   'roles',

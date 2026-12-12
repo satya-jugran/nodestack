@@ -316,6 +316,11 @@ describe('RuleBuilder', () => {
         '@request.auth.roles ?= "manager" && @request.auth.scopes ?! "blocked"'
       );
     });
+
+    it('should include @request.auth.identityId in COMMON_AUTH_FIELDS', async () => {
+      const { COMMON_AUTH_FIELDS } = await import('../src/rules/RuleBuilder');
+      expect(COMMON_AUTH_FIELDS.some((f) => f.value === '@request.auth.identityId')).toBe(true);
+    });
   });
 });
 

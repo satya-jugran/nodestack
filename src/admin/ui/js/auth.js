@@ -650,9 +650,13 @@ function renderAuthView() {
                   <div style="display: flex; flex-direction: column; gap: 6px;">
                     <code class="auth-ref-code">@request.auth.id != ""</code>
                     <code class="auth-ref-code">owner_id = @request.auth.id</code>
+                    <code class="auth-ref-code">owner = @request.auth.identityId</code>
                     <code class="auth-ref-code">@request.auth.scopes ?= "orders:write"</code>
                     <code class="auth-ref-code">@request.auth.roles ?= "manager"</code>
                   </div>
+                  <p style="font-size: 11.5px; color: var(--text-muted); line-height: 1.45; margin: 8px 0 0 0;">
+                    External OIDC &amp; Hybrid apps auto-provision the <code>_identities</code> system table (<code>id ↔ (issuer, subject)</code>) for native <code>relation</code> fields and <code>?expand=</code>.
+                  </p>
                 </div>
               </div>
             </aside>
@@ -715,6 +719,9 @@ async function handleAuthPageSave(event) {
       updateAppSwitcherUI();
     }
     updateSidebarAuthBadge();
+    if (typeof loadCollections === 'function') {
+      await loadCollections();
+    }
 
     if (typeof toast === 'function') {
       toast(`Authentication settings saved for '${updated?.name || activeApp.name || targetSlug}'`, 'success');

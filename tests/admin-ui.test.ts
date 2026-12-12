@@ -1972,6 +1972,8 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     await win.selectNav('auth', false);
     expect(doc.getElementById('page-view-auth')?.style.display).toBe('block');
     expect(doc.getElementById('auth-tab-identity')?.classList.contains('active')).toBe(true);
+    expect(doc.getElementById('page-view-auth')?.textContent).toContain('_identities');
+    expect(doc.getElementById('page-view-auth')?.textContent).toContain('@request.auth.identityId');
 
     expect((doc.getElementById('auth-page-auth-mode-external') as HTMLInputElement).checked).toBe(true);
     expect((doc.getElementById('auth-page-oidc-issuer') as HTMLInputElement).value).toBe('https://auth.example.com/p1');
@@ -2053,6 +2055,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(html).toContain('@request.auth.scopes');
     expect(html).toContain('@request.auth.roles');
     expect(html).toContain('@request.auth.actor.sub');
+    expect(html).toContain('@request.auth.identityId');
   });
 });
 

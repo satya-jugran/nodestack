@@ -639,7 +639,7 @@ export class AppManager {
     const updated = await this.registry.updateApp(slugOrId, dto);
     const cached = this.appCache.get(updated.slug) || this.appCache.get(updated.id);
     if (cached) {
-      cached.reloadAuthConfig(updated);
+      await cached.reloadAuthConfig(updated);
     }
     return updated;
   }

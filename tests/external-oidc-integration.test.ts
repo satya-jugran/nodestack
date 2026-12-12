@@ -689,4 +689,230 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       expect(restoreDefault.statusCode).toBe(200);
     }
   });
+
+  it('auto-provisions _identities system collection, populates @request.auth.identityId, supports relation + expand, and syncs on mode switch', async () => {
+    const scopeA = await app.apps.getAsync('tenant-a');
+    const scopeLocal = await app.apps.getAsync('local-app');
+
+    // 1. local-app does NOT have _identities; tenant-a DOES
+    const localIdentities = await scopeLocal.schema.getCollection('_identities');
+    expect(localIdentities).toBeUndefined();
+
+    const identitiesCol = await scopeA.schema.getCollection('_identities');
+    expect(identitiesCol).toBeDefined();
+    expect(identitiesCol!.system).toBe(true);
+
+    // 2. Authenticate with a non-alphanumeric IdP sub (e.g. auth0|user:99@example.com)
+    const complexSub = 'auth0|user:99@example.com';
+    activeIntrospectSet.add('jti_ident_1');
+    const token1 = await mintIdpToken(
+      { sub: complexSub, email: 'auth0user@example.com', scope: 'deals:write' },
+      { jti: 'jti_ident_1' }
+    );
+
+    activeIntrospectSet.add('jti_ident_other');
+    const otherToken = await mintIdpToken(
+      { sub: 'auth0|user:other', email: 'other@example.com', scope: 'deals:write' },
+      { jti: 'jti_ident_other' }
+    );
+
+    // Concurrent calls should safely provision a single _identities row
+    const [list1a, list1b] = await Promise.all([
+      app.server.inject({
+        method: 'GET',
+        url: '/api/collections/_identities/records',
+        headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
+      }),
+      app.server.inject({
+        method: 'GET',
+        url: '/api/collections/_identities/records',
+        headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
+      }),
+    ]);
+    expect(list1a.statusCode).toBe(200);
+    expect(list1b.statusCode).toBe(200);
+    const itemsA = JSON.parse(list1a.body).items;
+    const itemsB = JSON.parse(list1b.body).items;
+    expect(itemsA).toHaveLength(1);
+    expect(itemsA[0].id).toMatch(/^id_[0-9a-f]{12}$/);
+    expect(itemsA[0].subject).toBe(complexSub);
+    expect(itemsA[0].email).toBe('auth0user@example.com');
+    expect(itemsB[0].id).toBe(itemsA[0].id);
+
+    const identityId1 = itemsA[0].id;
+
+    // Non-admin writes on _identities must be denied (createRule/updateRule/deleteRule = null)
+    const mutDenied = await app.server.inject({
+      method: 'POST',
+      url: '/api/collections/_identities/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
+      payload: { identityKey: 'k', issuer: 'i', subject: 's' },
+    });
+    expect(mutDenied.statusCode).toBe(403);
+
+    // Second user sees only their own identity row
+    const otherList = await app.server.inject({
+      method: 'GET',
+      url: '/api/collections/_identities/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${otherToken}` },
+    });
+    expect(otherList.statusCode).toBe(200);
+    const otherItems = JSON.parse(otherList.body).items;
+    expect(otherItems).toHaveLength(1);
+    expect(otherItems[0].id).not.toBe(identityId1);
+
+    // 3. User collection with relation -> _identities, RLS owner = @request.auth.identityId, and ?expand=owner
+    await scopeA.schema.createCollection({
+      name: 'accounts',
+      type: 'base',
+      listRule: 'owner = @request.auth.identityId',
+      viewRule: 'owner = @request.auth.identityId',
+      createRule: 'owner = @request.auth.identityId',
+      updateRule: 'owner = @request.auth.identityId',
+      deleteRule: 'owner = @request.auth.identityId',
+      schema: [
+        { name: 'title', type: 'text', required: true },
+        { name: 'owner', type: 'relation', required: true, options: { collectionId: identitiesCol!.id } },
+      ],
+    });
+
+    // Reject spoofed owner != @request.auth.identityId
+    const spoofedCreate = await app.server.inject({
+      method: 'POST',
+      url: '/api/collections/accounts/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
+      payload: { title: 'Spoofed', owner: otherItems[0].id },
+    });
+    expect(spoofedCreate.statusCode).toBe(403);
+
+    const createAcc = await app.server.inject({
+      method: 'POST',
+      url: '/api/collections/accounts/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
+      payload: { title: 'Auth0 Workspace', owner: identityId1 },
+    });
+    expect(createAcc.statusCode).toBe(201);
+
+    const expandRes = await app.server.inject({
+      method: 'GET',
+      url: '/api/collections/accounts/records?expand=owner',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
+    });
+    expect(expandRes.statusCode).toBe(200);
+    const expandedItems = JSON.parse(expandRes.body).items;
+    expect(expandedItems).toHaveLength(1);
+    expect(expandedItems[0].expand?.owner?.id).toBe(identityId1);
+    expect(expandedItems[0].expand?.owner?.subject).toBe(complexSub);
+
+    // 4. Admin delete invalidates identity cache so next request re-provisions a fresh _identities record
+    const delIdentity = await app.server.inject({
+      method: 'DELETE',
+      url: `/api/collections/_identities/records/${identityId1}`,
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
+    });
+    expect(delIdentity.statusCode).toBe(204);
+
+    const reList = await app.server.inject({
+      method: 'GET',
+      url: '/api/collections/_identities/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
+    });
+    expect(reList.statusCode).toBe(200);
+    const reItems = JSON.parse(reList.body).items;
+    expect(reItems).toHaveLength(1);
+    expect(reItems[0].id).toMatch(/^id_[0-9a-f]{12}$/);
+    expect(reItems[0].id).not.toBe(identityId1);
+
+    // 5. Switching local-app to external_oidc immediately provisions _identities
+    const switchLocal = await app.server.inject({
+      method: 'PATCH',
+      url: '/api/apps/local-app',
+      headers: { Authorization: `Bearer ${superAdminToken}` },
+      payload: {
+        authMode: 'external_oidc',
+        authConfig: {
+          oidc: {
+            issuer: `${idpBaseUrl}/proj_1`,
+            audience: 'urn:witsflow:app:local-app',
+          },
+        },
+      },
+    });
+    expect(switchLocal.statusCode).toBe(200);
+    const provisionedLocalIdentities = await scopeLocal.schema.getCollection('_identities');
+    expect(provisionedLocalIdentities).toBeDefined();
+    expect(provisionedLocalIdentities!.system).toBe(true);
+
+    // 6. Out-of-band SQL row deletion + cached UPDATE path (changes === 0) evicts ghost ID and re-provisions
+    const freshList = await app.server.inject({
+      method: 'GET',
+      url: '/api/collections/_identities/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
+    });
+    expect(freshList.statusCode).toBe(200);
+    const ghostId = JSON.parse(freshList.body).items[0].id;
+
+    await scopeA.db.run('DELETE FROM _identities WHERE id = ?', ghostId);
+    activeIntrospectSet.add('jti_ident_email_change');
+    const tokenEmailChanged = await mintIdpToken(
+      { sub: complexSub, email: 'updated-email@example.com', scope: 'deals:write' },
+      { jti: 'jti_ident_email_change' }
+    );
+    const recoveredList = await app.server.inject({
+      method: 'GET',
+      url: '/api/collections/_identities/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${tokenEmailChanged}` },
+    });
+    expect(recoveredList.statusCode).toBe(200);
+    const recoveredItems = JSON.parse(recoveredList.body).items;
+    expect(recoveredItems).toHaveLength(1);
+    expect(recoveredItems[0].id).toMatch(/^id_[0-9a-f]{12}$/);
+    expect(recoveredItems[0].id).not.toBe(ghostId);
+    expect(recoveredItems[0].email).toBe('updated-email@example.com');
+
+    const recoveredId = recoveredItems[0].id;
+
+    // 7. Key edit cache eviction: invalidateByRecord clears old key when key fields change for existing id
+    scopeA.identities.invalidateByRecord({
+      id: recoveredId,
+      identityKey: 'new_edited_key',
+      issuer: `${idpBaseUrl}/proj_1`,
+      subject: 'edited_sub',
+    });
+
+    // 8. snapshot:restore clears identity cache and re-ensures _identities if missing from restored DB
+    await scopeA.db.exec('DROP TABLE IF EXISTS _identities');
+    await scopeA.db.run('DELETE FROM _collections WHERE name = ?', '_identities');
+    await scopeA.eventBus.emit('snapshot:restore', {});
+
+    const restoredCol = await scopeA.schema.getCollection('_identities');
+    expect(restoredCol).toBeDefined();
+    expect(restoredCol!.system).toBe(true);
+
+    const postRestoreList = await app.server.inject({
+      method: 'GET',
+      url: '/api/collections/_identities/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${tokenEmailChanged}` },
+    });
+    expect(postRestoreList.statusCode).toBe(200);
+    const postRestoreItems = JSON.parse(postRestoreList.body).items;
+    expect(postRestoreItems).toHaveLength(1);
+    expect(postRestoreItems[0].id).toMatch(/^id_[0-9a-f]{12}$/);
+    expect(postRestoreItems[0].id).not.toBe(recoveredId);
+
+    // 9. DB driver switch re-init (`scope.init(true)`) clears ensurePromise/cache and re-ensures _identities
+    await scopeA.db.exec('DROP TABLE IF EXISTS _identities');
+    await scopeA.db.run('DELETE FROM _collections WHERE name = ?', '_identities');
+    await scopeA.init(true);
+
+    const postSwitchCol = await scopeA.schema.getCollection('_identities');
+    expect(postSwitchCol).toBeDefined();
+    const postSwitchList = await app.server.inject({
+      method: 'GET',
+      url: '/api/collections/_identities/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${tokenEmailChanged}` },
+    });
+    expect(postSwitchList.statusCode).toBe(200);
+    expect(JSON.parse(postSwitchList.body).items).toHaveLength(1);
+  });
 });

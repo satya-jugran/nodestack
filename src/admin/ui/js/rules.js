@@ -470,7 +470,8 @@
 
     function getDynamicAuthFieldOptions() {
       const authFields = [
-        { val: '@request.auth.id', label: '@request.auth.id (User ID)' },
+        { val: '@request.auth.id', label: '@request.auth.id (User ID / OIDC sub)' },
+        { val: '@request.auth.identityId', label: '@request.auth.identityId (Internal Identity ID)' },
         { val: '@request.auth.email', label: '@request.auth.email (User Email)' },
         { val: '@request.auth.roles', label: '@request.auth.roles (Token Roles)' },
         { val: '@request.auth.scopes', label: '@request.auth.scopes (Token Scopes)' },
