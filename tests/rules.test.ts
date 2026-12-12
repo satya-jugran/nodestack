@@ -556,5 +556,69 @@ describe('RuleEngine', () => {
       expect(viewedPublic.id).toBe(publicNote.id);
     });
   });
+
+  describe('Exact Array / Token Membership Operators (?= and ?!) & Nested Paths', () => {
+    it('evaluates ?= and ?! accurately without substring privilege escalation', () => {
+      const adminViewerAuth = {
+        id: 'usr_av',
+        roles: ['admin_viewer', 'member'],
+        scopes: ['orders:read', 'orders:write_draft'],
+        actor: { sub: 'agent_42' },
+        isAdmin: false,
+      };
+      const managerAuth = {
+        id: 'usr_mgr',
+        roles: ['manager', 'member'],
+        scopes: 'orders:read orders:write',
+        actor: { sub: 'admin_99' },
+        isAdmin: false,
+      };
+
+      // Substring trap must NOT match
+      expect(engine.evaluate('@request.auth.roles ?= "admin"', { auth: adminViewerAuth })).toBe(false);
+      expect(engine.evaluate('@request.auth.scopes ?= "orders:write"', { auth: adminViewerAuth })).toBe(false);
+      expect(engine.evaluate('@request.auth.roles ?! "admin"', { auth: adminViewerAuth })).toBe(true);
+
+      // Exact array and whitespace-delimited string matches
+      expect(engine.evaluate('@request.auth.roles ?= "member"', { auth: adminViewerAuth })).toBe(true);
+      expect(engine.evaluate('@request.auth.roles ?= "manager"', { auth: managerAuth })).toBe(true);
+      expect(engine.evaluate('@request.auth.scopes ?= "orders:write"', { auth: managerAuth })).toBe(true);
+      expect(engine.evaluate('@request.auth.scopes ?! "orders:delete"', { auth: managerAuth })).toBe(true);
+
+      // Nested path traversal (@request.auth.actor.sub)
+      expect(engine.evaluate('@request.auth.actor.sub = "agent_42"', { auth: adminViewerAuth })).toBe(true);
+      expect(engine.evaluate('@request.auth.actor.sub = "other"', { auth: adminViewerAuth })).toBe(false);
+    });
+
+    it('fails closed on anonymous requests for both ?= and ?!', () => {
+      expect(engine.evaluate('@request.auth.roles ?= "member"', { auth: null })).toBe(false);
+      expect(engine.evaluate('@request.auth.roles ?! "banned"', { auth: null })).toBe(false);
+      expect(engine.evaluate('@request.auth.scopes ?! "admin"', {})).toBe(false);
+    });
+
+    it('supports ?= and ?! in buildListFilter() including OR short-circuiting for managers', () => {
+      const schemaFields = new Set(['id', 'owner_id', 'title', 'status']);
+      const rule = 'owner_id = @request.auth.id || @request.auth.roles ?= "manager"';
+
+      const managerCtx = {
+        auth: { id: 'sub_mgr', roles: ['manager'], isAdmin: false },
+      };
+      const memberCtx = {
+        auth: { id: 'sub_mem', roles: ['member'], isAdmin: false },
+      };
+
+      // Manager short-circuits the OR branch -> allowed with no row filter
+      expect(engine.buildListFilter(rule, managerCtx, schemaFields)).toEqual({ allowed: true });
+
+      // Regular member gets row-level owner_id filter
+      expect(engine.buildListFilter(rule, memberCtx, schemaFields)).toEqual({
+        allowed: true,
+        filter: "owner_id = 'sub_mem'",
+      });
+
+      // Anonymous user is denied
+      expect(engine.buildListFilter(rule, { auth: null }, schemaFields)).toEqual({ allowed: false });
+    });
+  });
 });
 

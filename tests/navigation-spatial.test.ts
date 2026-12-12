@@ -215,7 +215,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
         { id: 'nav-flows', label: 'Flows' },
         { id: 'nav-queues', label: 'Queues' },
         { id: 'nav-schedules', label: 'Schedules' },
-        { id: 'nav-api-keys', label: 'API Keys' },
+        { id: 'nav-auth', label: 'Authentication' },
         { id: 'nav-plugins', label: 'Plugins' },
         { id: 'nav-snapshots', label: 'Snapshots' },
         { id: 'sidebar-database-link', label: 'Database' },

@@ -117,3 +117,52 @@ export function loadOrCreateSecret(secretFilePath: string): string {
   }
 }
 
+const ENCRYPTED_SECRET_PREFIX = 'enc:v1:';
+
+/**
+ * Derive a 32-byte AES-256 encryption key from a secret seed and salt.
+ */
+export function deriveEncryptionKey(secret: string, salt: string): Buffer {
+  return crypto.scryptSync(secret || 'nodestack-fallback-secret-seed', salt, 32);
+}
+
+/**
+ * Check whether a string uses NodeStack's versioned encrypted secret envelope.
+ */
+export function isEncryptedSecretValue(val: string | undefined | null): boolean {
+  return typeof val === 'string' && val.startsWith(ENCRYPTED_SECRET_PREFIX);
+}
+
+/**
+ * Encrypt a plaintext secret string using AES-256-GCM.
+ */
+export function encryptSecretValue(plaintext: string, key: Buffer): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  let encrypted = cipher.update(plaintext, 'utf8', 'hex');
+  encrypted += cipher.final('hex');
+  const authTag = cipher.getAuthTag().toString('hex');
+  return `${ENCRYPTED_SECRET_PREFIX}${iv.toString('hex')}:${authTag}:${encrypted}`;
+}
+
+/**
+ * Decrypt a secret string previously encrypted with encryptSecretValue().
+ */
+export function decryptSecretValue(encoded: string, key: Buffer): string {
+  if (!isEncryptedSecretValue(encoded)) {
+    throw new Error('Invalid encrypted secret format');
+  }
+  const rest = encoded.slice(ENCRYPTED_SECRET_PREFIX.length);
+  const parts = rest.split(':');
+  if (parts.length !== 3) {
+    throw new Error('Malformed encrypted secret payload');
+  }
+  const [ivHex, authTagHex, cipherHex] = parts;
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(authTagHex, 'hex'));
+  let decrypted = decipher.update(cipherHex, 'hex', 'utf8');
+  decrypted += decipher.final('utf8');
+  return decrypted;
+}
+
+

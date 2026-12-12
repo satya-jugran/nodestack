@@ -147,19 +147,31 @@ export class SsrfGuard {
     );
   }
 
+  private static isIpv4MappedLinkLocal(v6Blocks: number[]): boolean {
+    return (
+      v6Blocks.slice(0, 5).every((b) => b === 0) &&
+      v6Blocks[5] === 0xffff &&
+      v6Blocks[6] === 0xa9fe
+    );
+  }
+
   public static isCloudMetadata(ipOrHost: string): boolean {
     let clean = ipOrHost.trim().toLowerCase();
     if (clean.startsWith('[') && clean.endsWith(']')) {
       clean = clean.slice(1, -1);
     }
-    return (
+    if (
       clean === '169.254.169.254' ||
       clean.startsWith('169.254.') ||
       clean === '::ffff:169.254.169.254' ||
       /^::ffff:169\.254\./i.test(clean) ||
       clean === 'metadata.google.internal' ||
       clean === 'instance-data'
-    );
+    ) {
+      return true;
+    }
+    const v6Blocks = SsrfGuard.parseIpv6(clean);
+    return Boolean(v6Blocks && SsrfGuard.isIpv4MappedLinkLocal(v6Blocks));
   }
 
     public static isPrivateIp(ip: string): boolean {
@@ -260,10 +272,25 @@ export class SsrfGuard {
    * 3. Domain must match allowlist if configured
    * 4. DNS resolution must not resolve to any private/internal IP
    */
+  public static isLinkLocalIp(ip: string): boolean {
+    let clean = ip.trim().toLowerCase();
+    if (clean.startsWith('[') && clean.endsWith(']')) {
+      clean = clean.slice(1, -1);
+    }
+    if (/^169\.254\./.test(clean) || /^::ffff:169\.254\./i.test(clean)) {
+      return true;
+    }
+    const v6Blocks = SsrfGuard.parseIpv6(clean);
+    if (v6Blocks && ((v6Blocks[0] & 0xffc0) === 0xfe80 || SsrfGuard.isIpv4MappedLinkLocal(v6Blocks))) {
+      return true;
+    }
+    return false;
+  }
+
   public static async validateUrl(
     rawUrl: string,
     allowedDomains?: string[],
-    options?: { isCustomFetch?: boolean; allowLoopback?: boolean }
+    options?: { isCustomFetch?: boolean; allowLoopback?: boolean; allowPrivateForAllowedDomains?: boolean }
   ): Promise<URL> {
     let parsed: URL;
     try {
@@ -282,8 +309,14 @@ export class SsrfGuard {
       : rawHostname;
 
     const allowLoopback = Boolean(options?.allowLoopback || process.env.ALLOW_LOCAL_WEBHOOKS === 'true');
+    const allowExplicitPrivateHost = Boolean(
+      options?.allowPrivateForAllowedDomains &&
+      Array.isArray(allowedDomains) &&
+      allowedDomains.length > 0 &&
+      SsrfGuard.isAllowedDomain(hostname, allowedDomains)
+    );
 
-    if (SsrfGuard.isCloudMetadata(hostname)) {
+    if (SsrfGuard.isCloudMetadata(hostname) || SsrfGuard.isLinkLocalIp(hostname)) {
       throw new SsrfGuardError(`Direct access to private or metadata IP '${hostname}' is prohibited`);
     }
 
@@ -299,7 +332,8 @@ export class SsrfGuard {
 
     // Direct IP check if hostname is already an IP literal
     if (SsrfGuard.isPrivateIp(hostname)) {
-      if (!allowLoopback || !SsrfGuard.isLoopbackIp(hostname)) {
+      const permittedByLoopback = allowLoopback && SsrfGuard.isLoopbackIp(hostname);
+      if (!permittedByLoopback && !allowExplicitPrivateHost) {
         throw new SsrfGuardError(`Direct access to private or metadata IP '${hostname}' is prohibited`);
       }
     }
@@ -310,13 +344,14 @@ export class SsrfGuard {
       try {
         lookupResult = await dnsLookup(hostname, { all: true });
         for (const entry of lookupResult) {
-          if (SsrfGuard.isCloudMetadata(entry.address)) {
+          if (SsrfGuard.isCloudMetadata(entry.address) || SsrfGuard.isLinkLocalIp(entry.address)) {
             throw new SsrfGuardError(
               `Host '${hostname}' resolves to cloud metadata IP '${entry.address}'`
             );
           }
           if (SsrfGuard.isPrivateIp(entry.address)) {
-            if (!allowLoopback || !SsrfGuard.isLoopbackIp(entry.address)) {
+            const permittedByLoopback = allowLoopback && SsrfGuard.isLoopbackIp(entry.address);
+            if (!permittedByLoopback && !allowExplicitPrivateHost) {
               throw new SsrfGuardError(
                 `Host '${hostname}' resolves to private/prohibited IP '${entry.address}'`
               );
@@ -351,7 +386,8 @@ export class SsrfGuard {
   public static createGuardedFetch(
     allowedDomains?: string[],
     timeoutMs = 10000,
-    customFetch?: typeof fetch
+    customFetch?: typeof fetch,
+    options?: { allowLoopback?: boolean; allowPrivateForAllowedDomains?: boolean }
   ) {
     return async (url: string, init?: any) => {
       let currentUrl = url;
@@ -363,6 +399,8 @@ export class SsrfGuard {
       while (true) {
         const validated = await SsrfGuard.validateUrl(currentUrl, allowedDomains, {
           isCustomFetch: Boolean(customFetch),
+          allowLoopback: options?.allowLoopback,
+          allowPrivateForAllowedDomains: options?.allowPrivateForAllowedDomains,
         });
         if (originalOrigin === null) {
           originalOrigin = validated.origin;

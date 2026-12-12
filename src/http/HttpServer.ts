@@ -140,6 +140,7 @@ export class HttpServer {
 
     this.app = fastify({
       logger: false,
+      trustProxy: config.trustProxy,
     });
 
     this.setupLogContextHook();
@@ -686,6 +687,7 @@ export class HttpServer {
       if (error instanceof AppError) {
         return reply.status(error.statusCode).send({
           statusCode: error.statusCode,
+          ...(error.code ? { code: error.code } : {}),
           message: error.message,
           data: error.data,
         });
@@ -853,6 +855,9 @@ export class HttpServer {
     );
     app.delete('/api/apps/:appId/collections/:collection/records/:id/external-auths/:provider', (req: any, reply) =>
       this.authController.unlinkExternalAuth(req, reply)
+    );
+    app.get('/api/apps/:appId/auth/config', (req: any, reply) =>
+      this.authController.getAuthConfig(req, reply)
     );
 
     // Scoped API Keys & Service Accounts
@@ -1164,6 +1169,7 @@ export class HttpServer {
       }
     };
 
+    app.get('/api/auth/config', (req, reply) => this.authController.getAuthConfig(req, reply));
     app.get('/api/admins/has-admins', (req, reply) => this.authController.hasAdmins(req, reply));
     app.post('/api/admins', { preHandler: [registrationRateLimit, requireAdminOrInitialAuth] }, (req, reply) =>
       this.authController.createAdmin(req, reply)

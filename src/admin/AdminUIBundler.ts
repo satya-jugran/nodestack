@@ -66,6 +66,7 @@ export class AdminUIBundler {
         'flows-designer-diagram.js',
         'queues.js',
         'cron.js',
+        'auth.js',
         'api-keys.js',
         'database.js',
         'app.js',

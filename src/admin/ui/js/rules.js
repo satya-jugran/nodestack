@@ -101,7 +101,7 @@
         clean = clean.slice(1, -1).trim();
       }
 
-      const operators = ['!=', '>=', '<=', '=', '>', '<', '~'];
+      const operators = ['!=', '>=', '<=', '?=', '?!', '=', '>', '<', '~'];
       for (const op of operators) {
         const idx = findOperatorIndexClient(clean, op);
         if (idx !== -1) {
@@ -162,7 +162,7 @@
           if (char === '(') depth++;
           else if (char === ')') depth--;
           else if (depth === 0 && str.startsWith(op, i)) {
-            if (op === '=' && i > 0 && (str[i - 1] === '!' || str[i - 1] === '<' || str[i - 1] === '>')) {
+            if (op === '=' && i > 0 && (str[i - 1] === '!' || str[i - 1] === '<' || str[i - 1] === '>' || str[i - 1] === '?')) {
               continue;
             }
             return i;
@@ -415,6 +415,8 @@
                     <option value="<" ${clause.operator === '<' ? 'selected' : ''}>< (Less than)</option>
                     <option value="<=" ${clause.operator === '<=' ? 'selected' : ''}><= (Less or equal)</option>
                     <option value="~" ${clause.operator === '~' ? 'selected' : ''}>~ (Contains / Like)</option>
+                    <option value="?=" ${clause.operator === '?=' ? 'selected' : ''}>?= (Contains exact item)</option>
+                    <option value="?!" ${clause.operator === '?!' ? 'selected' : ''}>?! (Does not contain item)</option>
                   </select>
 
                   <div>
@@ -447,9 +449,12 @@
               <span style="font-size:11px; color:var(--text-muted);">Insert tokens:</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '@request.auth.id')">@request.auth.id</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '@request.auth.email')">@request.auth.email</span>
+              <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '@request.auth.roles')">@request.auth.roles</span>
+              <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '@request.auth.scopes')">@request.auth.scopes</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', 'id')">id</span>
               ${schemaFieldNames.map(fn => `<span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '${fn}')">${fn}</span>`).join('')}
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '!= \"\"')">!= ""</span>
+              <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', ' ?= ')">?=</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', ' && ')">&&</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', ' || ')">||</span>
             </div>
@@ -467,6 +472,10 @@
       const authFields = [
         { val: '@request.auth.id', label: '@request.auth.id (User ID)' },
         { val: '@request.auth.email', label: '@request.auth.email (User Email)' },
+        { val: '@request.auth.roles', label: '@request.auth.roles (Token Roles)' },
+        { val: '@request.auth.scopes', label: '@request.auth.scopes (Token Scopes)' },
+        { val: '@request.auth.actor.sub', label: '@request.auth.actor.sub (Delegated Actor ID)' },
+        { val: '@request.auth.authProvider', label: '@request.auth.authProvider (Auth Provider)' },
         { val: '@request.auth.collection', label: '@request.auth.collection (Auth Table Name)' },
         { val: '@request.auth.verified', label: '@request.auth.verified (Email Verified)' },
         { val: '@request.auth.role', label: '@request.auth.role (User Role)' },
@@ -899,6 +908,8 @@
                       <option value="<" ${clause.operator === '<' ? 'selected' : ''}>< (Less than)</option>
                       <option value="<=" ${clause.operator === '<=' ? 'selected' : ''}><= (Less or equal)</option>
                       <option value="~" ${clause.operator === '~' ? 'selected' : ''}>~ (Contains)</option>
+                      <option value="?=" ${clause.operator === '?=' ? 'selected' : ''}>?= (Contains exact item)</option>
+                      <option value="?!" ${clause.operator === '?!' ? 'selected' : ''}>?! (Does not contain item)</option>
                     </select>
                     <div>
                       <input type="text" class="form-input" aria-label="Condition value ${idx + 1}" style="width:100%; font-family:var(--font-mono); font-size:12px;" list="${datalistId}" value="${escapeHtml(clause.value)}" placeholder='e.g. "editor" or true' oninput="onStandaloneValChange('${editorId}', ${idx}, this.value)">
@@ -1063,6 +1074,7 @@
     }
 
     if (typeof window !== 'undefined') {
+      window.parseClientRuleExpression = parseClientRuleExpression;
       window.getDynamicAuthFieldOptions = getDynamicAuthFieldOptions;
       window.initStandaloneRule = initStandaloneRule;
       window.getStandaloneRuleValue = getStandaloneRuleValue;

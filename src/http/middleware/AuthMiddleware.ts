@@ -1,6 +1,7 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { AuthService, AuthClaims } from '../../auth/AuthService';
 import { ApiKeyService, hasScope, hasQueueScope } from '../../auth/ApiKeyService';
+import { peekUnverifiedJwt } from '../../auth/ExternalOidcVerifier';
 import type { RealtimeAuthRevalidator } from '../../realtime/RealtimeService';
 
 const requestAuthRevalidators = new WeakMap<FastifyRequest, RealtimeAuthRevalidator>();
@@ -101,6 +102,7 @@ export class AuthMiddleware {
             scopes: key.scopes,
             allowedIps: key.allowedIps,
             appId: verifiedInTenant ? appScope?.app?.id : undefined,
+            authProvider: 'api_key',
           };
           const expectedSecretHash = key.secretHash;
           requestAuthRevalidators.set(req, (claims) =>
@@ -116,11 +118,14 @@ export class AuthMiddleware {
       return;
     }
 
-    // 2. Standard JWT Authentication (Bearer <jwt> or ?token=<jwt>)
+    // 2. Standard JWT / DPoP Authentication (Bearer <jwt>, DPoP <jwt>, or ?token=<jwt>)
     let token: string | undefined;
+    let usedDpopScheme = false;
     const authHeader = req.headers.authorization;
-    if (authHeader && (authHeader.startsWith('Bearer ') || authHeader.startsWith('bearer '))) {
-      token = authHeader.substring(7).trim();
+    const authSchemeMatch = authHeader ? authHeader.match(/^(Bearer|DPoP)\s+(.+)$/i) : null;
+    if (authSchemeMatch) {
+      usedDpopScheme = authSchemeMatch[1].toLowerCase() === 'dpop';
+      token = authSchemeMatch[2].trim();
     } else if (req.query && typeof (req.query as any).token === 'string') {
       token = (req.query as any).token.trim();
     } else if (req.url && req.url.includes('?')) {
@@ -135,25 +140,97 @@ export class AuthMiddleware {
     }
 
     if (token) {
-      const authService = this.getAuthService(req);
-      let verifiedAuthService = authService;
-      let authError: any;
-      try {
-        req.auth = await authService.verifyToken(token);
-      } catch (err: any) {
-        authError = err;
-        // Fallback to global authService if scoped verification fails for super-admin tokens
-        if (authService !== this.authService) {
-          try {
-            const adminClaims = await this.authService.verifyToken(token);
-            if (adminClaims && adminClaims.isSuperAdmin) {
-              req.auth = adminClaims;
-              verifiedAuthService = this.authService;
-              authError = undefined;
-            }
-          } catch (adminErr: any) {
-            authError = adminErr || authError;
+      if (usedDpopScheme) {
+        const dpopHeader = req.headers.dpop;
+        if (typeof dpopHeader !== 'string' || !dpopHeader.trim()) {
+          if (reply && !reply.sent) {
+            reply.status(401).send({
+              statusCode: 401,
+              message: 'DPoP proof header is required when using DPoP authorization scheme',
+            });
           }
+          return;
+        }
+      }
+      const appScope = (req as any)?.appScope;
+      const authService = this.getAuthService(req);
+      const authMode = appScope?.app?.authMode || 'local';
+      const allowSuperAdminBypass = appScope?.app?.authConfig?.allowSuperAdminBypass !== false;
+      let verifiedAuthService = authService;
+      let verifiedExternalAuth = appScope?.externalAuth;
+      let usedExternalAuth = false;
+      let authError: any;
+
+      const trySuperAdminFallback = async (alreadyTriedHostAuth: boolean): Promise<boolean> => {
+        if (!allowSuperAdminBypass || alreadyTriedHostAuth) {
+          return false;
+        }
+        try {
+          const adminClaims = await this.authService.verifyToken(token!);
+          if (adminClaims && adminClaims.isSuperAdmin) {
+            req.auth = {
+              ...adminClaims,
+              authProvider: adminClaims.authProvider || 'local',
+            };
+            verifiedAuthService = this.authService;
+            authError = undefined;
+            return true;
+          }
+        } catch {
+          // Keep original authError from the primary verifier
+        }
+        return false;
+      };
+
+      if (authMode === 'external_oidc') {
+        try {
+          if (!verifiedExternalAuth) {
+            throw new Error('External OIDC verifier is not configured for this application');
+          }
+          req.auth = await verifiedExternalAuth.verify(token, req);
+          usedExternalAuth = true;
+        } catch (err: any) {
+          authError = err;
+          await trySuperAdminFallback(false);
+        }
+      } else if (authMode === 'hybrid') {
+        const peek = peekUnverifiedJwt(token);
+        const oidcIssuer = appScope?.app?.authConfig?.oidc?.issuer;
+        const peekAlg = typeof peek?.header?.alg === 'string' ? peek.header.alg.trim() : '';
+        const isAsymmetricAlg = Boolean(
+          peekAlg &&
+          peekAlg.toLowerCase() !== 'none' &&
+          !peekAlg.toUpperCase().startsWith('HS')
+        );
+        const routeToExternal = Boolean(
+          verifiedExternalAuth &&
+          ((oidcIssuer && peek?.payload?.iss === oidcIssuer) || isAsymmetricAlg)
+        );
+
+        if (routeToExternal && verifiedExternalAuth) {
+          try {
+            req.auth = await verifiedExternalAuth.verify(token, req);
+            usedExternalAuth = true;
+          } catch (err: any) {
+            authError = err;
+            await trySuperAdminFallback(false);
+          }
+        } else {
+          try {
+            const claims = await authService.verifyToken(token);
+            req.auth = { ...claims, authProvider: claims.authProvider || 'local' };
+          } catch (err: any) {
+            authError = err;
+            await trySuperAdminFallback(authService === this.authService);
+          }
+        }
+      } else {
+        try {
+          const claims = await authService.verifyToken(token);
+          req.auth = { ...claims, authProvider: claims.authProvider || 'local' };
+        } catch (err: any) {
+          authError = err;
+          await trySuperAdminFallback(authService === this.authService);
         }
       }
 
@@ -171,7 +248,13 @@ export class AuthMiddleware {
         return;
       }
 
-      requestAuthRevalidators.set(req, (claims) => verifiedAuthService.verifyClaims(claims as AuthClaims));
+      if (usedExternalAuth && verifiedExternalAuth) {
+        const extVerifier = verifiedExternalAuth;
+        const rawToken = token;
+        requestAuthRevalidators.set(req, (claims) => extVerifier.revalidateClaims(claims as AuthClaims, rawToken));
+      } else {
+        requestAuthRevalidators.set(req, (claims) => verifiedAuthService.verifyClaims(claims as AuthClaims));
+      }
     }
   }
 
@@ -302,7 +385,7 @@ export class AuthMiddleware {
       const isAuthorized =
         Boolean(req.auth.isAdmin) ||
         Boolean(
-          req.auth.isApiKey &&
+          (req.auth.isApiKey || req.auth.authProvider === 'external_oidc') &&
             (resource === 'queues'
               ? hasQueueScope(req.auth, queueName, action as 'send' | 'read' | 'delete')
               : hasScope(req.auth, resource, action) ||

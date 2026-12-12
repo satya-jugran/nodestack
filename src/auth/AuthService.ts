@@ -33,6 +33,18 @@ export interface AuthClaims {
   allowedIps?: string[];
   appId?: string;
   appSlug?: string;
+  authProvider?: 'local' | 'external_oidc' | 'api_key';
+  issuer?: string;
+  subject?: string;
+  roles?: string[];
+  clientId?: string;
+  jti?: string;
+  amr?: string[];
+  actor?: {
+    sub: string;
+    ticket_ref?: string;
+    act?: any;
+  };
   exp?: number;
   iat?: number;
   [key: string]: any;
@@ -53,6 +65,14 @@ const RESERVED_AUTH_CLAIM_KEYS = new Set([
   'allowedIps',
   'appId',
   'appSlug',
+  'authProvider',
+  'issuer',
+  'subject',
+  'roles',
+  'clientId',
+  'jti',
+  'amr',
+  'actor',
   'exp',
   'iat',
 ]);

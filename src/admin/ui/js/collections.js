@@ -422,8 +422,17 @@ function updateBreadcrumbs() {
     } else {
       crumbs.push({ label: 'Queues', active: true });
     }
-  } else if (state.activeNav === 'api-keys') {
-    crumbs.push({ label: 'API Keys', active: true });
+  } else if (state.activeNav === 'auth') {
+    const subTab = typeof authState !== 'undefined' ? authState.subTab : 'identity';
+    crumbs.push({
+      label: 'Authentication',
+      clickable: true,
+      action: () => {
+        if (typeof switchAuthSubTab === 'function') switchAuthSubTab('identity');
+        else selectNav('auth');
+      }
+    });
+    crumbs.push({ label: subTab === 'api-keys' ? 'API Keys' : 'Identity', active: true });
   } else if (state.activeNav === 'home') {
     crumbs.push({ label: 'Overview', active: true });
   } else if (state.activeNav === 'snapshots') {

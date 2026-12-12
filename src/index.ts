@@ -33,7 +33,17 @@ export {
 export { EventBus } from './core/events/EventBus';
 export * from './core/events/types';
 export * from './core/errors/AppError';
-export { hashSecret, hmacSecret, verifySecret, timingSafeEqualStrings, loadOrCreateSecret } from './core/crypto/secret';
+export {
+  hashSecret,
+  hmacSecret,
+  verifySecret,
+  timingSafeEqualStrings,
+  loadOrCreateSecret,
+  deriveEncryptionKey,
+  encryptSecretValue,
+  decryptSecretValue,
+  isEncryptedSecretValue,
+} from './core/crypto/secret';
 
 // Database
 export { DatabaseService } from './database/DatabaseService';
@@ -91,6 +101,12 @@ export {
 
 // Auth, API Keys & OAuth2
 export { AuthService, AuthClaims, AuthResult, OAuthAuthResult } from './auth/AuthService';
+export {
+  ExternalOidcVerifier,
+  ExternalOidcVerifierOptions,
+  DEFAULT_ALLOWED_OIDC_ALGORITHMS,
+  peekUnverifiedJwt,
+} from './auth/ExternalOidcVerifier';
 export {
   ApiKeyService,
   ApiKeyModel,

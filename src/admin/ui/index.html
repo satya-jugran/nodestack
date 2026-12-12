@@ -78,10 +78,10 @@
           <span>Schedules</span>
           <span class="badge badge-primary" id="sidebar-schedules-count" style="margin-left: auto; font-size: 10px; padding: 1px 6px; display: none;">0</span>
         </div>
-        <div class="sidebar-nav-item" id="nav-api-keys" onclick="selectNav('api-keys')">
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-          <span>API Keys</span>
-          <span class="badge badge-primary" id="sidebar-api-keys-count" style="margin-left: auto; font-size: 10px; padding: 1px 6px; display: none;">0</span>
+        <div class="sidebar-nav-item" id="nav-auth" onclick="selectNav('auth')">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Authentication</span>
+          <span class="badge app-switcher-default-badge" id="sidebar-auth-badge" style="margin-left: auto; font-size: 9.5px; padding: 1px 6px;">Local</span>
         </div>
         <div class="sidebar-nav-item" id="nav-plugins" onclick="selectNav('plugins')">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
@@ -163,9 +163,10 @@
             <button class="btn btn-secondary btn-sm" id="btn-app-switcher" onclick="toggleAppSwitcher(event)" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; font-weight: 600; font-size: 12px; border-radius: 6px; background: var(--bg-card-hover); border: 1px solid var(--border-subtle); cursor: pointer;" title="Switch Active App">
               <span id="app-switcher-icon">⚡</span>
               <span id="app-switcher-label">Default App</span>
+              <span class="badge app-switcher-auth-pill" id="app-switcher-auth-badge" style="display: none;"></span>
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
             </button>
-            <div class="dropdown-menu-popover" id="app-switcher-menu" style="display: none; position: absolute; top: calc(100% + 6px); right: 0; min-width: 220px; z-index: 1000; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; box-shadow: var(--shadow-dropdown); padding: 4px;">
+            <div class="dropdown-menu-popover" id="app-switcher-menu" style="display: none; position: absolute; top: calc(100% + 6px); right: 0; min-width: 240px; z-index: 1000; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; box-shadow: var(--shadow-dropdown); padding: 4px;">
               <div style="padding: 6px 10px 4px 10px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Active Application</div>
               <div id="app-switcher-items" style="max-height: 240px; overflow-y: auto;">
                 <!-- Populated dynamically -->
@@ -347,8 +348,8 @@
         <!-- 3.85 Schedules Page View -->
         <div id="page-view-schedules" class="app-page-view" style="display: none;"></div>
 
-        <!-- 3.9 API Keys Page View -->
-        <div id="page-view-api-keys" class="app-page-view" style="display: none;"></div>
+        <!-- 3.9 Authentication (Identity & API Keys) Page View -->
+        <div id="page-view-auth" class="app-page-view" style="display: none;"></div>
 
         <!-- 5. Demo Snapshots Page View -->
         <div id="page-view-snapshots" class="app-page-view" style="display: none;"></div>
@@ -408,6 +409,7 @@
   <script src="./js/flows-designer-diagram.js"></script>
   <script src="./js/queues.js"></script>
   <script src="./js/cron.js"></script>
+  <script src="./js/auth.js"></script>
   <script src="./js/api-keys.js"></script>
   <script src="./js/database.js"></script>
   <script src="./js/app.js"></script>

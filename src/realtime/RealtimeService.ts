@@ -16,6 +16,7 @@ export interface RealtimeIdentityFilter {
   email?: string;
   isApiKey?: boolean;
   onlySuperAdmin?: boolean;
+  authProvider?: 'local' | 'external_oidc' | 'api_key';
 }
 
 export interface RealtimeClient {
@@ -247,6 +248,18 @@ export class RealtimeService {
     if ((clientAuth.appId ?? null) !== (callerAuth.appId ?? null)) {
       return false;
     }
+    const clientProvider = clientAuth.authProvider || 'local';
+    const callerProvider = callerAuth.authProvider || 'local';
+    if (clientProvider !== callerProvider) {
+      return false;
+    }
+    if (clientProvider === 'external_oidc') {
+      if ((clientAuth.issuer ?? null) !== (callerAuth.issuer ?? null)) {
+        return false;
+      }
+      // Allow refreshed OIDC access tokens (new jti) for the same subject/issuer/app
+      return true;
+    }
     if (clientAuth.tokenKey || callerAuth.tokenKey) {
       if (!clientAuth.tokenKey || !callerAuth.tokenKey || clientAuth.tokenKey !== callerAuth.tokenKey) {
         return false;
@@ -379,6 +392,12 @@ export class RealtimeService {
     if (!client.auth) return false;
     if (filter.onlySuperAdmin && (!client.auth.isSuperAdmin || client.auth.isTenantScoped)) {
       return false;
+    }
+    if (filter.authProvider) {
+      const clientProvider = client.auth.authProvider || (client.auth.isApiKey ? 'api_key' : 'local');
+      if (clientProvider !== filter.authProvider) {
+        return false;
+      }
     }
 
     const cleanEmail = filter.email?.trim().toLowerCase();

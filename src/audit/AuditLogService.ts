@@ -19,6 +19,8 @@ export interface AuditLogEntry {
   authId: string | null;
   authEmail: string | null;
   authCollection: string | null;
+  actorId: string | null;
+  authProvider: string | null;
   isAdmin: boolean;
   ip: string | null;
   userAgent: string | null;
@@ -29,6 +31,7 @@ export interface AuditQueryOptions {
   collection?: string;
   recordId?: string;
   action?: string;
+  authId?: string;
   actorId?: string;
   search?: string;
   page?: number;
@@ -161,10 +164,14 @@ export class AuditLogService {
       const id = `audit_${crypto.randomBytes(8).toString('hex')}`;
       const now = new Date().toISOString();
 
-      const authId = ctx.auth?.id || null;
-      const authEmail = ctx.auth?.email || null;
-      const authCollection = ctx.auth?.collection || null;
-      const isAdmin = ctx.auth?.isAdmin ? 1 : 0;
+      const authObj = ctx.auth as any;
+      const authId = authObj?.id || null;
+      const authEmail = authObj?.email || null;
+      const authCollection = authObj?.collection || null;
+      const actorId = authObj?.actor?.sub ?? null;
+      const authProvider =
+        authObj?.authProvider ?? (authObj?.isApiKey ? 'api_key' : authObj ? 'local' : null);
+      const isAdmin = authObj?.isAdmin ? 1 : 0;
 
       const httpReq = ctx.httpContext;
       const ip = httpReq?.ip || httpReq?.raw?.socket?.remoteAddress || null;
@@ -175,8 +182,8 @@ export class AuditLogService {
       await this.db.prepare(`
         INSERT INTO _audit_logs (
           id, collection, recordId, action, diff, changedFields,
-          authId, authEmail, authCollection, isAdmin, ip, userAgent, created
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          authId, authEmail, authCollection, actorId, authProvider, isAdmin, ip, userAgent, created
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         ctx.collection,
@@ -187,6 +194,8 @@ export class AuditLogService {
         authId,
         authEmail,
         authCollection,
+        actorId,
+        authProvider,
         isAdmin,
         ip,
         userAgent,
@@ -241,8 +250,13 @@ export class AuditLogService {
       params.push(options.action.toLowerCase());
     }
 
-    if (options.actorId) {
+    if (options.authId) {
       whereClauses.push('authId = ?');
+      params.push(options.authId);
+    }
+
+    if (options.actorId) {
+      whereClauses.push('actorId = ?');
       params.push(options.actorId);
     }
 
@@ -273,6 +287,8 @@ export class AuditLogService {
       authId: r.authId || null,
       authEmail: r.authEmail || null,
       authCollection: r.authCollection || null,
+      actorId: r.actorId || null,
+      authProvider: r.authProvider || null,
       isAdmin: Boolean(r.isAdmin),
       ip: r.ip || null,
       userAgent: r.userAgent || null,

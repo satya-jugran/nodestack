@@ -51,6 +51,7 @@ async function fetchApps() {
 function updateAppSwitcherUI() {
   const labelEl = document.getElementById('app-switcher-label');
   const iconEl = document.getElementById('app-switcher-icon');
+  const authPillEl = document.getElementById('app-switcher-auth-badge');
   const itemsContainer = document.getElementById('app-switcher-items');
 
   if (labelEl && state.activeApp) {
@@ -59,8 +60,27 @@ function updateAppSwitcherUI() {
   if (iconEl && state.activeApp) {
     iconEl.textContent = state.activeApp.isDefault ? '⚡' : '🚀';
   }
+  if (authPillEl) {
+    const activeMode = state.activeApp?.authMode || 'local';
+    if (activeMode === 'external_oidc') {
+      authPillEl.textContent = 'OIDC';
+      authPillEl.className = 'badge app-switcher-auth-pill is-oidc';
+      authPillEl.style.display = 'inline-flex';
+    } else if (activeMode === 'hybrid') {
+      authPillEl.textContent = 'Hybrid';
+      authPillEl.className = 'badge app-switcher-auth-pill is-hybrid';
+      authPillEl.style.display = 'inline-flex';
+    } else {
+      authPillEl.textContent = '';
+      authPillEl.className = 'badge app-switcher-auth-pill';
+      authPillEl.style.display = 'none';
+    }
+  }
 
   updateDocsLinks();
+  if (typeof updateSidebarAuthBadge === 'function') {
+    updateSidebarAuthBadge();
+  }
 
   if (!itemsContainer) return;
 
@@ -84,14 +104,28 @@ function updateAppSwitcherUI() {
         </div>
         <div class="app-switcher-item-right">
           ${isActive ? '<span class="app-switcher-check">✓</span>' : ''}
+          <button 
+            type="button" 
+            class="btn-edit-app" 
+            title="Configure '${escapeHtml(app.name)}' settings" 
+            aria-label="Configure ${escapeHtml(app.name)} settings"
+            data-app-slug="${escapeHtml(app.slug)}" 
+            onclick="event.stopPropagation(); openEditAppModal(this.getAttribute('data-app-slug'))"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
           ${!isDefault ? `
             <button 
               type="button" 
               class="btn-delete-app" 
               title="Delete application '${escapeHtml(app.name)}'" 
+              aria-label="Delete application ${escapeHtml(app.name)}"
               data-app-slug="${escapeHtml(app.slug)}" data-app-name="${escapeHtml(app.name)}" onclick="event.stopPropagation(); promptDeleteApp(this.getAttribute('data-app-slug'), this.getAttribute('data-app-name'))"
             >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="3 6 5 6 21 6"></polyline>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
               </svg>
@@ -290,6 +324,8 @@ async function selectApp(slugOrId) {
       if (wasLiveTail && (!auditState || auditState.subTab === 'traffic') && typeof startLiveTail === 'function') {
         startLiveTail();
       }
+    } else if (state.activeNav === 'auth' && typeof renderAuthView === 'function') {
+      renderAuthView();
     } else if (state.activeNav === 'plugins' && typeof renderPluginsHubView === 'function') {
       renderPluginsHubView();
     } else if (state.pluginNavItems && state.pluginNavItems.some(i => i.id === state.activeNav)) {
@@ -370,6 +406,9 @@ function openCreateAppModal() {
                 class="form-input" 
                 placeholder="e.g. saas-crm" 
                 required 
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 oninput="this.dataset.manuallyEdited='true'"
                 style="font-family: var(--font-mono, monospace);"
               />
@@ -386,7 +425,7 @@ function openCreateAppModal() {
               ></textarea>
             </div>
 
-            <div class="form-group">
+            <div class="form-group" style="margin-bottom: 0.5rem;">
               <label class="form-label" for="new-app-template">Starter Template (Optional)</label>
               <select 
                 id="new-app-template" 
@@ -397,6 +436,10 @@ function openCreateAppModal() {
                 <option value="crm">CRM (contacts, deals, companies, activities)</option>
                 <option value="blog">Blog / Editorial (articles, authors, tags, comments)</option>
               </select>
+            </div>
+
+            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 0.25rem;">
+              New apps default to Local authentication. You can enable External OIDC or Hybrid mode anytime under <strong>Authentication</strong>.
             </div>
           </div>
 
@@ -462,6 +505,158 @@ async function handleCreateAppSubmit(event) {
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Create App';
+    }
+  }
+}
+
+async function openAppAuthenticationFromModal(slugOrId) {
+  closeEditAppModal();
+  if (slugOrId && (!state.activeApp || (state.activeApp.slug !== slugOrId && state.activeApp.id !== slugOrId))) {
+    await selectApp(slugOrId);
+  }
+  if (typeof authState !== 'undefined') {
+    authState.subTab = 'identity';
+  }
+  if (typeof selectNav === 'function') {
+    await selectNav('auth');
+  }
+}
+
+function openEditAppModal(slugOrId) {
+  closeAppSwitcher();
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  const targetSlug = slugOrId || getActiveAppSlug();
+  const app =
+    (Array.isArray(state.apps) ? state.apps.find((a) => a.slug === targetSlug || a.id === targetSlug) : null) ||
+    (state.activeApp && (state.activeApp.slug === targetSlug || state.activeApp.id === targetSlug) ? state.activeApp : null);
+
+  if (!app) {
+    if (typeof toast === 'function') {
+      toast(`Application '${targetSlug}' not found`, 'error');
+    }
+    return;
+  }
+
+  const targetKey = app.slug || app.id || targetSlug;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeEditAppModal()">
+      <div class="modal" style="max-width: 500px;">
+        <div class="modal-header">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <h2 class="modal-title">App Settings</h2>
+            <span class="badge" style="font-family: var(--font-mono, monospace); font-size: 11px;">${escapeHtml(app.slug)}</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeEditAppModal()">✕</button>
+        </div>
+        <form id="edit-app-form" style="display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0;">
+          <div class="modal-body">
+            <div class="form-group">
+              <label class="form-label" for="edit-app-name">Application Name *</label>
+              <input
+                type="text"
+                id="edit-app-name"
+                class="form-input"
+                value="${escapeHtml(app.name || '')}"
+                required
+              />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="edit-app-desc">Description</label>
+              <textarea
+                id="edit-app-desc"
+                class="form-textarea"
+                rows="2"
+                placeholder="Brief description of this app..."
+                style="min-height: 60px; font-family: inherit;"
+              >${escapeHtml(app.description || '')}</textarea>
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-card-hover); font-size: 12px;">
+              <div>
+                <div style="font-weight: 600; color: var(--text-heading);">Authentication &amp; OIDC</div>
+                <div style="font-size: 11px; color: var(--text-muted);">Current mode: <strong>${escapeHtml(app.authMode || 'local')}</strong></div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" data-app-slug="${escapeHtml(targetKey)}" onclick="openAppAuthenticationFromModal(this.getAttribute('data-app-slug'))">
+                Open Authentication →
+              </button>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeEditAppModal()">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="btn-submit-edit-app">Save Changes</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+
+  const form = document.getElementById('edit-app-form');
+  if (form) {
+    form.addEventListener('submit', (evt) => handleEditAppSubmit(evt, targetKey));
+  }
+
+  setTimeout(() => {
+    document.getElementById('edit-app-name')?.focus();
+  }, 50);
+}
+
+function closeEditAppModal() {
+  const modalRoot = document.getElementById('modal-root');
+  if (modalRoot) modalRoot.innerHTML = '';
+}
+
+async function handleEditAppSubmit(event, slugOrId) {
+  event.preventDefault();
+  const nameInput = document.getElementById('edit-app-name');
+  const descInput = document.getElementById('edit-app-desc');
+  const submitBtn = document.getElementById('btn-submit-edit-app');
+
+  const name = nameInput?.value?.trim();
+  const description = descInput?.value?.trim() || '';
+
+  if (!name) {
+    nameInput?.focus();
+    return;
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Saving...';
+  }
+
+  try {
+    const updated = await api('/api/apps/' + encodeURIComponent(slugOrId), {
+      method: 'PATCH',
+      body: JSON.stringify({ name, description }),
+    });
+
+    closeEditAppModal();
+    if (typeof toast === 'function') {
+      toast(`Saved settings for '${updated?.name || name}'`, 'success');
+    }
+
+    if (state.activeApp && (state.activeApp.slug === slugOrId || state.activeApp.id === slugOrId) && updated) {
+      state.activeApp = updated;
+      try {
+        localStorage.setItem('nodestack_active_app', JSON.stringify(updated));
+      } catch {}
+    }
+
+    await fetchApps();
+    updateAppSwitcherUI();
+  } catch (err) {
+    if (typeof toast === 'function') {
+      toast('Failed to update application: ' + (err.message || String(err)), 'error');
+    }
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Save Changes';
     }
   }
 }
@@ -557,6 +752,13 @@ async function submitDeleteApp(slug, name) {
   }
 }
 
+window.openCreateAppModal = openCreateAppModal;
+window.closeCreateAppModal = closeCreateAppModal;
+window.handleCreateAppSubmit = handleCreateAppSubmit;
+window.openEditAppModal = openEditAppModal;
+window.closeEditAppModal = closeEditAppModal;
+window.handleEditAppSubmit = handleEditAppSubmit;
+window.openAppAuthenticationFromModal = openAppAuthenticationFromModal;
 window.promptDeleteApp = promptDeleteApp;
 window.closeDeleteAppModal = closeDeleteAppModal;
 window.submitDeleteApp = submitDeleteApp;

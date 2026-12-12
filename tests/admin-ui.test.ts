@@ -1774,6 +1774,286 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(appHeaderCalls.every((c) => c.appHeader === 'shop-mvp')).toBe(true);
     expect(win.cwLogState.items.map((i: any) => i.id)).toEqual(['shop_log_1']);
   });
+
+  it('should render OIDC/Hybrid badges and Edit App buttons in app switcher', () => {
+    const bundled = AdminUIBundler.bundle(uiDir);
+    const dom = new JSDOM(bundled, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1:8090/_/',
+    });
+    const win = dom.window as any;
+    const doc = win.document;
+
+    win.state.token = 'test-token';
+    win.state.apps = [
+      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true, authMode: 'local' },
+      {
+        id: 'app_oidc',
+        slug: 'witsauth-portal',
+        name: 'WitsAuth Portal',
+        isDefault: false,
+        authMode: 'external_oidc',
+        authConfig: { oidc: { issuer: 'https://auth.example.com/p1', audience: 'urn:app:p1' } },
+      },
+      {
+        id: 'app_hybrid',
+        slug: 'hybrid-app',
+        name: 'Hybrid App',
+        isDefault: false,
+        authMode: 'hybrid',
+        authConfig: { oidc: { issuer: 'https://auth.example.com/p2', audience: 'urn:app:p2' } },
+      },
+    ];
+    win.state.activeApp = win.state.apps[1];
+
+    win.updateAppSwitcherUI();
+
+    const pill = doc.getElementById('app-switcher-auth-badge');
+    expect(pill?.textContent).toBe('OIDC');
+    expect(pill?.style.display).toBe('inline-flex');
+    expect(pill?.classList.contains('is-oidc')).toBe(true);
+
+    const sidebarBadge = doc.getElementById('sidebar-auth-badge');
+    expect(sidebarBadge?.textContent).toBe('OIDC');
+    expect(sidebarBadge?.classList.contains('is-oidc')).toBe(true);
+
+    const itemsEl = doc.getElementById('app-switcher-items');
+    expect(itemsEl?.querySelectorAll('.btn-edit-app').length).toBe(3);
+    expect(itemsEl?.querySelectorAll('.app-switcher-oidc-badge').length).toBe(0);
+    expect(doc.getElementById('btn-active-app-settings')).toBeNull();
+  });
+
+  it('should keep Create New App modal clean and edit name/description in App Settings modal', async () => {
+    const bundled = AdminUIBundler.bundle(uiDir);
+    const dom = new JSDOM(bundled, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1:8090/_/',
+    });
+    const win = dom.window as any;
+    const doc = win.document;
+
+    win.state.token = 'test-token';
+    const existingApp = {
+      id: 'app_crm',
+      slug: 'crm-launchpad',
+      name: 'CRM Launchpad',
+      description: 'CRM workspace',
+      isDefault: false,
+      authMode: 'external_oidc',
+    };
+    win.state.apps = [
+      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true, authMode: 'local' },
+      existingApp,
+    ];
+    win.state.activeApp = existingApp;
+
+    win.openCreateAppModal();
+    expect(doc.getElementById('new-app-name')).not.toBeNull();
+    expect(doc.getElementById('new-app-oidc-panel')).toBeNull();
+    win.closeCreateAppModal();
+
+    let patchedBody: any = null;
+    win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
+      if (url === '/api/apps/crm-launchpad' && opts?.method === 'PATCH') {
+        patchedBody = JSON.parse(opts.body);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ ...existingApp, ...patchedBody }),
+        });
+      }
+      if (url === '/api/apps') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ items: win.state.apps }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ hasAdmins: true }),
+      });
+    });
+
+    win.openEditAppModal('crm-launchpad');
+    expect((doc.getElementById('edit-app-name') as HTMLInputElement).value).toBe('CRM Launchpad');
+    expect(doc.getElementById('edit-app-oidc-panel')).toBeNull();
+
+    (doc.getElementById('edit-app-name') as HTMLInputElement).value = 'CRM Launchpad Pro';
+    await win.handleEditAppSubmit({ preventDefault: () => {} }, 'crm-launchpad');
+    expect(patchedBody).toEqual({
+      name: 'CRM Launchpad Pro',
+      description: 'CRM workspace',
+    });
+  });
+
+  it('should configure External OIDC on Authentication page, preserve redacted secret, and switch to API Keys tab', async () => {
+    const bundled = AdminUIBundler.bundle(uiDir);
+    const dom = new JSDOM(bundled, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1:8090/_/',
+    });
+    const win = dom.window as any;
+    const doc = win.document;
+
+    win.state.token = 'test-token';
+    const existingApp = {
+      id: 'app_oidc',
+      slug: 'my-oidc-app',
+      name: 'My OIDC App',
+      description: 'Tenant backend',
+      isDefault: false,
+      authMode: 'external_oidc',
+      authConfig: {
+        allowSuperAdminBypass: false,
+        oidc: {
+          issuer: 'https://auth.example.com/p1',
+          audience: ['urn:app:one', 'urn:app:two'],
+          algorithms: ['ML-DSA-65'],
+          acceptedTokenTypes: ['at+jwt'],
+          claims: { roles: 'custom_roles', actor: 'delegated_act' },
+          clockToleranceSec: 45,
+          jwksCacheTtlSec: 1200,
+          adminRoles: ['owner'],
+          requireDpop: true,
+          introspection: {
+            enabled: true,
+            endpoint: 'https://auth.example.com/oauth2/introspect',
+            clientId: 'intro_client',
+            clientSecret: '[REDACTED]',
+            cacheTtlSec: 20,
+          },
+        },
+      },
+    };
+    win.state.apps = [
+      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true, authMode: 'local' },
+      existingApp,
+    ];
+    win.state.activeApp = existingApp;
+
+    let patchedBody: any = null;
+    let patchedUrl = '';
+
+    win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
+      if (url.startsWith('/api/apps/my-oidc-app') && opts?.method === 'PATCH') {
+        patchedUrl = url;
+        patchedBody = JSON.parse(opts.body);
+        const updated = { ...existingApp, ...patchedBody };
+        win.state.apps[1] = updated;
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve(updated),
+        });
+      }
+      if (url === '/api/apps') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ items: win.state.apps }),
+        });
+      }
+      if (url.includes('/api-keys')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve([]),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ hasAdmins: true }),
+      });
+    });
+
+    await win.selectNav('auth', false);
+    expect(doc.getElementById('page-view-auth')?.style.display).toBe('block');
+    expect(doc.getElementById('auth-tab-identity')?.classList.contains('active')).toBe(true);
+
+    expect((doc.getElementById('auth-page-auth-mode-external') as HTMLInputElement).checked).toBe(true);
+    expect((doc.getElementById('auth-page-oidc-issuer') as HTMLInputElement).value).toBe('https://auth.example.com/p1');
+    expect((doc.getElementById('auth-page-oidc-audience') as HTMLInputElement).value).toBe('urn:app:one, urn:app:two');
+    expect((doc.getElementById('auth-page-allow-superadmin') as HTMLInputElement).checked).toBe(false);
+    expect((doc.getElementById('auth-page-oidc-require-dpop') as HTMLInputElement).checked).toBe(true);
+    expect(doc.getElementById('auth-page-oidc-introspection-client-secret')?.getAttribute('placeholder')).toContain('Secret stored');
+    expect(doc.getElementById('auth-page-oidc-introspection-clear-secret')).not.toBeNull();
+
+    // Clearing issuer and submitting shows inline validation alert and blocks PATCH
+    (doc.getElementById('auth-page-oidc-issuer') as HTMLInputElement).value = '';
+    await win.handleAuthPageSave({ preventDefault: () => {} });
+    const errEl = doc.getElementById('auth-page-auth-error');
+    expect(errEl?.style.display).toBe('block');
+    expect(errEl?.textContent).toContain('Issuer URL');
+    expect(patchedBody).toBeNull();
+
+    // Restore valid issuer and add adminScopes -> PATCH preserves [REDACTED] introspection secret
+    (doc.getElementById('auth-page-oidc-issuer') as HTMLInputElement).value = 'https://auth.example.com/p1';
+    (doc.getElementById('auth-page-oidc-admin-scopes') as HTMLInputElement).value = 'app:admin, crm:admin';
+    await win.handleAuthPageSave({ preventDefault: () => {} });
+
+    expect(patchedUrl).toBe('/api/apps/my-oidc-app');
+    expect(patchedBody.authMode).toBe('external_oidc');
+    expect(patchedBody.authConfig.oidc.adminScopes).toEqual(['app:admin', 'crm:admin']);
+    expect(patchedBody.authConfig.oidc.introspection.clientSecret).toBe('[REDACTED]');
+    expect(patchedBody.authConfig.oidc.algorithms).toEqual(['ML-DSA-65']);
+    expect(patchedBody.authConfig.oidc.acceptedTokenTypes).toEqual(['at+jwt']);
+    expect(patchedBody.authConfig.oidc.claims).toEqual({ roles: 'custom_roles', actor: 'delegated_act' });
+    expect(patchedBody.authConfig.oidc.clockToleranceSec).toBe(45);
+    expect(patchedBody.authConfig.oidc.jwksCacheTtlSec).toBe(1200);
+
+    // Switch to Local -> sends authMode: 'local', authConfig: null
+    patchedBody = null;
+    (doc.getElementById('auth-page-auth-mode-local') as HTMLInputElement).checked = true;
+    win.onAppAuthModeChange('auth-page', 'local');
+    await win.handleAuthPageSave({ preventDefault: () => {} });
+    expect(patchedBody).toEqual({
+      authMode: 'local',
+      authConfig: null,
+    });
+    expect(doc.getElementById('sidebar-auth-badge')?.textContent).toBe('Local');
+
+    // Switch to API Keys sub-tab inside Authentication
+    win.switchAuthSubTab('api-keys', false);
+    expect(doc.getElementById('auth-tab-api-keys')?.classList.contains('active')).toBe(true);
+    expect(doc.getElementById('auth-api-keys-mount')).not.toBeNull();
+    expect(doc.getElementById('btn-create-api-key')).not.toBeNull();
+  });
+
+  it('should parse and render ?= and ?! membership operators in Visual Rule Builder (rules.js)', () => {
+    const bundled = AdminUIBundler.bundle(uiDir);
+    const dom = new JSDOM(bundled, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1:8090/_/',
+    });
+    const win = dom.window as any;
+
+    expect(win.parseClientRuleExpression('@request.auth.scopes ?= "orders:write"')).toEqual({
+      canBeVisual: true,
+      join: '&&',
+      clauses: [
+        { field: '@request.auth.scopes', operator: '?=', value: '"orders:write"' },
+      ],
+    });
+
+    expect(win.parseClientRuleExpression('owner_id = @request.auth.id || @request.auth.roles ?! "banned"')).toEqual({
+      canBeVisual: true,
+      join: '||',
+      clauses: [
+        { field: 'owner_id', operator: '=', value: '@request.auth.id' },
+        { field: '@request.auth.roles', operator: '?!', value: '"banned"' },
+      ],
+    });
+
+    win.initStandaloneRule('test_fn', '@request.auth.roles ?= "manager"');
+    const html = win.renderStandaloneRuleEditor('test_fn');
+    expect(html).toContain('value="?=" selected');
+    expect(html).toContain('@request.auth.scopes');
+    expect(html).toContain('@request.auth.roles');
+    expect(html).toContain('@request.auth.actor.sub');
+  });
 });
 
 describe('Admin Portal Appearance & Theming (System, Light, Dark)', () => {

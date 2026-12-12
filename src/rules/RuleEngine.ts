@@ -56,7 +56,7 @@ export class RuleEngine {
       }
     };
 
-    const operators = ['!=', '==', '>=', '<=', '=', '>', '<', '!~', '~'];
+    const operators = ['!=', '==', '>=', '<=', '?=', '?!', '=', '>', '<', '!~', '~'];
     for (const op of operators) {
       const idx = this.findOperatorIndex(trimmed, op);
       if (idx !== -1) {
@@ -163,7 +163,7 @@ export class RuleEngine {
     }
 
     // 4. Comparison parsing
-    const operators = ['!=', '==', '>=', '<=', '=', '>', '<', '!~', '~'];
+    const operators = ['!=', '==', '>=', '<=', '?=', '?!', '=', '>', '<', '!~', '~'];
     for (const op of operators) {
       const idx = this.findOperatorIndex(trimmed, op);
       if (idx !== -1) {
@@ -179,10 +179,14 @@ export class RuleEngine {
           if (!this.isRequestOrLiteralToken(leftExpr) || !this.isRequestOrLiteralToken(rightExpr)) {
             return { allowed: false };
           }
-          // Pure request-level check (e.g. @request.auth.id != "")
+          // Pure request-level check (e.g. @request.auth.id != "" or @request.auth.roles ?= "manager")
           const passes = this.evaluateComparison(trimmed, context);
           return { allowed: passes };
         } else {
+          if (op === '?=' || op === '?!') {
+            // Array-membership operators are not compiled into SQL row filters
+            return { allowed: false };
+          }
           // Row-level check: substitute @request variables
           const substitutedLeft = this.substituteVariables(leftExpr, context);
           const substitutedRight = this.substituteVariables(rightExpr, context);
@@ -217,7 +221,7 @@ export class RuleEngine {
     const trimmed = token.trim();
     if (trimmed.startsWith('@request.auth.')) {
       const prop = trimmed.slice('@request.auth.'.length);
-      const val = context.auth ? (context.auth as any)[prop] : undefined;
+      const val = this.resolveNestedPath(context.auth, prop);
       if (this.isMissingRequestValue(trimmed, val)) {
         return null;
       }
@@ -225,7 +229,7 @@ export class RuleEngine {
     }
     if (trimmed.startsWith('@request.query.')) {
       const prop = trimmed.slice('@request.query.'.length);
-      const val = context.query ? (context.query as any)[prop] : undefined;
+      const val = this.resolveNestedPath(context.query, prop);
       if (this.isMissingRequestValue(trimmed, val)) {
         return null;
       }
@@ -346,7 +350,7 @@ export class RuleEngine {
 
   private evaluateComparison(comparisonStr: string, context: RuleEvaluationContext): boolean {
     // Supported operators in order of precedence
-    const operators = ['!=', '==', '>=', '<=', '=', '>', '<', '!~', '~'];
+    const operators = ['!=', '==', '>=', '<=', '?=', '?!', '=', '>', '<', '!~', '~'];
 
     for (const op of operators) {
       const idx = this.findOperatorIndex(comparisonStr, op);
@@ -405,6 +409,13 @@ export class RuleEngine {
             return String(leftVal ?? '').toLowerCase().includes(String(rightVal ?? '').toLowerCase());
           case '!~':
             return !String(leftVal ?? '').toLowerCase().includes(String(rightVal ?? '').toLowerCase());
+          case '?=':
+            return this.evaluateContainsExact(leftVal, rightVal);
+          case '?!':
+            if (this.isUnresolvedRequestOperand(leftExpr, leftVal)) {
+              return false;
+            }
+            return !this.evaluateContainsExact(leftVal, rightVal);
         }
       }
     }
@@ -412,6 +423,41 @@ export class RuleEngine {
     // If single boolean or identifier check
     const singleVal = this.resolveValue(comparisonStr, context);
     return Boolean(singleVal);
+  }
+
+  private evaluateContainsExact(leftVal: unknown, rightVal: unknown): boolean {
+    if (leftVal === undefined || leftVal === null || rightVal === undefined || rightVal === null) {
+      return false;
+    }
+    const needle = String(rightVal);
+    if (Array.isArray(leftVal)) {
+      return leftVal.some((item) => String(item) === needle);
+    }
+    if (typeof leftVal === 'string') {
+      return leftVal.trim().split(/\s+/).filter(Boolean).includes(needle);
+    }
+    return String(leftVal) === needle;
+  }
+
+  private resolveNestedPath(obj: any, propPath: string): any {
+    if (!obj || typeof obj !== 'object' || !propPath) {
+      return undefined;
+    }
+    if (Object.prototype.hasOwnProperty.call(obj, propPath)) {
+      return obj[propPath];
+    }
+    const parts = propPath.split('.');
+    let current: any = obj;
+    for (const part of parts) {
+      if (!part || part === '__proto__' || part === 'constructor' || part === 'prototype') {
+        return undefined;
+      }
+      if (current === null || current === undefined || typeof current !== 'object') {
+        return undefined;
+      }
+      current = Object.prototype.hasOwnProperty.call(current, part) ? current[part] : undefined;
+    }
+    return current;
   }
 
   private resolveValue(token: string, context: RuleEvaluationContext): any {
@@ -435,18 +481,18 @@ export class RuleEngine {
     if (trimmed.toLowerCase() === 'false') return false;
     if (trimmed.toLowerCase() === 'null') return null;
 
-    // Path resolution: @request.auth.id, @request.data.title, status, etc.
+    // Path resolution: @request.auth.id, @request.auth.actor.sub, @request.data.title, status, etc.
     if (trimmed.startsWith('@request.auth.')) {
-      const prop = trimmed.replace('@request.auth.', '');
-      return context.auth ? (context.auth as any)[prop] : undefined;
+      const prop = trimmed.slice('@request.auth.'.length);
+      return this.resolveNestedPath(context.auth, prop);
     }
     if (trimmed.startsWith('@request.data.')) {
-      const prop = trimmed.replace('@request.data.', '');
-      return context.data ? (context.data as any)[prop] : undefined;
+      const prop = trimmed.slice('@request.data.'.length);
+      return this.resolveNestedPath(context.data, prop);
     }
     if (trimmed.startsWith('@request.query.')) {
-      const prop = trimmed.replace('@request.query.', '');
-      return context.query ? (context.query as any)[prop] : undefined;
+      const prop = trimmed.slice('@request.query.'.length);
+      return this.resolveNestedPath(context.query, prop);
     }
 
     // Field on current record or incoming data payload
@@ -525,8 +571,8 @@ export class RuleEngine {
         if (char === '(') depth++;
         else if (char === ')') depth--;
         else if (depth === 0 && str.startsWith(op, i)) {
-          // ensure not part of bigger operator (e.g. '=' inside '!=', '~' inside '!~')
-          if (op === '=' && (str[i - 1] === '!' || str[i - 1] === '<' || str[i - 1] === '>')) {
+          // ensure not part of bigger operator (e.g. '=' inside '!=', '?=', '~' inside '!~')
+          if (op === '=' && (str[i - 1] === '!' || str[i - 1] === '<' || str[i - 1] === '>' || str[i - 1] === '?')) {
             continue;
           }
           if (op === '~' && str[i - 1] === '!') {

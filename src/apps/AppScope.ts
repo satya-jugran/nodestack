@@ -12,6 +12,7 @@ import { OpenApiGenerator } from '../schema/OpenApiGenerator';
 import { RuleEngine } from '../rules/RuleEngine';
 import { AuthService } from '../auth/AuthService';
 import { ApiKeyService } from '../auth/ApiKeyService';
+import { ExternalOidcVerifier } from '../auth/ExternalOidcVerifier';
 import { FileStorageService } from '../files/FileStorageService';
 import { RealtimeService } from '../realtime/RealtimeService';
 import { LogService } from '../logger/LogService';
@@ -33,7 +34,7 @@ import { PostgresDriver } from '../database/drivers/PostgresDriver';
 import { MssqlDriver } from '../database/drivers/MssqlDriver';
 
 export class AppScope {
-  public readonly app: AppModel;
+  public app: AppModel;
   public readonly config: ConfigService;
   public readonly maintenanceGate: MaintenanceGate;
   public readonly eventBus: EventBus;
@@ -45,6 +46,7 @@ export class AppScope {
   public readonly ruleEngine: RuleEngine;
   public readonly auth: AuthService;
   public readonly apiKeys: ApiKeyService;
+  public externalAuth?: ExternalOidcVerifier;
   public readonly files: FileStorageService;
   public readonly realtime: RealtimeService;
   public readonly logs: LogService;
@@ -126,8 +128,18 @@ export class AppScope {
       if (auth.isApiKey) {
         return this.apiKeys.verifyClaims(auth);
       }
+      if (auth.authProvider === 'external_oidc') {
+        if (typeof auth.exp === 'number' && Math.floor(Date.now() / 1000) >= auth.exp) {
+          return false;
+        }
+        if (this.externalAuth) {
+          return this.externalAuth.revalidateClaims(auth);
+        }
+        return false;
+      }
       return this.auth.verifyClaims(auth);
     });
+    this.externalAuth = this.createExternalAuthVerifier(app);
     this.logs = new LogService(this.db, {
       config: this.config,
       appSlug: app.slug,
@@ -279,6 +291,30 @@ export class AppScope {
     this.eventBus.onRecordAfterDelete(async (ctx) => {
       await this.functions.handleRecordEvent('delete', { ...ctx, isBefore: false });
     });
+  }
+
+  private createExternalAuthVerifier(app: AppModel): ExternalOidcVerifier | undefined {
+    if (app.authMode !== 'local' && app.authConfig?.oidc) {
+      return new ExternalOidcVerifier(app, app.authConfig.oidc, {
+        config: this.config,
+      });
+    }
+    return undefined;
+  }
+
+  public reloadAuthConfig(updatedApp: AppModel): void {
+    const prevAuthMode = this.app.authMode || 'local';
+    const prevOidcJson = JSON.stringify(this.app.authConfig?.oidc || null);
+    const nextAuthMode = updatedApp.authMode || 'local';
+    const nextOidcJson = JSON.stringify(updatedApp.authConfig?.oidc || null);
+
+    this.app = updatedApp;
+    this.externalAuth?.dispose();
+    this.externalAuth = this.createExternalAuthVerifier(updatedApp);
+
+    if (prevAuthMode !== nextAuthMode || prevOidcJson !== nextOidcJson) {
+      this.realtime.revokeClientsByIdentity({ authProvider: 'external_oidc' });
+    }
   }
 
   public async init(force = false): Promise<void> {
@@ -490,6 +526,13 @@ export class AppScope {
 
     try {
       await this.logs.dispose();
+    } catch {
+      // ignore
+    }
+
+    try {
+      this.externalAuth?.dispose();
+      this.externalAuth = undefined;
     } catch {
       // ignore
     }

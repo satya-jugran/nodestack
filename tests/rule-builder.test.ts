@@ -303,6 +303,19 @@ describe('RuleBuilder', () => {
         }
       }
     }, 15000);
+
+    it('should parse and build ?= and ?! exact membership operators', () => {
+      const parsed = RuleBuilder.parse('@request.auth.roles ?= "manager" && @request.auth.scopes ?! "blocked"');
+      expect(parsed.mode).toBe('custom');
+      expect(parsed.join).toBe('&&');
+      expect(parsed.clauses).toEqual([
+        { field: '@request.auth.roles', operator: '?=', value: '"manager"' },
+        { field: '@request.auth.scopes', operator: '?!', value: '"blocked"' },
+      ]);
+      expect(RuleBuilder.build(parsed)).toBe(
+        '@request.auth.roles ?= "manager" && @request.auth.scopes ?! "blocked"'
+      );
+    });
   });
 });
 

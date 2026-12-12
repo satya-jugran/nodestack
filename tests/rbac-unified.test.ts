@@ -652,11 +652,12 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
           { id: 'c_orders', name: 'orders', type: 'base', system: false, schema: [{ id: 'f2', name: 'title', type: 'text' }] },
         ];
 
-        // 1. Sidebar link & navigation to API Keys view
-        const navApiKeys = doc.getElementById('nav-api-keys');
-        expect(navApiKeys).not.toBeNull();
+        // 1. Sidebar link & navigation to Authentication -> API Keys tab
+        const navAuth = doc.getElementById('nav-auth');
+        expect(navAuth).not.toBeNull();
         await win.selectNav('api-keys', false);
-        expect(doc.getElementById('page-view-api-keys')?.style.display).toBe('block');
+        expect(doc.getElementById('page-view-auth')?.style.display).toBe('block');
+        expect(doc.getElementById('auth-tab-api-keys')?.classList.contains('active')).toBe(true);
 
         // 2. Open API Key Drawer & check 4 <fieldset> scope legends
         await win.openApiKeyDrawer();

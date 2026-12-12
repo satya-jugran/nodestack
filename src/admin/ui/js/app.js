@@ -209,8 +209,17 @@ async function parseUrlAndNavigate(initial = false) {
     await selectNav('logs', false);
     if (typeof switchLogsSubTab === 'function') switchLogsSubTab('metrics', false);
     updateUrl('/_/logs/metrics', true);
+  } else if (root === 'auth') {
+    if (typeof authState !== 'undefined') {
+      authState.subTab = parts[1] === 'api-keys' ? 'api-keys' : 'identity';
+    }
+    await selectNav('auth', false);
   } else if (root === 'api-keys') {
-    await selectNav('api-keys', false);
+    if (typeof authState !== 'undefined') {
+      authState.subTab = 'api-keys';
+    }
+    await selectNav('auth', false);
+    updateUrl('/_/auth/api-keys', true);
   } else if (root === 'snapshots') {
     await selectNav('snapshots', false);
   } else if (root === 'logs') {
@@ -257,7 +266,7 @@ function initRouter() {
 
 
 function showPageView(viewName) {
-  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'api-keys', 'snapshots', 'database', 'logs'];
+  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'auth', 'snapshots', 'database', 'logs'];
   for (const v of views) {
     const el = document.getElementById('page-view-' + v);
     if (el) {
@@ -271,7 +280,7 @@ function showPageView(viewName) {
 }
 
 function clearSidebarNavActive() {
-  const navIds = ['nav-home', 'nav-collections', 'nav-plugins', 'nav-webhooks', 'nav-functions', 'nav-flows', 'nav-queues', 'nav-schedules', 'nav-api-keys', 'nav-snapshots', 'nav-database', 'nav-logs'];
+  const navIds = ['nav-home', 'nav-collections', 'nav-plugins', 'nav-webhooks', 'nav-functions', 'nav-flows', 'nav-queues', 'nav-schedules', 'nav-auth', 'nav-snapshots', 'nav-database', 'nav-logs'];
   for (const id of navIds) {
     document.getElementById(id)?.classList.remove('active');
   }
@@ -300,6 +309,13 @@ async function selectNav(nav, pushState = true) {
       auditState.subTab = 'metrics';
     }
     return selectNav('logs', pushState);
+  }
+  if (nav === 'api-keys') {
+    if (typeof authState !== 'undefined') {
+      authState.subTab = 'api-keys';
+      authState._skipIdentityReset = true;
+    }
+    return selectNav('auth', pushState);
   }
   state.activeNav = nav;
 
@@ -470,18 +486,27 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('view-title').style.display = 'none';
     document.getElementById('view-actions').innerHTML = '';
     if (typeof renderSchedulesView === 'function') renderSchedulesView();
-  } else if (nav === 'api-keys') {
+  } else if (nav === 'auth') {
     state.activeCollection = null;
+    if (typeof authState !== 'undefined') {
+      if (authState._skipIdentityReset) {
+        authState._skipIdentityReset = false;
+      } else if (pushState) {
+        authState.subTab = 'identity';
+      }
+    }
     if (typeof renderCollectionsList === 'function') renderCollectionsList();
-    showPageView('api-keys');
+    showPageView('auth');
     document.getElementById('collection-tabs').style.display = 'none';
     document.getElementById('view-badge').style.display = 'none';
-    document.getElementById('nav-api-keys')?.classList.add('active');
-    document.getElementById('view-title').textContent = 'API Keys';
+    document.getElementById('nav-auth')?.classList.add('active');
+    document.getElementById('view-title').textContent = 'Authentication';
     document.getElementById('view-title').style.display = 'none';
     document.getElementById('view-actions').innerHTML = '';
-    if (typeof renderApiKeysView === 'function') renderApiKeysView();
-    if (typeof loadApiKeys === 'function') loadApiKeys();
+    if (typeof renderAuthView === 'function') renderAuthView();
+    if (typeof authState !== 'undefined' && authState.subTab === 'api-keys' && typeof loadApiKeys === 'function') {
+      loadApiKeys();
+    }
   } else if (nav === 'snapshots') {
     state.activeCollection = null;
     if (typeof renderCollectionsList === 'function') renderCollectionsList();
@@ -567,8 +592,9 @@ async function selectNav(nav, pushState = true) {
       updateUrl('/_/queues');
     } else if (nav === 'schedules') {
       updateUrl('/_/schedules');
-    } else if (nav === 'api-keys') {
-      updateUrl('/_/api-keys');
+    } else if (nav === 'auth') {
+      const subTab = typeof authState !== 'undefined' ? authState.subTab : 'identity';
+      updateUrl(subTab === 'api-keys' ? '/_/auth/api-keys' : '/_/auth');
     } else if (nav === 'snapshots') {
       updateUrl('/_/snapshots');
     } else if (nav === 'database') {
@@ -642,6 +668,12 @@ window.addEventListener('keydown', (e) => {
       e.stopImmediatePropagation();
       if (typeof closeWebhookModal === 'function') {
         closeWebhookModal();
+      }
+      if (typeof closeCreateAppModal === 'function') {
+        closeCreateAppModal();
+      }
+      if (typeof closeEditAppModal === 'function') {
+        closeEditAppModal();
       }
       if (typeof closeModal === 'function') {
         closeModal();

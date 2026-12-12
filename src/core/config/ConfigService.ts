@@ -48,6 +48,8 @@ export interface NodeStackConfigOptions {
   logAllowPublicIngest?: boolean;
   cors?: boolean | CorsConfigOptions;
   corsOrigin?: string | string[];
+  oidcAllowedInternalHosts?: string[];
+  trustProxy?: boolean;
 }
 
 // Deprecated alias for backwards compatibility
@@ -82,6 +84,8 @@ export class ConfigService {
   public readonly logMirrorTenantLogs: boolean;
   public readonly logAllowPublicIngest: boolean;
   public readonly cors?: boolean | CorsConfigOptions;
+  public readonly oidcAllowedInternalHosts: string[];
+  public readonly trustProxy: boolean;
 
   constructor(options: NodeStackConfigOptions = {}) {
     loadEnvFile();
@@ -256,6 +260,19 @@ export class ConfigService {
         this.jwtSecret = crypto.randomBytes(32).toString('hex');
       }
     }
+
+    const rawOidcHosts = options.oidcAllowedInternalHosts ??
+      (process.env.NODESTACK_OIDC_ALLOWED_INTERNAL_HOSTS
+        ? process.env.NODESTACK_OIDC_ALLOWED_INTERNAL_HOSTS.split(',')
+        : []);
+    this.oidcAllowedInternalHosts = Array.isArray(rawOidcHosts)
+      ? rawOidcHosts.map((h) => String(h || '').trim().toLowerCase()).filter(Boolean)
+      : [];
+
+    this.trustProxy =
+      options.trustProxy !== undefined
+        ? Boolean(options.trustProxy)
+        : getBoolEnv('NODESTACK_TRUST_PROXY', false);
   }
 
   public get snapshotsDir(): string {

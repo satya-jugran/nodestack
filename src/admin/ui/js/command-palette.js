@@ -114,6 +114,16 @@ function getAllCommandPaletteItems() {
     action: () => selectNav('schedules')
   },
   {
+    id: 'nav-auth',
+    title: 'Authentication',
+    description: 'Configure External OIDC / JWKS, Hybrid, or Local authentication modes',
+    category: 'Navigation',
+    badge: 'PAGE',
+    icon: '🛡️',
+    keywords: ['auth', 'authentication', 'oidc', 'jwks', 'witsauth', 'sso', 'jwt', 'dpop', 'identity'],
+    action: () => selectNav('auth')
+  },
+  {
     id: 'nav-api-keys',
     title: 'API Keys',
     description: 'Create scoped machine-to-machine API keys across Collections, Functions, Flows and Queues',

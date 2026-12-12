@@ -1,4 +1,4 @@
-export type RuleOperator = '=' | '!=' | '>' | '>=' | '<' | '<=' | '~';
+export type RuleOperator = '=' | '!=' | '>' | '>=' | '<' | '<=' | '~' | '?=' | '?!';
 export type RuleMode = 'admin' | 'public' | 'auth' | 'custom';
 export type RuleOperation = 'list' | 'view' | 'create' | 'update' | 'delete';
 export type RuleJoinOp = '&&' | '||';
@@ -30,12 +30,17 @@ export const SUPPORTED_OPERATORS: OperatorOption[] = [
   { value: '<', label: '< (Less than)', description: 'Numeric or date less' },
   { value: '<=', label: '<= (Less or equal)', description: 'Numeric or date less or equal' },
   { value: '~', label: '~ (Contains / Like)', description: 'Case-insensitive substring match' },
+  { value: '?=', label: '?= (Contains exact element)', description: 'Exact array/token membership match' },
+  { value: '?!', label: '?! (Does not contain element)', description: 'Negated exact array/token membership match' },
 ];
 
 export const COMMON_AUTH_FIELDS = [
   { value: '@request.auth.id', label: '@request.auth.id (User ID)' },
   { value: '@request.auth.email', label: '@request.auth.email (User Email)' },
   { value: '@request.auth.role', label: '@request.auth.role (User Role)' },
+  { value: '@request.auth.roles', label: '@request.auth.roles (Roles Array)' },
+  { value: '@request.auth.scopes', label: '@request.auth.scopes (Scopes Array)' },
+  { value: '@request.auth.actor.sub', label: '@request.auth.actor.sub (Delegating Actor ID)' },
   { value: '@request.auth.isAdmin', label: '@request.auth.isAdmin (Admin Flag)' },
 ];
 
@@ -267,7 +272,7 @@ export class RuleBuilder {
       clean = clean.slice(1, -1).trim();
     }
 
-    const operators: RuleOperator[] = ['!=', '>=', '<=', '=', '>', '<', '~'];
+    const operators: RuleOperator[] = ['!=', '>=', '<=', '?=', '?!', '=', '>', '<', '~'];
 
     for (const op of operators) {
       const idx = this.findOperatorIndex(clean, op);
@@ -360,8 +365,8 @@ export class RuleBuilder {
         if (char === '(') depth++;
         else if (char === ')') depth--;
         else if (depth === 0 && str.startsWith(op, i)) {
-          // Avoid matching '=' inside '!=', '<=', '>='
-          if (op === '=' && i > 0 && (str[i - 1] === '!' || str[i - 1] === '<' || str[i - 1] === '>')) {
+          // Avoid matching '=' inside '!=', '<=', '>=', '?='
+          if (op === '=' && i > 0 && (str[i - 1] === '!' || str[i - 1] === '<' || str[i - 1] === '>' || str[i - 1] === '?')) {
             continue;
           }
           return i;

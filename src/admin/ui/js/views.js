@@ -854,9 +854,13 @@
               <td><span class="badge badge-post">${safeCol}</span></td>
               <td><span class="id-pill" title="${safeRecId}">${safeRecId}</span></td>
               <td>
-                <span style="color: var(--accent-primary); font-size:12px; font-weight:600;" title="${escapeHtml(log.authCollection || '')}">
-                  ${escapeHtml(actorText)}
-                </span>
+                <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                  <span style="color: var(--accent-primary); font-size:12px; font-weight:600;" title="${escapeHtml(log.authCollection || '')}">
+                    ${escapeHtml(actorText)}
+                  </span>
+                  ${log.authProvider === 'external_oidc' ? '<span class="badge app-switcher-oidc-badge is-oidc">OIDC</span>' : ''}
+                </div>
+                ${log.actorId ? `<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">via actor: <span style="font-family:var(--font-mono);">${escapeHtml(log.actorId)}</span></div>` : ''}
               </td>
               <td style="font-size:12px;">
                 <div style="display:flex; flex-wrap:wrap; max-width:480px;">

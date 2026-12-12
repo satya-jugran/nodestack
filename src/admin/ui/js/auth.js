@@ -1,0 +1,748 @@
+// ==========================================
+// Authentication & External OIDC Management
+// ==========================================
+
+const authState = {
+  subTab: 'identity', // 'identity' | 'api-keys'
+  saving: false,
+};
+
+if (typeof window !== 'undefined') {
+  window.authState = authState;
+}
+
+function parseCommaList(raw) {
+  if (!raw || typeof raw !== 'string') return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function updateSidebarAuthBadge() {
+  if (typeof document === 'undefined') return;
+  const badge = document.getElementById('sidebar-auth-badge');
+  if (!badge) return;
+
+  const activeMode = (typeof state !== 'undefined' && state.activeApp?.authMode) || 'local';
+  if (activeMode === 'external_oidc') {
+    badge.textContent = 'OIDC';
+    badge.className = 'badge app-switcher-auth-pill is-oidc';
+    badge.style.display = 'inline-flex';
+  } else if (activeMode === 'hybrid') {
+    badge.textContent = 'Hybrid';
+    badge.className = 'badge app-switcher-auth-pill is-hybrid';
+    badge.style.display = 'inline-flex';
+  } else {
+    badge.textContent = 'Local';
+    badge.className = 'badge app-switcher-default-badge';
+    badge.style.display = 'inline-flex';
+  }
+}
+
+function renderAppAuthFieldsHtml(prefix, app) {
+  const authMode = app?.authMode || 'local';
+  const authConfig = app?.authConfig || {};
+  const oidc = authConfig.oidc || {};
+  const introspection = oidc.introspection || {};
+  const hasSavedSecret = introspection.clientSecret === '[REDACTED]';
+
+  const audienceValue = Array.isArray(oidc.audience)
+    ? oidc.audience.join(', ')
+    : (oidc.audience || '');
+  const adminScopesValue = Array.isArray(oidc.adminScopes) ? oidc.adminScopes.join(', ') : '';
+  const adminRolesValue = Array.isArray(oidc.adminRoles) ? oidc.adminRoles.join(', ') : '';
+  const allowedClientIdsValue = Array.isArray(oidc.allowedClientIds) ? oidc.allowedClientIds.join(', ') : '';
+
+  const hasAdvancedValues = Boolean(
+    oidc.jwksUri ||
+    adminScopesValue ||
+    adminRolesValue ||
+    allowedClientIdsValue ||
+    oidc.profileCollection ||
+    authConfig.allowSuperAdminBypass === false ||
+    oidc.requireDpop ||
+    introspection.enabled
+  );
+
+  const allowSuperAdminBypass = authConfig.allowSuperAdminBypass !== false;
+
+  return `
+    <fieldset class="app-auth-mode-fieldset">
+      <legend class="form-label" style="margin-bottom: 6px;">Authentication Mode</legend>
+      <div class="app-auth-mode-grid">
+        <label class="app-auth-mode-option" for="${prefix}-auth-mode-local">
+          <input
+            type="radio"
+            id="${prefix}-auth-mode-local"
+            name="${prefix}-auth-mode"
+            value="local"
+            ${authMode === 'local' ? 'checked' : ''}
+            onchange="onAppAuthModeChange('${prefix}', 'local')"
+          />
+          <span class="app-auth-mode-body">
+            <strong>Local (Built-in)</strong>
+            <span>NodeStack handles users &amp; passwords</span>
+          </span>
+        </label>
+
+        <label class="app-auth-mode-option" for="${prefix}-auth-mode-external">
+          <input
+            type="radio"
+            id="${prefix}-auth-mode-external"
+            name="${prefix}-auth-mode"
+            value="external_oidc"
+            ${authMode === 'external_oidc' ? 'checked' : ''}
+            onchange="onAppAuthModeChange('${prefix}', 'external_oidc')"
+          />
+          <span class="app-auth-mode-body">
+            <strong>External OIDC</strong>
+            <span>Verify JWTs via WitsAuth / Auth0 / Keycloak</span>
+          </span>
+        </label>
+
+        <label class="app-auth-mode-option" for="${prefix}-auth-mode-hybrid">
+          <input
+            type="radio"
+            id="${prefix}-auth-mode-hybrid"
+            name="${prefix}-auth-mode"
+            value="hybrid"
+            ${authMode === 'hybrid' ? 'checked' : ''}
+            onchange="onAppAuthModeChange('${prefix}', 'hybrid')"
+          />
+          <span class="app-auth-mode-body">
+            <strong>Hybrid</strong>
+            <span>Accept both external OIDC &amp; local auth</span>
+          </span>
+        </label>
+      </div>
+    </fieldset>
+
+    <div id="${prefix}-oidc-panel" class="app-oidc-panel" style="display: ${authMode === 'local' ? 'none' : 'block'};">
+      <div id="${prefix}-auth-error" class="app-auth-error" role="alert" style="display: none;"></div>
+
+      <div class="form-group">
+        <label class="form-label" for="${prefix}-oidc-issuer">Issuer URL *</label>
+        <input
+          type="url"
+          id="${prefix}-oidc-issuer"
+          class="form-input"
+          placeholder="https://auth.example.com/my-project"
+          value="${escapeHtml(oidc.issuer || '')}"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          style="font-family: var(--font-mono, monospace);"
+        />
+        <div class="form-hint" style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+          Exact <code>iss</code> claim from your Identity Provider (JWKS URI is auto-discovered unless overridden below).
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0.5rem;">
+        <label class="form-label" for="${prefix}-oidc-audience">Audience (<code>aud</code>) *</label>
+        <input
+          type="text"
+          id="${prefix}-oidc-audience"
+          class="form-input"
+          placeholder="https://my-app.example.com (comma-separated for multiple)"
+          value="${escapeHtml(audienceValue)}"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          style="font-family: var(--font-mono, monospace);"
+        />
+      </div>
+
+      <details class="app-advanced-details" id="${prefix}-oidc-advanced" ${hasAdvancedValues ? 'open' : ''}>
+        <summary>Advanced OIDC Settings (Optional)</summary>
+        <div class="app-advanced-body">
+          <div class="form-group">
+            <label class="form-label" for="${prefix}-oidc-jwks-uri">JWKS URI Override</label>
+            <input
+              type="url"
+              id="${prefix}-oidc-jwks-uri"
+              class="form-input"
+              placeholder="Auto-discovered via /.well-known/openid-configuration"
+              value="${escapeHtml(oidc.jwksUri || '')}"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              style="font-family: var(--font-mono, monospace);"
+            />
+          </div>
+
+          <div class="app-oidc-two-col">
+            <div class="form-group">
+              <label class="form-label" for="${prefix}-oidc-admin-scopes">Admin Scopes</label>
+              <input
+                type="text"
+                id="${prefix}-oidc-admin-scopes"
+                class="form-input"
+                placeholder="e.g. app:admin, nodestack:admin"
+                value="${escapeHtml(adminScopesValue)}"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+              />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="${prefix}-oidc-admin-roles">Admin Roles</label>
+              <input
+                type="text"
+                id="${prefix}-oidc-admin-roles"
+                class="form-input"
+                placeholder="e.g. app_admin, owner"
+                value="${escapeHtml(adminRolesValue)}"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+              />
+            </div>
+          </div>
+
+          <div class="app-oidc-two-col">
+            <div class="form-group">
+              <label class="form-label" for="${prefix}-oidc-client-ids">Allowed Client IDs (<code>azp</code>)</label>
+              <input
+                type="text"
+                id="${prefix}-oidc-client-ids"
+                class="form-input"
+                placeholder="Leave blank to allow any client"
+                value="${escapeHtml(allowedClientIdsValue)}"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+              />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="${prefix}-oidc-profile-collection">Shadow Profile Collection</label>
+              <input
+                type="text"
+                id="${prefix}-oidc-profile-collection"
+                class="form-input"
+                placeholder="e.g. profiles"
+                value="${escapeHtml(oidc.profileCollection || '')}"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+              />
+            </div>
+          </div>
+
+          <div class="app-oidc-checkboxes">
+            <label class="app-oidc-check-row" for="${prefix}-allow-superadmin">
+              <input
+                type="checkbox"
+                id="${prefix}-allow-superadmin"
+                ${allowSuperAdminBypass ? 'checked' : ''}
+              />
+              <span>Allow Host Super-Admin Bypass</span>
+            </label>
+
+            <label class="app-oidc-check-row" for="${prefix}-oidc-require-dpop">
+              <input
+                type="checkbox"
+                id="${prefix}-oidc-require-dpop"
+                ${oidc.requireDpop ? 'checked' : ''}
+              />
+              <span>Require DPoP Proof (RFC 9449)</span>
+            </label>
+
+            <label class="app-oidc-check-row" for="${prefix}-oidc-introspection-enabled">
+              <input
+                type="checkbox"
+                id="${prefix}-oidc-introspection-enabled"
+                ${introspection.enabled ? 'checked' : ''}
+                onchange="onAppIntrospectionToggle('${prefix}', this.checked)"
+              />
+              <span>Enable RFC 7662 Token Introspection</span>
+            </label>
+          </div>
+
+          <div id="${prefix}-introspection-fields" class="app-introspection-panel" style="display: ${introspection.enabled ? 'block' : 'none'};">
+            <div class="form-group">
+              <label class="form-label" for="${prefix}-oidc-introspection-endpoint">Introspection Endpoint *</label>
+              <input
+                type="url"
+                id="${prefix}-oidc-introspection-endpoint"
+                class="form-input"
+                placeholder="https://auth.example.com/oauth2/introspect"
+                value="${escapeHtml(introspection.endpoint || '')}"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                style="font-family: var(--font-mono, monospace);"
+              />
+            </div>
+
+            <div class="app-oidc-two-col">
+              <div class="form-group">
+                <label class="form-label" for="${prefix}-oidc-introspection-client-id">Introspection Client ID *</label>
+                <input
+                  type="text"
+                  id="${prefix}-oidc-introspection-client-id"
+                  class="form-input"
+                  placeholder="client_id"
+                  value="${escapeHtml(introspection.clientId || '')}"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="${prefix}-oidc-introspection-ttl">Cache TTL (sec)</label>
+                <input
+                  type="number"
+                  id="${prefix}-oidc-introspection-ttl"
+                  class="form-input"
+                  min="0"
+                  max="3600"
+                  value="${escapeHtml(String(introspection.cacheTtlSec ?? 15))}"
+                />
+              </div>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 0;">
+              <label class="form-label" for="${prefix}-oidc-introspection-client-secret">Introspection Client Secret</label>
+              <input
+                type="password"
+                id="${prefix}-oidc-introspection-client-secret"
+                class="form-input"
+                autocomplete="new-password"
+                placeholder="${hasSavedSecret ? 'Secret stored — leave blank to keep current' : 'Optional client secret'}"
+                value=""
+              />
+              ${hasSavedSecret ? `
+                <label class="app-oidc-check-row" for="${prefix}-oidc-introspection-clear-secret" style="margin-top: 6px; font-size: 11.5px;">
+                  <input type="checkbox" id="${prefix}-oidc-introspection-clear-secret" />
+                  <span>Clear stored introspection secret</span>
+                </label>
+              ` : ''}
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+  `;
+}
+
+function onAppAuthModeChange(prefix, mode) {
+  const panel = document.getElementById(`${prefix}-oidc-panel`);
+  const errEl = document.getElementById(`${prefix}-auth-error`);
+  if (panel) {
+    panel.style.display = mode === 'local' ? 'none' : 'block';
+  }
+  if (errEl) {
+    errEl.style.display = 'none';
+    errEl.textContent = '';
+  }
+}
+
+function onAppIntrospectionToggle(prefix, enabled) {
+  const panel = document.getElementById(`${prefix}-introspection-fields`);
+  if (panel) {
+    panel.style.display = enabled ? 'block' : 'none';
+  }
+}
+
+function showAppAuthError(prefix, message, focusEl) {
+  const errEl = document.getElementById(`${prefix}-auth-error`);
+  if (errEl) {
+    errEl.textContent = message;
+    errEl.style.display = 'block';
+  }
+  if (focusEl && typeof focusEl.focus === 'function') {
+    const detailsEl = focusEl.closest ? focusEl.closest('details') : null;
+    if (detailsEl) detailsEl.open = true;
+    focusEl.focus();
+  }
+}
+
+function isValidHttpUrl(str) {
+  try {
+    const parsed = new URL(str);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function collectAppAuthPayload(prefix, existingApp) {
+  const checkedRadio = document.querySelector(`input[name="${prefix}-auth-mode"]:checked`);
+  const authMode = checkedRadio ? checkedRadio.value : 'local';
+  const errEl = document.getElementById(`${prefix}-auth-error`);
+  if (errEl) {
+    errEl.style.display = 'none';
+    errEl.textContent = '';
+  }
+
+  if (authMode === 'local') {
+    return {
+      ok: true,
+      authMode: 'local',
+      authConfig: existingApp ? null : undefined,
+    };
+  }
+
+  const issuerInput = document.getElementById(`${prefix}-oidc-issuer`);
+  const audienceInput = document.getElementById(`${prefix}-oidc-audience`);
+  const jwksUriInput = document.getElementById(`${prefix}-oidc-jwks-uri`);
+  const adminScopesInput = document.getElementById(`${prefix}-oidc-admin-scopes`);
+  const adminRolesInput = document.getElementById(`${prefix}-oidc-admin-roles`);
+  const clientIdsInput = document.getElementById(`${prefix}-oidc-client-ids`);
+  const profileColInput = document.getElementById(`${prefix}-oidc-profile-collection`);
+  const allowSuperAdminEl = document.getElementById(`${prefix}-allow-superadmin`);
+  const requireDpopEl = document.getElementById(`${prefix}-oidc-require-dpop`);
+  const introspectionEnabledEl = document.getElementById(`${prefix}-oidc-introspection-enabled`);
+
+  const issuer = issuerInput?.value?.trim() || '';
+  if (!issuer || !isValidHttpUrl(issuer)) {
+    showAppAuthError(prefix, 'A valid Issuer URL (http:// or https://) is required for External OIDC.', issuerInput);
+    return { ok: false };
+  }
+
+  const audienceList = parseCommaList(audienceInput?.value || '');
+  if (audienceList.length === 0) {
+    showAppAuthError(prefix, 'At least one Audience (aud) value is required for External OIDC.', audienceInput);
+    return { ok: false };
+  }
+
+  const jwksUri = jwksUriInput?.value?.trim() || '';
+  if (jwksUri && !isValidHttpUrl(jwksUri)) {
+    showAppAuthError(prefix, 'JWKS URI Override must be a valid http:// or https:// URL.', jwksUriInput);
+    return { ok: false };
+  }
+
+  const existingOidc = existingApp?.authConfig?.oidc || {};
+  const oidc = {
+    issuer,
+    audience: audienceList.length === 1 ? audienceList[0] : audienceList,
+  };
+
+  // Preserve API/MCP-configured fields that are not directly editable in the Admin UI
+  if (Array.isArray(existingOidc.algorithms) && existingOidc.algorithms.length > 0) {
+    oidc.algorithms = [...existingOidc.algorithms];
+  }
+  if (Array.isArray(existingOidc.acceptedTokenTypes) && existingOidc.acceptedTokenTypes.length > 0) {
+    oidc.acceptedTokenTypes = [...existingOidc.acceptedTokenTypes];
+  }
+  if (existingOidc.claims && typeof existingOidc.claims === 'object') {
+    oidc.claims = { ...existingOidc.claims };
+  }
+  if (existingOidc.clockToleranceSec !== undefined) {
+    oidc.clockToleranceSec = existingOidc.clockToleranceSec;
+  }
+  if (existingOidc.jwksCacheTtlSec !== undefined) {
+    oidc.jwksCacheTtlSec = existingOidc.jwksCacheTtlSec;
+  }
+
+  if (jwksUri) oidc.jwksUri = jwksUri;
+
+  const adminScopes = parseCommaList(adminScopesInput?.value || '');
+  if (adminScopes.length > 0) oidc.adminScopes = adminScopes;
+
+  const adminRoles = parseCommaList(adminRolesInput?.value || '');
+  if (adminRoles.length > 0) oidc.adminRoles = adminRoles;
+
+  const allowedClientIds = parseCommaList(clientIdsInput?.value || '');
+  if (allowedClientIds.length > 0) oidc.allowedClientIds = allowedClientIds;
+
+  const profileCollection = profileColInput?.value?.trim() || '';
+  if (profileCollection) oidc.profileCollection = profileCollection;
+
+  if (requireDpopEl?.checked) {
+    oidc.requireDpop = true;
+  }
+
+  if (introspectionEnabledEl?.checked) {
+    const endpointInput = document.getElementById(`${prefix}-oidc-introspection-endpoint`);
+    const clientIdInput = document.getElementById(`${prefix}-oidc-introspection-client-id`);
+    const secretInput = document.getElementById(`${prefix}-oidc-introspection-client-secret`);
+    const clearSecretEl = document.getElementById(`${prefix}-oidc-introspection-clear-secret`);
+    const ttlInput = document.getElementById(`${prefix}-oidc-introspection-ttl`);
+
+    const endpoint = endpointInput?.value?.trim() || '';
+    const clientId = clientIdInput?.value?.trim() || '';
+
+    if (!endpoint || !isValidHttpUrl(endpoint)) {
+      showAppAuthError(prefix, 'Introspection Endpoint must be a valid http:// or https:// URL.', endpointInput);
+      return { ok: false };
+    }
+    if (!clientId) {
+      showAppAuthError(prefix, 'Introspection Client ID is required when introspection is enabled.', clientIdInput);
+      return { ok: false };
+    }
+
+    const introspection = {
+      enabled: true,
+      endpoint,
+      clientId,
+    };
+
+    const ttlRaw = ttlInput?.value?.trim();
+    if (ttlRaw !== '' && ttlRaw !== undefined && Number.isFinite(Number(ttlRaw))) {
+      introspection.cacheTtlSec = Math.max(0, Math.min(3600, Math.floor(Number(ttlRaw))));
+    }
+
+    const typedSecret = secretInput?.value ?? '';
+    if (clearSecretEl?.checked) {
+      introspection.clientSecret = '';
+    } else if (typedSecret.length > 0) {
+      introspection.clientSecret = typedSecret;
+    } else if (existingApp?.authConfig?.oidc?.introspection?.clientSecret === '[REDACTED]') {
+      introspection.clientSecret = '[REDACTED]';
+    }
+
+    oidc.introspection = introspection;
+  }
+
+  const allowSuperAdminBypass = allowSuperAdminEl ? Boolean(allowSuperAdminEl.checked) : true;
+
+  return {
+    ok: true,
+    authMode,
+    authConfig: {
+      allowSuperAdminBypass,
+      oidc,
+    },
+  };
+}
+
+function switchAuthSubTab(subTab, pushState = true) {
+  authState.subTab = subTab === 'api-keys' ? 'api-keys' : 'identity';
+  if (pushState && typeof updateUrl === 'function') {
+    updateUrl(authState.subTab === 'api-keys' ? '/_/auth/api-keys' : '/_/auth');
+  }
+  if (typeof updateBreadcrumbs === 'function') {
+    updateBreadcrumbs();
+  }
+  renderAuthView();
+  if (authState.subTab === 'api-keys' && typeof loadApiKeys === 'function') {
+    loadApiKeys();
+  }
+}
+
+function renderAuthView() {
+  const container = document.getElementById('page-view-auth');
+  if (!container) return;
+
+  const subTab = authState.subTab === 'api-keys' ? 'api-keys' : 'identity';
+  const isIdentity = subTab === 'identity';
+  const isApiKeys = subTab === 'api-keys';
+
+  const activeKeysCount =
+    typeof apiKeysState !== 'undefined' && Array.isArray(apiKeysState.keys)
+      ? apiKeysState.keys.filter((k) => k.status === 'active').length
+      : 0;
+
+  const activeApp = (typeof state !== 'undefined' && state.activeApp) || {
+    id: 'app_default',
+    slug: 'default',
+    name: 'Default App',
+    isDefault: true,
+    authMode: 'local',
+  };
+  const activeMode = activeApp.authMode || 'local';
+  const appSlug = activeApp.slug || activeApp.id || 'default';
+  const modePillHtml =
+    activeMode === 'external_oidc'
+      ? '<span class="badge app-switcher-auth-pill is-oidc">External OIDC</span>'
+      : activeMode === 'hybrid'
+        ? '<span class="badge app-switcher-auth-pill is-hybrid">Hybrid</span>'
+        : '<span class="badge app-switcher-default-badge">Local</span>';
+
+  const modeSummaryText =
+    activeMode === 'external_oidc'
+      ? 'Verifies external OIDC JWTs via JWKS. Local password login routes return 403 EXTERNAL_AUTH_ENFORCED; nsk_ API keys remain active.'
+      : activeMode === 'hybrid'
+        ? 'Accepts both external OIDC JWTs (verified against JWKS) and built-in NodeStack users/passwords.'
+        : 'Uses NodeStack built-in auth collections (users / _admins) with local password & OAuth2 handlers.';
+
+  container.innerHTML = `
+    <div class="auth-page-shell">
+      <div class="audit-subtabs-bar" style="flex-wrap: wrap; justify-content: space-between; margin-bottom: 1.25rem;">
+        <div style="display: flex; align-items: center; gap: 8px;" role="tablist" aria-label="Authentication sections">
+          <button
+            type="button"
+            role="tab"
+            id="auth-tab-identity"
+            aria-selected="${isIdentity ? 'true' : 'false'}"
+            class="audit-subtab-btn ${isIdentity ? 'active' : ''}"
+            onclick="switchAuthSubTab('identity')"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Identity</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="auth-tab-api-keys"
+            aria-selected="${isApiKeys ? 'true' : 'false'}"
+            class="audit-subtab-btn ${isApiKeys ? 'active' : ''}"
+            onclick="switchAuthSubTab('api-keys')"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+            <span>API Keys</span>
+            <span class="badge badge-primary" id="auth-tab-api-keys-count" style="font-size: 10px; padding: 1px 6px; ${activeKeysCount > 0 ? 'display: inline-block;' : 'display: none;'}">${activeKeysCount}</span>
+          </button>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 12px; color: var(--text-muted);">App:</span>
+          <strong style="font-size: 12.5px; color: var(--text-heading); font-family: var(--font-mono);">${escapeHtml(appSlug)}</strong>
+          ${modePillHtml}
+        </div>
+      </div>
+
+      ${isApiKeys ? `
+        <div id="auth-api-keys-mount"></div>
+      ` : `
+        <div class="auth-page-container">
+          <div class="webhooks-header" style="margin-bottom: 1.25rem;">
+            <div class="webhooks-title-area">
+              <h2>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                Identity &amp; OIDC Provider
+              </h2>
+              <p>
+                Configure how <strong style="color: var(--accent-primary); font-family: var(--font-mono);">${escapeHtml(activeApp.name || appSlug)}</strong> authenticates incoming user and machine tokens.
+              </p>
+            </div>
+          </div>
+
+          <div class="auth-page-grid">
+            <section class="auth-card" aria-label="Identity Provider Configuration">
+              <form id="auth-settings-form" onsubmit="handleAuthPageSave(event)" novalidate>
+                <div class="auth-card-body">
+                  ${renderAppAuthFieldsHtml('auth-page', activeApp)}
+                </div>
+                <div class="auth-card-footer">
+                  <span style="font-size: 12px; color: var(--text-muted);">
+                    Changes hot-reload immediately without restarting NodeStack.
+                  </span>
+                  <button type="submit" class="btn btn-primary" id="btn-save-auth-settings" ${authState.saving ? 'disabled' : ''}>
+                    ${authState.saving ? 'Saving...' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            <aside class="auth-card auth-ref-card" aria-label="OIDC Quick Reference">
+              <div class="auth-card-header">
+                <h3>Runtime Behavior &amp; Rules</h3>
+              </div>
+              <div class="auth-card-body" style="display: flex; flex-direction: column; gap: 0.9rem;">
+                <div>
+                  <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px;">Current Mode</div>
+                  <p style="font-size: 12.5px; color: var(--text-main); line-height: 1.45; margin: 0;">${modeSummaryText}</p>
+                </div>
+
+                <div>
+                  <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px;">Discovery Endpoint</div>
+                  <code class="auth-ref-code">GET /api/auth/config<br>x-nodestack-app: ${escapeHtml(appSlug)}</code>
+                </div>
+
+                <div>
+                  <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px;">Collection Rule Examples</div>
+                  <div style="display: flex; flex-direction: column; gap: 6px;">
+                    <code class="auth-ref-code">@request.auth.id != ""</code>
+                    <code class="auth-ref-code">owner_id = @request.auth.id</code>
+                    <code class="auth-ref-code">@request.auth.scopes ?= "orders:write"</code>
+                    <code class="auth-ref-code">@request.auth.roles ?= "manager"</code>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      `}
+    </div>
+  `;
+
+  if (isApiKeys && typeof renderApiKeysView === 'function') {
+    renderApiKeysView();
+  }
+}
+
+async function handleAuthPageSave(event) {
+  if (event && typeof event.preventDefault === 'function') {
+    event.preventDefault();
+  }
+
+  const activeApp = (typeof state !== 'undefined' && state.activeApp) || {
+    id: 'app_default',
+    slug: 'default',
+    name: 'Default App',
+    isDefault: true,
+  };
+  const targetSlug = activeApp.slug || activeApp.id || 'default';
+
+  const authPayload = collectAppAuthPayload('auth-page', activeApp);
+  if (!authPayload.ok) {
+    return;
+  }
+
+  const saveBtn = document.getElementById('btn-save-auth-settings');
+  authState.saving = true;
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving...';
+  }
+
+  try {
+    const updated = await api('/api/apps/' + encodeURIComponent(targetSlug), {
+      method: 'PATCH',
+      body: JSON.stringify({
+        authMode: authPayload.authMode,
+        authConfig: authPayload.authConfig,
+      }),
+    });
+
+    if (typeof state !== 'undefined' && updated) {
+      state.activeApp = updated;
+      try {
+        localStorage.setItem('nodestack_active_app', JSON.stringify(updated));
+      } catch {}
+    }
+
+    if (typeof fetchApps === 'function') {
+      await fetchApps();
+    }
+    if (typeof updateAppSwitcherUI === 'function') {
+      updateAppSwitcherUI();
+    }
+    updateSidebarAuthBadge();
+
+    if (typeof toast === 'function') {
+      toast(`Authentication settings saved for '${updated?.name || activeApp.name || targetSlug}'`, 'success');
+    }
+
+    renderAuthView();
+  } catch (err) {
+    if (typeof toast === 'function') {
+      toast('Failed to save authentication settings: ' + (err.message || String(err)), 'error');
+    }
+  } finally {
+    authState.saving = false;
+    const btnAfter = document.getElementById('btn-save-auth-settings');
+    if (btnAfter) {
+      btnAfter.disabled = false;
+      btnAfter.textContent = 'Save Changes';
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.authState = authState;
+  window.switchAuthSubTab = switchAuthSubTab;
+  window.renderAuthView = renderAuthView;
+  window.handleAuthPageSave = handleAuthPageSave;
+  window.updateSidebarAuthBadge = updateSidebarAuthBadge;
+  window.renderAppAuthFieldsHtml = renderAppAuthFieldsHtml;
+  window.collectAppAuthPayload = collectAppAuthPayload;
+  window.onAppAuthModeChange = onAppAuthModeChange;
+  window.onAppIntrospectionToggle = onAppIntrospectionToggle;
+}

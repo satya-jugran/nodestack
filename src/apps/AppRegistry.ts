@@ -2,13 +2,30 @@ import * as crypto from 'crypto';
 import { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
 import { NodeSqliteDriver } from '../database/drivers/NodeSqliteDriver';
 import { ConfigService } from '../core/config/ConfigService';
-import { AppModel, CreateAppDto, UpdateAppDto } from './models/App';
+import {
+  AppAuthConfig,
+  AppAuthMode,
+  AppModel,
+  CreateAppDto,
+  ExternalOidcConfig,
+  REDACTED_SECRET,
+  UpdateAppDto,
+} from './models/App';
 import { AppError, ConflictError, NotFoundError } from '../core/errors/AppError';
+import {
+  decryptSecretValue,
+  deriveEncryptionKey,
+  encryptSecretValue,
+  isEncryptedSecretValue,
+} from '../core/crypto/secret';
+import { SsrfGuard } from '../functions/security/SsrfGuard';
 
 export class AppRegistry {
   private driver: IDatabaseDriver;
+  private secretKey: Buffer;
 
   constructor(private config: ConfigService, customDriver?: IDatabaseDriver) {
+    this.secretKey = deriveEncryptionKey(config.jwtSecret, 'nodestack-app-auth-secret-salt');
     if (customDriver) {
       this.driver = customDriver;
     } else {
@@ -31,6 +48,8 @@ export class AppRegistry {
           description TEXT NOT NULL DEFAULT '',
           icon TEXT NOT NULL DEFAULT 'cube',
           isDefault INTEGER NOT NULL DEFAULT 0,
+          authMode TEXT NOT NULL DEFAULT 'local',
+          authConfig TEXT,
           created TEXT NOT NULL,
           updated TEXT NOT NULL
         );
@@ -47,6 +66,8 @@ export class AppRegistry {
           updated TEXT NOT NULL
         );
       `);
+      try { this.driver.execSync("ALTER TABLE _apps ADD COLUMN authMode TEXT NOT NULL DEFAULT 'local';"); } catch {}
+      try { this.driver.execSync('ALTER TABLE _apps ADD COLUMN authConfig TEXT;'); } catch {}
       try { this.driver.execSync('ALTER TABLE _admins ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;'); } catch {}
 
       const defaultExists = this.driver.prepareSync('SELECT id FROM _apps WHERE slug = ? OR isDefault = 1').get('default');
@@ -97,6 +118,8 @@ export class AppRegistry {
         description ${txt} NOT NULL DEFAULT '',
         icon ${txt} NOT NULL DEFAULT 'cube',
         isDefault ${bool} NOT NULL DEFAULT ${boolFalse},
+        authMode ${txt} NOT NULL DEFAULT 'local',
+        authConfig ${txt},
         created ${txt} NOT NULL,
         updated ${txt} NOT NULL
       `
@@ -105,6 +128,13 @@ export class AppRegistry {
       try {
         await this.driver.exec(dialect.createIndexIfNotExists('idx_apps_slug', '_apps', 'slug'));
       } catch {}
+      if (dialect.name === 'postgres') {
+        try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "authMode" ${txt} NOT NULL DEFAULT 'local'`); } catch {}
+        try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "authConfig" ${txt}`); } catch {}
+      } else {
+        try { await this.driver.exec(dialect.addColumnSql('_apps', `authMode ${txt} NOT NULL DEFAULT 'local'`)); } catch {}
+        try { await this.driver.exec(dialect.addColumnSql('_apps', `authConfig ${txt}`)); } catch {}
+      }
 
       await this.driver.exec(
         dialect.createTableIfNotExists(
@@ -134,6 +164,8 @@ export class AppRegistry {
           description TEXT NOT NULL DEFAULT '',
           icon TEXT NOT NULL DEFAULT 'cube',
           isDefault INTEGER NOT NULL DEFAULT 0,
+          authMode TEXT NOT NULL DEFAULT 'local',
+          authConfig TEXT,
           created TEXT NOT NULL,
           updated TEXT NOT NULL
         );
@@ -150,6 +182,12 @@ export class AppRegistry {
           updated TEXT NOT NULL
         );
       `);
+      try {
+        await this.driver.exec("ALTER TABLE _apps ADD COLUMN authMode TEXT NOT NULL DEFAULT 'local';");
+      } catch {}
+      try {
+        await this.driver.exec('ALTER TABLE _apps ADD COLUMN authConfig TEXT;');
+      } catch {}
       try {
         await this.driver.exec('ALTER TABLE _admins ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;');
       } catch {}
@@ -183,6 +221,8 @@ export class AppRegistry {
       description: 'Default system application',
       icon: 'zap',
       isDefault: true,
+      authMode: 'local',
+      authConfig: null,
       created: now,
       updated: now,
     };
@@ -239,11 +279,13 @@ export class AppRegistry {
     const now = new Date().toISOString();
     const description = (dto.description || '').trim();
     const icon = (dto.icon || 'cube').trim();
+    const authMode: AppAuthMode = dto.authMode || 'local';
+    const serializedAuthConfig = this.validateAndSerializeAuthConfig(authMode, dto.authConfig);
 
     await this.driver.prepare(`
-      INSERT INTO _apps (id, name, slug, description, icon, isDefault, created, updated)
-      VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-    `).run(id, name, slug, description, icon, now, now);
+      INSERT INTO _apps (id, name, slug, description, icon, isDefault, authMode, authConfig, created, updated)
+      VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+    `).run(id, name, slug, description, icon, authMode, serializedAuthConfig, now, now);
 
     return await this.getAppOrThrow(id);
   }
@@ -253,6 +295,9 @@ export class AppRegistry {
     const name = dto.name !== undefined ? dto.name.trim() : current.name;
     const description = dto.description !== undefined ? dto.description.trim() : current.description;
     const icon = dto.icon !== undefined ? dto.icon.trim() : current.icon;
+    const authMode: AppAuthMode = dto.authMode !== undefined ? dto.authMode : (current.authMode || 'local');
+    const nextAuthConfigInput = dto.authConfig !== undefined ? dto.authConfig : current.authConfig;
+    const serializedAuthConfig = this.validateAndSerializeAuthConfig(authMode, nextAuthConfigInput, current);
     const now = new Date().toISOString();
 
     if (!name) {
@@ -261,9 +306,9 @@ export class AppRegistry {
 
     await this.driver.prepare(`
       UPDATE _apps
-      SET name = ?, description = ?, icon = ?, updated = ?
+      SET name = ?, description = ?, icon = ?, authMode = ?, authConfig = ?, updated = ?
       WHERE id = ?
-    `).run(name, description, icon, now, current.id);
+    `).run(name, description, icon, authMode, serializedAuthConfig, now, current.id);
 
     return await this.getAppOrThrow(current.id);
   }
@@ -354,7 +399,209 @@ export class AppRegistry {
     }
   }
 
+  private validateOidcEndpointUrl(rawUrl: string, fieldName: string): string {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) {
+      throw new AppError(`${fieldName} cannot be empty`, 400);
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new AppError(`Invalid URL for ${fieldName}: '${trimmed}'`, 400);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new AppError(`${fieldName} must use http or https protocol`, 400);
+    }
+    const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (SsrfGuard.isCloudMetadata(hostname) || SsrfGuard.isLinkLocalIp(hostname)) {
+      throw new AppError(`${fieldName} cannot target cloud metadata or link-local addresses`, 400);
+    }
+    if (parsed.protocol !== 'https:' && !this.config.dev) {
+      const allowedInternal =
+        this.config.oidcAllowedInternalHosts.length > 0 &&
+        SsrfGuard.isAllowedDomain(hostname, this.config.oidcAllowedInternalHosts);
+      if (!allowedInternal) {
+        throw new AppError(`${fieldName} must use HTTPS in production`, 400);
+      }
+    }
+    return trimmed;
+  }
+
+  private validateAndSerializeAuthConfig(
+    authMode: AppAuthMode,
+    authConfig: AppAuthConfig | null | undefined,
+    existingApp?: AppModel
+  ): string | null {
+    if (authMode !== 'local' && authMode !== 'external_oidc' && authMode !== 'hybrid') {
+      throw new AppError(`Invalid authMode '${String(authMode)}'. Expected 'local', 'external_oidc', or 'hybrid'.`, 400);
+    }
+
+    if (authConfig === null || authConfig === undefined) {
+      if (authMode !== 'local') {
+        throw new AppError(`authConfig.oidc (issuer and audience) is required when authMode is '${authMode}'`, 400);
+      }
+      return null;
+    }
+
+    const sanitized: AppAuthConfig = {};
+    if (authConfig.allowSuperAdminBypass !== undefined) {
+      sanitized.allowSuperAdminBypass = Boolean(authConfig.allowSuperAdminBypass);
+    }
+
+    if (authMode !== 'local' && !authConfig.oidc) {
+      throw new AppError(`authConfig.oidc (issuer and audience) is required when authMode is '${authMode}'`, 400);
+    }
+
+    if (authConfig.oidc) {
+      const rawOidc = authConfig.oidc;
+      const issuer = this.validateOidcEndpointUrl(rawOidc.issuer, 'authConfig.oidc.issuer');
+
+      const audienceList = Array.isArray(rawOidc.audience)
+        ? rawOidc.audience.map((a) => String(a || '').trim()).filter(Boolean)
+        : typeof rawOidc.audience === 'string' && rawOidc.audience.trim()
+          ? [rawOidc.audience.trim()]
+          : [];
+      if (audienceList.length === 0) {
+        throw new AppError('authConfig.oidc.audience is required and cannot be empty', 400);
+      }
+
+      const normalizedOidc: ExternalOidcConfig = {
+        issuer,
+        audience: Array.isArray(rawOidc.audience) ? audienceList : audienceList[0],
+      };
+
+      if (rawOidc.jwksUri !== undefined && rawOidc.jwksUri !== null && String(rawOidc.jwksUri).trim() !== '') {
+        normalizedOidc.jwksUri = this.validateOidcEndpointUrl(rawOidc.jwksUri, 'authConfig.oidc.jwksUri');
+      }
+
+      if (Array.isArray(rawOidc.allowedClientIds)) {
+        normalizedOidc.allowedClientIds = rawOidc.allowedClientIds.map((c) => String(c || '').trim()).filter(Boolean);
+      }
+
+      if (Array.isArray(rawOidc.acceptedTokenTypes)) {
+        normalizedOidc.acceptedTokenTypes = rawOidc.acceptedTokenTypes.map((t) => String(t || '').trim()).filter(Boolean);
+      }
+
+      if (rawOidc.algorithms !== undefined) {
+        if (!Array.isArray(rawOidc.algorithms) || rawOidc.algorithms.length === 0) {
+          throw new AppError('authConfig.oidc.algorithms must be a non-empty array when specified', 400);
+        }
+        const cleanedAlgs: string[] = [];
+        for (const rawAlg of rawOidc.algorithms) {
+          const alg = String(rawAlg || '').trim();
+          const upper = alg.toUpperCase();
+          if (!alg || upper === 'NONE' || upper.startsWith('HS')) {
+            throw new AppError(`Forbidden JWT signing algorithm '${alg}' in authConfig.oidc.algorithms`, 400);
+          }
+          cleanedAlgs.push(alg);
+        }
+        normalizedOidc.algorithms = cleanedAlgs;
+      }
+
+      if (rawOidc.claims && typeof rawOidc.claims === 'object') {
+        normalizedOidc.claims = { ...rawOidc.claims };
+      }
+      if (Array.isArray(rawOidc.adminRoles)) {
+        normalizedOidc.adminRoles = rawOidc.adminRoles.map((r) => String(r || '').trim()).filter(Boolean);
+      }
+      if (Array.isArray(rawOidc.adminScopes)) {
+        normalizedOidc.adminScopes = rawOidc.adminScopes.map((s) => String(s || '').trim()).filter(Boolean);
+      }
+
+      if (rawOidc.clockToleranceSec !== undefined) {
+        const tol = Number(rawOidc.clockToleranceSec);
+        if (!Number.isFinite(tol) || tol < 0) {
+          throw new AppError('authConfig.oidc.clockToleranceSec must be a non-negative number', 400);
+        }
+        normalizedOidc.clockToleranceSec = Math.min(300, Math.floor(tol));
+      }
+
+      if (rawOidc.jwksCacheTtlSec !== undefined) {
+        const ttl = Number(rawOidc.jwksCacheTtlSec);
+        if (!Number.isFinite(ttl) || ttl < 0) {
+          throw new AppError('authConfig.oidc.jwksCacheTtlSec must be a non-negative number', 400);
+        }
+        normalizedOidc.jwksCacheTtlSec = Math.min(86400, Math.max(10, Math.floor(ttl)));
+      }
+
+      if (rawOidc.requireDpop !== undefined) {
+        normalizedOidc.requireDpop = Boolean(rawOidc.requireDpop);
+      }
+
+      if (rawOidc.profileCollection !== undefined && String(rawOidc.profileCollection).trim()) {
+        normalizedOidc.profileCollection = String(rawOidc.profileCollection).trim();
+      }
+
+      if (rawOidc.introspection && typeof rawOidc.introspection === 'object') {
+        const intro = rawOidc.introspection;
+        const enabled = Boolean(intro.enabled);
+        const endpoint = enabled || intro.endpoint
+          ? this.validateOidcEndpointUrl(intro.endpoint, 'authConfig.oidc.introspection.endpoint')
+          : '';
+        const clientId = String(intro.clientId || '').trim();
+        if (enabled && !clientId) {
+          throw new AppError('authConfig.oidc.introspection.clientId is required when introspection is enabled', 400);
+        }
+
+        let persistedSecret: string | undefined;
+        if (intro.clientSecret === null || intro.clientSecret === '') {
+          persistedSecret = undefined;
+        } else if (intro.clientSecret === undefined || intro.clientSecret === REDACTED_SECRET) {
+          const existingPlain = existingApp?.authConfig?.oidc?.introspection?.clientSecret;
+          if (typeof existingPlain === 'string' && existingPlain.length > 0) {
+            persistedSecret = isEncryptedSecretValue(existingPlain)
+              ? existingPlain
+              : encryptSecretValue(existingPlain, this.secretKey);
+          }
+        } else {
+          persistedSecret = isEncryptedSecretValue(intro.clientSecret)
+            ? intro.clientSecret
+            : encryptSecretValue(String(intro.clientSecret), this.secretKey);
+        }
+
+        const cacheTtlSec = intro.cacheTtlSec !== undefined
+          ? Math.max(0, Math.min(3600, Math.floor(Number(intro.cacheTtlSec) || 0)))
+          : undefined;
+
+        normalizedOidc.introspection = {
+          enabled,
+          endpoint,
+          clientId,
+          ...(persistedSecret ? { clientSecret: persistedSecret } : {}),
+          ...(cacheTtlSec !== undefined ? { cacheTtlSec } : {}),
+        };
+      }
+
+      sanitized.oidc = normalizedOidc;
+    }
+
+    return JSON.stringify(sanitized);
+  }
+
   private mapRow(r: any): AppModel {
+    const authMode: AppAuthMode =
+      r.authMode === 'external_oidc' || r.authMode === 'hybrid' ? r.authMode : 'local';
+    let authConfig: AppAuthConfig | null = null;
+    if (r.authConfig && typeof r.authConfig === 'string') {
+      try {
+        const parsed = JSON.parse(r.authConfig) as AppAuthConfig;
+        if (parsed?.oidc?.introspection?.clientSecret && isEncryptedSecretValue(parsed.oidc.introspection.clientSecret)) {
+          try {
+            parsed.oidc.introspection.clientSecret = decryptSecretValue(
+              parsed.oidc.introspection.clientSecret,
+              this.secretKey
+            );
+          } catch {
+            parsed.oidc.introspection.clientSecret = undefined;
+          }
+        }
+        authConfig = parsed;
+      } catch {
+        authConfig = null;
+      }
+    }
+
     return {
       id: r.id,
       name: r.name,
@@ -362,6 +609,8 @@ export class AppRegistry {
       description: r.description || '',
       icon: r.icon || 'cube',
       isDefault: Boolean(r.isDefault),
+      authMode,
+      authConfig,
       created: r.created,
       updated: r.updated,
     };

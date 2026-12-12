@@ -110,6 +110,8 @@ export class SystemMigrations {
         authId ${txt},
         authEmail ${txt},
         authCollection ${txt},
+        actorId ${txt},
+        authProvider ${txt},
         isAdmin ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
         ip ${txt},
         userAgent ${txt},
@@ -409,6 +411,9 @@ export class SystemMigrations {
         try { target.execSync(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', 'stream, created DESC')); } catch {}
         try { target.execSync(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', 'traceId')); } catch {}
         try { target.execSync(`ALTER TABLE _admins ADD COLUMN verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
+        try { target.execSync(`ALTER TABLE _audit_logs ADD COLUMN actorId ${txt}`); } catch {}
+        try { target.execSync(`ALTER TABLE _audit_logs ADD COLUMN authProvider ${txt}`); } catch {}
+        try { target.execSync(dialect.createIndexIfNotExists('idx_audit_actor', '_audit_logs', 'actorId')); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN invokeRule ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronSchedule ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronTimezone ${txt}`); } catch {}
@@ -507,6 +512,9 @@ export class SystemMigrations {
       try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', '"stream", "created" DESC')); } catch {}
       try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', '"traceId"')); } catch {}
       try { await driver.exec(`ALTER TABLE "_admins" ADD COLUMN IF NOT EXISTS "verified" ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_audit_logs" ADD COLUMN IF NOT EXISTS "actorId" ${txt}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_audit_logs" ADD COLUMN IF NOT EXISTS "authProvider" ${txt}`); } catch {}
+      try { await driver.exec(dialect.createIndexIfNotExists('idx_audit_actor', '_audit_logs', '"actorId"')); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "invokeRule" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "cronSchedule" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "cronTimezone" ${txt}`); } catch {}
@@ -530,6 +538,9 @@ export class SystemMigrations {
       try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', 'stream, created DESC')); } catch {}
       try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', 'traceId')); } catch {}
       try { await driver.exec(dialect.addColumnSql('_admins', `verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_audit_logs', `actorId ${txt}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_audit_logs', `authProvider ${txt}`)); } catch {}
+      try { await driver.exec(dialect.createIndexIfNotExists('idx_audit_actor', '_audit_logs', 'actorId')); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `invokeRule ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `cronSchedule ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `cronTimezone ${txt}`)); } catch {}

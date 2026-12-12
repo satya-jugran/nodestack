@@ -36,6 +36,12 @@ function updateSidebarApiKeysBadge(keysList) {
     badge.style.display = activeCount > 0 ? 'inline-block' : 'none';
   }
 
+  const tabBadge = document.getElementById('auth-tab-api-keys-count');
+  if (tabBadge) {
+    tabBadge.textContent = String(activeCount);
+    tabBadge.style.display = activeCount > 0 ? 'inline-block' : 'none';
+  }
+
   const homeKeyEl = document.getElementById('home-stat-api-keys');
   const homeKeySubEl = document.getElementById('home-stat-api-keys-sub');
   if (homeKeyEl) {
@@ -53,8 +59,12 @@ function getApiKeysApiPrefix() {
 }
 
 async function loadApiKeys() {
+  const isKeysTabVisible = () =>
+    state.activeNav === 'api-keys' ||
+    (state.activeNav === 'auth' && typeof authState !== 'undefined' && authState.subTab === 'api-keys');
+
   apiKeysState.isLoading = true;
-  if (state.activeNav === 'api-keys') {
+  if (isKeysTabVisible()) {
     renderApiKeysView();
   }
   try {
@@ -63,12 +73,12 @@ async function loadApiKeys() {
     updateSidebarApiKeysBadge(apiKeysState.keys);
   } catch (err) {
     apiKeysState.keys = [];
-    if (state.activeNav === 'api-keys' && typeof toast === 'function') {
+    if (isKeysTabVisible() && typeof toast === 'function') {
       toast('Failed to load API keys: ' + (err.message || err), 'error');
     }
   } finally {
     apiKeysState.isLoading = false;
-    if (state.activeNav === 'api-keys') {
+    if (isKeysTabVisible()) {
       renderApiKeysView();
     }
   }
@@ -100,7 +110,7 @@ function renderScopeChipsHtml(key) {
 }
 
 function renderApiKeysView() {
-  const container = document.getElementById('page-view-api-keys');
+  const container = document.getElementById('auth-api-keys-mount') || document.getElementById('page-view-api-keys');
   if (!container) return;
 
   const keys = apiKeysState.keys || [];

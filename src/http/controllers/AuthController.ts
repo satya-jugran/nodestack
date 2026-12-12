@@ -1,8 +1,9 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
 import { AuthService } from '../../auth/AuthService';
-import { AppError } from '../../core/errors/AppError';
+import { AppError, ForbiddenError } from '../../core/errors/AppError';
 import { BaseOAuthProvider } from '../../auth/oauth/BaseOAuthProvider';
+import { getPublicAppAuthConfig } from '../../apps/models/App';
 
 export class AuthController extends BaseController {
   constructor(
@@ -18,6 +19,21 @@ export class AuthController extends BaseController {
 
   private getFiles(req?: any): any {
     return req?.appScope?.files || this.fileStorageService;
+  }
+
+  private assertLocalAuthAllowed(req: FastifyRequest): void {
+    const appMode = (req as any)?.appScope?.app?.authMode || 'local';
+    if (appMode === 'external_oidc') {
+      throw new ForbiddenError(
+        'Local authentication is disabled; this application enforces External OIDC authentication.',
+        { code: 'EXTERNAL_AUTH_ENFORCED' }
+      );
+    }
+  }
+
+  public async getAuthConfig(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const app = (req as any)?.appScope?.app || { authMode: 'local' };
+    this.ok(reply, getPublicAppAuthConfig(app));
   }
 
   private static initialSetupMutex: Promise<void> = Promise.resolve();
@@ -116,6 +132,7 @@ export class AuthController extends BaseController {
     req: FastifyRequest<{ Params: { collection: string } }>,
     reply: FastifyReply
   ): Promise<void> {
+    this.assertLocalAuthAllowed(req);
     const { collection } = req.params;
     const { identity, email, password } = (req.body as any) || {};
     const targetIdentity = identity || email;
@@ -148,10 +165,20 @@ export class AuthController extends BaseController {
     req: FastifyRequest<{ Params: { collection: string }; Querystring: { redirectUri?: string } }>,
     reply: FastifyReply
   ): Promise<void> {
+    const appScope = (req as any)?.appScope;
+    if (appScope?.app?.authMode === 'external_oidc') {
+      const publicCfg = getPublicAppAuthConfig(appScope.app);
+      this.ok(reply, {
+        authMode: publicCfg.authMode,
+        authProviders: [],
+        oidc: publicCfg.oidc,
+      });
+      return;
+    }
+
     const { collection } = req.params;
     const redirectUri = req.query?.redirectUri;
     const auth = this.getAuth(req);
-    const appScope = (req as any)?.appScope;
     const appId = appScope?.app?.id;
     const result = await auth.listAuthMethods(collection, redirectUri);
     if (result.authProviders && result.authProviders.length > 0) {
@@ -168,6 +195,7 @@ export class AuthController extends BaseController {
     req: FastifyRequest<{ Params: { collection: string } }>,
     reply: FastifyReply
   ): Promise<void> {
+    this.assertLocalAuthAllowed(req);
     const { collection } = req.params;
     const {
       provider,
@@ -231,6 +259,7 @@ export class AuthController extends BaseController {
     req: FastifyRequest<{ Params: { collection: string; id: string } }>,
     reply: FastifyReply
   ): Promise<void> {
+    this.assertLocalAuthAllowed(req);
     const { collection, id } = req.params;
     if (!req.auth || (!req.auth.isAdmin && req.auth.id !== id)) {
       throw new AppError('Unauthorized to view external auth identities', 401);
@@ -244,6 +273,7 @@ export class AuthController extends BaseController {
     req: FastifyRequest<{ Params: { collection: string; id: string; provider: string } }>,
     reply: FastifyReply
   ): Promise<void> {
+    this.assertLocalAuthAllowed(req);
     const { collection, id, provider } = req.params;
     if (!req.auth || (!req.auth.isAdmin && req.auth.id !== id)) {
       throw new AppError('Unauthorized to unlink external auth identity', 401);
@@ -257,6 +287,7 @@ export class AuthController extends BaseController {
     req: FastifyRequest<{ Params: { collection: string } }>,
     reply: FastifyReply
   ): Promise<void> {
+    this.assertLocalAuthAllowed(req);
     const { collection } = req.params;
     const { email } = (req.body as any) || {};
     if (!email) {
@@ -271,6 +302,7 @@ export class AuthController extends BaseController {
     req: FastifyRequest<{ Params: { collection: string } }>,
     reply: FastifyReply
   ): Promise<void> {
+    this.assertLocalAuthAllowed(req);
     const { token } = (req.body as any) || {};
     if (!token) {
       throw new AppError('Verification token is required', 400);

@@ -1,7 +1,7 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
 import { AppManager } from '../../apps/AppManager';
-import { CreateAppDto, UpdateAppDto } from '../../apps/models/App';
+import { CreateAppDto, redactAppModel, UpdateAppDto } from '../../apps/models/App';
 
 export class AppController extends BaseController {
   constructor(private appManager: AppManager) {
@@ -9,7 +9,7 @@ export class AppController extends BaseController {
   }
 
   public async list(_req: FastifyRequest, reply: FastifyReply): Promise<void> {
-    const apps = await this.appManager.list();
+    const apps = (await this.appManager.list()).map((app) => redactAppModel(app));
     this.ok(reply, {
       items: apps,
       totalItems: apps.length,
@@ -21,7 +21,7 @@ export class AppController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const scope = await this.appManager.getAsync(req.params.appId);
-    this.ok(reply, scope.app);
+    this.ok(reply, redactAppModel(scope.app));
   }
 
   public async create(
@@ -29,7 +29,7 @@ export class AppController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const scope = await this.appManager.create(req.body);
-    this.ok(reply, scope.app, 201);
+    this.ok(reply, redactAppModel(scope.app), 201);
   }
 
   public async update(
@@ -37,7 +37,7 @@ export class AppController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const updated = await this.appManager.update(req.params.appId, req.body);
-    this.ok(reply, updated);
+    this.ok(reply, redactAppModel(updated));
   }
 
   public async delete(

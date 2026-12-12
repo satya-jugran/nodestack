@@ -1,5 +1,6 @@
 export class AppError extends Error {
   public readonly statusCode: number;
+  public readonly code?: string;
   public readonly data?: Record<string, any>;
 
   constructor(
@@ -13,6 +14,7 @@ export class AppError extends Error {
     super(message, errorOptions);
     this.name = this.constructor.name;
     this.statusCode = statusCode;
+    this.code = typeof data?.code === 'string' ? data.code : undefined;
     this.data = data;
     if (errorOptions?.cause && (this as any).cause === undefined) {
       (this as any).cause = errorOptions.cause;

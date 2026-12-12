@@ -86,6 +86,14 @@ export interface SimulateKeyResult {
   curlExample: string;
 }
 
+function hasScopedClaims(auth: AuthClaims | null | undefined): boolean {
+  return Boolean(
+    auth &&
+    (auth.isApiKey || auth.authProvider === 'external_oidc') &&
+    Array.isArray(auth.scopes)
+  );
+}
+
 /**
  * Checks if a given AuthClaims object has permissions for a resource and action.
  */
@@ -96,9 +104,9 @@ export function hasScope(
 ): boolean {
   if (!auth) return false;
   if (auth.isAdmin) return true;
-  if (!auth.isApiKey || !Array.isArray(auth.scopes)) return false;
+  if (!hasScopedClaims(auth)) return false;
 
-  const scopes = auth.scopes;
+  const scopes = auth.scopes!;
   const res = resource.toLowerCase();
   const act = action.toLowerCase();
   const required = `${res}:${act}`;
@@ -129,13 +137,13 @@ function hasScopedResourceAccess(
 ): boolean {
   if (!auth) return false;
   if (auth.isAdmin) return true;
-  if (!auth.isApiKey || !Array.isArray(auth.scopes)) return false;
+  if (!hasScopedClaims(auth)) return false;
 
   const cat = category.trim().toLowerCase();
   const res = resourceName.trim().toLowerCase();
   const actSet = new Set(actions.map((a) => a.toLowerCase()));
 
-  for (const s of auth.scopes) {
+  for (const s of auth.scopes!) {
     const scope = String(s || '').trim().toLowerCase();
     if (!scope) continue;
     if (scope === '*' || scope === 'admin:*' || scope === cat || scope === `${cat}:*`) {
@@ -177,7 +185,7 @@ export function hasQueueScope(
 ): boolean {
   if (!auth) return false;
   if (auth.isAdmin) return true;
-  if (!auth.isApiKey || !Array.isArray(auth.scopes)) return false;
+  if (!hasScopedClaims(auth)) return false;
 
   const normalizedActions =
     action === 'send'
@@ -195,7 +203,7 @@ export function hasCronScope(
 ): boolean {
   if (!auth) return false;
   if (auth.isAdmin) return true;
-  if (!auth.isApiKey || !Array.isArray(auth.scopes)) return false;
+  if (!hasScopedClaims(auth)) return false;
 
   const normalizedActions =
     action === 'read'
@@ -213,7 +221,7 @@ export function hasCronScope(
 export function hasLogIngestScope(auth: AuthClaims | null | undefined): boolean {
   if (!auth) return false;
   if (auth.isAdmin) return true;
-  if (!auth.isApiKey || !Array.isArray(auth.scopes)) return false;
+  if (!hasScopedClaims(auth)) return false;
   return hasScopedResourceAccess(auth, 'logs', '', ['write', 'ingest', 'create']);
 }
 
