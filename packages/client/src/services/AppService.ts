@@ -3,6 +3,7 @@ import type {
   AppModel,
   AppCreateOptions,
   AppUpdateOptions,
+  PublicAppAuthConfig,
 } from '../types';
 
 /**
@@ -59,5 +60,18 @@ export class AppService extends BaseService {
       method: 'DELETE',
     });
     return true;
+  }
+
+  /**
+   * Retrieves public authentication configuration (authMode and safe OIDC metadata)
+   * for a specific application or for the client's active application scope.
+   */
+  public async getAuthConfig(appId?: string): Promise<PublicAppAuthConfig> {
+    const path = appId
+      ? `/api/apps/${encodeURIComponent(appId)}/auth/config`
+      : '/api/auth/config';
+    return this.send<PublicAppAuthConfig>(path, {
+      method: 'GET',
+    });
   }
 }

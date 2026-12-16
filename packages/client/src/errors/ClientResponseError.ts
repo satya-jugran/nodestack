@@ -1,6 +1,7 @@
 export interface ClientResponseErrorOptions {
   url?: string;
   status?: number;
+  code?: string;
   data?: any;
   isAbort?: boolean;
   originalError?: any;
@@ -14,6 +15,7 @@ export interface ClientResponseErrorOptions {
 export class ClientResponseError extends Error {
   public readonly url: string;
   public readonly status: number;
+  public readonly code?: string;
   public readonly data: any;
   public readonly isAbort: boolean;
   public readonly originalError?: any;
@@ -26,9 +28,16 @@ export class ClientResponseError extends Error {
       (status > 0 ? `NodeStack request failed with status ${status}` : 'NodeStack network request failed');
 
     super(message);
-    this.name = 'ClientResponseError';
+    this.name = this.constructor.name;
     this.url = options.url || '';
     this.status = status;
+    this.code =
+      options.code ??
+      (typeof options.data?.code === 'string'
+        ? options.data.code
+        : typeof options.data?.data?.code === 'string'
+          ? options.data.data.code
+          : undefined);
     this.data = options.data || {};
     this.isAbort = Boolean(options.isAbort);
     this.originalError = options.originalError;
@@ -43,6 +52,7 @@ export class ClientResponseError extends Error {
       message: this.message,
       url: this.url,
       status: this.status,
+      ...(this.code ? { code: this.code } : {}),
       data: this.data,
       isAbort: this.isAbort,
     };

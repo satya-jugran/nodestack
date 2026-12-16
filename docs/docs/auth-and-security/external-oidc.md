@@ -115,6 +115,19 @@ Example response:
 
 When `authMode` is `'external_oidc'`, `GET /api/collections/:collection/auth-methods` also returns `authMode: "external_oidc"`, `authProviders: []`, and the public `oidc` metadata instead of local OAuth2 providers.
 
+With `nodestack-client`:
+
+```typescript
+const authConfig = await client.getAuthConfig();
+// Or for a specific app:
+const tenantCfg = await client.apps.getAuthConfig('my-app');
+
+if (authConfig.authMode !== 'local') {
+  // Store the access token issued by your external OIDC IdP
+  client.authStore.save(externalOidcAccessToken);
+}
+```
+
 ---
 
 ## The `_identities` System Collection

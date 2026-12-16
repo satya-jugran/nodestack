@@ -21,6 +21,7 @@ import type {
   RecordModel,
   ChaosOptions,
   ListResult,
+  PublicAppAuthConfig,
 } from './types';
 
 export type CallableLogService = LogService &
@@ -325,6 +326,14 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
    */
   public async settings(): Promise<any> {
     return this.send('/api/settings', { method: 'GET' });
+  }
+
+  /**
+   * Retrieves the public authentication configuration (`authMode` and safe OIDC metadata)
+   * for the active application scope (or the default app).
+   */
+  public async getAuthConfig(): Promise<PublicAppAuthConfig> {
+    return this.apps.getAuthConfig();
   }
 
   /**

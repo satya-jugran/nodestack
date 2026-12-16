@@ -119,7 +119,9 @@ export interface AuthProviderInfo {
 }
 
 export interface AuthMethodsList {
+  authMode?: AppAuthMode;
   authProviders: AuthProviderInfo[];
+  oidc?: PublicAppAuthConfig['oidc'];
 }
 
 export interface OAuth2AuthOptions {
@@ -230,12 +232,74 @@ export interface SimulateApiKeyResult {
   curlExample: string;
 }
 
+export type AppAuthMode = 'local' | 'external_oidc' | 'hybrid';
+
+export interface ExternalOidcClaimsConfig {
+  subject?: string;
+  email?: string;
+  scopes?: string;
+  roles?: string;
+  actor?: string;
+}
+
+export interface ExternalOidcIntrospectionConfig {
+  enabled: boolean;
+  endpoint: string;
+  clientId: string;
+  /** Encrypted at rest; returned as '[REDACTED]' in API responses */
+  clientSecret?: string | null;
+  cacheTtlSec?: number;
+}
+
+export interface ExternalOidcConfig {
+  issuer: string;
+  jwksUri?: string;
+  audience: string | string[];
+  allowedClientIds?: string[];
+  acceptedTokenTypes?: string[];
+  algorithms?: string[];
+  claims?: ExternalOidcClaimsConfig;
+  adminRoles?: string[];
+  adminScopes?: string[];
+  clockToleranceSec?: number;
+  jwksCacheTtlSec?: number;
+  requireDpop?: boolean;
+  introspection?: ExternalOidcIntrospectionConfig;
+  profileCollection?: string;
+}
+
+export interface AppAuthConfig {
+  oidc?: ExternalOidcConfig;
+  allowSuperAdminBypass?: boolean;
+}
+
+export interface PublicAppAuthConfig {
+  authMode: AppAuthMode;
+  oidc?: {
+    issuer: string;
+    audience: string | string[];
+    profileCollection?: string;
+    adminRoles?: string[];
+    adminScopes?: string[];
+  };
+}
+
+export interface ExternalIdentityModel extends BaseSystemFields {
+  identityKey: string;
+  issuer: string;
+  subject: string;
+  email?: string;
+  lastSeenAt?: string;
+}
+
 export interface AppModel extends BaseSystemFields {
   name: string;
   slug: string;
   description: string;
   icon: string;
   isDefault: boolean;
+  authMode?: AppAuthMode;
+  authConfig?: AppAuthConfig | null;
   stats?: {
     collectionsCount: number;
     recordsCount: number;
@@ -250,12 +314,16 @@ export interface AppCreateOptions {
   description?: string;
   icon?: string;
   template?: string;
+  authMode?: AppAuthMode;
+  authConfig?: AppAuthConfig | null;
 }
 
 export interface AppUpdateOptions {
   name?: string;
   description?: string;
   icon?: string;
+  authMode?: AppAuthMode;
+  authConfig?: AppAuthConfig | null;
 }
 
 export interface ImportOptions {

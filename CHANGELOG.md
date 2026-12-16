@@ -23,7 +23,8 @@ Release v2.11.0 introduces **External OIDC / JWKS Authentication** with per-appl
 * **Auth Middleware, Scopes, Endpoints & Local Auth Enforcement**:
   * Updated `AuthMiddleware` to route JWTs by app `authMode` (peeking `iss`/`alg` in `hybrid` mode), support optional host super-admin bypass, and attach external token revalidation.
   * Extended `AuthClaims` with `authProvider`, `identityId`, `issuer`, `subject`, `roles`, `clientId`, `jti`, `amr`, and `actor`, and enabled `external_oidc` token `scopes` across `ApiKeyService` scope helpers (resources, queues, cron, logs).
-  * Added public auth discovery endpoints `GET /api/auth/config` and `GET /api/apps/:appId/auth/config`.
+  * Added public auth discovery endpoints `GET /api/auth/config` and `GET /api/apps/:appId/auth/config` (documented in `OpenApiGenerator` alongside `PublicAppAuthConfig`, `ExternalOidcConfig`, and `AppAuthConfig` schemas).
+  * Updated `nodestack-client` (`packages/client`) with `AppAuthMode`, `AppAuthConfig`, `ExternalOidcConfig`, `PublicAppAuthConfig`, and `ExternalIdentityModel` types, `client.getAuthConfig()` / `client.apps.getAuthConfig()`, and top-level `ClientResponseError.code`.
   * Enforced `EXTERNAL_AUTH_ENFORCED` (`403`) in `AuthController` and `RecordController` when `authMode === 'external_oidc'` to block local password/OAuth/verification flows and local auth record creation, password updates, imports, and mock generation; added optional `code` field on `AppError`.
 * **Rules Engine, Audit Logs, Realtime & Security Config**:
   * Added exact array/token membership operators `?=` and `?!` and safe nested path resolution (e.g. `@request.auth.actor.sub`) in `RuleEngine` and `RuleBuilder`.
@@ -38,6 +39,11 @@ Release v2.11.0 introduces **External OIDC / JWKS Authentication** with per-appl
   * Added `ExternalIdentityService`, which auto-provisions the `_identities` system collection (`identityKey`, `issuer`, `subject`, `email`, `lastSeenAt`) for apps using `external_oidc` or `hybrid` auth (on startup, auth config reload, and snapshot restore).
   * Lazily resolves or creates a `_identities` record during external JWT verification and attaches it to `req.auth.identityId` (with LRU caching, in-flight deduplication, throttled `lastSeenAt` updates, and cache invalidation on update/delete events), enabling native `relation` fields and `?expand=` regardless of upstream IdP `sub` format.
   * Added `@request.auth.identityId` to `RuleBuilder`, Admin UI rule helpers, and `src/index.ts` exports.
+
+### Fixed
+
+* **Admin UI `hasAdmins` Bootstrap Check (`src/admin/ui/js/api.js`)**:
+  * Restricted onboarding token cleanup to explicit `res.ok && data.hasAdmins === false` responses so empty or transient `/api/admins/has-admins` responses cannot clear an active admin session.
 
 ---
 

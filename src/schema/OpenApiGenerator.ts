@@ -73,10 +73,88 @@ export class OpenApiGenerator {
       type: 'object',
       properties: {
         statusCode: { type: 'integer', example: 400 },
+        code: { type: 'string', example: 'EXTERNAL_AUTH_ENFORCED' },
         message: { type: 'string', example: 'Validation error or invalid request' },
         data: { type: 'object', additionalProperties: true },
       },
       required: ['statusCode', 'message'],
+    };
+
+    schemas.ExternalOidcConfig = {
+      type: 'object',
+      properties: {
+        issuer: { type: 'string', format: 'uri', example: 'https://auth.example.com' },
+        jwksUri: { type: 'string', format: 'uri', example: 'https://auth.example.com/.well-known/jwks.json' },
+        audience: {
+          oneOf: [
+            { type: 'string', example: 'https://api.example.com' },
+            { type: 'array', items: { type: 'string' } },
+          ],
+        },
+        allowedClientIds: { type: 'array', items: { type: 'string' } },
+        acceptedTokenTypes: { type: 'array', items: { type: 'string' } },
+        algorithms: { type: 'array', items: { type: 'string' } },
+        claims: {
+          type: 'object',
+          properties: {
+            subject: { type: 'string' },
+            email: { type: 'string' },
+            scopes: { type: 'string' },
+            roles: { type: 'string' },
+            actor: { type: 'string' },
+          },
+        },
+        adminRoles: { type: 'array', items: { type: 'string' } },
+        adminScopes: { type: 'array', items: { type: 'string' } },
+        clockToleranceSec: { type: 'integer', minimum: 0, maximum: 300 },
+        jwksCacheTtlSec: { type: 'integer', minimum: 10, maximum: 86400 },
+        requireDpop: { type: 'boolean' },
+        introspection: {
+          type: 'object',
+          properties: {
+            enabled: { type: 'boolean' },
+            endpoint: { type: 'string', format: 'uri' },
+            clientId: { type: 'string' },
+            clientSecret: { type: 'string', nullable: true, description: 'Encrypted at rest; returned as [REDACTED] in API responses.' },
+            cacheTtlSec: { type: 'integer', minimum: 0, maximum: 3600 },
+          },
+          required: ['enabled', 'endpoint', 'clientId'],
+        },
+        profileCollection: { type: 'string' },
+      },
+      required: ['issuer', 'audience'],
+    };
+
+    schemas.AppAuthConfig = {
+      type: 'object',
+      properties: {
+        oidc: { $ref: '#/components/schemas/ExternalOidcConfig' },
+        allowSuperAdminBypass: { type: 'boolean', default: true },
+      },
+    };
+
+    schemas.PublicAppAuthConfig = {
+      type: 'object',
+      properties: {
+        authMode: { type: 'string', enum: ['local', 'external_oidc', 'hybrid'], example: 'local' },
+        oidc: {
+          type: 'object',
+          properties: {
+            issuer: { type: 'string', format: 'uri', example: 'https://auth.example.com' },
+            audience: {
+              oneOf: [
+                { type: 'string', example: 'https://api.example.com' },
+                { type: 'array', items: { type: 'string' } },
+              ],
+            },
+            profileCollection: { type: 'string' },
+            adminRoles: { type: 'array', items: { type: 'string' } },
+            adminScopes: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['issuer', 'audience'],
+        },
+      },
+      required: ['authMode'],
     };
 
     schemas.AdminModel = {
@@ -1115,6 +1193,25 @@ export class OpenApiGenerator {
       },
     };
 
+    paths[`${apiPrefix}/auth/config`] = {
+      get: {
+        tags: ['Auth'],
+        summary: 'Get public authentication configuration',
+        description:
+          'Returns the active authentication mode (`local`, `external_oidc`, or `hybrid`) and safe public OIDC discovery metadata for this application.',
+        responses: {
+          '200': {
+            description: 'Public authentication configuration',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/PublicAppAuthConfig' },
+              },
+            },
+          },
+        },
+      },
+    };
+
     paths['/api/admins/auth-with-password'] = {
       post: {
         tags: ['Auth'],
@@ -2060,7 +2157,7 @@ export class OpenApiGenerator {
             scheme: 'bearer',
             bearerFormat: 'JWT',
             description:
-              'JWT authorization token. Provide your token obtained from `/api/admins/auth-with-password` or `/api/collections/{collection}/auth-with-password`.',
+              'JWT authorization token obtained from `/api/admins/auth-with-password`, `/api/collections/{collection}/auth-with-password`, or an External OIDC Identity Provider when `authMode` is `external_oidc` or `hybrid`.',
           },
         },
         schemas,

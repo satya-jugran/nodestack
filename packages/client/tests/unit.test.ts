@@ -446,6 +446,104 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(deleted).toBe(true);
     });
 
+    it('should support External OIDC auth config discovery, app authMode updates, and error codes', async () => {
+      const requests: Array<{ url: string; method: string; headers: Record<string, string>; body: any }> = [];
+
+      const mockFetch = vi.fn().mockImplementation(async (url, opts) => {
+        requests.push({
+          url,
+          method: opts.method,
+          headers: opts.headers || {},
+          body: opts.body ? JSON.parse(opts.body) : null,
+        });
+
+        if (url.endsWith('/auth-with-password')) {
+          return {
+            ok: false,
+            status: 403,
+            statusText: 'Forbidden',
+            headers: { get: () => 'application/json' },
+            json: async () => ({
+              statusCode: 403,
+              code: 'EXTERNAL_AUTH_ENFORCED',
+              message: 'Local authentication is disabled; this application enforces External OIDC authentication.',
+              data: { code: 'EXTERNAL_AUTH_ENFORCED' },
+            }),
+          };
+        }
+
+        if (url.endsWith('/auth/config')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({
+              authMode: 'external_oidc',
+              oidc: {
+                issuer: 'https://auth.example.com',
+                audience: 'https://api.example.com',
+              },
+            }),
+          };
+        }
+
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            id: 'app_oidc',
+            name: 'OIDC App',
+            slug: 'oidc-app',
+            authMode: 'external_oidc',
+            authConfig: {
+              oidc: {
+                issuer: 'https://auth.example.com',
+                audience: 'https://api.example.com',
+              },
+            },
+          }),
+        };
+      });
+
+      const client = new NodeStackClient('http://127.0.0.1:8090', { fetch: mockFetch as any });
+
+      const defaultCfg = await client.getAuthConfig();
+      expect(defaultCfg.authMode).toBe('external_oidc');
+      expect(defaultCfg.oidc?.issuer).toBe('https://auth.example.com');
+      expect(requests[0].url).toBe('http://127.0.0.1:8090/api/auth/config');
+
+      await client.apps.getAuthConfig('oidc-app');
+      expect(requests[1].url).toBe('http://127.0.0.1:8090/api/apps/oidc-app/auth/config');
+
+      await client.app('oidc-app').getAuthConfig();
+      expect(requests[2].url).toBe('http://127.0.0.1:8090/api/auth/config');
+      expect(requests[2].headers['x-nodestack-app']).toBe('oidc-app');
+
+      await client.apps.update('oidc-app', {
+        authMode: 'hybrid',
+        authConfig: {
+          oidc: {
+            issuer: 'https://auth.example.com',
+            audience: ['https://api.example.com'],
+            requireDpop: true,
+          },
+        },
+      });
+      expect(requests[3].method).toBe('PATCH');
+      expect(requests[3].body.authMode).toBe('hybrid');
+      expect(requests[3].body.authConfig.oidc.requireDpop).toBe(true);
+
+      try {
+        await client.collection('users').authWithPassword('user@example.com', 'secret');
+        expect.fail('Expected EXTERNAL_AUTH_ENFORCED error');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(ClientResponseError);
+        expect(err.status).toBe(403);
+        expect(err.code).toBe('EXTERNAL_AUTH_ENFORCED');
+      }
+    });
+
     it('should operate on queues via client.queue(name) (send, claim, complete, fail, getJob, forceSkip)', async () => {
       let lastMethod = '';
       let lastUrl = '';

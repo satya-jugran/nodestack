@@ -191,7 +191,7 @@
       try {
         const res = await fetch('/api/admins/has-admins');
         const data = await res.json();
-        if (!data.hasAdmins) {
+        if (res.ok && data && data.hasAdmins === false) {
           state.token = '';
           state.admin = null;
           localStorage.removeItem('nodestack_token');
