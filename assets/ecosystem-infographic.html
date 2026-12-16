@@ -295,12 +295,23 @@
             Security &amp; Sandboxing
           </div>
           <span class="text-[9px] font-mono font-semibold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full">
-            PoLP
+            OIDC • PoLP
           </span>
         </div>
 
         <div class="space-y-1.5">
-          <!-- Item 1: Unified RBAC & API Keys -->
+          <!-- Item 1: External OIDC -->
+          <div class="flex items-center gap-2.5">
+            <div class="w-7 h-7 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0 font-bold text-[8.5px]">
+              OIDC
+            </div>
+            <div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">External OIDC</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Per-app JWKS, Hybrid &amp; _identities</div>
+            </div>
+          </div>
+
+          <!-- Item 2: Unified RBAC & API Keys -->
           <div class="flex items-center gap-2.5">
             <div class="w-7 h-7 rounded-full border-2 border-rose-500 bg-white flex items-center justify-center text-rose-600 shadow-xs shrink-0">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -313,7 +324,7 @@
             </div>
           </div>
 
-          <!-- Item 2: Plugin Sandboxing -->
+          <!-- Item 3: Plugin Sandboxing -->
           <div class="flex items-center gap-2.5">
             <div class="w-7 h-7 rounded-full border-2 border-purple-500 bg-white flex items-center justify-center text-purple-600 shadow-xs shrink-0 font-bold text-[10px]">
               PoLP
@@ -346,7 +357,7 @@
             </div>
           </div>
 
-          <!-- Item 6: Audit Forensics -->
+          <!-- Item 6: Audit Trail & Observability -->
           <div class="flex items-center gap-2.5">
             <div class="w-7 h-7 rounded-full border-2 border-cyan-500 bg-white flex items-center justify-center text-cyan-600 shadow-xs shrink-0">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -354,21 +365,8 @@
               </svg>
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Audit &amp; Event Trail</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Immutable tamper-evident security logs</div>
-            </div>
-          </div>
-
-          <!-- Item 6b: Observability & Logs -->
-          <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M3 12h3l2-5 4 10 3-7 2 2h4" />
-              </svg>
-            </div>
-            <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Observability &amp; Logs</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Trace IDs, retention &amp; live SSE tail</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Audit Trail &amp; Observability</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Audit diffs, trace IDs &amp; system metrics</div>
             </div>
           </div>
         </div>
