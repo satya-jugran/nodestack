@@ -3,7 +3,6 @@ import { BaseController } from './BaseController';
 import { AppError } from '../../core/errors/AppError';
 import { FlowService } from '../../flows/FlowService';
 import { CreateFlowDto, UpdateFlowDto, FlowAsyncDispatchResponse } from '../../flows/types';
-import { hasFlowScope } from '../../auth/ApiKeyService';
 
 export class FlowController extends BaseController {
   constructor(private flowService?: FlowService) {
@@ -132,10 +131,7 @@ export class FlowController extends BaseController {
       }
     } else {
       try {
-        service.verifyHttpAuthPolicy(flow, auth, {
-          query: (req.query as Record<string, any>) || {},
-          data: req.body ?? {},
-        });
+        await service.authorizeExecute(flow, auth);
       } catch (err: any) {
         if (err instanceof AppError) {
           this.error(reply, err.message, err.statusCode);
@@ -246,17 +242,15 @@ export class FlowController extends BaseController {
         this.error(reply, `Flow execution for '${execution.flowName}' requires admin credentials`, 403);
         return;
       }
-    } else if (flow.triggerType === 'http' && flow.authPolicy && flow.authPolicy !== 'public') {
+    } else if (flow.triggerType === 'http') {
       if (!auth?.isAdmin) {
-        if (!auth || !auth.id) {
-          this.error(reply, `Authentication required to view execution for '${execution.flowName}'`, 401);
+        try {
+          await service.authorizeExecute(flow, auth);
+        } catch (err: any) {
+          this.error(reply, err.message || `Access denied to view execution for '${execution.flowName}'`, err.statusCode || 403);
           return;
         }
-        if (auth.isApiKey && !hasFlowScope(auth, flow.name)) {
-          this.error(reply, `API Key missing required scope for '${flow.name}'`, 403);
-          return;
-        }
-        if (execution.actorId !== auth.id) {
+        if (execution.actorId && (!auth || execution.actorId !== auth.id)) {
           this.error(reply, `You are not allowed to view execution '${execution.id}'`, 403);
           return;
         }

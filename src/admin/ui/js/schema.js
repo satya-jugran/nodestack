@@ -342,14 +342,11 @@
       const force = Boolean(opts && typeof opts === 'object' && opts.force === true);
       const cascade = Boolean(opts && typeof opts === 'object' && opts.cascade === true);
       try {
+        const rlsCheckbox = document.getElementById('schema-rls-enabled');
         const body = {
           name: document.getElementById('schema-col-name').value.trim(),
           schema: col.schema,
-          listRule: getRuleValueToSave('list'),
-          viewRule: getRuleValueToSave('view'),
-          createRule: col.type === 'view' ? null : getRuleValueToSave('create'),
-          updateRule: col.type === 'view' ? null : getRuleValueToSave('update'),
-          deleteRule: col.type === 'view' ? null : getRuleValueToSave('delete'),
+          rlsEnabled: rlsCheckbox ? Boolean(rlsCheckbox.checked) : Boolean(col.rlsEnabled),
         };
 
         if (col.type === 'view') {

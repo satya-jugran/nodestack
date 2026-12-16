@@ -1,6 +1,5 @@
 import { TemplateCollectionDef, TemplateSeedContext, SeedRecordResult } from '../../types';
 import { TemplateImageGenerator } from '../../TemplateImageGenerator';
-import { getStoreManagerRule } from './access';
 import { SEEDED_PRODUCT_VARIANTS } from './variants';
 import { RAW_PRODUCTS_PART_1 } from './productsSeedPart1';
 import { RAW_PRODUCTS_PART_2 } from './productsSeedPart2';
@@ -10,17 +9,7 @@ export const productsCollection: TemplateCollectionDef = {
   dto: {
     name: 'products',
     type: 'base',
-    listRule: '',
-    viewRule: '',
-    get createRule() {
-      return getStoreManagerRule();
-    },
-    get updateRule() {
-      return getStoreManagerRule();
-    },
-    get deleteRule() {
-      return getStoreManagerRule();
-    },
+    rlsEnabled: true,
     schema: [
       { id: 'f_prod_name', name: 'name', type: 'text', required: true },
       { id: 'f_prod_slug', name: 'slug', type: 'text', required: true, unique: true },

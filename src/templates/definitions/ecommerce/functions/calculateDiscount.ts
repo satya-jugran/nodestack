@@ -4,7 +4,6 @@ export const calculateDiscountFunction: CreateFunctionDto = {
   name: 'calculate-discount',
   description: 'Serverless coupon & discount calculator engine with tier rules and execution logging',
   enabled: true,
-  authPolicy: 'public',
   methods: ['POST', 'GET'],
   timeoutMs: 2000,
   memoryLimitMb: 32,

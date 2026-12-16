@@ -28,6 +28,7 @@ import { DatabaseController } from './controllers/DatabaseController';
 import { AppController } from './controllers/AppController';
 import { AppResolutionMiddleware } from './middleware/AppResolutionMiddleware';
 import { ApiKeyController } from './controllers/ApiKeyController';
+import { PolicyController } from './controllers/PolicyController';
 import { AdminUIService } from '../admin/AdminUIService';
 import { DocsService } from '../admin/DocsService';
 import { TypeGenerator } from '../schema/TypeGenerator';
@@ -39,6 +40,7 @@ export class HttpServer {
   public readonly chaosMiddleware: ChaosMiddleware;
   public readonly maintenanceGate?: MaintenanceGate;
   private apiKeyController?: ApiKeyController;
+  private policyController?: PolicyController;
   private functionController?: FunctionController;
   private flowController?: FlowController;
   private queueController?: QueueController;
@@ -107,7 +109,8 @@ export class HttpServer {
     flowController?: FlowController,
     queueController?: QueueController,
     databaseController?: DatabaseController,
-    cronController?: CronController
+    cronController?: CronController,
+    policyController?: PolicyController
   ) {
     this.maintenanceGate = maintenanceGate;
     if (databaseController) {
@@ -115,6 +118,9 @@ export class HttpServer {
     }
     if (apiKeyController) {
       this.apiKeyController = apiKeyController;
+    }
+    if (policyController) {
+      this.policyController = policyController;
     }
     if (functionController) {
       this.functionController = functionController;
@@ -859,6 +865,27 @@ export class HttpServer {
     app.get('/api/apps/:appId/auth/config', (req: any, reply) =>
       this.authController.getAuthConfig(req, reply)
     );
+    app.get('/api/apps/:appId/auth/policies', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.list(req, reply) : reply.status(501).send()
+    );
+    app.post('/api/apps/:appId/auth/policies', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.create(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/apps/:appId/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getOne(req, reply) : reply.status(501).send()
+    );
+    app.patch('/api/apps/:appId/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.update(req, reply) : reply.status(501).send()
+    );
+    app.delete('/api/apps/:appId/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.remove(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/apps/:appId/auth/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.catalog(req, reply) : reply.status(501).send()
+    );
+    app.post('/api/apps/:appId/auth/simulate', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.simulate(req, reply) : reply.status(501).send()
+    );
 
     // Scoped API Keys & Service Accounts
     app.get('/api/apps/:appId/api-keys', { preHandler: requireAdmin }, (req: any, reply) =>
@@ -1033,9 +1060,9 @@ export class HttpServer {
     if (this.queueController) {
       const requireAdmin = this.authMiddleware.requireAdmin();
       const requireSuperAdmin = this.authMiddleware.requireSuperAdmin();
-      const requireQueueSend = this.authMiddleware.requireAdminOrScope('queues', 'send');
-      const requireQueueRead = this.authMiddleware.requireAdminOrScope('queues', 'read');
-      const requireQueueDelete = this.authMiddleware.requireAdminOrScope('queues', 'delete');
+      const requireQueueSend = this.authMiddleware.requirePermission('queue', 'send', 'name');
+      const requireQueueRead = this.authMiddleware.requirePermission('queue', 'read', 'name');
+      const requireQueueDelete = this.authMiddleware.requirePermission('queue', 'delete', 'name');
       app.get('/api/apps/:appId/queues', { preHandler: requireAdmin }, (req: any, reply) =>
         this.queueController!.getQueues(req, reply)
       );
@@ -1096,19 +1123,21 @@ export class HttpServer {
     }
 
     if (this.cronController) {
+      const requireCronRead = this.authMiddleware.requirePermission('cron', 'read', 'id');
+      const requireCronTrigger = this.authMiddleware.requirePermission('cron', 'trigger', 'id');
       app.post('/api/apps/:appId/cron/preview', { preHandler: requireAdmin }, (req: any, reply) =>
         this.cronController!.getPreview(req, reply)
       );
-      app.get('/api/apps/:appId/cron/stats', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.get('/api/apps/:appId/cron/stats', { preHandler: requireCronRead }, (req: any, reply) =>
         this.cronController!.getStats(req, reply)
       );
-      app.get('/api/apps/:appId/cron/schedules', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.get('/api/apps/:appId/cron/schedules', { preHandler: requireCronRead }, (req: any, reply) =>
         this.cronController!.getSchedules(req, reply)
       );
       app.post('/api/apps/:appId/cron/schedules', { preHandler: requireAdmin }, (req: any, reply) =>
         this.cronController!.createSchedule(req, reply)
       );
-      app.get('/api/apps/:appId/cron/schedules/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.get('/api/apps/:appId/cron/schedules/:id', { preHandler: requireCronRead }, (req: any, reply) =>
         this.cronController!.getSchedule(req, reply)
       );
       app.patch('/api/apps/:appId/cron/schedules/:id', { preHandler: requireAdmin }, (req: any, reply) =>
@@ -1117,10 +1146,10 @@ export class HttpServer {
       app.delete('/api/apps/:appId/cron/schedules/:id', { preHandler: requireAdmin }, (req: any, reply) =>
         this.cronController!.deleteSchedule(req, reply)
       );
-      app.post('/api/apps/:appId/cron/schedules/:id/trigger', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.post('/api/apps/:appId/cron/schedules/:id/trigger', { preHandler: requireCronTrigger }, (req: any, reply) =>
         this.cronController!.triggerSchedule(req, reply)
       );
-      app.get('/api/apps/:appId/cron/runs', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.get('/api/apps/:appId/cron/runs', { preHandler: requireCronRead }, (req: any, reply) =>
         this.cronController!.getRuns(req, reply)
       );
       app.delete('/api/apps/:appId/cron/runs', { preHandler: requireAdmin }, (req: any, reply) =>
@@ -1170,6 +1199,27 @@ export class HttpServer {
     };
 
     app.get('/api/auth/config', (req, reply) => this.authController.getAuthConfig(req, reply));
+    app.get('/api/auth/policies', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.list(req, reply) : reply.status(501).send()
+    );
+    app.post('/api/auth/policies', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.create(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getOne(req, reply) : reply.status(501).send()
+    );
+    app.patch('/api/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.update(req, reply) : reply.status(501).send()
+    );
+    app.delete('/api/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.remove(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/auth/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.catalog(req, reply) : reply.status(501).send()
+    );
+    app.post('/api/auth/simulate', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.simulate(req, reply) : reply.status(501).send()
+    );
     app.get('/api/admins/has-admins', (req, reply) => this.authController.hasAdmins(req, reply));
     app.post('/api/admins', { preHandler: [registrationRateLimit, requireAdminOrInitialAuth] }, (req, reply) =>
       this.authController.createAdmin(req, reply)
@@ -1612,9 +1662,9 @@ export class HttpServer {
     if (this.queueController) {
       const requireAdmin = this.authMiddleware.requireAdmin();
       const requireSuperAdmin = this.authMiddleware.requireSuperAdmin();
-      const requireQueueSend = this.authMiddleware.requireAdminOrScope('queues', 'send');
-      const requireQueueRead = this.authMiddleware.requireAdminOrScope('queues', 'read');
-      const requireQueueDelete = this.authMiddleware.requireAdminOrScope('queues', 'delete');
+      const requireQueueSend = this.authMiddleware.requirePermission('queue', 'send', 'name');
+      const requireQueueRead = this.authMiddleware.requirePermission('queue', 'read', 'name');
+      const requireQueueDelete = this.authMiddleware.requirePermission('queue', 'delete', 'name');
       app.get('/api/queues', { preHandler: requireAdmin }, (req: any, reply) =>
         this.queueController!.getQueues(req, reply)
       );
@@ -1675,19 +1725,21 @@ export class HttpServer {
     }
 
     if (this.cronController) {
+      const requireCronRead = this.authMiddleware.requirePermission('cron', 'read', 'id');
+      const requireCronTrigger = this.authMiddleware.requirePermission('cron', 'trigger', 'id');
       app.post('/api/cron/preview', { preHandler: requireAdmin }, (req: any, reply) =>
         this.cronController!.getPreview(req, reply)
       );
-      app.get('/api/cron/stats', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.get('/api/cron/stats', { preHandler: requireCronRead }, (req: any, reply) =>
         this.cronController!.getStats(req, reply)
       );
-      app.get('/api/cron/schedules', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.get('/api/cron/schedules', { preHandler: requireCronRead }, (req: any, reply) =>
         this.cronController!.getSchedules(req, reply)
       );
       app.post('/api/cron/schedules', { preHandler: requireAdmin }, (req: any, reply) =>
         this.cronController!.createSchedule(req, reply)
       );
-      app.get('/api/cron/schedules/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.get('/api/cron/schedules/:id', { preHandler: requireCronRead }, (req: any, reply) =>
         this.cronController!.getSchedule(req, reply)
       );
       app.patch('/api/cron/schedules/:id', { preHandler: requireAdmin }, (req: any, reply) =>
@@ -1696,10 +1748,10 @@ export class HttpServer {
       app.delete('/api/cron/schedules/:id', { preHandler: requireAdmin }, (req: any, reply) =>
         this.cronController!.deleteSchedule(req, reply)
       );
-      app.post('/api/cron/schedules/:id/trigger', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.post('/api/cron/schedules/:id/trigger', { preHandler: requireCronTrigger }, (req: any, reply) =>
         this.cronController!.triggerSchedule(req, reply)
       );
-      app.get('/api/cron/runs', { preHandler: requireAdmin }, (req: any, reply) =>
+      app.get('/api/cron/runs', { preHandler: requireCronRead }, (req: any, reply) =>
         this.cronController!.getRuns(req, reply)
       );
       app.delete('/api/cron/runs', { preHandler: requireAdmin }, (req: any, reply) =>

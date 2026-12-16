@@ -113,12 +113,15 @@ export {
   ExternalIdentityRecord,
 } from './auth/ExternalIdentityService';
 export {
+  AuthorizationService,
+} from './authz/AuthorizationService';
+export * from './authz/types';
+export {
   ApiKeyService,
   ApiKeyModel,
   SafeApiKeyModel,
   CreateApiKeyDto,
   UpdateApiKeyDto,
-  hasScope,
 } from './auth/ApiKeyService';
 export { OAuthProviderRegistry, BUILTIN_OAUTH_PROVIDERS, RegisterOAuthOptions } from './auth/oauth/OAuthProviderRegistry';
 export { BaseOAuthProvider, AuthorizationUrlResult } from './auth/oauth/BaseOAuthProvider';

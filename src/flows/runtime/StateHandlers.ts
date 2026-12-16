@@ -26,8 +26,8 @@ export class TaskStateHandler implements IStateHandler<TaskState> {
       throw new NotFoundError(`Function '${state.function}' not found`);
     }
 
-    // Auth Policy Enforcement:
-    // Flow actors must satisfy the function's authPolicy (admin, auth, apiKey)
+    // Central Policy Enforcement:
+    // Flow actors must satisfy the function's access policies
     // unless the Task step explicitly configures intentional elevated/service-role execution.
     let effectiveActor = context.actor;
     if (state.elevated || state.serviceRole) {
@@ -35,7 +35,7 @@ export class TaskStateHandler implements IStateHandler<TaskState> {
         ? context.actor
         : { id: 'system:flow', isAdmin: true, role: 'service-role' };
     } else {
-      context.functionService.verifyAuthPolicy(fn, context.actor);
+      await context.functionService.authorizeInvoke(fn, context.actor);
     }
 
     const taskInput = FlowPathMapper.resolveInput(context.payload, state.inputPath);

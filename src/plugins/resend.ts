@@ -309,7 +309,7 @@ export function resendPlugin(options: ResendPluginOptions = {}): INodeStackPlugi
                 subject: sent.subject,
                 status: sent.status,
                 messageId: sent.id,
-              });
+              }, { isAdmin: true });
             } catch (e: any) {
               // non-fatal
             }
@@ -339,7 +339,7 @@ export function resendPlugin(options: ResendPluginOptions = {}): INodeStackPlugi
                 status: 'failed',
                 messageId: failedRecord.id,
                 error: errorMsg,
-              });
+              }, { isAdmin: true });
             } catch {
               // non-fatal
             }

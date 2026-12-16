@@ -16,6 +16,7 @@ import {
 import { FunctionConfig, FunctionCronContext } from '../functions/types';
 import { FlowConfig } from '../flows/types';
 import { AppError, NotFoundError, ValidationError } from '../core/errors/AppError';
+import type { AuthorizationService } from '../authz/AuthorizationService';
 
 export interface CronServiceOptions {
   config?: any;
@@ -33,6 +34,7 @@ export class CronService {
   private flowService?: any;
   private snapshotService?: any;
   private logService?: any;
+  private authzService?: AuthorizationService;
 
   private isDisposed = false;
   private isStarted = false;
@@ -63,6 +65,10 @@ export class CronService {
 
   public setSnapshotService(svc: any): void {
     this.snapshotService = svc;
+  }
+
+  public setAuthorizationService(authzService: AuthorizationService): void {
+    this.authzService = authzService;
   }
 
   public setLogService(svc: any): void {
@@ -658,7 +664,14 @@ export class CronService {
     if (!row) {
       return false;
     }
-    return await this.finishDeleteSchedule(id, row);
+    const deleted = await this.finishDeleteSchedule(id, row);
+    if (deleted && this.authzService) {
+      await this.authzService.deletePoliciesForResource('cron', id);
+      if (row.name && row.name !== id) {
+        await this.authzService.deletePoliciesForResource('cron', row.name);
+      }
+    }
+    return deleted;
   }
 
   private async finishDeleteSchedule(id: string, existing?: any): Promise<boolean> {

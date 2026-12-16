@@ -19,31 +19,24 @@ describe('Multi-Select & Single-Select Relation Expansion', () => {
     const authorsCol = app.schema.createCollection({
       name: 'authors',
       type: 'base',
+      rlsEnabled: true,
       schema: [{ id: 'f_author_name', name: 'name', type: 'text', required: true }],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
     });
 
     const tagsCol = app.schema.createCollection({
       name: 'tags',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_tag_label', name: 'label', type: 'text', required: true },
         { id: 'f_tag_public', name: 'isPublic', type: 'bool', defaultValue: true },
       ],
-      listRule: '',
-      viewRule: 'isPublic = true',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
     });
 
     app.schema.createCollection({
       name: 'articles',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         {
@@ -59,11 +52,40 @@ describe('Multi-Select & Single-Select Relation Expansion', () => {
           options: { collectionId: tagsCol.id, maxSelect: 5 },
         },
       ],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+    });
+
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Authors Access',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'authors',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Articles Access',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'articles',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Tags Write & List',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'tags',
+      actions: ['list', 'create', 'update', 'delete'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Tags View Filtered',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'tags',
+      actions: ['view'],
+      rowScope: 'filtered',
+      condition: 'isPublic = true',
     });
   });
 

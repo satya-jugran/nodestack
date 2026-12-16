@@ -437,6 +437,7 @@ export class DatabaseMigrationService {
       '_webhook_deliveries',
       '_external_auths',
       '_api_keys',
+      '_access_policies',
       '_audit_logs',
       '_logs',
       '_logs_archive',
@@ -518,9 +519,8 @@ export class DatabaseMigrationService {
 
       const insertCollectionSql = `
         INSERT INTO _collections (
-          id, name, type, system, schema, indexes, listRule, viewRule,
-          createRule, updateRule, deleteRule, options, created, updated
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
       const insertParams = [
         col.id,
@@ -529,11 +529,7 @@ export class DatabaseMigrationService {
         col.system ? 1 : 0,
         typeof col.schema === 'string' ? col.schema : JSON.stringify(col.schema || []),
         typeof col.indexes === 'string' ? col.indexes : JSON.stringify(col.indexes || []),
-        col.listRule,
-        col.viewRule,
-        col.createRule,
-        col.updateRule,
-        col.deleteRule,
+        col.rlsEnabled ? 1 : 0,
         typeof col.options === 'string' ? col.options : JSON.stringify(col.options || {}),
         col.created,
         col.updated,
@@ -736,9 +732,8 @@ export class DatabaseMigrationService {
                   if (!exists) {
                     await txDriver.prepare(`
                       INSERT INTO _collections (
-                        id, name, type, system, schema, indexes, listRule, viewRule,
-                        createRule, updateRule, deleteRule, options, created, updated
-                      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
+                      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     `).run(
                       col.id,
                       col.name,
@@ -746,11 +741,7 @@ export class DatabaseMigrationService {
                       col.system ? 1 : 0,
                       JSON.stringify(targetInferred),
                       serializedIndexes,
-                      col.listRule,
-                      col.viewRule,
-                      null,
-                      null,
-                      null,
+                      col.rlsEnabled ? 1 : 0,
                       serializedOptions,
                       col.created,
                       col.updated
@@ -762,11 +753,7 @@ export class DatabaseMigrationService {
                         system = ?,
                         schema = ?,
                         indexes = ?,
-                        listRule = ?,
-                        viewRule = ?,
-                        createRule = ?,
-                        updateRule = ?,
-                        deleteRule = ?,
+                        rlsEnabled = ?,
                         options = ?,
                         updated = ?
                       WHERE id = ?
@@ -775,11 +762,7 @@ export class DatabaseMigrationService {
                       col.system ? 1 : 0,
                       JSON.stringify(targetInferred),
                       serializedIndexes,
-                      col.listRule,
-                      col.viewRule,
-                      null,
-                      null,
-                      null,
+                      col.rlsEnabled ? 1 : 0,
                       serializedOptions,
                       col.updated || new Date().toISOString(),
                       exists.id

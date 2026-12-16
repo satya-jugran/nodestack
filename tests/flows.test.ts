@@ -37,12 +37,47 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     app.schema.createCollection({
       name: 'orders',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         { id: 'f_amount', name: 'amount', type: 'number', required: true },
         { id: 'f_status', name: 'status', type: 'text', required: false },
       ],
     });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Orders Public Access',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'orders',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Test Flows Execute',
+      subjectType: 'public',
+      resourceType: 'flow',
+      resourceName: '*',
+      actions: ['execute'],
+    });
+    for (const fnName of [
+      'calculate-tax',
+      'apply-discount',
+      'square-item',
+      'failing-task',
+      'flaky-network-task',
+      'terminal-failure-task',
+      'checkpoint-test-step2-fn',
+      'atomic-claim-side-effect-fn',
+      'choice-branch-test-fn',
+    ]) {
+      await app.defaultApp.authz.createPolicy({
+        name: `Public Test Function ${fnName}`,
+        subjectType: 'public',
+        resourceType: 'function',
+        resourceName: fnName,
+        actions: ['invoke'],
+      });
+    }
 
     // 3. Register serverless functions for tasks
     await app.functions.createFunction({
@@ -1253,7 +1288,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       const nonAdminActor = { id: 'regular_user_1', isAdmin: false };
       const failedExec = await app.flows.executeFlow(defaultFlow.id, {}, nonAdminActor);
       expect(failedExec.status).toBe('failed');
-      expect(failedExec.error).toContain('Superuser authorization required to invoke function');
+      expect(failedExec.error).toMatch(/Access denied|no policy grants|Superuser authorization/i);
 
       // 4. Execution by admin actor succeeds
       const adminActor = { id: 'admin_user_1', isAdmin: true };

@@ -199,16 +199,20 @@ describe('EventBus Error Isolation Tests', () => {
       app.schema.createCollection({
         name: 'posts',
         type: 'base',
+        rlsEnabled: true,
         schema: [
           { id: 'f_title', name: 'title', type: 'text', required: true },
           { id: 'f_views', name: 'views', type: 'number', defaultValue: 0 },
           { id: 'f_published', name: 'published', type: 'bool', defaultValue: false },
         ],
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Public Posts Access',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'posts',
+        actions: ['list', 'view', 'create', 'update', 'delete'],
+        rowScope: 'all',
       });
 
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});

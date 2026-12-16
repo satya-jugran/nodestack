@@ -5,6 +5,7 @@ import { BaseController } from './BaseController';
 import { FileStorageService } from '../../files/FileStorageService';
 import { SchemaService } from '../../schema/SchemaService';
 import { RuleEngine } from '../../rules/RuleEngine';
+import { AuthorizationService } from '../../authz/AuthorizationService';
 import { DatabaseService } from '../../database/DatabaseService';
 import { ForbiddenError, NotFoundError } from '../../core/errors/AppError';
 import { FakerEngine } from '../../records/FakerEngine';
@@ -14,9 +15,18 @@ export class FileController extends BaseController {
     private fileStorageService: FileStorageService,
     private schemaService: SchemaService,
     private ruleEngine: RuleEngine,
-    private db: DatabaseService
+    private db: DatabaseService,
+    private authz?: AuthorizationService
   ) {
     super();
+  }
+
+  private getAuthz(req: any): AuthorizationService {
+    return (
+      req?.appScope?.authz ||
+      this.authz ||
+      new AuthorizationService(this.getDb(req), this.getSchema(req), this.getRuleEngine(req))
+    );
   }
 
   private getFiles(req: any): FileStorageService {
@@ -67,8 +77,10 @@ export class FileController extends BaseController {
       throw new NotFoundError(`Record '${recordId}' not found`);
     }
 
-    if (!ruleEngine.evaluate(col.viewRule, { auth: req.auth, record })) {
-      throw new ForbiddenError('You are not allowed to view this file');
+    const authz = this.getAuthz(req);
+    const viewDecision = await authz.authorizeCollectionRecord(req.auth, col, 'view', { record });
+    if (!viewDecision.allowed) {
+      throw new ForbiddenError(viewDecision.reason || 'You are not allowed to view this file');
     }
 
     // Collect all filenames declared in file fields on this record

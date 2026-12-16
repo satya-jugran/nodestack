@@ -2,8 +2,10 @@ import * as crypto from 'crypto';
 import { DatabaseService } from '../database/DatabaseService';
 import { SchemaService } from '../schema/SchemaService';
 import { CollectionModel } from '../schema/models/Collection';
+import type { AuthorizationService } from '../authz/AuthorizationService';
 
 export const EXTERNAL_IDENTITIES_COLLECTION = '_identities';
+export const EXTERNAL_IDENTITIES_SELF_READ_POLICY_ID = 'pol_identities_self_read';
 
 export interface ExternalIdentityRecord {
   id: string;
@@ -33,8 +35,13 @@ export class ExternalIdentityService {
 
   constructor(
     private readonly db: DatabaseService,
-    private readonly schema: SchemaService
+    private readonly schema: SchemaService,
+    private authz?: AuthorizationService
   ) {}
+
+  public setAuthorizationService(authz: AuthorizationService): void {
+    this.authz = authz;
+  }
 
   public static computeIdentityKey(issuer: string, subject: string): string {
     return crypto.createHash('sha256').update(`${issuer}\0${subject}`, 'utf8').digest('hex');
@@ -49,26 +56,43 @@ export class ExternalIdentityService {
     }
 
     const promise = Promise.resolve()
-      .then(() =>
-        this.schema.registerSystemCollection({
-          id: 'c_identities_system',
-          name: EXTERNAL_IDENTITIES_COLLECTION,
-          type: 'base',
-          system: true,
-          listRule: 'id = @request.auth.identityId',
-          viewRule: 'id = @request.auth.identityId',
-          createRule: null,
-          updateRule: null,
-          deleteRule: null,
-          schema: [
-            { id: 'f_ident_key', name: 'identityKey', type: 'text', required: true, unique: true },
-            { id: 'f_ident_issuer', name: 'issuer', type: 'text', required: true },
-            { id: 'f_ident_subject', name: 'subject', type: 'text', required: true },
-            { id: 'f_ident_email', name: 'email', type: 'text', required: false },
-            { id: 'f_ident_last_seen', name: 'lastSeenAt', type: 'date', required: false },
-          ],
-        })
-      )
+      .then(async () => {
+        const col = await Promise.resolve(
+          this.schema.registerSystemCollection({
+            id: 'c_identities_system',
+            name: EXTERNAL_IDENTITIES_COLLECTION,
+            type: 'base',
+            system: true,
+            rlsEnabled: true,
+            schema: [
+              { id: 'f_ident_key', name: 'identityKey', type: 'text', required: true, unique: true },
+              { id: 'f_ident_issuer', name: 'issuer', type: 'text', required: true },
+              { id: 'f_ident_subject', name: 'subject', type: 'text', required: true },
+              { id: 'f_ident_email', name: 'email', type: 'text', required: false },
+              { id: 'f_ident_last_seen', name: 'lastSeenAt', type: 'date', required: false },
+            ],
+          })
+        );
+        if (!col.rlsEnabled) {
+          await Promise.resolve(this.schema.updateCollection(col.id, { rlsEnabled: true }));
+        }
+        if (this.authz) {
+          await this.authz.ensureSystemPolicy({
+            id: EXTERNAL_IDENTITIES_SELF_READ_POLICY_ID,
+            name: 'Identities Self Read',
+            description: 'Allows authenticated external OIDC users to read their own _identities mapping record.',
+            enabled: true,
+            subjectType: 'authenticated',
+            subjectValue: null,
+            resourceType: 'collection',
+            resourceName: EXTERNAL_IDENTITIES_COLLECTION,
+            actions: ['list', 'view'],
+            rowScope: 'filtered',
+            condition: 'id = @request.auth.identityId',
+          });
+        }
+        return col;
+      })
       .catch((err) => {
         this.ensurePromise = undefined;
         throw err;

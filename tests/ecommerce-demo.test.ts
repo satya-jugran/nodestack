@@ -494,7 +494,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
         client.functions.invoke('update-inventory', {
           record: { orderNumber: 'ORD-HACK-1', items: [{ productId: 'prod_01', quantity: 999 }] }
         })
-      ).rejects.toThrow(/Superuser authorization required/i);
+      ).rejects.toThrow(/Access denied|no policy grants|Superuser authorization/i);
 
       // 2. Authenticated non-admin (customer) direct invocation via client should fail with 403
       await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
@@ -502,7 +502,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
         client.functions.invoke('update-inventory', {
           record: { orderNumber: 'ORD-HACK-2', items: [{ productId: 'prod_01', quantity: 999 }] }
         })
-      ).rejects.toThrow(/Superuser authorization required/i);
+      ).rejects.toThrow(/Access denied|no policy grants|Superuser authorization/i);
 
       // 3. Admin direct invocation succeeds
       await client.admins.authWithPassword('admin@nodestack.dev', 'AdminDemoPass123!');
@@ -519,7 +519,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
         client.functions.invoke('send-order-notification', {
           record: { id: 'ord_fake_123', orderNumber: 'ORD-HACK-1' }
         })
-      ).rejects.toThrow(/Superuser authorization required/i);
+      ).rejects.toThrow(/Access denied|no policy grants|Superuser authorization/i);
 
       // 2. Authenticated non-admin (customer) direct invocation via client should fail with 403
       await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
@@ -527,7 +527,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
         client.functions.invoke('send-order-notification', {
           record: { id: 'ord_fake_123', orderNumber: 'ORD-HACK-2' }
         })
-      ).rejects.toThrow(/Superuser authorization required/i);
+      ).rejects.toThrow(/Access denied|no policy grants|Superuser authorization/i);
 
       // 3. Admin direct invocation succeeds
       await client.admins.authWithPassword('admin@nodestack.dev', 'AdminDemoPass123!');

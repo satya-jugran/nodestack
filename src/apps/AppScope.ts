@@ -10,6 +10,7 @@ import { SchemaService } from '../schema/SchemaService';
 import { TypeGenerator } from '../schema/TypeGenerator';
 import { OpenApiGenerator } from '../schema/OpenApiGenerator';
 import { RuleEngine } from '../rules/RuleEngine';
+import { AuthorizationService } from '../authz/AuthorizationService';
 import { AuthService } from '../auth/AuthService';
 import { ApiKeyService } from '../auth/ApiKeyService';
 import { ExternalOidcVerifier } from '../auth/ExternalOidcVerifier';
@@ -45,6 +46,7 @@ export class AppScope {
   public readonly typegen: TypeGenerator;
   public readonly openapi: OpenApiGenerator;
   public readonly ruleEngine: RuleEngine;
+  public readonly authz: AuthorizationService;
   public readonly auth: AuthService;
   public readonly apiKeys: ApiKeyService;
   public readonly identities: ExternalIdentityService;
@@ -84,7 +86,15 @@ export class AppScope {
 
     this.fts = new FtsService(this.db);
     this.schema = new SchemaService(this.db, this.fts);
-    this.identities = new ExternalIdentityService(this.db, this.schema);
+    this.ruleEngine = new RuleEngine();
+    this.authz = new AuthorizationService(this.db, this.schema, this.ruleEngine);
+    this.schema.setPolicyLifecycleHooks({
+      onCollectionDeletedSync: (name) => this.authz.deletePoliciesForResourceSync('collection', name),
+      onCollectionDeleted: (name) => this.authz.deletePoliciesForResource('collection', name),
+      onCollectionRenamedSync: (oldName, newName) => this.authz.renameResourcePoliciesSync('collection', oldName, newName),
+      onCollectionRenamed: (oldName, newName) => this.authz.renameResourcePolicies('collection', oldName, newName),
+    });
+    this.identities = new ExternalIdentityService(this.db, this.schema, this.authz);
     this.initPromise = this.doInit();
     this.initPromise.catch(() => {});
 
@@ -98,7 +108,6 @@ export class AppScope {
       appName: app.name,
     });
 
-    this.ruleEngine = new RuleEngine();
     const isControlPlane = Boolean(app.isDefault || app.slug === 'default');
     this.auth = new AuthService(
       this.db,
@@ -116,6 +125,7 @@ export class AppScope {
       }
     );
     this.apiKeys = new ApiKeyService(this.db, this.config);
+    this.apiKeys.setAuthorizationService(this.authz);
 
     const appStorageDir = config.getAppStorageDir(app.slug);
     if (!fs.existsSync(appStorageDir)) {
@@ -123,24 +133,32 @@ export class AppScope {
     }
     this.files = new FileStorageService(this.config, appStorageDir);
 
-    this.realtime = new RealtimeService(this.ruleEngine, this.schema);
+    this.realtime = new RealtimeService(this.ruleEngine, this.schema, this.authz);
     this.auth.setRealtimeService(this.realtime);
     this.apiKeys.setRealtimeService(this.realtime);
-    this.realtime.setAuthValidator((auth) => {
+    this.realtime.setAuthValidator(async (auth) => {
       if (!auth) return true;
+      let valid = false;
       if (auth.isApiKey) {
-        return this.apiKeys.verifyClaims(auth);
-      }
-      if (auth.authProvider === 'external_oidc') {
+        valid = await this.apiKeys.verifyClaims(auth);
+      } else if (auth.authProvider === 'external_oidc') {
         if (typeof auth.exp === 'number' && Math.floor(Date.now() / 1000) >= auth.exp) {
           return false;
         }
-        if (this.externalAuth) {
-          return this.externalAuth.revalidateClaims(auth);
-        }
-        return false;
+        valid = this.externalAuth ? await this.externalAuth.revalidateClaims(auth) : false;
+      } else {
+        valid = await this.auth.verifyClaims(auth);
       }
-      return this.auth.verifyClaims(auth);
+      if (!valid) return false;
+      if (auth.elevatedByPolicy) {
+        const stillAdmin = await this.authz.isAppAdmin({
+          ...auth,
+          isAdmin: false,
+          elevatedByPolicy: false,
+        });
+        if (!stillAdmin) return false;
+      }
+      return true;
     });
     this.externalAuth = this.createExternalAuthVerifier(app);
     this.logs = new LogService(this.db, {
@@ -149,6 +167,7 @@ export class AppScope {
       enableAutoRetention: true,
     });
     this.auth.setLogService(this.logs);
+    this.auth.setAuthorizationService(this.authz);
 
     this.records = new RecordService(
       this.db,
@@ -157,7 +176,8 @@ export class AppScope {
       this.eventBus,
       this.realtime,
       this.files,
-      this.fts
+      this.fts,
+      this.authz
     );
 
     this.mockData = new MockDataService(
@@ -200,7 +220,7 @@ export class AppScope {
       this.ruleEngine,
       this.eventBus,
       { id: app.id, slug: app.slug, name: app.name },
-      { authService: this.auth, apiKeyService: this.apiKeys, logService: this.logs }
+      { authService: this.auth, apiKeyService: this.apiKeys, authorizationService: this.authz, logService: this.logs }
     );
     this.queue = new QueueService(
       new SqliteQueueDriver(this.db),
@@ -210,13 +230,14 @@ export class AppScope {
       { eventBus: this.eventBus }
     );
     this.queue.setLogService(this.logs);
+    this.queue.setAuthorizationService(this.authz);
     this.functions.setQueueService(this.queue);
     this.flows = new FlowService(
       this.db,
       this.functions,
       this.eventBus,
       { id: app.id, slug: app.slug, name: app.name },
-      { queueService: this.queue, logService: this.logs }
+      { queueService: this.queue, authorizationService: this.authz, logService: this.logs }
     );
     this.functions.setFlowService(this.flows);
 
@@ -228,6 +249,7 @@ export class AppScope {
       snapshotService: this.snapshots,
     });
     this.cron.setLogService(this.logs);
+    this.cron.setAuthorizationService(this.authz);
     this.functions.setCronService(this.cron);
     this.flows.setCronService(this.cron);
 
@@ -238,12 +260,14 @@ export class AppScope {
       this.eventBus,
       this.realtime,
       this.functions,
-      this.flows
+      this.flows,
+      this.authz
     );
 
-    // Resync queues, cron, flow queues, and external identities after a snapshot restore / demo reset
+    // Resync queues, cron, flow queues, policies, and external identities after a snapshot restore / demo reset
     this.eventBus.on('snapshot:restore', async () => {
       try {
+        this.authz.clearCache();
         this.identities.clearCache();
         if (this.app.authMode !== 'local') {
           await this.identities.ensureCollection();
@@ -360,6 +384,7 @@ export class AppScope {
     await this.db.init();
     this.fts.refreshDriver();
     this.cron?.onDriverSwitched(this.db);
+    this.authz.clearCache();
     this.identities.clearCache();
     if (this.app.authMode !== 'local') {
       await this.identities.ensureCollection();

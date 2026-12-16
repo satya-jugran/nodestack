@@ -544,16 +544,6 @@ function openCreateFlowModal() {
                 <option value="manual">Manual Execution Only</option>
               </select>
             </div>
-            <div class="form-group" id="flow-http-auth-field" style="display: flex;">
-              <label class="form-label" for="new-flow-auth-policy">HTTP Authorization Policy</label>
-              <select id="new-flow-auth-policy" class="form-select">
-                <option value="admin" selected>Admin Only (Requires Admin Token)</option>
-                <option value="auth">User Token (Bearer JWT or Scoped API Key)</option>
-                <option value="apiKey">API Key (Requires flows scope)</option>
-                <option value="custom">Custom Rule (@request.auth.* or Scoped API Key)</option>
-                <option value="public">Public (No Token Required)</option>
-              </select>
-            </div>
             <div class="form-group" id="flow-event-field" style="display: none;">
               <label class="form-label" for="new-flow-event">Target Event Pattern</label>
               <input
@@ -628,7 +618,6 @@ async function handleCreateFlowSubmit(e) {
   const nameInput = document.getElementById('new-flow-name');
   const descInput = document.getElementById('new-flow-desc');
   const triggerInput = document.getElementById('new-flow-trigger');
-  const authInput = document.getElementById('new-flow-auth-policy');
   const eventInput = document.getElementById('new-flow-event');
   const cronInput = document.getElementById('new-flow-cron');
   const tzInput = document.getElementById('new-flow-timezone');
@@ -638,8 +627,6 @@ async function handleCreateFlowSubmit(e) {
   if (!name) return;
 
   const triggerType = triggerInput ? triggerInput.value : 'http';
-  const authPolicy = triggerType === 'http' && authInput ? authInput.value : 'admin';
-  const invokeRule = triggerType === 'http' && authPolicy === 'custom' ? '@request.auth.id != ""' : null;
   const eventTrigger = triggerType === 'event' && eventInput ? eventInput.value.trim() : null;
   const cronSchedule = triggerType === 'cron' && cronInput ? cronInput.value.trim() || null : null;
   const cronTimezone = triggerType === 'cron' && tzInput ? tzInput.value.trim() || 'UTC' : 'UTC';
@@ -651,8 +638,6 @@ async function handleCreateFlowSubmit(e) {
     description: descInput ? descInput.value.trim() : '',
     enabled: true,
     triggerType,
-    authPolicy,
-    invokeRule,
     eventTrigger,
     cronSchedule,
     cronTimezone,

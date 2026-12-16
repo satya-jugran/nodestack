@@ -304,8 +304,7 @@ describe('RuleEngine', () => {
       await app.templates.apply('ecommerce');
 
       const ordersCol = app.schema.getCollectionOrThrow('orders');
-      expect(ordersCol.listRule).toBe('@request.auth.id != "" && user = @request.auth.id');
-      expect(ordersCol.viewRule).toBe('@request.auth.id != "" && user = @request.auth.id');
+      expect(ordersCol.rlsEnabled).toBe(true);
 
       // 1. Unauthenticated guest querying orders must be denied with 403 Forbidden
       await expect(app.records.getList('orders')).rejects.toThrow(ForbiddenError);
@@ -377,9 +376,7 @@ describe('RuleEngine', () => {
     });
     it('should enforce authentication and requester relation binding on reviews collection', async () => {
       const reviewsCol = app.schema.getCollectionOrThrow('reviews');
-      expect(reviewsCol.createRule).toBe('@request.auth.id != "" && user = @request.auth.id');
-      expect(reviewsCol.updateRule).toBe('@request.auth.id != "" && user = @request.auth.id');
-      expect(reviewsCol.deleteRule).toBe('@request.auth.id != "" && user = @request.auth.id');
+      expect(reviewsCol.rlsEnabled).toBe(true);
 
       const alphaAuth = { id: 'cust_alpha', email: 'alpha@domain.com' };
       const betaAuth = { id: 'cust_beta', email: 'beta@domain.com' };
@@ -455,11 +452,7 @@ describe('RuleEngine', () => {
 
     it('should bind all 5 operations to user = @request.auth.id on favorites collection', async () => {
       const favCol = app.schema.getCollectionOrThrow('favorites');
-      expect(favCol.listRule).toBe('@request.auth.id != "" && user = @request.auth.id');
-      expect(favCol.viewRule).toBe('@request.auth.id != "" && user = @request.auth.id');
-      expect(favCol.createRule).toBe('@request.auth.id != "" && user = @request.auth.id');
-      expect(favCol.updateRule).toBe('@request.auth.id != "" && user = @request.auth.id');
-      expect(favCol.deleteRule).toBe('@request.auth.id != "" && user = @request.auth.id');
+      expect(favCol.rlsEnabled).toBe(true);
 
       const alphaAuth = { id: 'cust_alpha', email: 'alpha@domain.com' };
       const betaAuth = { id: 'cust_beta', email: 'beta@domain.com' };
@@ -516,16 +509,21 @@ describe('RuleEngine', () => {
       await app.schema.createCollection({
         name: 'private_notes',
         type: 'base',
-        listRule: 'user = @request.auth.id',
-        viewRule: 'user = @request.auth.id',
-        createRule: 'user = @request.auth.id',
-        updateRule: 'user = @request.auth.id',
-        deleteRule: 'user = @request.auth.id',
+        rlsEnabled: true,
         schema: [
-          { name: 'user', type: 'text', required: false },
-          { name: 'status', type: 'text', required: false },
-          { name: 'body', type: 'text', required: false },
+          { id: 'f_pn_user', name: 'user', type: 'text', required: false },
+          { id: 'f_pn_status', name: 'status', type: 'text', required: false },
+          { id: 'f_pn_body', name: 'body', type: 'text', required: false },
         ],
+      });
+      await app.authz.createPolicy({
+        name: 'Private Notes Owner',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'private_notes',
+        actions: ['list', 'view', 'create', 'update', 'delete'],
+        rowScope: 'filtered',
+        condition: 'user = @request.auth.id',
       });
 
       const adminAuth = { id: 'admin_root', isAdmin: true };
@@ -542,10 +540,15 @@ describe('RuleEngine', () => {
       await expect(app.records.update('private_notes', emptyUserNote.id, { body: 'tampered' })).rejects.toThrow(ForbiddenError);
       await expect(app.records.delete('private_notes', emptyUserNote.id)).rejects.toThrow(ForbiddenError);
 
-      // With an OR public fallback, anonymous users only see published rows, never empty/null-owner drafts
-      await app.schema.updateCollection('private_notes', {
-        listRule: 'user = @request.auth.id || status = "published"',
-        viewRule: 'user = @request.auth.id || status = "published"',
+      // With an OR public fallback policy, anonymous users only see published rows, never empty/null-owner drafts
+      await app.authz.createPolicy({
+        name: 'Private Notes Published Read',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'private_notes',
+        actions: ['list', 'view'],
+        rowScope: 'filtered',
+        condition: 'status = "published"',
       });
 
       const guestList = await app.records.getList('private_notes');

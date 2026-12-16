@@ -1,7 +1,6 @@
 import { QueueMessage, EnqueueMessageDto, MessageFailResult } from '../queue/types';
 import { MissedRunPolicy } from '../cron/types';
 
-export type FunctionAuthPolicy = 'public' | 'auth' | 'admin' | 'apiKey' | 'custom';
 export type FunctionTriggerType = 'http' | 'hook' | 'cron' | 'queue';
 
 export interface FunctionCronContext {
@@ -20,8 +19,6 @@ export interface FunctionConfig {
   description?: string;
   code: string;
   enabled: boolean;
-  authPolicy: FunctionAuthPolicy;
-  invokeRule?: string | null;
   methods: string[];
   eventTrigger?: string | null;
   cronSchedule?: string | null;

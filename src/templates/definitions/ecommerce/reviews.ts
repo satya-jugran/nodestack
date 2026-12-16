@@ -7,11 +7,7 @@ export const reviewsCollection: TemplateCollectionDef = {
   dto: {
     name: 'reviews',
     type: 'base',
-    listRule: '',
-    viewRule: '',
-    createRule: '@request.auth.id != "" && user = @request.auth.id',
-    updateRule: '@request.auth.id != "" && user = @request.auth.id',
-    deleteRule: '@request.auth.id != "" && user = @request.auth.id',
+    rlsEnabled: true,
     schema: [
       {
         id: 'f_rev_prod',

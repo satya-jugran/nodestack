@@ -271,8 +271,8 @@ describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {
       expect(colNames).toContain('created');
       expect(colNames).toContain('updated');
 
-      // Verify record via RecordService
-      const list = await app.records.getList('announcements');
+      // Verify record via RecordService (admin actor: imported collections default to PoLP Admin-only)
+      const list = await app.records.getList('announcements', {}, { isAdmin: true });
       expect(list.totalItems).toBe(1);
       const record = list.items[0];
       expect(record.title).toBe('Instant API Launch Announcement');
@@ -311,7 +311,7 @@ describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {
       expect(countRow.cnt).toBe(100);
 
       // Verify boolean and JSON conversions
-      const sample = await app.records.getList('inventory_items', { perPage: 2 });
+      const sample = await app.records.getList('inventory_items', { perPage: 2 }, { isAdmin: true });
       expect(typeof sample.items[0].active).toBe('boolean');
       expect(typeof sample.items[0].attributes).toBe('object');
       expect(sample.items[0].attributes.verified).toBe(true);
@@ -543,6 +543,7 @@ describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {
       const recordsRes = await app.server.app.inject({
         method: 'GET',
         url: '/api/collections/tech_conferences/records',
+        headers: { Authorization: `Bearer ${adminToken}` },
       });
       expect(recordsRes.statusCode).toBe(200);
       const recordsJson = JSON.parse(recordsRes.body);
@@ -745,7 +746,7 @@ describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {
         testDir,
       ]);
 
-      const list = await app.records.getList('cli_items');
+      const list = await app.records.getList('cli_items', {}, { isAdmin: true });
       expect(list.totalItems).toBe(2);
       expect(list.items[0].name).toBe('CLI Item 1');
       expect(list.items[0].score).toBe(98);

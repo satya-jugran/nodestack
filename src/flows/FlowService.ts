@@ -10,7 +10,6 @@ import {
   FlowConfig,
   FlowDefinition,
   FlowState,
-  FlowAuthPolicy,
   CreateFlowDto,
   UpdateFlowDto,
   FlowExecution,
@@ -23,13 +22,12 @@ import { FlowValidator } from './FlowValidator';
 import { ChoiceEvaluator } from './runtime/ChoiceEvaluator';
 import { AppError, NotFoundError, ConflictError, ForbiddenError, UnauthorizedError, ValidationError } from '../core/errors/AppError';
 import { RuleEngine } from '../rules/RuleEngine';
-import { hasFlowScope } from '../auth/ApiKeyService';
+import type { AuthorizationService } from '../authz/AuthorizationService';
 import type { LogService } from '../logger/LogService';
-
-export const ALLOWED_FLOW_AUTH_POLICIES: readonly FlowAuthPolicy[] = ['public', 'auth', 'admin', 'apiKey', 'custom'] as const;
 
 export interface FlowServiceOptions {
   engine?: FlowEngine;
+  authorizationService?: AuthorizationService;
   recoveryStrategy?: 'abort' | 'resume';
   autoRecoverOnStartup?: boolean;
   queueService?: QueueService;
@@ -46,6 +44,7 @@ interface ExecutionWaiter {
 export class FlowService {
   private engine: FlowEngine;
   private ruleEngine: RuleEngine;
+  private authzService?: AuthorizationService;
   private recoveryStrategy: 'abort' | 'resume';
   private queueService?: QueueService;
   private cronService?: any;
@@ -73,6 +72,7 @@ export class FlowService {
   ) {
     this.engine = options.engine || new FlowEngine();
     this.ruleEngine = new RuleEngine();
+    this.authzService = options.authorizationService;
     this.recoveryStrategy = options.recoveryStrategy || (process.env.FLOW_RECOVERY_STRATEGY as any) || 'abort';
     this.queueService = options.queueService;
     this.cronService = options.cronService;
@@ -94,6 +94,10 @@ export class FlowService {
 
   public setLogService(logService: LogService): void {
     this.logService = logService;
+  }
+
+  public setAuthorizationService(authzService: AuthorizationService): void {
+    this.authzService = authzService;
   }
 
   public static generateExecutionId(): string {
@@ -130,8 +134,6 @@ export class FlowService {
         description ${textType} DEFAULT '',
         enabled INTEGER NOT NULL DEFAULT 1,
         triggerType VARCHAR(50) NOT NULL DEFAULT 'http',
-        authPolicy VARCHAR(50) NOT NULL DEFAULT 'public',
-        invokeRule ${textType},
         eventTrigger VARCHAR(255),
         maxConcurrentExecutions INTEGER DEFAULT NULL,
         definition ${textType} NOT NULL,
@@ -141,14 +143,6 @@ export class FlowService {
       const ddlFlowsRes = this.db.exec(ddlFlows);
       const ensureFlowColumns = () => {
         const columnsToEnsure = [
-          {
-            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "authPolicy" VARCHAR(50) NOT NULL DEFAULT 'public'`,
-            generic: this.db.dialect.addColumnSql('_flows', `authPolicy VARCHAR(50) NOT NULL DEFAULT 'public'`),
-          },
-          {
-            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "invokeRule" ${textType}`,
-            generic: this.db.dialect.addColumnSql('_flows', `invokeRule ${textType}`),
-          },
           {
             pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronSchedule" ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`,
             generic: this.db.dialect.addColumnSql('_flows', `cronSchedule ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`),
@@ -499,9 +493,15 @@ export class FlowService {
         timestamp: new Date().toISOString(),
       };
 
-      // Asynchronous event trigger (single-path through executeFlow with wait: false)
-      const eventActor = actor || (flow.eventTrigger ? { id: `event:${flow.eventTrigger}` } : { id: 'system:event' });
-      this.executeFlow(flow.id, eventPayload, eventActor, { wait: false, trusted: true }).catch((err) => {
+      // Asynchronous event trigger (single-path through executeFlow with wait: false).
+      // Preserve the triggering caller's actor (or null for anonymous writes) so anonymous events
+      // never fabricate an authenticated runtime actor; record the event source only as audit metadata.
+      const triggerActorId = flow.eventTrigger ? `event:${flow.eventTrigger}` : 'system:event';
+      this.executeFlow(flow.id, eventPayload, actor ?? null, {
+        wait: false,
+        trusted: true,
+        auditActorId: !actor ? triggerActorId : undefined,
+      }).catch((err) => {
         console.error(`[FlowService] Event trigger failed for flow '${flow.name}':`, err);
       });
     }
@@ -585,12 +585,6 @@ export class FlowService {
       throw new AppError('Flow name is required', 400);
     }
 
-    if (dto.authPolicy !== undefined && !ALLOWED_FLOW_AUTH_POLICIES.includes(dto.authPolicy)) {
-      throw new ValidationError(
-        `Invalid auth policy '${dto.authPolicy}'. Allowed policies are: ${ALLOWED_FLOW_AUTH_POLICIES.join(', ')}`
-      );
-    }
-
     if (!dto.definition) {
       throw new AppError('Flow definition is required', 400);
     }
@@ -622,8 +616,6 @@ export class FlowService {
     const now = new Date().toISOString();
     const enabled = dto.enabled !== undefined ? (dto.enabled ? 1 : 0) : 1;
     const description = dto.description || '';
-    const authPolicy = dto.authPolicy || 'public';
-    const invokeRule = dto.invokeRule !== undefined ? dto.invokeRule : null;
     const maxConcurrentExecutions =
       dto.maxConcurrentExecutions !== undefined && dto.maxConcurrentExecutions !== null
         ? dto.maxConcurrentExecutions
@@ -640,11 +632,11 @@ export class FlowService {
 
     await this.db.run(`
       INSERT INTO _flows (
-        id, name, description, enabled, triggerType, authPolicy, invokeRule, eventTrigger,
+        id, name, description, enabled, triggerType, eventTrigger,
         cronSchedule, cronTimezone, cronMissedPolicy, cronInput,
         maxConcurrentExecutions, definition, created, updated
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, id, trimmedName, description, enabled, triggerType, authPolicy, invokeRule, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, now);
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, id, trimmedName, description, enabled, triggerType, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, now);
 
     const created = await this.getFlowById(id);
     this.syncFlowQueue(created!);
@@ -655,12 +647,6 @@ export class FlowService {
   }
 
   public async updateFlow(id: string, dto: UpdateFlowDto, actor?: any): Promise<FlowConfig> {
-    if (dto.authPolicy !== undefined && !ALLOWED_FLOW_AUTH_POLICIES.includes(dto.authPolicy)) {
-      throw new ValidationError(
-        `Invalid auth policy '${dto.authPolicy}'. Allowed policies are: ${ALLOWED_FLOW_AUTH_POLICIES.join(', ')}`
-      );
-    }
-
     if (dto.definition !== undefined) {
       FlowValidator.validate(dto.definition);
     }
@@ -717,8 +703,6 @@ export class FlowService {
 
     const description = dto.description !== undefined ? dto.description : current.description;
     const enabled = dto.enabled !== undefined ? (dto.enabled ? 1 : 0) : (current.enabled ? 1 : 0);
-    const authPolicy = dto.authPolicy !== undefined ? dto.authPolicy : (current.authPolicy || 'public');
-    const invokeRule = dto.invokeRule !== undefined ? dto.invokeRule : (current.invokeRule ?? null);
     const maxConcurrentExecutions =
       dto.maxConcurrentExecutions !== undefined
         ? dto.maxConcurrentExecutions
@@ -728,11 +712,15 @@ export class FlowService {
 
     await this.db.run(`
       UPDATE _flows SET
-        name = ?, description = ?, enabled = ?, triggerType = ?, authPolicy = ?, invokeRule = ?,
+        name = ?, description = ?, enabled = ?, triggerType = ?,
         eventTrigger = ?, cronSchedule = ?, cronTimezone = ?, cronMissedPolicy = ?, cronInput = ?,
         maxConcurrentExecutions = ?, definition = ?, updated = ?
       WHERE id = ?
-    `, name, description, enabled, triggerType, authPolicy, invokeRule, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, id);
+    `, name, description, enabled, triggerType, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, id);
+
+    if (name !== current.name && this.authzService) {
+      await this.authzService.renameResourcePolicies('flow', current.name, name);
+    }
 
     const updated = await this.getFlowById(id);
     this.syncFlowQueue(updated!);
@@ -747,7 +735,11 @@ export class FlowService {
     if (!current) {
       throw new NotFoundError(`Flow '${id}' not found`);
     }
-    return await this.finishDeleteFlow(id);
+    const deleted = await this.finishDeleteFlow(id);
+    if (this.authzService) {
+      await this.authzService.deletePoliciesForResource('flow', current.name);
+    }
+    return deleted;
   }
 
   private async finishDeleteFlow(id: string): Promise<boolean> {
@@ -790,64 +782,22 @@ export class FlowService {
   // HTTP Flow Authorization Policy
   // ==========================================
 
-  public verifyHttpAuthPolicy(
-    flow: FlowConfig,
-    auth?: any,
-    requestCtx?: { query?: Record<string, any>; data?: any }
-  ): void {
-    const policy = flow.authPolicy || 'public';
-    switch (policy) {
-      case 'public':
-        break;
-      case 'admin':
-        if (!auth?.isAdmin) {
-          throw new ForbiddenError(`Superuser authorization required to execute flow '${flow.name}'`);
-        }
-        break;
-      case 'auth':
-        if (auth?.isAdmin) {
-          break;
-        }
-        if (!auth || !auth.id) {
-          throw new UnauthorizedError(`Authentication token required to execute flow '${flow.name}'`);
-        }
-        if (auth.isApiKey && !hasFlowScope(auth, flow.name)) {
-          throw new ForbiddenError(
-            `API Key missing required scope for flow execution (e.g. 'flows:execute', 'flows:invoke', or 'flows:${flow.name}')`
-          );
-        }
-        break;
-      case 'apiKey':
-        if (!auth?.isApiKey && !auth?.isAdmin) {
-          throw new UnauthorizedError(`Valid API Key required to execute flow '${flow.name}'`);
-        }
-        if (!auth?.isAdmin && !hasFlowScope(auth, flow.name)) {
-          throw new ForbiddenError(
-            `API Key missing required scope for flow execution (e.g. 'flows:execute', 'flows:invoke', or 'flows:*')`
-          );
-        }
-        break;
-      case 'custom':
-        if (auth?.isAdmin) {
-          break;
-        }
-        if (auth?.isApiKey) {
-          if (hasFlowScope(auth, flow.name)) {
-            break;
-          }
-          throw new ForbiddenError(
-            `API Key missing required scope for flow execution (e.g. 'flows:execute', 'flows:invoke', or 'flows:${flow.name}')`
-          );
-        }
-        if (!flow.invokeRule || !flow.invokeRule.trim()) {
-          throw new ForbiddenError(`Flow '${flow.name}' requires a valid custom invokeRule`);
-        }
-        if (!this.ruleEngine.evaluate(flow.invokeRule, { auth, query: requestCtx?.query, data: requestCtx?.data })) {
-          throw new ForbiddenError(`You do not satisfy the access rule to execute flow '${flow.name}'`);
-        }
-        break;
-      default:
-        throw new ForbiddenError(`Unsupported auth policy '${policy}'`);
+  public async authorizeExecute(flow: FlowConfig, auth?: any): Promise<void> {
+    if (auth?.isAdmin) {
+      return;
+    }
+    if (!this.authzService) {
+      if (!auth || !auth.id) {
+        throw new UnauthorizedError(`Authentication required to execute flow '${flow.name}'`);
+      }
+      throw new ForbiddenError(`Access denied to execute flow '${flow.name}'`);
+    }
+    const decision = await this.authzService.authorizeEntity(auth, 'flow', flow.name, 'execute');
+    if (!decision.allowed) {
+      if (!auth || !auth.id) {
+        throw new UnauthorizedError(decision.reason || `Authentication required to execute flow '${flow.name}'`);
+      }
+      throw new ForbiddenError(decision.reason || `You are not allowed to execute flow '${flow.name}'`);
     }
   }
 
@@ -872,10 +822,7 @@ export class FlowService {
 
     // Enforce authorization policy at the service boundary unless explicitly running in trusted internal mode
     if (!options.trusted && flow.triggerType === 'http') {
-      this.verifyHttpAuthPolicy(flow, actor, {
-        query: options.query || {},
-        data: input,
-      });
+      await this.authorizeExecute(flow, actor);
     }
 
     const executionId = options.executionId || FlowService.generateExecutionId();
@@ -935,7 +882,7 @@ export class FlowService {
         input: input !== undefined ? input : null,
         durationMs: 0,
         stepLogs: [],
-        actorId: authContext?.id || (typeof actor === 'string' ? actor : null),
+        actorId: authContext?.id || (typeof actor === 'string' ? actor : (options.auditActorId || null)),
         actor: authContext,
         queuedAt: now,
         jobId,
@@ -1052,7 +999,7 @@ export class FlowService {
         input: input !== undefined ? input : null,
         durationMs: 0,
         stepLogs: [],
-        actorId: authContext?.id || (typeof actor === 'string' ? actor : null),
+        actorId: authContext?.id || (typeof actor === 'string' ? actor : (options.auditActorId || null)),
         actor: authContext,
         queuedAt: null,
         jobId: null,
@@ -1977,7 +1924,7 @@ export class FlowService {
           executionId: exec.id,
           flowId: flow.id,
           input: exec.input,
-          actor: exec.actor || (exec.actorId ? { id: exec.actorId } : null),
+          actor: exec.actor ?? null,
           isResume,
         };
 
@@ -2172,8 +2119,6 @@ export class FlowService {
       description: row.description || '',
       enabled: row.enabled === 1,
       triggerType: row.triggerType,
-      authPolicy: (row.authPolicy as FlowAuthPolicy) || 'public',
-      invokeRule: row.invokeRule ?? null,
       eventTrigger: row.eventTrigger,
       cronSchedule: row.cronSchedule ?? null,
       cronTimezone: row.cronTimezone ?? null,
@@ -2203,7 +2148,7 @@ export class FlowService {
       durationMs: row.durationMs,
       stepLogs: row.stepLogs ? JSON.parse(row.stepLogs) : [],
       actorId: row.actorId,
-      actor: row.actor ? JSON.parse(row.actor) : (row.actorId ? { id: row.actorId } : null),
+      actor: row.actor ? JSON.parse(row.actor) : null,
       queuedAt: row.queuedAt || null,
       jobId: row.jobId || null,
       startedAt: row.startedAt,

@@ -195,10 +195,7 @@ export class FunctionController extends BaseController {
     // Auth Policy Enforcement
     const auth = (req as any).auth;
     try {
-      service.verifyAuthPolicy(fn, auth, {
-        query: (req.query as Record<string, any>) || {},
-        data: req.body ?? {},
-      });
+      await service.authorizeInvoke(fn, auth);
     } catch (err: any) {
       if (err instanceof AppError) {
         this.error(reply, err.message, err.statusCode);

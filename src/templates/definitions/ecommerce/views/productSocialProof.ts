@@ -5,11 +5,7 @@ export const productSocialProofView: TemplateCollectionDef = {
   dto: {
     name: 'product_social_proof',
     type: 'view',
-    listRule: '',
-    viewRule: '',
-    createRule: null,
-    updateRule: null,
-    deleteRule: null,
+    rlsEnabled: true,
     options: {
       viewQueries: {
         sqlite: `

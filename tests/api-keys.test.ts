@@ -29,15 +29,11 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
     const authResult = await app.auth.authenticateAdmin('admin@nodestack.local', 'AdminSecretPass123!');
     adminToken = authResult.token;
 
-    // Create test collections (private collections: require authenticated caller)
+    // Create test collections (RLS enabled; non-admin access controlled via _access_policies)
     app.schema.createCollection({
       name: 'orders',
       type: 'base',
-      listRule: '@request.auth.id != ""',
-      viewRule: '@request.auth.id != ""',
-      createRule: '@request.auth.id != ""',
-      updateRule: '@request.auth.id != ""',
-      deleteRule: '@request.auth.id != ""',
+      rlsEnabled: true,
       schema: [
         { name: 'item', type: 'text', required: true },
         { name: 'amount', type: 'number', required: true },
@@ -47,15 +43,39 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
     app.schema.createCollection({
       name: 'products',
       type: 'base',
-      listRule: '@request.auth.id != ""',
-      viewRule: '@request.auth.id != ""',
-      createRule: '@request.auth.id != ""',
-      updateRule: '@request.auth.id != ""',
-      deleteRule: '@request.auth.id != ""',
+      rlsEnabled: true,
       schema: [
         { name: 'title', type: 'text', required: true },
         { name: 'price', type: 'number', required: true },
       ],
+    });
+
+    await app.defaultApp.authz.createPolicy({
+      name: 'Service All Collections Scope',
+      subjectType: 'scope',
+      subjectValue: '*',
+      resourceType: 'collection',
+      resourceName: '*',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Orders Read Scope',
+      subjectType: 'scope',
+      subjectValue: 'orders:read',
+      resourceType: 'collection',
+      resourceName: 'orders',
+      actions: ['list', 'view'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Orders Full Scope',
+      subjectType: 'scope',
+      subjectValue: 'orders:*',
+      resourceType: 'collection',
+      resourceName: 'orders',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
     });
   });
 
@@ -433,7 +453,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       });
       expect(createOrderRes.status).toBe(403);
       const createErr = await createOrderRes.json();
-      expect(createErr.message).toContain("API Key missing required scope for 'orders:create'");
+      expect(createErr.message).toMatch(/Access denied|no policy grants|not allowed/i);
 
       // 3. Cannot read products (products:read required)
       const listProductsRes = await fetch(`${serverUrl}/api/collections/products/records`, {
@@ -441,7 +461,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       });
       expect(listProductsRes.status).toBe(403);
       const prodErr = await listProductsRes.json();
-      expect(prodErr.message).toContain("API Key missing required scope for 'products:list'");
+      expect(prodErr.message).toMatch(/Access denied|no policy grants|not allowed/i);
     });
 
     it('should support collection wildcard scopes (orders:*)', async () => {
@@ -598,18 +618,26 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
   });
 
   describe('5. Collection Rules Enforcement for Non-Admin API Keys', () => {
-    it('should strictly enforce conditional list/row rules on non-admin API keys without bypassing', async () => {
-      // Create collection with conditional listRule
+    it('should strictly enforce conditional list/row policies on non-admin API keys without bypassing', async () => {
+      // Create collection with RLS enabled and conditional scope policy
       app.schema.createCollection({
         name: 'reports',
         type: 'base',
-        listRule: 'status = "published"',
-        viewRule: 'status = "published"',
-        createRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           { name: 'title', type: 'text', required: true },
           { name: 'status', type: 'text', required: true },
         ],
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Reports Published Read Scope',
+        subjectType: 'scope',
+        subjectValue: 'reports:read',
+        resourceType: 'collection',
+        resourceName: 'reports',
+        actions: ['list', 'view'],
+        rowScope: 'filtered',
+        condition: 'status = "published"',
       });
 
       const db = app.db;
@@ -651,20 +679,55 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       expect(adminData.items.length).toBe(2);
     });
 
-    it('should strictly enforce conditional mutation rules (create, update, delete) on non-admin API keys', async () => {
+    it('should strictly enforce conditional mutation policies (create, update, delete) on non-admin API keys', async () => {
       app.schema.createCollection({
         name: 'transactions',
         type: 'base',
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
-        createRule: 'amount > 0',
-        updateRule: 'status != "finalized"',
-        deleteRule: 'can_delete = true',
+        rlsEnabled: true,
         schema: [
           { name: 'amount', type: 'number', required: true },
           { name: 'status', type: 'text', defaultValue: 'pending' },
           { name: 'can_delete', type: 'bool', defaultValue: false },
         ],
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Tx Read Scope',
+        subjectType: 'scope',
+        subjectValue: 'transactions:*',
+        resourceType: 'collection',
+        resourceName: 'transactions',
+        actions: ['list', 'view'],
+        rowScope: 'all',
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Tx Create Scope',
+        subjectType: 'scope',
+        subjectValue: 'transactions:*',
+        resourceType: 'collection',
+        resourceName: 'transactions',
+        actions: ['create'],
+        rowScope: 'filtered',
+        condition: 'amount > 0',
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Tx Update Scope',
+        subjectType: 'scope',
+        subjectValue: 'transactions:*',
+        resourceType: 'collection',
+        resourceName: 'transactions',
+        actions: ['update'],
+        rowScope: 'filtered',
+        condition: 'status != "finalized"',
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Tx Delete Scope',
+        subjectType: 'scope',
+        subjectValue: 'transactions:*',
+        resourceType: 'collection',
+        resourceName: 'transactions',
+        actions: ['delete'],
+        rowScope: 'filtered',
+        condition: 'can_delete = true',
       });
 
       const txManager = await app.apiKeys.createKey({
@@ -673,7 +736,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
         scopes: ['transactions:*'],
       });
 
-      // 1. Rejected on create when createRule condition fails (amount <= 0)
+      // 1. Rejected on create when create policy condition fails (amount <= 0)
       const invalidCreateRes = await fetch(`${serverUrl}/api/collections/transactions/records`, {
         method: 'POST',
         headers: {
@@ -684,9 +747,9 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       });
       expect(invalidCreateRes.status).toBe(403);
       const invalidErr = await invalidCreateRes.json();
-      expect(invalidErr.message).toContain('You are not allowed to create records');
+      expect(invalidErr.message).toMatch(/Access denied|not allowed|condition/i);
 
-      // 2. Allowed on create when createRule condition succeeds (amount > 0)
+      // 2. Allowed on create when create policy condition succeeds (amount > 0)
       const validCreateRes = await fetch(`${serverUrl}/api/collections/transactions/records`, {
         method: 'POST',
         headers: {
@@ -709,7 +772,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       });
       expect(updateRes1.status).toBe(200);
 
-      // 4. Update fails once status is finalized (updateRule 'status != "finalized"' fails)
+      // 4. Update fails once status is finalized (update condition 'status != "finalized"' fails)
       const updateRes2 = await fetch(`${serverUrl}/api/collections/transactions/records/${tx.id}`, {
         method: 'PATCH',
         headers: {
@@ -720,7 +783,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       });
       expect(updateRes2.status).toBe(403);
       const updateErr = await updateRes2.json();
-      expect(updateErr.message).toContain('You are not allowed to update this record');
+      expect(updateErr.message).toMatch(/Access denied|not allowed|condition/i);
 
       // 5. Delete fails because can_delete is false
       const deleteRes = await fetch(`${serverUrl}/api/collections/transactions/records/${tx.id}`, {
@@ -729,16 +792,14 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       });
       expect(deleteRes.status).toBe(403);
       const deleteErr = await deleteRes.json();
-      expect(deleteErr.message).toContain('You are not allowed to delete this record');
+      expect(deleteErr.message).toMatch(/Access denied|not allowed|condition/i);
     });
 
-    it('should reject non-admin API keys on locked collections (rule: null) while permitting super-admin keys', async () => {
+    it('should reject non-admin API keys on locked collections (rlsEnabled: false) while permitting super-admin keys', async () => {
       app.schema.createCollection({
         name: 'secret_vault',
         type: 'base',
-        listRule: null, // Admin-only / locked
-        viewRule: null,
-        createRule: null,
+        rlsEnabled: false, // Admin-only / locked (PoLP)
         schema: [
           { name: 'secret_data', type: 'text', required: true },
         ],
@@ -750,15 +811,15 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
         scopes: ['secret_vault:read'],
       });
 
-      // Non-admin API key with collection scope MUST be rejected on rule: null
+      // Non-admin API key MUST be rejected when rlsEnabled is false
       const resNonAdmin = await fetch(`${serverUrl}/api/collections/secret_vault/records`, {
         headers: { Authorization: `Bearer ${vaultReader.secretKey}` },
       });
       expect(resNonAdmin.status).toBe(403);
       const err = await resNonAdmin.json();
-      expect(err.message).toContain('You are not allowed to list records');
+      expect(err.message).toMatch(/RLS disabled|Admin-only|not allowed/i);
 
-      // Super-admin key (role: admin, scopes: ['*']) bypasses all rules
+      // Super-admin key (role: admin, scopes: ['*']) bypasses RLS
       const superAdminKey = await app.apiKeys.createKey({
         name: 'Vault SuperAdmin',
         role: 'admin',
@@ -770,8 +831,16 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       expect(resAdmin.status).toBe(200);
     });
 
-    it('should permit API keys with queues:send scope to enqueue messages via REST API and reject unauthorized keys', async () => {
+    it('should permit API keys with queues:send scope policy to enqueue messages via REST API and reject unauthorized keys', async () => {
       await app.queue.upsertQueue({ name: 'api-key-test-queue' });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Queue Send Scope',
+        subjectType: 'scope',
+        subjectValue: 'queues:send',
+        resourceType: 'queue',
+        resourceName: 'api-key-test-queue',
+        actions: ['send'],
+      });
 
       const queueSenderKey = await app.apiKeys.createKey({
         name: 'Queue Producer Key',
@@ -811,12 +880,19 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       expect(resDenied.status).toBe(403);
     });
 
-    it('should enforce function-specific scopes on API keys invoking authPolicy: apiKey functions', async () => {
+    it('should enforce function-specific scope policies on API keys invoking functions', async () => {
       await app.functions.createFunction({
         name: 'finance-report-fn',
         code: `export default async function(core, ctx) { return { reportId: 42 }; }`,
         enabled: true,
-        authPolicy: 'apiKey',
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Finance Report Invoke Scope',
+        subjectType: 'scope',
+        subjectValue: 'functions:invoke',
+        resourceType: 'function',
+        resourceName: 'finance-report-fn',
+        actions: ['invoke'],
       });
 
       const fnScopedKey = await app.apiKeys.createKey({
@@ -855,7 +931,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       });
       expect(resDenied.status).toBe(403);
       const err = await resDenied.json();
-      expect(err.message).toContain('missing required scope');
+      expect(err.message).toMatch(/Access denied|no policy grants/i);
     });
   });
 

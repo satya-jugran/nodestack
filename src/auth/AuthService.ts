@@ -17,6 +17,7 @@ import { EventBus } from '../core/events/EventBus';
 import { RealtimeService, RealtimeIdentityFilter } from '../realtime/RealtimeService';
 import { SsrfGuard } from '../functions/security/SsrfGuard';
 import type { LogService } from '../logger/LogService';
+import { AuthorizationService } from '../authz/AuthorizationService';
 
 export interface AuthClaims {
   id: string;
@@ -24,6 +25,7 @@ export interface AuthClaims {
   collection: string;
   tokenKey: string;
   isAdmin: boolean;
+  elevatedByPolicy?: boolean;
   isSuperAdmin?: boolean;
   isTenantScoped?: boolean;
   isApiKey?: boolean;
@@ -38,6 +40,7 @@ export interface AuthClaims {
   issuer?: string;
   subject?: string;
   roles?: string[];
+  trustedLocalRoles?: string[];
   clientId?: string;
   jti?: string;
   amr?: string[];
@@ -57,6 +60,7 @@ const RESERVED_AUTH_CLAIM_KEYS = new Set([
   'collection',
   'tokenKey',
   'isAdmin',
+  'elevatedByPolicy',
   'isSuperAdmin',
   'isTenantScoped',
   'isApiKey',
@@ -71,6 +75,7 @@ const RESERVED_AUTH_CLAIM_KEYS = new Set([
   'issuer',
   'subject',
   'roles',
+  'trustedLocalRoles',
   'clientId',
   'jti',
   'amr',
@@ -138,6 +143,7 @@ export function validatePasswordStrength(password: string): void {
 export class AuthService {
   private oauthRegistry: OAuthProviderRegistry;
   private ruleEngine: RuleEngine;
+  private authzService?: AuthorizationService;
   private eventBus?: EventBus;
   private realtimeService?: RealtimeService;
   private sessionRevokedListeners: Array<(filter: RealtimeIdentityFilter) => void> = [];
@@ -182,6 +188,10 @@ export class AuthService {
 
   public setLogService(logService: LogService): void {
     this.logService = logService;
+  }
+
+  public setAuthorizationService(authzService: AuthorizationService): void {
+    this.authzService = authzService;
   }
 
   private initEventBusSubscriptions(): void {
@@ -257,7 +267,11 @@ export class AuthService {
     });
   }
 
-  private mergeHydratedProfile(decoded: AuthClaims, profile?: Record<string, any>): AuthClaims {
+  private mergeHydratedProfile(
+    decoded: AuthClaims,
+    profile?: Record<string, any>,
+    col?: CollectionModel
+  ): AuthClaims {
     if (!profile) {
       return decoded;
     }
@@ -266,6 +280,20 @@ export class AuthService {
       if (!RESERVED_AUTH_CLAIM_KEYS.has(key)) {
         merged[key] = val;
       }
+    }
+    // Only hydrate local collection `role` into `trustedLocalRoles` when the schema field is strictly `adminOnly: true`
+    const roleField = col?.schema?.find((f) => f.name === 'role');
+    if (roleField && roleField.adminOnly === true) {
+      const rawRole = profile.role;
+      if (typeof rawRole === 'string' && rawRole.trim()) {
+        merged.trustedLocalRoles = [rawRole.trim()];
+      } else if (Array.isArray(rawRole)) {
+        merged.trustedLocalRoles = rawRole.map((r) => String(r).trim()).filter(Boolean);
+      } else {
+        merged.trustedLocalRoles = [];
+      }
+    } else {
+      delete merged.trustedLocalRoles;
     }
     return merged;
   }
@@ -403,7 +431,8 @@ export class AuthService {
     }
 
     // Verify tokenKey against stored tokenKey to ensure revoked / rotated sessions are rejected
-    if (decoded.isAdmin || decoded.collection === '_admins') {
+    // Only route to _admins when the underlying credential is a real admin (not a policy-promoted local user)
+    if (decoded.collection === '_admins' || (decoded.isAdmin && !decoded.elevatedByPolicy)) {
       const isTenantBound = Boolean(
         decoded.isTenantScoped ||
         (decoded.appSlug && decoded.appSlug !== 'default') ||
@@ -482,7 +511,7 @@ export class AuthService {
             throw new UnauthorizedError('Authentication token has been revoked or expired');
           }
           if (cachedEntry.profile) {
-            return this.mergeHydratedProfile(decoded, cachedEntry.profile);
+            return this.mergeHydratedProfile(decoded, cachedEntry.profile, col);
           }
         }
 
@@ -498,7 +527,7 @@ export class AuthService {
           }
           const profile = this.sanitizeAuthRecord(record, col);
           this.setCachedAuthEntry(cacheKey, record.tokenKey, profile);
-          return this.mergeHydratedProfile(decoded, profile);
+          return this.mergeHydratedProfile(decoded, profile, col);
         };
 
         if (recordRaw && typeof (recordRaw as any).then === 'function') {
@@ -1472,17 +1501,17 @@ export class AuthService {
         insertRecord[field.name] = RecordValidator.normalizeFieldValue(field, val);
       }
 
-      // 3. Enforce collection create authorization rule semantics
-      const isAllowed = this.ruleEngine.evaluate(col.createRule, {
-        auth: callerAuth,
+      // 3. Enforce collection create authorization via central AuthorizationService
+      const authz = this.authzService || new AuthorizationService(this.db, this.schemaService, this.ruleEngine);
+      const createDecision = await authz.authorizeCollectionRecord(callerAuth, col, 'create', {
         data: insertRecord,
       });
 
-      if (!isAllowed) {
-        if (col.createRule === null) {
+      if (!createDecision.allowed) {
+        if (!col.rlsEnabled) {
           throw new ForbiddenError(`Public registration is disabled for collection '${collectionName}'`);
         }
-        throw new ForbiddenError(`You are not allowed to create records in '${collectionName}'`);
+        throw new ForbiddenError(createDecision.reason || `You are not allowed to create records in '${collectionName}'`);
       }
 
       // 4. Insert into database

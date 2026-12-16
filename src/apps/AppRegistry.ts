@@ -502,12 +502,6 @@ export class AppRegistry {
       if (rawOidc.claims && typeof rawOidc.claims === 'object') {
         normalizedOidc.claims = { ...rawOidc.claims };
       }
-      if (Array.isArray(rawOidc.adminRoles)) {
-        normalizedOidc.adminRoles = rawOidc.adminRoles.map((r) => String(r || '').trim()).filter(Boolean);
-      }
-      if (Array.isArray(rawOidc.adminScopes)) {
-        normalizedOidc.adminScopes = rawOidc.adminScopes.map((s) => String(s || '').trim()).filter(Boolean);
-      }
 
       if (rawOidc.clockToleranceSec !== undefined) {
         const tol = Number(rawOidc.clockToleranceSec);

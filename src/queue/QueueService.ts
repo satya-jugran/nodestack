@@ -16,6 +16,7 @@ import { FunctionService, FunctionConcurrencyLimitError } from '../functions/Fun
 import { DatabaseService } from '../database/DatabaseService';
 import { AppError } from '../core/errors/AppError';
 import { EventBus } from '../core/events/EventBus';
+import type { AuthorizationService } from '../authz/AuthorizationService';
 
 export interface QueueServiceOptions {
   reclaimIntervalMs?: number;
@@ -43,6 +44,11 @@ export class QueueService {
 
   private workerId: string;
   private isDisposed = false;
+  private authzService?: AuthorizationService;
+
+  public setAuthorizationService(authzService: AuthorizationService): void {
+    this.authzService = authzService;
+  }
   private isClosing = false;
   private inFlightJobs = new Set<Promise<any>>();
   private closePromise?: Promise<void>;
@@ -373,7 +379,11 @@ export class QueueService {
     this.handlers.delete(name);
     this.pendingWake.delete(name);
     this.drainingQueues.delete(name);
-    return this.driver.deleteQueue(name);
+    const deleted = await this.driver.deleteQueue(name);
+    if (this.authzService) {
+      await this.authzService.deletePoliciesForResource('queue', name);
+    }
+    return deleted;
   }
 
   // ==========================================

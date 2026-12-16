@@ -354,11 +354,7 @@ export class OpenApiGenerator {
           items: { $ref: '#/components/schemas/CollectionField' },
         },
         indexes: { type: 'array', items: { type: 'string' } },
-        listRule: { type: 'string', nullable: true },
-        viewRule: { type: 'string', nullable: true },
-        createRule: { type: 'string', nullable: true },
-        updateRule: { type: 'string', nullable: true },
-        deleteRule: { type: 'string', nullable: true },
+        rlsEnabled: { type: 'boolean', description: 'When false (default), collection is strictly Admin-only (PoLP). When true, non-admin access is controlled by _access_policies.' },
         options: { type: 'object' },
         created: { type: 'string', format: 'date-time', readOnly: true },
         updated: { type: 'string', format: 'date-time', readOnly: true },
@@ -634,7 +630,7 @@ export class OpenApiGenerator {
       paths[recordsPath].get = {
         tags: [col.name],
         summary: `List ${col.name} records`,
-        description: `Returns a paginated list of **${col.name}** records.\n\n**Access Rule:** ${this.describeRule(col.listRule)}`,
+        description: `Returns a paginated list of **${col.name}** records.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         parameters: [
           {
@@ -747,7 +743,7 @@ export class OpenApiGenerator {
       paths[recordsPath].post = {
         tags: [col.name],
         summary: `Create ${col.name} record`,
-        description: `Creates a new record in **${col.name}**.\n\n**Access Rule:** ${this.describeRule(col.createRule)}`,
+        description: `Creates a new record in **${col.name}**.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         requestBody: {
           required: true,
@@ -788,7 +784,7 @@ export class OpenApiGenerator {
       paths[recordItemPath].get = {
         tags: [col.name],
         summary: `Get ${col.name} record by ID`,
-        description: `Retrieves a single **${col.name}** record by its unique ID.\n\n**Access Rule:** ${this.describeRule(col.viewRule)}`,
+        description: `Retrieves a single **${col.name}** record by its unique ID.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         parameters: [
           {
@@ -860,7 +856,7 @@ export class OpenApiGenerator {
       paths[recordItemPath].patch = {
         tags: [col.name],
         summary: `Update ${col.name} record`,
-        description: `Partially updates an existing **${col.name}** record.\n\n**Access Rule:** ${this.describeRule(col.updateRule)}`,
+        description: `Partially updates an existing **${col.name}** record.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         parameters: [
           {
@@ -915,7 +911,7 @@ export class OpenApiGenerator {
       paths[recordItemPath].delete = {
         tags: [col.name],
         summary: `Delete ${col.name} record`,
-        description: `Deletes a single **${col.name}** record.\n\n**Access Rule:** ${this.describeRule(col.deleteRule)}`,
+        description: `Deletes a single **${col.name}** record.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         parameters: [
           {
@@ -1499,7 +1495,7 @@ export class OpenApiGenerator {
       get: {
         tags: ['Files'],
         summary: 'Download / view file',
-        description: 'Downloads or displays a file stored in a record. Access is controlled by the collection `viewRule`.',
+        description: 'Downloads or displays a file stored in a record. Access is controlled by collection RLS and `view` access policies.',
         parameters: [
           { name: 'collection', in: 'path', required: true, schema: { type: 'string' } },
           { name: 'recordId', in: 'path', required: true, schema: { type: 'string' } },

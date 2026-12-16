@@ -427,7 +427,7 @@ export function chatNotificationsPlugin(options: ChatNotificationsPluginOptions 
               status: result.status,
               statusCode: result.statusCode,
               error: result.error || '',
-            });
+            }, { isAdmin: true });
           } catch (err: any) {
             // non-fatal
           }
@@ -487,7 +487,7 @@ export function chatNotificationsPlugin(options: ChatNotificationsPluginOptions 
         // If scoped to a non-default app, check the app's durable log collection
         if ((req as any).appScope?.db && (req as any).appScope?.db !== ctx.app.db) {
           try {
-            const logs = await records.getList(collectionName, { limit: 500 });
+            const logs = await records.getList(collectionName, { limit: 500 }, { isAdmin: true });
             dispatchedCount = logs.items.filter((l: any) => l.status === 'dispatched').length;
             failedCount = logs.items.filter((l: any) => l.status === 'failed').length;
             totalCount = logs.items.length;
@@ -571,7 +571,7 @@ export function chatNotificationsPlugin(options: ChatNotificationsPluginOptions 
             status: entry.status,
             statusCode: entry.statusCode,
             error: entry.error || '',
-          });
+          }, { isAdmin: true });
         } catch {
           // non-fatal
         }

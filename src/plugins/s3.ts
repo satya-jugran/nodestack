@@ -426,7 +426,7 @@ export function s3StoragePlugin(options: S3StoragePluginOptions = {}): INodeStac
                 bucket: effectiveBucket,
                 mimeType,
                 url: activeS3.getObjectUrl(presigned.key),
-              });
+              }, { isAdmin: true });
             } catch (e: any) {
               // ignore duplicate or non-fatal
             }

@@ -26,6 +26,26 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
 
     // Setup initial admin
     await app.auth.createInitialAdmin('master_admin@nodestack.test', 'MasterPassword123!');
+
+    // Enable RLS + self-signup & self-update policies on users for registration security tests
+    await app.schema.updateCollection('users', { rlsEnabled: true });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public User Registration',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'users',
+      actions: ['create'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Users Self Update',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'users',
+      actions: ['update'],
+      rowScope: 'filtered',
+      condition: 'id = @request.auth.id',
+    });
   });
 
   afterAll(async () => {
@@ -137,11 +157,19 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       await app.schema.createCollection({
         name: 'members',
         type: 'auth',
+        rlsEnabled: true,
         schema: [{ name: 'name', type: 'text' }],
-        createRule: '',
         options: {
           requireEmailVerification: true,
         },
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Public Members Registration',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'members',
+        actions: ['create'],
+        rowScope: 'all',
       });
 
       // Register an unverified member
@@ -205,7 +233,7 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
         id: 'shared_record_id_123',
         email: 'user_a@nodestack.test',
         password: 'PasswordTenantA123!',
-      });
+      }, { isAdmin: true });
       expect(userA.id).toBe('shared_record_id_123');
       expect(userA.verified).toBe(false);
 
@@ -214,7 +242,7 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
         id: 'shared_record_id_123',
         email: 'victim@nodestack.test',
         password: 'PasswordTenantB123!',
-      });
+      }, { isAdmin: true });
       expect(userB.id).toBe('shared_record_id_123');
       expect(userB.verified).toBe(false);
 

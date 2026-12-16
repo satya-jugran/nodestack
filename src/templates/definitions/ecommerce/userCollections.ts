@@ -7,11 +7,7 @@ export const favoritesCollection: TemplateCollectionDef = {
   dto: {
     name: 'favorites',
     type: 'base',
-    listRule: AUTH_OWNER_RULE,
-    viewRule: AUTH_OWNER_RULE,
-    createRule: AUTH_OWNER_RULE,
-    updateRule: AUTH_OWNER_RULE,
-    deleteRule: AUTH_OWNER_RULE,
+    rlsEnabled: true,
     schema: [
       {
         id: 'f_fav_user',
@@ -37,11 +33,7 @@ export const cartItemsCollection: TemplateCollectionDef = {
   dto: {
     name: 'cart_items',
     type: 'base',
-    listRule: AUTH_OWNER_RULE,
-    viewRule: AUTH_OWNER_RULE,
-    createRule: AUTH_OWNER_RULE,
-    updateRule: AUTH_OWNER_RULE,
-    deleteRule: AUTH_OWNER_RULE,
+    rlsEnabled: true,
     schema: [
       {
         id: 'f_cart_user',

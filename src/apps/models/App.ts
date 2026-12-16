@@ -32,9 +32,6 @@ export interface ExternalOidcConfig {
   algorithms?: string[];
   /** Claim mapping overrides */
   claims?: ExternalOidcClaimsConfig;
-  /** Roles or scopes that grant App-level `isAdmin: true` inside this tenant (NEVER grants `isSuperAdmin`) */
-  adminRoles?: string[];
-  adminScopes?: string[];
   /** Clock skew tolerance in seconds (default: 30, max: 300) */
   clockToleranceSec?: number;
   /** JWKS cache TTL in seconds (default: 3600) */
@@ -59,8 +56,6 @@ export interface PublicAppAuthConfig {
     issuer: string;
     audience: string | string[];
     profileCollection?: string;
-    adminRoles?: string[];
-    adminScopes?: string[];
   };
 }
 
@@ -97,8 +92,6 @@ export function getPublicAppAuthConfig(app: Pick<AppModel, 'authMode' | 'authCon
       issuer: oidc.issuer,
       audience: oidc.audience,
       ...(oidc.profileCollection ? { profileCollection: oidc.profileCollection } : {}),
-      ...(oidc.adminRoles ? { adminRoles: oidc.adminRoles } : {}),
-      ...(oidc.adminScopes ? { adminScopes: oidc.adminScopes } : {}),
     },
   };
 }

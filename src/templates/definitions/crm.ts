@@ -22,11 +22,7 @@ export const crmTemplate: TemplateDefinition = {
       dto: {
         name: 'companies',
         type: 'base',
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
-        createRule: '@request.auth.id != ""',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           { id: 'f_comp_name', name: 'name', type: 'text', required: true, unique: true },
           { id: 'f_comp_domain', name: 'domain', type: 'text', required: true },
@@ -154,11 +150,7 @@ export const crmTemplate: TemplateDefinition = {
       dto: {
         name: 'leads',
         type: 'base',
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
-        createRule: '@request.auth.id != ""',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           { id: 'f_lead_name', name: 'name', type: 'text', required: true },
           { id: 'f_lead_email', name: 'email', type: 'email', required: true },
@@ -280,11 +272,7 @@ export const crmTemplate: TemplateDefinition = {
       dto: {
         name: 'deals',
         type: 'base',
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
-        createRule: '@request.auth.id != ""',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           { id: 'f_deal_title', name: 'title', type: 'text', required: true },
           { id: 'f_deal_comp', name: 'company', type: 'relation', options: { collectionId: 'companies' } },
@@ -365,11 +353,7 @@ export const crmTemplate: TemplateDefinition = {
       dto: {
         name: 'activities',
         type: 'base',
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
-        createRule: '@request.auth.id != ""',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           {
             id: 'f_act_type',
@@ -454,6 +438,44 @@ export const crmTemplate: TemplateDefinition = {
           },
         ];
       },
+    },
+  ],
+  policies: [
+    {
+      id: 'pol_crm_companies_auth',
+      name: 'Authenticated Companies Access',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'companies',
+      actions: ['list', 'view', 'create', 'update'],
+      rowScope: 'all',
+    },
+    {
+      id: 'pol_crm_leads_auth',
+      name: 'Authenticated Leads Access',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'leads',
+      actions: ['list', 'view', 'create', 'update'],
+      rowScope: 'all',
+    },
+    {
+      id: 'pol_crm_deals_auth',
+      name: 'Authenticated Deals Access',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'deals',
+      actions: ['list', 'view', 'create', 'update'],
+      rowScope: 'all',
+    },
+    {
+      id: 'pol_crm_activities_auth',
+      name: 'Authenticated Activities Access',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'activities',
+      actions: ['list', 'view', 'create', 'update'],
+      rowScope: 'all',
     },
   ],
 };

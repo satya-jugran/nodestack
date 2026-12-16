@@ -4,7 +4,6 @@ export const updateInventoryFunction: CreateFunctionDto = {
   name: 'update-inventory',
   description: 'Decrements product and variant-specific stock levels in products collection for purchased items',
   enabled: true,
-  authPolicy: 'admin',
   methods: ['POST'],
   timeoutMs: 3000,
   memoryLimitMb: 32,

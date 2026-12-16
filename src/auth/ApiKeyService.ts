@@ -5,6 +5,8 @@ import { AppError, NotFoundError, UnauthorizedError, ForbiddenError } from '../c
 import { hashSecret, timingSafeEqualStrings, verifySecret } from '../core/crypto/secret';
 import { AuthClaims } from './AuthService';
 import type { RealtimeService, RealtimeIdentityFilter } from '../realtime/RealtimeService';
+import type { AuthorizationService } from '../authz/AuthorizationService';
+import type { PolicyAction, PolicyResourceType } from '../authz/types';
 
 export interface ApiKeyModel {
   id: string;
@@ -86,247 +88,26 @@ export interface SimulateKeyResult {
   curlExample: string;
 }
 
-function hasScopedClaims(auth: AuthClaims | null | undefined): boolean {
-  return Boolean(
-    auth &&
-    (auth.isApiKey || auth.authProvider === 'external_oidc') &&
-    Array.isArray(auth.scopes)
-  );
-}
-
 /**
- * Checks if a given AuthClaims object has permissions for a resource and action.
- */
-export function hasScope(
-  auth: AuthClaims | null | undefined,
-  resource: string,
-  action: string
-): boolean {
-  if (!auth) return false;
-  if (auth.isAdmin) return true;
-  if (!hasScopedClaims(auth)) return false;
-
-  const scopes = auth.scopes!;
-  const res = resource.toLowerCase();
-  const act = action.toLowerCase();
-  const required = `${res}:${act}`;
-
-  for (const s of scopes) {
-    const scope = s.trim().toLowerCase();
-    if (scope === '*' || scope === 'admin:*') return true;
-    if (scope === `${res}:*`) return true;
-    if (scope === required) return true;
-
-    // Granular read / write rollups
-    if (act === 'list' || act === 'view' || act === 'export') {
-      if (scope === `${res}:read` || scope === '*:read') return true;
-    }
-    if (act === 'create' || act === 'update' || act === 'delete' || act === 'import') {
-      if (scope === `${res}:write` || scope === '*:write') return true;
-    }
-  }
-
-  return false;
-}
-
-function hasScopedResourceAccess(
-  auth: AuthClaims | null | undefined,
-  category: string,
-  resourceName: string,
-  actions: string[]
-): boolean {
-  if (!auth) return false;
-  if (auth.isAdmin) return true;
-  if (!hasScopedClaims(auth)) return false;
-
-  const cat = category.trim().toLowerCase();
-  const res = resourceName.trim().toLowerCase();
-  const actSet = new Set(actions.map((a) => a.toLowerCase()));
-
-  for (const s of auth.scopes!) {
-    const scope = String(s || '').trim().toLowerCase();
-    if (!scope) continue;
-    if (scope === '*' || scope === 'admin:*' || scope === cat || scope === `${cat}:*`) {
-      return true;
-    }
-    if (res && (scope === `${cat}:${res}` || scope === `${cat}:${res}:*`)) {
-      return true;
-    }
-    for (const act of actSet) {
-      if (scope === `${cat}:${act}`) return true;
-      if (res && (scope === `${cat}:${res}:${act}` || scope === `${res}:${act}`)) return true;
-    }
-  }
-
-  return false;
-}
-
-/**
- * Checks whether an API key or admin caller is permitted to invoke a serverless function.
- */
-export function hasFunctionScope(auth: AuthClaims | null | undefined, functionName: string): boolean {
-  return hasScopedResourceAccess(auth, 'functions', functionName, ['invoke', 'execute']);
-}
-
-/**
- * Checks whether an API key or admin caller is permitted to execute an HTTP flow.
- */
-export function hasFlowScope(auth: AuthClaims | null | undefined, flowName: string): boolean {
-  return hasScopedResourceAccess(auth, 'flows', flowName, ['execute', 'invoke']);
-}
-
-/**
- * Checks whether an API key or admin caller has permission for a queue action (global or per-queue).
- */
-export function hasQueueScope(
-  auth: AuthClaims | null | undefined,
-  queueName: string | undefined,
-  action: 'send' | 'read' | 'delete'
-): boolean {
-  if (!auth) return false;
-  if (auth.isAdmin) return true;
-  if (!hasScopedClaims(auth)) return false;
-
-  const normalizedActions =
-    action === 'send'
-      ? ['send', 'write', 'create']
-      : action === 'read'
-        ? ['read', 'view', 'list']
-        : ['delete', 'write'];
-
-  return hasScopedResourceAccess(auth, 'queues', queueName || '', normalizedActions);
-}
-
-export function hasCronScope(
-  auth: AuthClaims | null | undefined,
-  action: 'read' | 'write' | 'trigger'
-): boolean {
-  if (!auth) return false;
-  if (auth.isAdmin) return true;
-  if (!hasScopedClaims(auth)) return false;
-
-  const normalizedActions =
-    action === 'read'
-      ? ['read', 'list', 'view']
-      : action === 'trigger'
-        ? ['trigger', 'execute', 'run', 'write']
-        : ['write', 'create', 'update', 'delete'];
-
-  return hasScopedResourceAccess(auth, 'cron', '*', normalizedActions);
-}
-
-/**
- * Checks whether an API key or admin caller is permitted to ingest application logs.
- */
-export function hasLogIngestScope(auth: AuthClaims | null | undefined): boolean {
-  if (!auth) return false;
-  if (auth.isAdmin) return true;
-  if (!hasScopedClaims(auth)) return false;
-  return hasScopedResourceAccess(auth, 'logs', '', ['write', 'ingest', 'create']);
-}
-
-const RESERVED_SCOPE_CATEGORIES = new Set(['*', 'admin', 'functions', 'flows', 'queues', 'cron', 'logs']);
-const COLLECTION_READ_ACTIONS = new Set(['read', 'list', 'view']);
-const COLLECTION_WRITE_ACTIONS = new Set(['write', 'create', 'update', 'delete']);
-const QUEUE_GLOBAL_ACTIONS = new Set(['send', 'read', 'delete', '*']);
-
-/**
- * Deduplicates scopes and removes specific resource scopes that are superseded
- * by a broader wildcard scope in the same permission group.
+ * Deduplicates and trims API key scope strings.
+ * Admin role keys normalize to ['*']; scoped keys keep their exact scope strings
+ * so they match `_access_policies` (`subjectType: 'scope'`) cleanly without stripping custom names.
  */
 export function normalizeApiKeyScopes(rawScopes: string[] | undefined, role?: string): string[] {
+  if (role === 'admin') {
+    return ['*'];
+  }
   const cleaned: string[] = [];
   const seen = new Set<string>();
   for (const raw of rawScopes || []) {
     const trimmed = String(raw || '').trim();
     if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
       cleaned.push(trimmed);
     }
   }
-
-  if (role === 'admin' || seen.has('*')) {
-    return ['*'];
-  }
-  if (seen.has('admin:*')) {
-    return ['admin:*'];
-  }
-
-  const hasAllColRead = seen.has('*:read');
-  const hasAllColWrite = seen.has('*:write');
-  const hasAllFunctions =
-    seen.has('functions') || seen.has('functions:*') || seen.has('functions:invoke') || seen.has('functions:execute');
-  const hasAllFlows =
-    seen.has('flows') || seen.has('flows:*') || seen.has('flows:execute') || seen.has('flows:invoke');
-  const hasAllQueues = seen.has('queues') || seen.has('queues:*');
-  const hasQueueSendAll = hasAllQueues || seen.has('queues:send');
-  const hasQueueReadAll = hasAllQueues || seen.has('queues:read');
-  const hasQueueDeleteAll = hasAllQueues || seen.has('queues:delete');
-
-  // Track per-collection `<col>:*` and per-queue `queues:<q>` / `queues:<q>:*` wildcards
-  const wildcardCollections = new Set<string>();
-  const wildcardQueues = new Set<string>();
-  for (const s of seen) {
-    const parts = s.split(':');
-    if (parts.length === 2 && parts[1] === '*' && !RESERVED_SCOPE_CATEGORIES.has(parts[0])) {
-      wildcardCollections.add(parts[0]);
-    }
-    if (parts[0] === 'queues' && parts.length === 2 && !QUEUE_GLOBAL_ACTIONS.has(parts[1])) {
-      wildcardQueues.add(parts[1]);
-    }
-    if (parts[0] === 'queues' && parts.length === 3 && parts[2] === '*' && !QUEUE_GLOBAL_ACTIONS.has(parts[1])) {
-      wildcardQueues.add(parts[1]);
-    }
-  }
-
-  return cleaned.filter((original) => {
-    const s = original.toLowerCase();
-    const parts = s.split(':');
-
-    // 1. Collections: `<col>:<action>`
-    if (parts.length === 2 && !RESERVED_SCOPE_CATEGORIES.has(parts[0])) {
-      const [col, act] = parts;
-      if (act !== '*' && wildcardCollections.has(col)) return false;
-      if (hasAllColRead && COLLECTION_READ_ACTIONS.has(act)) return false;
-      if (hasAllColWrite && COLLECTION_WRITE_ACTIONS.has(act)) return false;
-      return true;
-    }
-
-    // 2. Functions: strip specific `functions:<name>` / `functions:<name>:<act>` when wildcard is present
-    if (parts[0] === 'functions' && hasAllFunctions) {
-      if (s === 'functions' || s === 'functions:*' || s === 'functions:invoke' || s === 'functions:execute') {
-        return true;
-      }
-      return false;
-    }
-
-    // 3. Flows: strip specific `flows:<name>` / `flows:<name>:<act>` when wildcard is present
-    if (parts[0] === 'flows' && hasAllFlows) {
-      if (s === 'flows' || s === 'flows:*' || s === 'flows:execute' || s === 'flows:invoke') {
-        return true;
-      }
-      return false;
-    }
-
-    // 4. Queues
-    if (parts[0] === 'queues') {
-      if (hasAllQueues) {
-        return s === 'queues' || s === 'queues:*';
-      }
-      if (parts.length === 3) {
-        const [, qName, qAct] = parts;
-        if (qAct !== '*' && wildcardQueues.has(qName)) return false;
-        if (qAct === 'send' && hasQueueSendAll) return false;
-        if (qAct === 'read' && hasQueueReadAll) return false;
-        if (qAct === 'delete' && hasQueueDeleteAll) return false;
-      }
-      return true;
-    }
-
-    return true;
-  });
+  return cleaned;
 }
 
 export class ApiKeyService {
@@ -338,6 +119,7 @@ export class ApiKeyService {
   private inFlightMigrations: Map<string, Promise<any>> = new Map();
   private usageFlushTimer?: NodeJS.Timeout;
   private realtimeService?: RealtimeService;
+  private authzService?: AuthorizationService;
   private keyRevokedListeners: Array<(filter: RealtimeIdentityFilter) => void> = [];
   private userQuotaLocks: Map<string, Promise<void>> = new Map();
 
@@ -356,6 +138,10 @@ export class ApiKeyService {
 
   public setRealtimeService(realtimeService: RealtimeService): void {
     this.realtimeService = realtimeService;
+  }
+
+  public setAuthorizationService(authzService: AuthorizationService): void {
+    this.authzService = authzService;
   }
 
   public onKeyRevoked(listener: (filter: RealtimeIdentityFilter) => void): void {
@@ -754,9 +540,9 @@ export class ApiKeyService {
       }
     }
 
-    const hasAdminPrivilege =
-      model.role === 'admin' || model.scopes.includes('*') || model.scopes.includes('admin:*');
-    if (Boolean(claims.isAdmin) !== hasAdminPrivilege) {
+    const hasNativeAdminPrivilege = model.role === 'admin';
+    const claimedNativeAdmin = Boolean(claims.isAdmin && !claims.elevatedByPolicy);
+    if (claimedNativeAdmin !== hasNativeAdminPrivilege) {
       return false;
     }
     if (Array.isArray(claims.scopes) && !this.sameStringSet(claims.scopes, model.scopes)) {
@@ -1057,99 +843,50 @@ export class ApiKeyService {
       }
     }
 
-    const isAdmin = effectiveRole === 'admin' || effectiveScopes.includes('*') || effectiveScopes.includes('admin:*');
-    const simulatedAuth: AuthClaims = {
-      id: key?.id || 'simulated_key',
-      email: `${(key?.name || 'simulated').toLowerCase().replace(/[^a-z0-9]/g, '_')}@service.nodestack.local`,
-      collection: '_api_keys',
-      tokenKey: key?.id || 'simulated_key',
-      isAdmin,
-      isApiKey: true,
-      scopes: effectiveScopes,
-      role: effectiveRole,
-      allowedIps: effectiveIps,
+    const isAdmin = effectiveRole === 'admin';
+    const resourceTypeMap: Record<string, PolicyResourceType> = {
+      collections: 'collection',
+      functions: 'function',
+      flows: 'flow',
+      queues: 'queue',
     };
+    const mappedResourceType = resourceTypeMap[subsystem];
+    if (!mappedResourceType) {
+      throw new AppError(`Invalid subsystem '${options.subsystem}'. Expected one of: collections, functions, flows, queues`, 400);
+    }
+
+    const mappedAction: PolicyAction =
+      subsystem === 'queues' && action === 'claim'
+        ? 'read'
+        : subsystem === 'flows' && action === 'poll'
+          ? 'execute'
+          : (action as PolicyAction);
 
     let allowed = false;
     let matchedScope: string | null = null;
-    let requiredScope = '';
+    const requiredScope = `${mappedResourceType}:${resource}:${mappedAction}`;
     let reason = '';
 
-    if (subsystem === 'collections') {
-      requiredScope = `${resource}:${action}`;
-      allowed = hasScope(simulatedAuth, resource, action);
-      if (allowed) {
-        if (isAdmin) {
-          matchedScope = effectiveScopes.find(s => s === '*' || s === 'admin:*') || 'role:admin';
-          reason = `Granted with full administrative access (${matchedScope})`;
-        } else {
-          matchedScope = effectiveScopes.find(s => {
-            const sc = s.toLowerCase();
-            return sc === '*' || sc === `${resource.toLowerCase()}:*` || sc === requiredScope.toLowerCase() ||
-              ((action === 'list' || action === 'view' || action === 'export') && (sc === `${resource.toLowerCase()}:read` || sc === '*:read')) ||
-              ((action === 'create' || action === 'update' || action === 'delete' || action === 'import') && (sc === `${resource.toLowerCase()}:write` || sc === '*:write'));
-          }) || null;
-          reason = `Granted by scope '${matchedScope}'`;
-        }
-      } else {
-        reason = `Missing required scope '${resource}:${action}' (or wildcard '${resource}:*')`;
-      }
-    } else if (subsystem === 'functions') {
-      requiredScope = `functions:${resource}`;
-      allowed = hasFunctionScope(simulatedAuth, resource);
-      if (allowed) {
-        if (isAdmin) {
-          matchedScope = effectiveScopes.find(s => s === '*' || s === 'admin:*') || 'role:admin';
-          reason = `Granted with full administrative access (${matchedScope})`;
-        } else {
-          matchedScope = effectiveScopes.find(s => {
-            const sc = s.toLowerCase();
-            return sc === '*' || sc === 'functions' || sc === 'functions:*' || sc === `functions:${resource.toLowerCase()}` || sc === `functions:${resource.toLowerCase()}:*` || sc === `functions:${resource.toLowerCase()}:invoke`;
-          }) || null;
-          reason = `Granted by scope '${matchedScope}'`;
-        }
-      } else {
-        reason = `Missing required scope 'functions:${resource}' (or wildcard 'functions:*')`;
-      }
-    } else if (subsystem === 'flows') {
-      requiredScope = `flows:${resource}`;
-      allowed = hasFlowScope(simulatedAuth, resource);
-      if (allowed) {
-        if (isAdmin) {
-          matchedScope = effectiveScopes.find(s => s === '*' || s === 'admin:*') || 'role:admin';
-          reason = `Granted with full administrative access (${matchedScope})`;
-        } else {
-          matchedScope = effectiveScopes.find(s => {
-            const sc = s.toLowerCase();
-            return sc === '*' || sc === 'flows' || sc === 'flows:*' || sc === `flows:${resource.toLowerCase()}` || sc === `flows:${resource.toLowerCase()}:*` || sc === `flows:${resource.toLowerCase()}:execute`;
-          }) || null;
-          reason = action === 'poll'
-            ? `Granted by scope '${matchedScope}' (Note: caller must also match execution actorId)`
-            : `Granted by scope '${matchedScope}'`;
-        }
-      } else {
-        reason = `Missing required scope 'flows:${resource}' (or wildcard 'flows:*')`;
-      }
-    } else if (subsystem === 'queues') {
-      const queueAct = action === 'claim' ? 'read' : (action as 'send' | 'read' | 'delete');
-      requiredScope = `queues:${resource}:${queueAct}`;
-      allowed = hasQueueScope(simulatedAuth, resource, queueAct);
-      if (allowed) {
-        if (isAdmin) {
-          matchedScope = effectiveScopes.find(s => s === '*' || s === 'admin:*') || 'role:admin';
-          reason = `Granted with full administrative access (${matchedScope})`;
-        } else {
-          matchedScope = effectiveScopes.find(s => {
-            const sc = s.toLowerCase();
-            return sc === '*' || sc === 'queues' || sc === 'queues:*' || sc === `queues:${resource.toLowerCase()}` || sc === `queues:${resource.toLowerCase()}:*` || sc === `queues:${resource.toLowerCase()}:${queueAct}`;
-          }) || null;
-          reason = `Granted by scope '${matchedScope}'`;
-        }
-      } else {
-        reason = `Missing required scope 'queues:${resource}:${queueAct}' (or wildcard 'queues:${resource}:*')`;
-      }
+    if (this.authzService) {
+      const simRes = await this.authzService.simulate({
+        subjectType: isAdmin ? 'admin' : 'scope',
+        scopes: effectiveScopes,
+        resourceType: mappedResourceType,
+        resourceName: resource,
+        action: mappedAction,
+        userId: key?.id || 'simulated_key',
+      });
+      allowed = simRes.allowed;
+      reason = simRes.reason;
+      matchedScope = simRes.isAdmin
+        ? 'role:admin'
+        : simRes.matchedPolicies[0]?.subjectValue || simRes.matchedPolicies[0]?.name || null;
     } else {
-      throw new AppError(`Invalid subsystem '${options.subsystem}'. Expected one of: collections, functions, flows, queues`, 400);
+      allowed = isAdmin;
+      matchedScope = isAdmin ? 'role:admin' : null;
+      reason = isAdmin
+        ? 'Granted with full administrative access (role:admin)'
+        : 'AuthorizationService not attached; non-admin API keys require matching _access_policies';
     }
 
     const keyToken = key?.redactedKey ? `${key.keyPrefix}...` : 'YOUR_API_KEY';

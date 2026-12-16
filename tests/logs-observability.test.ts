@@ -943,6 +943,13 @@ describe('Observability Logs Subsystem', () => {
         elevated: false,
         env: {},
       });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Public Trace Ctx Fn',
+        subjectType: 'public',
+        resourceType: 'function',
+        resourceName: 'trace_ctx_fn',
+        actions: ['invoke'],
+      });
 
       const fnInvokeRes = await app.server.app.inject({
         method: 'POST',

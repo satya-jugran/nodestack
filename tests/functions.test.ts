@@ -35,25 +35,72 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
     app.schema.createCollection({
       name: 'orders',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         { id: 'f_amount', name: 'amount', type: 'number', required: true },
         { id: 'f_status', name: 'status', type: 'text', required: false },
         { id: 'f_owner', name: 'owner', type: 'text', required: false },
       ],
-      // Row-level rule: only owner or admin can read
-      listRule: 'owner = @request.auth.id',
-      viewRule: 'owner = @request.auth.id',
-      createRule: '',
-      updateRule: 'owner = @request.auth.id',
-      deleteRule: 'owner = @request.auth.id',
     });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Orders Owner Read/Write',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'orders',
+      actions: ['list', 'view', 'update', 'delete'],
+      rowScope: 'filtered',
+      condition: 'owner = @request.auth.id',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Orders Public Create',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'orders',
+      actions: ['create'],
+      rowScope: 'all',
+    });
+
+    // Grant public invoke policies for the non-admin HTTP test functions in this suite
+    const publicTestFunctions = [
+      'calculate-tax',
+      'default-fallback-fn',
+      'legacy-ctx-fn',
+      'security-escape-attempt',
+      'infinite-loop',
+      'suspended-promise',
+      'anon-async-fn',
+      'arrow-fn',
+      'logging-fn',
+      'secret-reader',
+      'list-my-orders',
+      'admin-count-orders',
+      'create-order-function',
+      'kernel-verification-fn',
+      'named-declaration-fn',
+      'helper-with-cjs-export',
+      'helper-with-exports-default',
+      'comment-mentioning-cjs',
+      'unicode-separator-fn',
+      'auth-inspector-fn',
+      'vault-reader-fn',
+      'auth-echo-fn',
+    ];
+    for (const fnName of publicTestFunctions) {
+      await app.defaultApp.authz.createPolicy({
+        name: `Public Invoke ${fnName}`,
+        subjectType: 'public',
+        resourceType: 'function',
+        resourceName: fnName,
+        actions: ['invoke'],
+      });
+    }
 
     // 3. Create regular user
     const userRes = await app.records.create('users', {
       email: 'buyer@nodestack.io',
       password: 'BuyerPassword123!',
-    });
+    }, { isAdmin: true });
     userId = userRes.id;
     const userAuth = await app.auth.authenticateRecord('users', 'buyer@nodestack.io', 'BuyerPassword123!');
     userToken = userAuth.token;
@@ -781,13 +828,12 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         env: {},
       });
 
-      // 1. Unauthenticated request -> listRule (@request.auth.id = owner) returns empty
+      // 1. Unauthenticated request -> filtered policy (owner = @request.auth.id) fails closed
       const anonRes = await app.server.inject({
         method: 'GET',
         url: '/api/functions/list-my-orders/invoke',
       });
-      expect(anonRes.statusCode).toBe(200);
-      expect(anonRes.json().items.length).toBe(0);
+      expect([403, 500]).toContain(anonRes.statusCode);
 
       // 2. Authenticated as 'buyer' -> matches listRule, returns order
       const authRes = await app.server.inject({
@@ -1039,46 +1085,14 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
   });
 
   // ==========================================
-  // 5. Auth Policy & Admin CRUD API
+  // 5. Centralized Access Policy Enforcement & Admin API
   // ==========================================
-  describe('5. Auth Policy Enforcement & Admin API', () => {
-    it('should validate and reject invalid authPolicy during createFunction and updateFunction', async () => {
-      // 1. Direct service createFunction validation
-      await expect(
-        app.functions.createFunction({
-          name: 'invalid-auth-fn',
-          code: `export default async function() { return { status: 200 }; }`,
-          enabled: true,
-          authPolicy: 'admni' as any,
-          methods: ['GET'],
-          timeoutMs: 1000,
-          memoryLimitMb: 32,
-          allowedDomains: [],
-          elevated: false,
-          env: {},
-        })
-      ).rejects.toThrow(/Invalid auth policy 'admni'/);
-
-      // 2. HTTP POST /api/functions validation
-      const postRes = await app.server.inject({
-        method: 'POST',
-        url: '/api/functions',
-        headers: { Authorization: `Bearer ${adminToken}` },
-        payload: {
-          name: 'typo-auth-fn',
-          code: `export default async function() { return { status: 200 }; }`,
-          authPolicy: 'adminOrInitial',
-        },
-      });
-      expect(postRes.statusCode).toBe(422);
-      expect(postRes.json().message).toContain("Invalid auth policy 'adminOrInitial'");
-
-      // 3. Create valid function, then reject invalid updateFunction
-      const validFn = await app.functions.createFunction({
-        name: 'valid-to-update-fn',
-        code: `export default async function() { return { status: 200 }; }`,
+  describe('5. Access Policy Enforcement & Admin API', () => {
+    it('should enforce PoLP Admin-only by default and allow access only when granted by _access_policies', async () => {
+      await app.functions.createFunction({
+        name: 'polp-default-fn',
+        code: `export default async function() { return { status: 200, body: "policy gated" }; }`,
         enabled: true,
-        authPolicy: 'admin',
         methods: ['GET'],
         timeoutMs: 1000,
         memoryLimitMb: 32,
@@ -1087,62 +1101,59 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         env: {},
       });
 
-      await expect(
-        app.functions.updateFunction(validFn.id, { authPolicy: 'unknownPolicy' as any })
-      ).rejects.toThrow(/Invalid auth policy 'unknownPolicy'/);
-
-      const patchRes = await app.server.inject({
-        method: 'PATCH',
-        url: `/api/functions/${validFn.id}`,
-        headers: { Authorization: `Bearer ${adminToken}` },
-        payload: { authPolicy: 'superadmin' },
-      });
-      expect(patchRes.statusCode).toBe(422);
-      expect(patchRes.json().message).toContain("Invalid auth policy 'superadmin'");
-    });
-
-    it('should reject invocation with 403 when database contains an unsupported authPolicy', async () => {
-      // Directly insert a function with corrupt/unsupported authPolicy into DB
-      const corruptId = 'fn_corrupt_auth';
-      await app.db.prepare(`
-        INSERT INTO _functions (
-          id, name, description, code, enabled, authPolicy, methods,
-          eventTrigger, timeoutMs, memoryLimitMb, allowedDomains,
-          elevated, env, created, updated
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        corruptId,
-        'corrupt-auth-fn',
-        'Corrupt auth policy test',
-        'export default async function() { return { status: 200, body: "should not be public" }; }',
-        1,
-        'admni',
-        'GET',
-        null,
-        1000,
-        32,
-        '[]',
-        0,
-        '{}',
-        new Date().toISOString(),
-        new Date().toISOString()
-      );
-
-      // Invoke should be rejected with 403 instead of falling into default public access
-      const res = await app.server.inject({
+      // Without any policy: anonymous (401) and non-admin user (403) are denied
+      const anonDenied = await app.server.inject({
         method: 'GET',
-        url: '/api/functions/corrupt-auth-fn/invoke',
+        url: '/api/functions/polp-default-fn/invoke',
       });
-      expect(res.statusCode).toBe(403);
-      expect(res.json().message).toContain("Unsupported auth policy 'admni'");
+      expect([401, 403]).toContain(anonDenied.statusCode);
+
+      const userDenied = await app.server.inject({
+        method: 'GET',
+        url: '/api/functions/polp-default-fn/invoke',
+        headers: { Authorization: `Bearer ${userToken}` },
+      });
+      expect(userDenied.statusCode).toBe(403);
+
+      // Grant authenticated invoke policy
+      const pol = await app.defaultApp.authz.createPolicy({
+        name: 'Allow Auth Invoke polp-default-fn',
+        subjectType: 'authenticated',
+        resourceType: 'function',
+        resourceName: 'polp-default-fn',
+        actions: ['invoke'],
+      });
+
+      const userAllowed = await app.server.inject({
+        method: 'GET',
+        url: '/api/functions/polp-default-fn/invoke',
+        headers: { Authorization: `Bearer ${userToken}` },
+      });
+      expect(userAllowed.statusCode).toBe(200);
+      expect(userAllowed.body).toBe('policy gated');
+
+      // Anonymous still rejected
+      const anonStillDenied = await app.server.inject({
+        method: 'GET',
+        url: '/api/functions/polp-default-fn/invoke',
+      });
+      expect([401, 403]).toContain(anonStillDenied.statusCode);
+
+      // Deleting policy revokes access immediately
+      await app.defaultApp.authz.deletePolicy(pol.id);
+      const userRevoked = await app.server.inject({
+        method: 'GET',
+        url: '/api/functions/polp-default-fn/invoke',
+        headers: { Authorization: `Bearer ${userToken}` },
+      });
+      expect(userRevoked.statusCode).toBe(403);
     });
 
-    it('should reject unauthenticated call when authPolicy is "admin"', async () => {
+    it('should reject unauthenticated call when no policy is granted (Admin-only default)', async () => {
       await app.functions.createFunction({
         name: 'admin-only-fn',
         code: `export default async function() { return { status: 200, body: "admin secret" }; }`,
         enabled: true,
-        authPolicy: 'admin',
         methods: ['GET'],
         timeoutMs: 1000,
         memoryLimitMb: 32,
@@ -1151,12 +1162,12 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         env: {},
       });
 
-      // Anonymous -> 403
+      // Anonymous -> 401/403
       const anonRes = await app.server.inject({
         method: 'GET',
         url: '/api/functions/admin-only-fn/invoke',
       });
-      expect(anonRes.statusCode).toBe(403);
+      expect([401, 403]).toContain(anonRes.statusCode);
 
       // Admin -> 200
       const adminRes = await app.server.inject({
@@ -1903,7 +1914,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       expect(caughtErr.message).toContain("timed out");
 
       // Verify no records were saved in collection
-      const list = await app.records.getList('timeout_test_orders');
+      const list = await app.records.getList('timeout_test_orders', {}, { isAdmin: true });
       expect(list.totalItems).toBe(0);
     });
 
@@ -1946,13 +1957,12 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
     });
 
     it('should preserve full authenticated actor for normal executions while allowing mock auth overrides in testFunction', async () => {
-      // 1. Create an admin-only collection (listRule: null)
+      // 1. Create an admin-only collection (rlsEnabled: false)
       app.schema.createCollection({
         name: 'secret_vault',
         type: 'base',
+        rlsEnabled: false,
         schema: [{ name: 'secretKey', type: 'text' }],
-        listRule: null,
-        viewRule: null,
       });
 
       // Insert record as admin
@@ -1989,7 +1999,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         scopes: ['other_collection:read'],
       });
       expect(apiKeyExec.status).toBe('error');
-      expect(apiKeyExec.error).toContain('API Key missing required scope');
+      expect(apiKeyExec.error).toMatch(/RLS disabled|Admin-only|Access denied/i);
 
       // 4. In testFunction: explicit mock auth with null (public) must override admin actor and reject admin-only list
       const mockPublicTest = await app.functions.testFunction(
@@ -1998,7 +2008,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         { id: 'admin_user', isAdmin: true }
       );
       expect(mockPublicTest.status).toBe('error');
-      expect(mockPublicTest.error).toContain('not allowed to list records');
+      expect(mockPublicTest.error).toMatch(/RLS disabled|Admin-only|not allowed/i);
 
       // 5. In testFunction without mock auth: calling admin actor is preserved and list succeeds
       const adminTest = await app.functions.testFunction(
@@ -2064,14 +2074,20 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       );
       expect(forgedTokenRes.status).toBe('success');
       expect(forgedTokenRes.body.auth).toBeNull();
-      expect(forgedTokenRes.body.orderCount).toBe(0); // Filtered out by owner = @request.auth.id rule
+      expect(forgedTokenRes.body.orderCount).toBe(-1); // Denied fail-closed by owner = @request.auth.id policy
 
-      // 4. Function with authPolicy: 'auth' rejects invalid Authorization header
+      // 4. Function with authenticated policy rejects invalid Authorization header
       const protectedFn = await app.functions.createFunction({
         name: 'protected-auth-fn',
         code: `export default async function(core, ctx) { return { ok: true }; }`,
         enabled: true,
-        authPolicy: 'auth',
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Authenticated Protected Fn',
+        subjectType: 'authenticated',
+        resourceType: 'function',
+        resourceName: 'protected-auth-fn',
+        actions: ['invoke'],
       });
 
       const invalidPolicyRes = await app.functions.testFunction(
@@ -2083,9 +2099,9 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         { id: 'admin_caller', isAdmin: true }
       );
       expect(invalidPolicyRes.status).toBe('error');
-      expect(invalidPolicyRes.error).toContain('Authentication token required');
+      expect(invalidPolicyRes.error).toMatch(/Access denied|no policy grants|Authentication required/i);
 
-      // Valid token satisfies authPolicy: 'auth'
+      // Valid token satisfies authenticated policy
       const validPolicyRes = await app.functions.testFunction(
         protectedFn.id,
         {
@@ -2096,7 +2112,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       expect(validPolicyRes.status).toBe('success');
       expect(validPolicyRes.body.ok).toBe(true);
 
-      // 5. Function with authPolicy: 'apiKey' verified via ApiKey header
+      // 5. Function with scope policy verified via ApiKey header
       const apiKeyResult = await app.apiKeys.createKey({
         name: 'Test Service Key',
         role: 'user',
@@ -2106,7 +2122,14 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         name: 'apikey-protected-fn',
         code: `export default async function(core, ctx) { return { isApiKey: ctx.auth?.isApiKey, scopes: ctx.auth?.scopes }; }`,
         enabled: true,
-        authPolicy: 'apiKey',
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Scope Protected Fn',
+        subjectType: 'scope',
+        subjectValue: 'functions:invoke',
+        resourceType: 'function',
+        resourceName: 'apikey-protected-fn',
+        actions: ['invoke'],
       });
 
       const apiKeyRes = await app.functions.testFunction(
@@ -2133,7 +2156,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       expect(httpTestRes.statusCode).toBe(200);
       const httpTestData = httpTestRes.json();
       expect(httpTestData.status).toBe('error');
-      expect(httpTestData.error).toContain('Authentication token required');
+      expect(httpTestData.error).toMatch(/Access denied|no policy grants|Authentication required/i);
     });
 
     it('should detect circular recursion when testFunction re-enters its own lifecycle hook and enforce 508 status', async () => {

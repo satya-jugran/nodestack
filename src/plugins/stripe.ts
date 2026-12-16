@@ -522,7 +522,7 @@ export function stripePlugin(options: StripePluginOptions = {}): INodeStackPlugi
                 amount: dataObject.amount || 0,
                 currency: dataObject.currency || activeStripe.options.currency || options.currency || 'usd',
                 status: 'succeeded',
-              });
+              }, { isAdmin: true });
             } catch (e: any) {
               // Already recorded or validation notice
             }

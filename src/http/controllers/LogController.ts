@@ -6,7 +6,6 @@ import {
   LogQuerySource,
   LogService,
 } from '../../logger/LogService';
-import { hasLogIngestScope } from '../../auth/ApiKeyService';
 import { ConfigService } from '../../core/config/ConfigService';
 
 const VALID_LEVELS = new Set<LogLevel>(['debug', 'info', 'warn', 'error', 'fatal']);
@@ -287,9 +286,16 @@ export class LogController extends BaseController {
         this.error(reply, 'Authentication or logs:write API key is required to ingest logs', 401);
         return;
       }
-    } else if (auth.isApiKey && !hasLogIngestScope(auth)) {
-      this.error(reply, 'API key lacks logs:write scope', 403);
-      return;
+    } else if (auth.isApiKey && !auth.isAdmin) {
+      const scopes = Array.isArray(auth.scopes) ? auth.scopes.map((s: string) => s.toLowerCase()) : [];
+      const canIngest =
+        scopes.includes('logs:*') ||
+        scopes.includes('logs:write') ||
+        scopes.includes('logs:ingest');
+      if (!canIngest) {
+        this.error(reply, 'API key lacks logs:write scope', 403);
+        return;
+      }
     }
 
     const rawBody = req.body;

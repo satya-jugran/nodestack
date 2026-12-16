@@ -85,11 +85,22 @@ describe('Auth Token Revocation & Password Reset Session Invalidation', () => {
   });
 
   it('should invalidate existing user collection JWTs immediately upon password change', async () => {
+    await app.schema.updateCollection('users', { rlsEnabled: true });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Users Self Update',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'users',
+      actions: ['update'],
+      rowScope: 'filtered',
+      condition: 'id = @request.auth.id',
+    });
+
     // 1. Create a user in auth collection
     const user = await app.records.create('users', {
       email: 'member@nodestack.io',
       password: 'UserPassword123!',
-    });
+    }, { isAdmin: true });
 
     const userAuth1 = await app.auth.authenticateRecord('users', 'member@nodestack.io', 'UserPassword123!');
     const userToken1 = userAuth1.token;

@@ -60,11 +60,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
           { id: 'f_author', name: 'author', type: 'relation', options: { collectionId: 'users' } },
         ],
         indexes: [],
-        listRule: '', // public
-        viewRule: '', // public
-        createRule: '@request.auth.id != ""', // authenticated
-        updateRule: 'author = @request.auth.id',
-        deleteRule: null, // admin only
+        rlsEnabled: true,
         options: {},
         created: '2026-01-01T00:00:00.000Z',
         updated: '2026-01-01T00:00:00.000Z',
@@ -79,11 +75,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
           { id: 'f_avatar', name: 'avatar', type: 'file' },
         ],
         indexes: [],
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
-        createRule: '', // public signup
-        updateRule: 'id = @request.auth.id',
-        deleteRule: null,
+        rlsEnabled: true,
         options: {},
         created: '2026-01-01T00:00:00.000Z',
         updated: '2026-01-01T00:00:00.000Z',
@@ -162,7 +154,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       const listOp = paths['/api/collections/articles/records']?.get;
       expect(listOp).toBeDefined();
       expect(listOp.summary).toBe('List articles records');
-      expect(listOp.description).toContain('Public');
+      expect(listOp.description).toContain('RLS enabled');
       expect(listOp.parameters.some((p: any) => p.name === 'page')).toBe(true);
       expect(listOp.parameters.some((p: any) => p.name === 'filter')).toBe(true);
       expect(listOp.parameters.some((p: any) => p.name === 'sort')).toBe(true);
@@ -188,7 +180,13 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       // DELETE /api/collections/articles/records/{id}
       const deleteOp = paths['/api/collections/articles/records/{id}']?.delete;
       expect(deleteOp).toBeDefined();
-      expect(deleteOp.description).toContain('Admin only');
+      expect(deleteOp.description).toContain('RLS enabled');
+
+      // When RLS is disabled on a collection, OpenAPI describes it as Admin only
+      const lockedSpec = OpenApiGenerator.generateFromCollections([
+        { ...mockCollections[0], rlsEnabled: false },
+      ]);
+      expect(lockedSpec.paths['/api/collections/articles/records/{id}']?.delete.description).toContain('Admin only');
 
       // Auth endpoint for users collection
       const authOp = paths['/api/collections/users/auth-with-password']?.post;

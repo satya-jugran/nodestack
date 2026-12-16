@@ -50,20 +50,25 @@ describe('NodeStack End-to-End System Tests', () => {
     expect(claims.email).toBe('admin@nodestack.io');
   });
 
-  it('should create a new collection via SchemaService', () => {
+  it('should create a new collection via SchemaService', async () => {
     const col = app.schema.createCollection({
       name: 'posts',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         { id: 'f_views', name: 'views', type: 'number', defaultValue: 0 },
         { id: 'f_published', name: 'published', type: 'bool', defaultValue: false },
       ],
-      listRule: '', // public
-      viewRule: '', // public
-      createRule: '', // public
-      updateRule: '', // public
-      deleteRule: '', // public
+    });
+    await app.schema.updateCollection('users', { rlsEnabled: true });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public E2E Collections',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: '*',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
     });
 
     expect(col.name).toBe('posts');

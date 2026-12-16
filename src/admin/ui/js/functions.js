@@ -343,8 +343,6 @@ function renderFunctionsTable(functions) {
 
   const rows = functions.map(fn => {
     const isEnabled = fn.enabled !== false;
-    const authBadgeClass = fn.authPolicy === 'public' ? 'badge-success' : (fn.authPolicy === 'admin' ? 'badge-danger' : (fn.authPolicy === 'custom' ? 'badge-warning' : 'badge-primary'));
-    const authLabel = fn.authPolicy === 'custom' ? 'CUSTOM RULE' : (fn.authPolicy || 'public').toUpperCase();
     const invokePath = `${invokePrefix}/${fn.name}/invoke`;
 
     return `
@@ -364,7 +362,7 @@ function renderFunctionsTable(functions) {
           </div>
         </td>
         <td style="padding: 12px 16px;">
-          <span class="badge ${authBadgeClass}" style="font-size: 11px;">${authLabel}</span>
+          <button type="button" class="btn btn-secondary btn-sm" style="font-size: 11px; padding: 2px 8px;" onclick="if (typeof openPoliciesForResource === 'function') openPoliciesForResource('function', '${escapeHtml(fn.name)}')">Policies &rarr;</button>
           ${fn.elevated ? '<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; font-size: 10px; margin-left: 4px;" title="Runs with elevated privileges">Elevated</span>' : ''}
         </td>
         <td style="padding: 12px 16px; font-size: 12px;">

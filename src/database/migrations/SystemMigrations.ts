@@ -19,15 +19,29 @@ export class SystemMigrations {
         system ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
         schema ${txt} NOT NULL DEFAULT '[]',
         indexes ${txt} NOT NULL DEFAULT '[]',
-        listRule ${txt},
-        viewRule ${txt},
-        createRule ${txt},
-        updateRule ${txt},
-        deleteRule ${txt},
+        rlsEnabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
         options ${txt} NOT NULL DEFAULT '{}',
         created ${date} NOT NULL,
         updated ${date} NOT NULL
       `),
+      dialect.createTableIfNotExists('_access_policies', `
+        id ${pk} PRIMARY KEY,
+        name ${txt} NOT NULL,
+        description ${txt} NOT NULL DEFAULT '',
+        enabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(true)},
+        subjectType ${idx} NOT NULL,
+        subjectValue ${idx},
+        resourceType ${idx} NOT NULL,
+        resourceName ${idx} NOT NULL,
+        actions ${txt} NOT NULL DEFAULT '[]',
+        rowScope ${txt} NOT NULL DEFAULT 'all',
+        rowCondition ${txt},
+        system ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
+        created ${date} NOT NULL,
+        updated ${date} NOT NULL
+      `),
+      dialect.createIndexIfNotExists('idx_access_policies_resource', '_access_policies', 'resourceType, resourceName'),
+      dialect.createIndexIfNotExists('idx_access_policies_subject', '_access_policies', 'subjectType, subjectValue'),
       dialect.createTableIfNotExists('_admins', `
         id ${pk} PRIMARY KEY,
         email ${unq} UNIQUE NOT NULL,
@@ -237,8 +251,6 @@ export class SystemMigrations {
         description ${txt} DEFAULT '',
         code ${txt} NOT NULL,
         enabled ${num} NOT NULL DEFAULT 1,
-        authPolicy ${txt} NOT NULL DEFAULT 'public',
-        invokeRule ${txt},
         methods ${txt} NOT NULL DEFAULT 'GET,POST',
         eventTrigger ${txt},
         timeoutMs ${num} NOT NULL DEFAULT 1000,
@@ -271,8 +283,6 @@ export class SystemMigrations {
         description ${txt} DEFAULT '',
         enabled ${num} NOT NULL DEFAULT 1,
         triggerType ${txt} NOT NULL DEFAULT 'http',
-        authPolicy ${txt} NOT NULL DEFAULT 'public',
-        invokeRule ${txt},
         eventTrigger ${txt},
         maxConcurrentExecutions ${num},
         definition ${txt} NOT NULL,
@@ -375,8 +385,8 @@ export class SystemMigrations {
 
     const insertUserSql = `
       INSERT INTO _collections (
-        id, name, type, system, schema, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, created, updated
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
     const createUsersTableSql = dialect.createTableIfNotExists(
       'users',
@@ -410,17 +420,15 @@ export class SystemMigrations {
         try { target.execSync(dialect.createIndexIfNotExists('idx_logs_cat_level_created', '_logs', 'category, level, created DESC')); } catch {}
         try { target.execSync(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', 'stream, created DESC')); } catch {}
         try { target.execSync(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', 'traceId')); } catch {}
+        try { target.execSync(`ALTER TABLE _collections ADD COLUMN rlsEnabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
         try { target.execSync(`ALTER TABLE _admins ADD COLUMN verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
         try { target.execSync(`ALTER TABLE _audit_logs ADD COLUMN actorId ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _audit_logs ADD COLUMN authProvider ${txt}`); } catch {}
         try { target.execSync(dialect.createIndexIfNotExists('idx_audit_actor', '_audit_logs', 'actorId')); } catch {}
-        try { target.execSync(`ALTER TABLE _functions ADD COLUMN invokeRule ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronSchedule ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronTimezone ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronMissedPolicy ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronPayload ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _flows ADD COLUMN authPolicy ${txt} NOT NULL DEFAULT 'public'`); } catch {}
-        try { target.execSync(`ALTER TABLE _flows ADD COLUMN invokeRule ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronSchedule ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronTimezone ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronMissedPolicy ${txt}`); } catch {}
@@ -435,11 +443,7 @@ export class SystemMigrations {
               0,
               userSchema,
               '[]',
-              '',
-              '',
-              '',
-              'id = @request.auth.id',
-              'id = @request.auth.id',
+              0,
               userOptions,
               now,
               now
@@ -487,11 +491,7 @@ export class SystemMigrations {
           0,
           userSchema,
           '[]',
-          '',
-          '',
-          '',
-          'id = @request.auth.id',
-          'id = @request.auth.id',
+          0,
           userOptions,
           now,
           now
@@ -511,22 +511,21 @@ export class SystemMigrations {
       try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_cat_level_created', '_logs', '"category", "level", "created" DESC')); } catch {}
       try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', '"stream", "created" DESC')); } catch {}
       try { await driver.exec(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', '"traceId"')); } catch {}
+      try { await driver.exec(`ALTER TABLE "_collections" ADD COLUMN IF NOT EXISTS "rlsEnabled" ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_admins" ADD COLUMN IF NOT EXISTS "verified" ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_audit_logs" ADD COLUMN IF NOT EXISTS "actorId" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_audit_logs" ADD COLUMN IF NOT EXISTS "authProvider" ${txt}`); } catch {}
       try { await driver.exec(dialect.createIndexIfNotExists('idx_audit_actor', '_audit_logs', '"actorId"')); } catch {}
-      try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "invokeRule" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "cronSchedule" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "cronTimezone" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "cronMissedPolicy" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "cronPayload" ${txt}`); } catch {}
-      try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "authPolicy" ${txt} NOT NULL DEFAULT 'public'`); } catch {}
-      try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "invokeRule" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronSchedule" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronTimezone" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronMissedPolicy" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronInput" ${txt}`); } catch {}
     } else {
+      try { await driver.exec(dialect.addColumnSql('_collections', `rlsEnabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_logs', `category ${idx} NOT NULL DEFAULT 'http'`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_logs', `stream ${idx} NOT NULL DEFAULT 'http'`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_logs', `level ${idx} NOT NULL DEFAULT 'info'`)); } catch {}
@@ -541,13 +540,10 @@ export class SystemMigrations {
       try { await driver.exec(dialect.addColumnSql('_audit_logs', `actorId ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_audit_logs', `authProvider ${txt}`)); } catch {}
       try { await driver.exec(dialect.createIndexIfNotExists('idx_audit_actor', '_audit_logs', 'actorId')); } catch {}
-      try { await driver.exec(dialect.addColumnSql('_functions', `invokeRule ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `cronSchedule ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `cronTimezone ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `cronMissedPolicy ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_functions', `cronPayload ${txt}`)); } catch {}
-      try { await driver.exec(dialect.addColumnSql('_flows', `authPolicy ${txt} NOT NULL DEFAULT 'public'`)); } catch {}
-      try { await driver.exec(dialect.addColumnSql('_flows', `invokeRule ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_flows', `cronSchedule ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_flows', `cronTimezone ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_flows', `cronMissedPolicy ${txt}`)); } catch {}

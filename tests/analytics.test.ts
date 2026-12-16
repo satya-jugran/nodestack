@@ -29,28 +29,29 @@ describe('Analytics & Metrics Subsystem', () => {
     app.schema.createCollection({
       name: 'articles',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f1', name: 'title', type: 'text', required: true },
         { id: 'f2', name: 'views', type: 'number', defaultValue: 0 },
       ],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
     });
 
     app.schema.createCollection({
       name: 'comments',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'c1', name: 'content', type: 'text', required: true },
       ],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+    });
+
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Analytics Collections',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: '*',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
     });
   });
 

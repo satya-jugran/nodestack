@@ -264,19 +264,17 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
         ctx.schema.createCollection({
           name: 'notes',
           type: 'base',
+          rlsEnabled: true,
           schema: [
             { id: 'f_title', name: 'title', type: 'text', required: true },
           ],
-          listRule: '',
-          viewRule: '',
-          createRule: '',
         });
       },
       async init(ctx) {
-        // Create record via ctx.records
-        const created = await ctx.records.create('notes', { title: 'First Note' });
+        // Create record via ctx.records (admin context for internal plugin init)
+        const created = await ctx.records.create('notes', { title: 'First Note' }, { isAdmin: true });
         createdRecordId = created.id;
-        retrievedRecord = await ctx.records.getOne('notes', created.id);
+        retrievedRecord = await ctx.records.getOne('notes', created.id, undefined, { isAdmin: true });
       },
     };
 

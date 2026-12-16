@@ -3,7 +3,7 @@
 // ==========================================
 
 const authState = {
-  subTab: 'identity', // 'identity' | 'api-keys'
+  subTab: 'identity', // 'identity' | 'policies' | 'api-keys'
   saving: false,
 };
 
@@ -50,14 +50,10 @@ function renderAppAuthFieldsHtml(prefix, app) {
   const audienceValue = Array.isArray(oidc.audience)
     ? oidc.audience.join(', ')
     : (oidc.audience || '');
-  const adminScopesValue = Array.isArray(oidc.adminScopes) ? oidc.adminScopes.join(', ') : '';
-  const adminRolesValue = Array.isArray(oidc.adminRoles) ? oidc.adminRoles.join(', ') : '';
   const allowedClientIdsValue = Array.isArray(oidc.allowedClientIds) ? oidc.allowedClientIds.join(', ') : '';
 
   const hasAdvancedValues = Boolean(
     oidc.jwksUri ||
-    adminScopesValue ||
-    adminRolesValue ||
     allowedClientIdsValue ||
     oidc.profileCollection ||
     authConfig.allowSuperAdminBypass === false ||
@@ -170,36 +166,6 @@ function renderAppAuthFieldsHtml(prefix, app) {
               spellcheck="false"
               style="font-family: var(--font-mono, monospace);"
             />
-          </div>
-
-          <div class="app-oidc-two-col">
-            <div class="form-group">
-              <label class="form-label" for="${prefix}-oidc-admin-scopes">Admin Scopes</label>
-              <input
-                type="text"
-                id="${prefix}-oidc-admin-scopes"
-                class="form-input"
-                placeholder="e.g. app:admin, nodestack:admin"
-                value="${escapeHtml(adminScopesValue)}"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-              />
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="${prefix}-oidc-admin-roles">Admin Roles</label>
-              <input
-                type="text"
-                id="${prefix}-oidc-admin-roles"
-                class="form-input"
-                placeholder="e.g. app_admin, owner"
-                value="${escapeHtml(adminRolesValue)}"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-              />
-            </div>
           </div>
 
           <div class="app-oidc-two-col">
@@ -391,8 +357,6 @@ function collectAppAuthPayload(prefix, existingApp) {
   const issuerInput = document.getElementById(`${prefix}-oidc-issuer`);
   const audienceInput = document.getElementById(`${prefix}-oidc-audience`);
   const jwksUriInput = document.getElementById(`${prefix}-oidc-jwks-uri`);
-  const adminScopesInput = document.getElementById(`${prefix}-oidc-admin-scopes`);
-  const adminRolesInput = document.getElementById(`${prefix}-oidc-admin-roles`);
   const clientIdsInput = document.getElementById(`${prefix}-oidc-client-ids`);
   const profileColInput = document.getElementById(`${prefix}-oidc-profile-collection`);
   const allowSuperAdminEl = document.getElementById(`${prefix}-allow-superadmin`);
@@ -441,12 +405,6 @@ function collectAppAuthPayload(prefix, existingApp) {
   }
 
   if (jwksUri) oidc.jwksUri = jwksUri;
-
-  const adminScopes = parseCommaList(adminScopesInput?.value || '');
-  if (adminScopes.length > 0) oidc.adminScopes = adminScopes;
-
-  const adminRoles = parseCommaList(adminRolesInput?.value || '');
-  if (adminRoles.length > 0) oidc.adminRoles = adminRoles;
 
   const allowedClientIds = parseCommaList(clientIdsInput?.value || '');
   if (allowedClientIds.length > 0) oidc.allowedClientIds = allowedClientIds;
@@ -513,9 +471,14 @@ function collectAppAuthPayload(prefix, existingApp) {
 }
 
 function switchAuthSubTab(subTab, pushState = true) {
-  authState.subTab = subTab === 'api-keys' ? 'api-keys' : 'identity';
+  authState.subTab = subTab === 'api-keys' ? 'api-keys' : (subTab === 'policies' ? 'policies' : 'identity');
   if (pushState && typeof updateUrl === 'function') {
-    updateUrl(authState.subTab === 'api-keys' ? '/_/auth/api-keys' : '/_/auth');
+    const targetUrl = authState.subTab === 'api-keys'
+      ? '/_/auth/api-keys'
+      : authState.subTab === 'policies'
+        ? '/_/auth/policies'
+        : '/_/auth';
+    updateUrl(targetUrl);
   }
   if (typeof updateBreadcrumbs === 'function') {
     updateBreadcrumbs();
@@ -523,6 +486,8 @@ function switchAuthSubTab(subTab, pushState = true) {
   renderAuthView();
   if (authState.subTab === 'api-keys' && typeof loadApiKeys === 'function') {
     loadApiKeys();
+  } else if (authState.subTab === 'policies' && typeof loadPolicies === 'function') {
+    loadPolicies();
   }
 }
 
@@ -530,13 +495,18 @@ function renderAuthView() {
   const container = document.getElementById('page-view-auth');
   if (!container) return;
 
-  const subTab = authState.subTab === 'api-keys' ? 'api-keys' : 'identity';
+  const subTab = authState.subTab === 'api-keys' ? 'api-keys' : (authState.subTab === 'policies' ? 'policies' : 'identity');
   const isIdentity = subTab === 'identity';
+  const isPolicies = subTab === 'policies';
   const isApiKeys = subTab === 'api-keys';
 
   const activeKeysCount =
     typeof apiKeysState !== 'undefined' && Array.isArray(apiKeysState.keys)
       ? apiKeysState.keys.filter((k) => k.status === 'active').length
+      : 0;
+  const activePoliciesCount =
+    typeof policiesState !== 'undefined' && Array.isArray(policiesState.policies)
+      ? policiesState.policies.filter((p) => p.enabled).length
       : 0;
 
   const activeApp = (typeof state !== 'undefined' && state.activeApp) || {
@@ -580,6 +550,18 @@ function renderAuthView() {
           <button
             type="button"
             role="tab"
+            id="auth-tab-policies"
+            aria-selected="${isPolicies ? 'true' : 'false'}"
+            class="audit-subtab-btn ${isPolicies ? 'active' : ''}"
+            onclick="switchAuthSubTab('policies')"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span>Policies</span>
+            <span class="badge badge-primary" id="auth-tab-policies-count" style="font-size: 10px; padding: 1px 6px; ${activePoliciesCount > 0 ? 'display: inline-block;' : 'display: none;'}">${activePoliciesCount}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             id="auth-tab-api-keys"
             aria-selected="${isApiKeys ? 'true' : 'false'}"
             class="audit-subtab-btn ${isApiKeys ? 'active' : ''}"
@@ -599,6 +581,8 @@ function renderAuthView() {
 
       ${isApiKeys ? `
         <div id="auth-api-keys-mount"></div>
+      ` : isPolicies ? `
+        <div id="auth-policies-mount"></div>
       ` : `
         <div class="auth-page-container">
           <div class="webhooks-header" style="margin-bottom: 1.25rem;">
@@ -646,14 +630,11 @@ function renderAuthView() {
                 </div>
 
                 <div>
-                  <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px;">Collection Rule Examples</div>
-                  <div style="display: flex; flex-direction: column; gap: 6px;">
-                    <code class="auth-ref-code">@request.auth.id != ""</code>
-                    <code class="auth-ref-code">owner_id = @request.auth.id</code>
-                    <code class="auth-ref-code">owner = @request.auth.identityId</code>
-                    <code class="auth-ref-code">@request.auth.scopes ?= "orders:write"</code>
-                    <code class="auth-ref-code">@request.auth.roles ?= "manager"</code>
-                  </div>
+                  <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px;">Central Access Policies (PoLP)</div>
+                  <p style="font-size: 12px; color: var(--text-main); line-height: 1.45; margin: 0 0 8px 0;">
+                    All Collections, Functions, Flows, Queues, Crons, and App Admin elevations are managed centrally in the <strong>Policies</strong> tab (deny-by-default).
+                  </p>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="switchAuthSubTab('policies')">Manage Policies &rarr;</button>
                   <p style="font-size: 11.5px; color: var(--text-muted); line-height: 1.45; margin: 8px 0 0 0;">
                     External OIDC &amp; Hybrid apps auto-provision the <code>_identities</code> system table (<code>id ↔ (issuer, subject)</code>) for native <code>relation</code> fields and <code>?expand=</code>.
                   </p>
@@ -668,6 +649,8 @@ function renderAuthView() {
 
   if (isApiKeys && typeof renderApiKeysView === 'function') {
     renderApiKeysView();
+  } else if (isPolicies && typeof renderPoliciesView === 'function') {
+    renderPoliciesView();
   }
 }
 

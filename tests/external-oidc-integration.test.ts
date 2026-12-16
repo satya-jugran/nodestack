@@ -249,15 +249,45 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     await scopeA.schema.createCollection({
       name: 'projects',
       type: 'base',
-      listRule: 'owner_id = @request.auth.id || @request.auth.scopes ?= "role:manager"',
-      viewRule: 'owner_id = @request.auth.id || @request.auth.scopes ?= "role:manager"',
-      createRule: '@request.auth.id != ""',
-      updateRule: 'owner_id = @request.auth.id || @request.auth.scopes ?= "role:manager"',
-      deleteRule: 'owner_id = @request.auth.id',
+      rlsEnabled: true,
       schema: [
-        { name: 'title', type: 'text', required: true },
-        { name: 'owner_id', type: 'text', required: true },
+        { id: 'f_proj_title', name: 'title', type: 'text', required: true },
+        { id: 'f_proj_owner', name: 'owner_id', type: 'text', required: true },
       ],
+    });
+    await scopeA.authz.createPolicy({
+      name: 'Projects Own Access',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'projects',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'filtered',
+      condition: 'owner_id = @request.auth.id',
+    });
+    await scopeA.authz.createPolicy({
+      name: 'Projects Manager All Access',
+      subjectType: 'scope',
+      subjectValue: 'role:manager',
+      resourceType: 'collection',
+      resourceName: 'projects',
+      actions: ['list', 'view', 'update'],
+      rowScope: 'all',
+    });
+    await scopeA.authz.createPolicy({
+      name: 'Tenant A App Admin',
+      subjectType: 'scope',
+      subjectValue: 'app:admin',
+      resourceType: 'app',
+      resourceName: '*',
+      actions: ['admin'],
+    });
+    await scopeA.authz.createPolicy({
+      name: 'Queue Jobs Reader',
+      subjectType: 'scope',
+      subjectValue: 'queues:read',
+      resourceType: 'queue',
+      resourceName: 'jobs',
+      actions: ['read'],
     });
 
     const memberToken = await mintIdpToken(
@@ -765,15 +795,20 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     await scopeA.schema.createCollection({
       name: 'accounts',
       type: 'base',
-      listRule: 'owner = @request.auth.identityId',
-      viewRule: 'owner = @request.auth.identityId',
-      createRule: 'owner = @request.auth.identityId',
-      updateRule: 'owner = @request.auth.identityId',
-      deleteRule: 'owner = @request.auth.identityId',
+      rlsEnabled: true,
       schema: [
-        { name: 'title', type: 'text', required: true },
-        { name: 'owner', type: 'relation', required: true, options: { collectionId: identitiesCol!.id } },
+        { id: 'f_acc_title', name: 'title', type: 'text', required: true },
+        { id: 'f_acc_owner', name: 'owner', type: 'relation', required: true, options: { collectionId: identitiesCol!.id } },
       ],
+    });
+    await scopeA.authz.createPolicy({
+      name: 'Accounts Owner RLS',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'accounts',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'filtered',
+      condition: 'owner = @request.auth.identityId',
     });
 
     // Reject spoofed owner != @request.auth.identityId

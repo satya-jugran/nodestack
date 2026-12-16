@@ -75,9 +75,7 @@ describe('E-Commerce SQL View Collections', () => {
 
     const socialCol = scope.schema.getCollectionOrThrow('product_social_proof');
     expect(socialCol.type).toBe('view');
-    expect(socialCol.createRule).toBeNull();
-    expect(socialCol.updateRule).toBeNull();
-    expect(socialCol.deleteRule).toBeNull();
+    expect(socialCol.rlsEnabled).toBe(true);
     const socialFields = new Map(socialCol.schema.map((f) => [f.name, f]));
     expect(socialFields.get('category')?.type).toBe('relation');
     expect(socialFields.get('status')?.type).toBe('select');

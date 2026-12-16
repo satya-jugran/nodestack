@@ -62,6 +62,18 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
     });
 
     serverUrl = await app.start();
+
+    // Enable RLS and public registration on users for OAuth2 signup tests
+    await app.schema.updateCollection('users', { rlsEnabled: true });
+    await app.defaultApp.authz.createPolicy({
+      id: 'pol_users_oauth_public_create',
+      name: 'Public User Registration',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'users',
+      actions: ['create'],
+      rowScope: 'all',
+    });
   });
 
   afterEach(async () => {
@@ -475,11 +487,17 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(err.message).toContain('is not verified');
     });
 
-    it('should enforce collection createRule on OAuth2 provisioning (rejecting conditional rules such as @request.auth.id != "")', async () => {
-      // Configure createRule requiring an existing authenticated user
-      const usersCol = app.schema.getCollectionOrThrow('users');
-      usersCol.createRule = '@request.auth.id != ""';
-      app.schema.updateCollection('users', usersCol);
+    it('should enforce collection access policy on OAuth2 provisioning (rejecting when public registration is disabled)', async () => {
+      // Replace public registration policy with authenticated-only policy
+      await app.defaultApp.authz.deletePolicy('pol_users_oauth_public_create');
+      const authOnlyPol = await app.defaultApp.authz.createPolicy({
+        name: 'Authenticated Only User Create',
+        subjectType: 'authenticated',
+        resourceType: 'collection',
+        resourceName: 'users',
+        actions: ['create'],
+        rowScope: 'all',
+      });
 
       const mockMs = new MockOAuthProvider('microsoft', 'Microsoft', {
         id: 'ms_restricted',
@@ -507,11 +525,19 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
       expect(res.status).toBe(403);
       const data = await res.json();
-      expect(data.message).toContain('You are not allowed to create records');
+      expect(data.message).toMatch(/Access denied|Public registration is disabled|not allowed/i);
 
-      // Reset createRule
-      usersCol.createRule = '';
-      app.schema.updateCollection('users', usersCol);
+      // Restore public registration policy
+      await app.defaultApp.authz.deletePolicy(authOnlyPol.id);
+      await app.defaultApp.authz.createPolicy({
+        id: 'pol_users_oauth_public_create',
+        name: 'Public User Registration',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'users',
+        actions: ['create'],
+        rowScope: 'all',
+      });
     });
 
     it('should enforce collection schema validation semantics on OAuth2 provisioning (rejecting missing required fields)', async () => {

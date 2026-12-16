@@ -248,7 +248,7 @@ export class AlgoliaSyncService {
             status: result.success ? 'synced' : 'failed',
             error: result.error || null,
             taskId: result.taskId ? String(result.taskId) : null,
-          });
+          }, { isAdmin: true });
         } catch {
           // ignore
         }
@@ -456,7 +456,7 @@ export function algoliaPlugin(options: AlgoliaPluginOptions = {}): INodeStackPlu
             objectId,
             operation: action,
             status: 'queued',
-          });
+          }, { isAdmin: true });
         } catch (err: any) {
           // non-fatal
         }
@@ -471,7 +471,7 @@ export function algoliaPlugin(options: AlgoliaPluginOptions = {}): INodeStackPlu
               status: result.success ? 'synced' : 'failed',
               error: result.error || null,
               taskId: result.taskId ? String(result.taskId) : null,
-            });
+            }, { isAdmin: true });
           } catch (err: any) {
             // non-fatal
           }
@@ -609,7 +609,7 @@ export function algoliaPlugin(options: AlgoliaPluginOptions = {}): INodeStackPlu
                 objectId: record.id,
                 operation: 'save',
                 status: 'queued',
-              });
+              }, { isAdmin: true });
             } catch {
               // ignore
             }

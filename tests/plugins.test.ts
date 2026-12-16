@@ -233,7 +233,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       const user = await app.records.create('users', {
         email: 'user@nodestack.io',
         password: 'Password123!',
-      });
+      }, { isAdmin: true });
       const userAuth = await app.auth.authenticateRecord('users', 'user@nodestack.io', 'Password123!');
       const userToken = userAuth.token;
 
@@ -594,7 +594,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
       const record = await app.records.create('articles', {
         title: 'Building Modern Extensible Backends',
-      });
+      }, { isAdmin: true });
 
       expect(record.title).toBe('Building Modern Extensible Backends');
       expect(record.slug).toBe('building-modern-extensible-backends');
@@ -657,7 +657,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       const rec = await app.records.create('_plugin_audit_events', {
         action: 'PLUGIN_MOUNTED',
         actor: 'system',
-      });
+      }, { isAdmin: true });
       expect(rec.id).toBeDefined();
       expect(rec.action).toBe('PLUGIN_MOUNTED');
 
@@ -1012,7 +1012,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       // Verify payment was recorded in _stripe_payments
       const payments = await app.records.getList('_stripe_payments', {
         filter: 'paymentIntentId = "pi_test_987654321"',
-      });
+      }, { isAdmin: true });
       expect(payments.items.length).toBe(1);
       expect(payments.items[0].amount).toBe(4900);
       expect(payments.items[0].status).toBe('succeeded');
@@ -1079,7 +1079,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       // Verify forged payment was NOT recorded
       const forgedPayments = await securedApp.records.getList('_stripe_payments', {
         filter: 'paymentIntentId = "pi_test_forged_attempt"',
-      });
+      }, { isAdmin: true });
       expect(forgedPayments.items.length).toBe(0);
 
       // (c) Valid signature -> 200 & recorded
@@ -1099,7 +1099,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
       const verifiedPayments = await securedApp.records.getList('_stripe_payments', {
         filter: 'paymentIntentId = "pi_test_forged_attempt"',
-      });
+      }, { isAdmin: true });
       expect(verifiedPayments.items.length).toBe(1);
       expect(verifiedPayments.items[0].amount).toBe(7500);
 
@@ -1218,7 +1218,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(signData.bucket).toBe('nodestack-assets-bucket');
 
       // Verify record tracked in _s3_uploads
-      const uploads = await app.records.getList('_s3_uploads');
+      const uploads = await app.records.getList('_s3_uploads', {}, { isAdmin: true });
       expect(uploads.items.length).toBe(1);
       expect(uploads.items[0].bucket).toBe('nodestack-assets-bucket');
 
@@ -1322,7 +1322,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(uploadRes.statusCode).toBe(200);
       expect(uploadRes.json().uploadUrl).toContain('initial-s3-bucket.s3.us-east-1.amazonaws.com');
 
-      let uploads = await app.records.getList('_s3_uploads');
+      let uploads = await app.records.getList('_s3_uploads', {}, { isAdmin: true });
       expect(uploads.items.length).toBe(1);
       expect(uploads.items[0].bucket).toBe('initial-s3-bucket');
       expect(uploads.items[0].url).toContain('initial-s3-bucket');
@@ -1349,7 +1349,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(uploadRes.json().uploadUrl).toContain('production-assets-2026.s3.eu-west-1.amazonaws.com');
       expect(uploadRes.json().bucket).toBe('production-assets-2026');
 
-      uploads = await app.records.getList('_s3_uploads', { sort: 'created' });
+      uploads = await app.records.getList('_s3_uploads', { sort: 'created' }, { isAdmin: true });
       expect(uploads.items.length).toBe(2);
       expect(uploads.items[1].bucket).toBe('production-assets-2026');
       expect(uploads.items[1].url).toContain('production-assets-2026.s3.eu-west-1.amazonaws.com');
@@ -1527,7 +1527,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(capturedResendRequests[0].body.subject).toBe('Welcome to NodeStack!');
 
       // Check database log for successful delivery
-      let logs = await app.records.getList('_email_logs');
+      let logs = await app.records.getList('_email_logs', {}, { isAdmin: true });
       expect(logs.items.length).toBe(1);
       expect(logs.items[0].to).toBe('customer@example.com');
       expect(logs.items[0].subject).toBe('Welcome to NodeStack!');
@@ -1555,7 +1555,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(emailFailedEvent.error).toContain('Domain not verified');
 
       // Check database log contains failed record
-      logs = await app.records.getList('_email_logs');
+      logs = await app.records.getList('_email_logs', {}, { isAdmin: true });
       expect(logs.items.length).toBe(2);
       const failedLog = logs.items.find((item: any) => item.to === 'invalid@unverified.com');
       expect(failedLog).toBeDefined();
@@ -1692,7 +1692,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       const createdTicket = await app.records.create('support_tickets', {
         title: 'Server connection timeout',
         priority: 'high',
-      });
+      }, { isAdmin: true });
 
       // Verify outbound HTTP requests sent to Discord and Slack
       expect(capturedWebhookRequests.length).toBe(2);
@@ -1712,7 +1712,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(slackReq!.body.text).toContain(createdTicket.id);
 
       // Verify webhook logs in database
-      let logs = await app.records.getList('_webhook_logs');
+      let logs = await app.records.getList('_webhook_logs', {}, { isAdmin: true });
       expect(logs.items.length).toBe(2);
 
       const discordLog = logs.items.find((l: any) => l.platform === 'discord');
@@ -1754,13 +1754,13 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
       await app.records.update('support_tickets', createdTicket.id, {
         priority: 'urgent',
-      });
+      }, { isAdmin: true });
 
       // Outbound requests were attempted
       expect(capturedWebhookRequests.length).toBe(2);
 
       // Verify failed logs recorded in database with error and status
-      logs = await app.records.getList('_webhook_logs');
+      logs = await app.records.getList('_webhook_logs', {}, { isAdmin: true });
       expect(logs.items.length).toBe(4);
 
       const failedLogs = logs.items.filter((l: any) => l.status === 'failed');
@@ -1925,7 +1925,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         expect(webhooksNav.badge).toBe('READY');
 
         // Mutation before configuration: 0 outbound requests sent
-        const ticket = await app.records.create('live_tickets', { title: 'First ticket' });
+        const ticket = await app.records.create('live_tickets', { title: 'First ticket' }, { isAdmin: true });
         expect(capturedRequests.length).toBe(0);
 
         // 2. Configure Discord webhook URL via Admin UI plugin config update
@@ -1945,13 +1945,13 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         expect(webhooksNav.badge).toBe('CONFIGURED');
 
         // Mutation after config update: Discord webhook is dispatched!
-        await app.records.update('live_tickets', ticket.id, { title: 'Updated ticket title' });
+        await app.records.update('live_tickets', ticket.id, { title: 'Updated ticket title' }, { isAdmin: true });
         expect(capturedRequests.length).toBe(1);
         expect(capturedRequests[0].url).toBe('https://discord.com/api/webhooks/live-discord');
         expect(capturedRequests[0].body.content).toContain('Updated ticket title');
 
         // Verify logged in _webhook_logs
-        let logs = await app.records.getList('_webhook_logs');
+        let logs = await app.records.getList('_webhook_logs', {}, { isAdmin: true });
         expect(logs.items.length).toBe(1);
         expect(logs.items[0].platform).toBe('discord');
         expect(logs.items[0].event).toBe('record:updated');
@@ -1968,7 +1968,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         });
 
         capturedRequests.length = 0;
-        await app.records.create('live_tickets', { title: 'Second ticket' });
+        await app.records.create('live_tickets', { title: 'Second ticket' }, { isAdmin: true });
         expect(capturedRequests.length).toBe(2);
         expect(capturedRequests.some((r) => r.url.includes('discord'))).toBe(true);
         expect(capturedRequests.some((r) => r.url.includes('slack'))).toBe(true);
@@ -2028,7 +2028,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       const product = await app.records.create('products', {
         name: 'Mechanical Keyboard RGB',
         price: 129,
-      });
+      }, { isAdmin: true });
 
       // 1. Verify mutation hook called Algolia client with apiKey and payload
       expect(capturedRequests.length).toBe(1);
@@ -2040,7 +2040,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(capturedRequests[0].body.objectID).toBe(product.id);
 
       // 2. Verify durable queue record created and marked synced
-      const queue = await app.records.getList('_algolia_sync_queue');
+      const queue = await app.records.getList('_algolia_sync_queue', {}, { isAdmin: true });
       expect(queue.items.length).toBe(1);
       expect(queue.items[0].collection).toBe('products');
       expect(queue.items[0].objectId).toBe(product.id);
@@ -2831,7 +2831,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(app.hasPlugin('algolia')).toBe(true);
 
       // Create a note while Algolia is enabled: Algolia hook triggers and queues mutation
-      const note1 = await app.records.create('notes', { title: 'First Note' });
+      const note1 = await app.records.create('notes', { title: 'First Note' }, { isAdmin: true });
       const queuedRows1 = await app.db.all<{ id: string }>(
         'SELECT id FROM _algolia_sync_queue WHERE objectId = ?',
         [note1.id]
@@ -2851,7 +2851,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       await app.db.run('DELETE FROM _algolia_sync_queue');
 
       // Create another note while Algolia is disabled: Hook must NOT fire!
-      const note2 = await app.records.create('notes', { title: 'Second Note While Disabled' });
+      const note2 = await app.records.create('notes', { title: 'Second Note While Disabled' }, { isAdmin: true });
       const queuedRows2 = await app.db.all<{ id: string }>(
         'SELECT id FROM _algolia_sync_queue WHERE objectId = ?',
         [note2.id]
@@ -2859,8 +2859,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(queuedRows2.length).toBe(0);
 
       // Update and delete note2: Hooks must NOT fire!
-      await app.records.update('notes', note2.id, { title: 'Updated Note 2' });
-      await app.records.delete('notes', note2.id);
+      await app.records.update('notes', note2.id, { title: 'Updated Note 2' }, { isAdmin: true });
+      await app.records.delete('notes', note2.id, { isAdmin: true });
 
       const queuedRowsTotal = await app.db.all<{ id: string }>('SELECT id FROM _algolia_sync_queue');
       expect(queuedRowsTotal.length).toBe(0);
@@ -2891,14 +2891,14 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       app.use(customPlugin);
 
       // While active, hook fires
-      await app.records.create('tasks', { desc: 'Task 1' });
+      await app.records.create('tasks', { desc: 'Task 1' }, { isAdmin: true });
       expect(hookExecutionCount).toBe(1);
 
       // Disable / remove plugin
       await app.pluginManager.disableOfficialPlugin('custom-tracker-plugin');
 
       // While disabled, hook must NOT fire
-      await app.records.create('tasks', { desc: 'Task 2' });
+      await app.records.create('tasks', { desc: 'Task 2' }, { isAdmin: true });
       expect(hookExecutionCount).toBe(1);
     });
   });
@@ -3010,7 +3010,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(status1.json().slackActive).toBe(true);
 
       // Mutate: both receive notifications
-      await app.records.create('items', { title: 'First item' });
+      await app.records.create('items', { title: 'First item' }, { isAdmin: true });
       expect(capturedCalls.length).toBe(2);
       expect(capturedCalls).toContain('https://discord.mock/alerts');
       expect(capturedCalls).toContain('https://slack.mock/alerts');
@@ -3027,7 +3027,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
       // Mutate again: only Slack receives notification
       capturedCalls.length = 0;
-      await app.records.create('items', { title: 'Second item' });
+      await app.records.create('items', { title: 'Second item' }, { isAdmin: true });
       expect(capturedCalls.length).toBe(1);
       expect(capturedCalls[0]).toBe('https://slack.mock/alerts');
 
@@ -3037,7 +3037,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       });
 
       capturedCalls.length = 0;
-      await app.records.create('items', { title: 'Third item' });
+      await app.records.create('items', { title: 'Third item' }, { isAdmin: true });
       expect(capturedCalls.length).toBe(2);
     });
     it('should render unified cards in Admin UI with paired toggle and URL input for Discord and Slack', async () => {

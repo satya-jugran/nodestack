@@ -22,11 +22,7 @@ export const blogTemplate: TemplateDefinition = {
       dto: {
         name: 'authors',
         type: 'base',
-        listRule: '',
-        viewRule: '',
-        createRule: '@request.auth.id != ""',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           { id: 'f_auth_name', name: 'name', type: 'text', required: true },
           { id: 'f_auth_email', name: 'email', type: 'email', required: true, unique: true },
@@ -104,11 +100,7 @@ export const blogTemplate: TemplateDefinition = {
       dto: {
         name: 'tags',
         type: 'base',
-        listRule: '',
-        viewRule: '',
-        createRule: '@request.auth.id != ""',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           { id: 'f_tag_name', name: 'name', type: 'text', required: true, unique: true },
           { id: 'f_tag_slug', name: 'slug', type: 'text', required: true, unique: true },
@@ -134,11 +126,7 @@ export const blogTemplate: TemplateDefinition = {
       dto: {
         name: 'posts',
         type: 'base',
-        listRule: '',
-        viewRule: '',
-        createRule: '@request.auth.id != ""',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           { id: 'f_post_title', name: 'title', type: 'text', required: true },
           { id: 'f_post_slug', name: 'slug', type: 'text', required: true, unique: true },
@@ -289,11 +277,7 @@ export const blogTemplate: TemplateDefinition = {
       dto: {
         name: 'comments',
         type: 'base',
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+        rlsEnabled: true,
         schema: [
           { id: 'f_com_post', name: 'post', type: 'relation', options: { collectionId: 'posts' } },
           { id: 'f_com_author', name: 'authorName', type: 'text', required: true },
@@ -386,6 +370,53 @@ export const blogTemplate: TemplateDefinition = {
           },
         ];
       },
+    },
+  ],
+  policies: [
+    {
+      id: 'pol_blog_authors_read',
+      name: 'Public Authors Read',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'authors',
+      actions: ['list', 'view'],
+      rowScope: 'all',
+    },
+    {
+      id: 'pol_blog_tags_read',
+      name: 'Public Tags Read',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'tags',
+      actions: ['list', 'view'],
+      rowScope: 'all',
+    },
+    {
+      id: 'pol_blog_posts_read',
+      name: 'Public Posts Read',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'posts',
+      actions: ['list', 'view'],
+      rowScope: 'all',
+    },
+    {
+      id: 'pol_blog_comments_read',
+      name: 'Public Comments Read',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'comments',
+      actions: ['list', 'view'],
+      rowScope: 'all',
+    },
+    {
+      id: 'pol_blog_comments_create',
+      name: 'Authenticated Comments Create',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'comments',
+      actions: ['create'],
+      rowScope: 'all',
     },
   ],
 };

@@ -158,15 +158,19 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       // Create 'products' in ecommerce app
       const shopCol = await shopClient.collections.create({
         name: 'products',
+        rlsEnabled: true,
         schema: [
           { name: 'title', type: 'text', required: true },
           { name: 'price', type: 'number', required: true },
         ],
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
+      });
+      await server.apps.get('ecommerce').authz.createPolicy({
+        name: 'Public Products Access',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'products',
+        actions: ['list', 'view', 'create', 'update', 'delete'],
+        rowScope: 'all',
       });
       expect(shopCol.name).toBe('products');
 
@@ -188,15 +192,19 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       // Create 'products' in blog app with a completely DIFFERENT schema
       const blogProductsCol = await blogClient.collections.create({
         name: 'products',
+        rlsEnabled: true,
         schema: [
           { name: 'sku', type: 'text', required: true },
           { name: 'stock', type: 'number' },
         ],
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
+      });
+      await server.apps.get('blog').authz.createPolicy({
+        name: 'Public Blog Products Access',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'products',
+        actions: ['list', 'view', 'create', 'update', 'delete'],
+        rowScope: 'all',
       });
       expect(blogProductsCol.name).toBe('products');
 
@@ -728,18 +736,18 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       );
       expect(defaultTable).toBeUndefined();
 
-      // 4. Records can be created in the scoped collection on ecommerce
+      // 4. Records can be created in the scoped collection on ecommerce (admin actor)
       const record = await ecomScope.records.create('_stripe_payments', {
         paymentIntentId: 'pi_test_multi_app_123',
         amount: 4999,
         currency: 'eur',
         status: 'succeeded',
-      });
+      }, { isAdmin: true });
       expect(record.id).toBeDefined();
       expect(record.paymentIntentId).toBe('pi_test_multi_app_123');
 
       // Record exists in ecommerce db
-      const fetched = await ecomScope.records.getOne('_stripe_payments', record.id);
+      const fetched = await ecomScope.records.getOne('_stripe_payments', record.id, undefined, { isAdmin: true });
       expect(fetched.amount).toBe(4999);
 
       // S3 Storage was also enabled for ecommerce
@@ -902,28 +910,26 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       stack.defaultApp.schema.createCollection({
         name: 'items',
         type: 'base',
+        rlsEnabled: true,
         schema: [{ id: 'f1', name: 'title', type: 'text', required: true }],
-        createRule: '',
-        listRule: '',
       });
-      await stack.defaultApp.records.create('items', { title: 'Default Item' });
+      await stack.defaultApp.records.create('items', { title: 'Default Item' }, { isAdmin: true });
 
       // 5. Create collection 'items' in store app with different data
       storeScope.schema.createCollection({
         name: 'items',
         type: 'base',
+        rlsEnabled: true,
         schema: [{ id: 'f1', name: 'title', type: 'text', required: true }],
-        createRule: '',
-        listRule: '',
       });
-      await storeScope.records.create('items', { title: 'Store Item' });
+      await storeScope.records.create('items', { title: 'Store Item' }, { isAdmin: true });
 
       // 6. Verify records are isolated
-      const defaultItems = await stack.defaultApp.records.getList('items');
+      const defaultItems = await stack.defaultApp.records.getList('items', {}, { isAdmin: true });
       expect(defaultItems.items.length).toBe(1);
       expect(defaultItems.items[0].title).toBe('Default Item');
 
-      const storeItems = await storeScope.records.getList('items');
+      const storeItems = await storeScope.records.getList('items', {}, { isAdmin: true });
       expect(storeItems.items.length).toBe(1);
       expect(storeItems.items[0].title).toBe('Store Item');
 
@@ -976,29 +982,46 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       await shopClient.collections.create({
         name: 'customers',
         type: 'auth',
+        rlsEnabled: true,
         schema: [
           { name: 'name', type: 'text' },
         ],
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
-        createRule: '',
-        updateRule: '@request.auth.id = id',
-        deleteRule: '@request.auth.id = id',
+      });
+      await server.apps.get('ecommerce').authz.createPolicy({
+        name: 'Customers Public Signup',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'customers',
+        actions: ['create'],
+        rowScope: 'all',
+      });
+      await server.apps.get('ecommerce').authz.createPolicy({
+        name: 'Customers Auth Access',
+        subjectType: 'authenticated',
+        resourceType: 'collection',
+        resourceName: 'customers',
+        actions: ['list', 'view', 'update', 'delete'],
+        rowScope: 'filtered',
+        condition: '@request.auth.id = id',
       });
 
       // 2. Create protected base collection 'orders' in ecommerce app
       await shopClient.collections.create({
         name: 'orders',
         type: 'base',
+        rlsEnabled: true,
         schema: [
           { name: 'item', type: 'text', required: true },
           { name: 'amount', type: 'number', required: true },
         ],
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
-        createRule: '@request.auth.id != ""',
-        updateRule: '@request.auth.id != ""',
-        deleteRule: '@request.auth.id != ""',
+      });
+      await server.apps.get('ecommerce').authz.createPolicy({
+        name: 'Orders Auth Access',
+        subjectType: 'authenticated',
+        resourceType: 'collection',
+        resourceName: 'orders',
+        actions: ['list', 'view', 'create', 'update', 'delete'],
+        rowScope: 'all',
       });
 
       // 3. Register user in ecommerce 'customers'
@@ -1249,7 +1272,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           body: JSON.stringify({
             clientId,
             clientSecret,
-            subscriptions: ['secret_posts'],
+            subscriptions: ['products'],
           }),
         });
         expect(subRes.status).toBe(204);
@@ -1514,9 +1537,17 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       await server.defaultApp.schema.createCollection({
         name: 'tenant_projects',
         type: 'base',
+        rlsEnabled: true,
         schema: [{ name: 'title', type: 'text' }],
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
+      });
+      await server.defaultApp.authz.createPolicy({
+        name: 'Default Tenant Projects Read Scope',
+        subjectType: 'scope',
+        subjectValue: 'tenant_projects:read',
+        resourceType: 'collection',
+        resourceName: 'tenant_projects',
+        actions: ['list', 'view'],
+        rowScope: 'all',
       });
       const now = new Date().toISOString();
       await server.defaultApp.db.run(
@@ -1531,9 +1562,17 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       await tenantScope.schema.createCollection({
         name: 'tenant_projects',
         type: 'base',
+        rlsEnabled: true,
         schema: [{ name: 'title', type: 'text' }],
-        listRule: '@request.auth.id != ""',
-        viewRule: '@request.auth.id != ""',
+      });
+      await tenantScope.authz.createPolicy({
+        name: 'Tenant Projects Read Scope',
+        subjectType: 'scope',
+        subjectValue: 'tenant_projects:read',
+        resourceType: 'collection',
+        resourceName: 'tenant_projects',
+        actions: ['list', 'view'],
+        rowScope: 'all',
       });
       await tenantScope.db.run(
         'INSERT INTO tenant_projects (id, title, created, updated) VALUES (?, ?, ?, ?)',

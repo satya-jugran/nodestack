@@ -241,29 +241,70 @@
       const container = document.getElementById('access-rules-container-wrapper');
       if (!container) return;
 
+      const rlsEnabled = Boolean(col?.rlsEnabled);
+      const colName = col?.name || '';
+      const activePolicies =
+        typeof policiesState !== 'undefined' && Array.isArray(policiesState.policies)
+          ? policiesState.policies.filter(
+              (p) =>
+                p.enabled &&
+                p.resourceType === 'collection' &&
+                (p.resourceName === '*' || p.resourceName.toLowerCase() === colName.toLowerCase())
+            )
+          : [];
+
       container.innerHTML = `
         <div style="border:1px solid var(--border-subtle); border-radius:8px; padding:1.25rem; background:var(--bg-card);">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.15rem; flex-wrap:wrap; gap:0.6rem;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem;">
             <div>
               <div style="display:flex; align-items:center; gap:0.5rem;">
-                <h3 style="font-size:14px; font-weight:700;">API Access Rules</h3>
-                <span class="badge badge-post">Visual Builder</span>
+                <h3 style="font-size:14px; font-weight:700; margin:0;">Row-Level Security (RLS) &amp; Access</h3>
+                <span class="badge ${rlsEnabled ? 'badge-success' : 'badge-danger'}">
+                  ${rlsEnabled ? 'RLS Enabled' : 'Admin Only'}
+                </span>
               </div>
-              <p style="font-size:12px; color:var(--text-muted); margin-top:2px;">
-                Define granular access controls using visual dropdowns (Field, Operator, Value) or raw expressions.
+              <p style="font-size:12px; color:var(--text-muted); margin-top:4px; max-width: 560px;">
+                Per Principle of Least Privilege (PoLP), collections with RLS disabled are strictly <strong>Admin-only</strong>.
+                Enable RLS to allow non-admin subjects governed by central <strong>Access Policies</strong>.
               </p>
             </div>
-            <div style="display:flex; gap:0.35rem; align-items:center; flex-wrap:wrap;">
-              <span style="font-size:11px; color:var(--text-muted); margin-right:4px;">Set All:</span>
-              <button type="button" class="btn btn-secondary btn-sm" style="font-size:11px; padding:3px 7px;" onclick="setAllRulesPreset('admin')" title="Lock all actions to Admin only">🔒 Admin</button>
-              <button type="button" class="btn btn-secondary btn-sm" style="font-size:11px; padding:3px 7px;" onclick="setAllRulesPreset('auth')" title="Allow only authenticated users for all actions">👤 Auth</button>
-              <button type="button" class="btn btn-secondary btn-sm" style="font-size:11px; padding:3px 7px;" onclick="setAllRulesPreset('public')" title="Make all actions public">🌐 Public</button>
-            </div>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              onclick="if (typeof openPoliciesForResource === 'function') openPoliciesForResource('collection', '${escapeHtml(colName)}')"
+            >
+              Manage Policies &rarr;
+            </button>
           </div>
 
-          <div class="rules-container" id="rules-card-list">
-            ${RULE_KEYS.map(rk => renderRuleCardHtml(rk.key, rk.title, rk.desc, col)).join('')}
+          <div style="margin-top: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: var(--bg-card-hover); border: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; gap: 1rem;">
+            <label for="schema-rls-enabled" style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13px; font-weight: 600;">
+              <input
+                type="checkbox"
+                id="schema-rls-enabled"
+                ${rlsEnabled ? 'checked' : ''}
+                onchange="if (state.activeCollection) { state.activeCollection.rlsEnabled = this.checked; renderAccessRulesSection(state.activeCollection); }"
+              />
+              <span>Enable Row-Level Security (allow policy-controlled non-admin access)</span>
+            </label>
+            <span style="font-size: 11.5px; color: var(--text-muted);">Remember to click Save Schema</span>
           </div>
+
+          ${activePolicies.length > 0 ? `
+            <div style="margin-top: 0.85rem;">
+              <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin-bottom: 6px;">
+                Active Policies (${activePolicies.length})
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                ${activePolicies.map((p) => `
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid var(--border-subtle); border-radius: 6px; font-size: 12px;">
+                    <span><strong>${escapeHtml(p.name)}</strong> (${escapeHtml(p.subjectType)}${p.subjectValue ? ':' + escapeHtml(p.subjectValue) : ''})</span>
+                    <span style="font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);">${escapeHtml((p.actions || []).join(', '))}${p.condition ? ' · ' + escapeHtml(p.condition) : ' · All Rows'}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
         </div>
       `;
     }

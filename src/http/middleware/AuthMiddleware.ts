@@ -1,6 +1,8 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { AuthService, AuthClaims } from '../../auth/AuthService';
-import { ApiKeyService, hasScope, hasQueueScope } from '../../auth/ApiKeyService';
+import { ApiKeyService } from '../../auth/ApiKeyService';
+import { AuthorizationService } from '../../authz/AuthorizationService';
+import { PolicyAction } from '../../authz/types';
 import { peekUnverifiedJwt } from '../../auth/ExternalOidcVerifier';
 import type { RealtimeAuthRevalidator } from '../../realtime/RealtimeService';
 
@@ -22,11 +24,16 @@ declare module 'fastify' {
 export class AuthMiddleware {
   constructor(
     private authService: AuthService,
-    private apiKeyService?: ApiKeyService
+    private apiKeyService?: ApiKeyService,
+    private authzService?: AuthorizationService
   ) {}
 
   public setApiKeyService(service: ApiKeyService): void {
     this.apiKeyService = service;
+  }
+
+  public setAuthorizationService(service: AuthorizationService): void {
+    this.authzService = service;
   }
 
   public getAuthService(req?: FastifyRequest): AuthService {
@@ -35,6 +42,10 @@ export class AuthMiddleware {
 
   public getApiKeyService(req?: FastifyRequest): ApiKeyService | undefined {
     return (req as any)?.appScope?.apiKeys || this.apiKeyService;
+  }
+
+  public getAuthorizationService(req?: FastifyRequest): AuthorizationService | undefined {
+    return (req as any)?.appScope?.authz || this.authzService;
   }
 
   public async handle(req: FastifyRequest, reply?: FastifyReply): Promise<void> {
@@ -73,9 +84,7 @@ export class AuthMiddleware {
           const globalResult = await this.apiKeyService.verifyKey(apiKeyToken, clientIp);
           if (globalResult.valid && globalResult.apiKey) {
             const globalKey = globalResult.apiKey;
-            const hasAdminPrivilege =
-              globalKey.role === 'admin' ||
-              (Array.isArray(globalKey.scopes) && (globalKey.scopes.includes('*') || globalKey.scopes.includes('admin:*')));
+            const hasAdminPrivilege = globalKey.role === 'admin';
             if (hasAdminPrivilege) {
               result = globalResult;
               verifiedInTenant = false;
@@ -86,7 +95,7 @@ export class AuthMiddleware {
 
         if (result.valid && result.apiKey) {
           const key = result.apiKey;
-          const hasAdminPrivilege = key.role === 'admin' || key.scopes.includes('*') || key.scopes.includes('admin:*');
+          const hasAdminPrivilege = key.role === 'admin';
           const isSuperAdmin = !verifiedInTenant && hasAdminPrivilege;
           req.auth = {
             id: key.id,
@@ -104,13 +113,28 @@ export class AuthMiddleware {
             appId: verifiedInTenant ? appScope?.app?.id : undefined,
             authProvider: 'api_key',
           };
+          const authz = this.getAuthorizationService(req);
+          if (!req.auth.isAdmin && authz && (await authz.isAppAdmin(req.auth))) {
+            req.auth.isAdmin = true;
+            req.auth.elevatedByPolicy = true;
+          }
           const expectedSecretHash = key.secretHash;
-          requestAuthRevalidators.set(req, (claims) =>
-            verifiedApiKeyService.verifyClaims(claims as AuthClaims, {
+          requestAuthRevalidators.set(req, async (claims) => {
+            const validKey = await verifiedApiKeyService.verifyClaims(claims as AuthClaims, {
               expectedSecretHash,
               clientIp,
-            })
-          );
+            });
+            if (!validKey) return false;
+            if ((claims as AuthClaims)?.elevatedByPolicy && authz) {
+              const stillAdmin = await authz.isAppAdmin({
+                ...(claims as AuthClaims),
+                isAdmin: false,
+                elevatedByPolicy: false,
+              });
+              if (!stillAdmin) return false;
+            }
+            return true;
+          });
           return;
         }
       }
@@ -260,12 +284,43 @@ export class AuthMiddleware {
         return;
       }
 
+      // Evaluate central app:admin elevation policy (never elevates isSuperAdmin)
+      const authz = this.getAuthorizationService(req);
+      if (!req.auth.isAdmin && authz && (await authz.isAppAdmin(req.auth))) {
+        req.auth.isAdmin = true;
+        req.auth.elevatedByPolicy = true;
+      }
+
       if (usedExternalAuth && verifiedExternalAuth) {
         const extVerifier = verifiedExternalAuth;
         const rawToken = token;
-        requestAuthRevalidators.set(req, (claims) => extVerifier.revalidateClaims(claims as AuthClaims, rawToken));
+        requestAuthRevalidators.set(req, async (claims) => {
+          const validToken = await extVerifier.revalidateClaims(claims as AuthClaims, rawToken);
+          if (!validToken) return false;
+          if ((claims as AuthClaims)?.elevatedByPolicy && authz) {
+            const stillAdmin = await authz.isAppAdmin({
+              ...(claims as AuthClaims),
+              isAdmin: false,
+              elevatedByPolicy: false,
+            });
+            if (!stillAdmin) return false;
+          }
+          return true;
+        });
       } else {
-        requestAuthRevalidators.set(req, (claims) => verifiedAuthService.verifyClaims(claims as AuthClaims));
+        requestAuthRevalidators.set(req, async (claims) => {
+          const validSession = await verifiedAuthService.verifyClaims(claims as AuthClaims);
+          if (!validSession) return false;
+          if ((claims as AuthClaims)?.elevatedByPolicy && authz) {
+            const stillAdmin = await authz.isAppAdmin({
+              ...(claims as AuthClaims),
+              isAdmin: false,
+              elevatedByPolicy: false,
+            });
+            if (!stillAdmin) return false;
+          }
+          return true;
+        });
       }
     }
   }
@@ -289,9 +344,7 @@ export class AuthMiddleware {
     return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
       await this.handle(req, reply);
       if (reply.sent) return;
-      const isAuthorized =
-        Boolean(req.auth?.isAdmin) ||
-        Boolean(req.auth?.isApiKey && (req.auth.scopes?.includes('*') || req.auth.scopes?.includes('admin:*')));
+      const isAuthorized = Boolean(req.auth?.isAdmin);
 
       if (!isAuthorized) {
         reply.status(403).send({
@@ -338,9 +391,7 @@ export class AuthMiddleware {
       if (!hasAdmins && this.isInitialSetupRequest(req)) {
         return;
       }
-      const isAuthorized =
-        Boolean(req.auth?.isAdmin) ||
-        Boolean(req.auth?.isApiKey && (req.auth.scopes?.includes('*') || req.auth.scopes?.includes('admin:*')));
+      const isAuthorized = Boolean(req.auth?.isAdmin);
 
       if (!isAuthorized) {
         reply.status(403).send({
@@ -364,51 +415,41 @@ export class AuthMiddleware {
     };
   }
 
-  public requireScope(resource: string, action: string) {
+  /**
+   * Unified central policy guard for non-collection entities (`function`, `flow`, `queue`, `cron`).
+   */
+  public requirePermission(
+    resourceType: 'function' | 'flow' | 'queue' | 'cron',
+    action: PolicyAction,
+    resourceNameParam?: string
+  ) {
     return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
       await this.handle(req, reply);
       if (reply.sent) return;
-      if (!req.auth) {
-        return reply.status(401).send({
-          statusCode: 401,
-          message: 'Authentication required to access this resource',
-        });
-      }
-      if (!hasScope(req.auth, resource, action)) {
-        return reply.status(403).send({
-          statusCode: 403,
-          message: `API Key missing required scope for '${resource}:${action}'`,
-        });
-      }
-    };
-  }
 
-  public requireAdminOrScope(resource: string, action: string) {
-    return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
-      await this.handle(req, reply);
-      if (reply.sent) return;
-      if (!req.auth) {
-        return reply.status(401).send({
-          statusCode: 401,
-          message: 'Authentication required to access this resource',
+      if (req.auth?.isAdmin) {
+        return;
+      }
+
+      const authz = this.getAuthorizationService(req);
+      const resourceName =
+        (resourceNameParam ? String((req.params as any)?.[resourceNameParam] || '').trim() : '') || '*';
+
+      if (!authz) {
+        return reply.status(req.auth ? 403 : 401).send({
+          statusCode: req.auth ? 403 : 401,
+          message: req.auth
+            ? `Access denied for '${action}' on ${resourceType} '${resourceName}'`
+            : 'Authentication required to access this resource',
         });
       }
-      const queueName = resource === 'queues' ? (req.params as any)?.name : undefined;
-      const isAuthorized =
-        Boolean(req.auth.isAdmin) ||
-        Boolean(
-          (req.auth.isApiKey || req.auth.authProvider === 'external_oidc') &&
-            (resource === 'queues'
-              ? hasQueueScope(req.auth, queueName, action as 'send' | 'read' | 'delete')
-              : hasScope(req.auth, resource, action) ||
-                (action === 'send' && (hasScope(req.auth, resource, 'write') || hasScope(req.auth, resource, 'create'))) ||
-                (action === 'read' && hasScope(req.auth, resource, 'view')))
-        );
 
-      if (!isAuthorized) {
-        return reply.status(403).send({
-          statusCode: 403,
-          message: `Only admins or API Keys with '${resource}:${action}' scope are authorized to access this resource`,
+      const decision = await authz.authorizeEntity(req.auth, resourceType, resourceName, action);
+      if (!decision.allowed) {
+        const status = req.auth ? 403 : 401;
+        return reply.status(status).send({
+          statusCode: status,
+          message: decision.reason,
         });
       }
     };

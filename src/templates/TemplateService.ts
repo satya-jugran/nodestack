@@ -6,6 +6,7 @@ import { EventBus } from '../core/events/EventBus';
 import { RealtimeService } from '../realtime/RealtimeService';
 import { FunctionService } from '../functions/FunctionService';
 import { FlowService } from '../flows/FlowService';
+import type { AuthorizationService } from '../authz/AuthorizationService';
 import { ConflictError, NotFoundError } from '../core/errors/AppError';
 import { RecordValidator } from '../records/RecordValidator';
 import { STARTER_TEMPLATES } from './definitions';
@@ -26,7 +27,8 @@ export class TemplateService {
     private eventBus: EventBus,
     private realtimeService: RealtimeService,
     private functionService?: FunctionService,
-    private flowService?: FlowService
+    private flowService?: FlowService,
+    private authzService?: AuthorizationService
   ) {}
 
   /**
@@ -112,6 +114,15 @@ export class TemplateService {
             try {
               if (!(await this.flowService.getFlowByName(flow.name))) {
                 await this.flowService.createFlow(flow);
+              }
+            } catch {}
+          }
+        }
+        if (this.authzService && template.policies) {
+          for (const pol of template.policies) {
+            try {
+              if (pol.id && !(await this.authzService.getPolicy(pol.id))) {
+                await this.authzService.createPolicy(pol);
               }
             } catch {}
           }
@@ -390,6 +401,24 @@ export class TemplateService {
             }
           } catch (err: any) {
             console.warn(`[TemplateService] Could not register flow '${flowDto.name}':`, err?.message);
+          }
+        }
+      }
+
+      // 7. Seed Access Policies (if declared by template)
+      if (this.authzService && template.policies && template.policies.length > 0) {
+        for (const polDto of template.policies) {
+          try {
+            if (polDto.id) {
+              const existingPol = await this.authzService.getPolicy(polDto.id);
+              if (!existingPol) {
+                await this.authzService.createPolicy(polDto);
+              }
+            } else {
+              await this.authzService.createPolicy(polDto);
+            }
+          } catch (err: any) {
+            console.warn(`[TemplateService] Could not register policy '${polDto.name}':`, err?.message);
           }
         }
       }

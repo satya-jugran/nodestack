@@ -1,20 +1,11 @@
 import { TemplateCollectionDef, TemplateSeedContext } from '../../../types';
-import { getStoreManagerRule } from '../access';
 
 export const managerCatalogInsightsView: TemplateCollectionDef = {
   name: 'manager_catalog_insights',
   dto: {
     name: 'manager_catalog_insights',
     type: 'view',
-    get listRule() {
-      return getStoreManagerRule();
-    },
-    get viewRule() {
-      return getStoreManagerRule();
-    },
-    createRule: null,
-    updateRule: null,
-    deleteRule: null,
+    rlsEnabled: true,
     options: {
       viewQueries: {
         sqlite: `

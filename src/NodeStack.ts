@@ -12,6 +12,8 @@ import { DocsService } from './admin/DocsService';
 import { RuleEngine } from './rules/RuleEngine';
 import { AuthService } from './auth/AuthService';
 import { ApiKeyService } from './auth/ApiKeyService';
+import { AuthorizationService } from './authz/AuthorizationService';
+import { PolicyController } from './http/controllers/PolicyController';
 import { RecordService } from './records/RecordService';
 import { FtsService } from './records/FtsService';
 import { MockDataService } from './records/MockDataService';
@@ -85,6 +87,8 @@ export class NodeStack {
   public readonly mockData: MockDataService;
   public readonly templates: TemplateService;
   public readonly auth: AuthService;
+  public readonly authz: AuthorizationService;
+  public readonly policyController: PolicyController;
   public readonly apiKeys: ApiKeyService;
   public readonly apiKeyController: ApiKeyController;
   public readonly snapshots: SnapshotService;
@@ -240,14 +244,16 @@ export class NodeStack {
     this.chaos = new ChaosMiddleware(this.config);
     this.container.bindInstance(TOKENS.ChaosMiddleware, this.chaos);
 
+    this.authz = this.defaultApp.authz;
     this.apiKeys = this.defaultApp.apiKeys;
+    this.policyController = new PolicyController(this.authz, this.apiKeys);
     this.apiKeyController = new ApiKeyController(this.apiKeys);
-    this.authMiddleware = new AuthMiddleware(this.auth, this.apiKeys);
+    this.authMiddleware = new AuthMiddleware(this.auth, this.apiKeys, this.authz);
     this.container.bindInstance(TOKENS.AuthMiddleware, this.authMiddleware);
     const authCtrl = new AuthController(this.auth, this.files);
     const collectionCtrl = new CollectionController(this.schema, this.schemaInference, this.files);
     const recordCtrl = new RecordController(this.records, this.schema, this.files, this.mockData);
-    const fileCtrl = new FileController(this.files, this.schema, ruleEngine, this.db);
+    const fileCtrl = new FileController(this.files, this.schema, ruleEngine, this.db, this.authz);
     const realtimeCtrl = new RealtimeController(this.realtime, this.apps);
     const logCtrl = new LogController(this.logs, this.config);
     const healthCtrl = new HealthController(this.config);
@@ -343,7 +349,8 @@ export class NodeStack {
       this.flowController,
       this.queueController,
       this.databaseController,
-      this.cronController
+      this.cronController,
+      this.policyController
     );
     this.container.bindInstance(TOKENS.HttpServer, this.server);
 

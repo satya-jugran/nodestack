@@ -5,7 +5,6 @@ export const validateOrderFunction: CreateFunctionDto = {
   description:
     'Validates order payload, customer address, line item existence, variant availability, prices, and stock sufficiency against catalog',
   enabled: true,
-  authPolicy: 'public',
   methods: ['POST'],
   timeoutMs: 2000,
   memoryLimitMb: 32,

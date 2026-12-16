@@ -16,11 +16,12 @@ export interface CollectionModel {
   system: boolean;
   schema: SchemaField[];
   indexes: string[];
-  listRule: string | null;
-  viewRule: string | null;
-  createRule: string | null;
-  updateRule: string | null;
-  deleteRule: string | null;
+  /**
+   * Principle of Least Privilege (PoLP) gate:
+   * - `false` (default): strictly Admin-only (all non-admin access denied with 403).
+   * - `true`: non-admin access is evaluated via `_access_policies` (still deny-by-default until policies exist).
+   */
+  rlsEnabled: boolean;
   options: CollectionOptions;
   created: string;
   updated: string;
@@ -33,11 +34,7 @@ export interface CreateCollectionDto {
   system?: boolean;
   schema?: SchemaField[];
   indexes?: string[];
-  listRule?: string | null;
-  viewRule?: string | null;
-  createRule?: string | null;
-  updateRule?: string | null;
-  deleteRule?: string | null;
+  rlsEnabled?: boolean;
   options?: CollectionOptions;
 }
 
@@ -45,11 +42,7 @@ export interface UpdateCollectionDto {
   name?: string;
   schema?: SchemaField[];
   indexes?: string[];
-  listRule?: string | null;
-  viewRule?: string | null;
-  createRule?: string | null;
-  updateRule?: string | null;
-  deleteRule?: string | null;
+  rlsEnabled?: boolean;
   options?: CollectionOptions;
   force?: boolean;
   cascade?: boolean;

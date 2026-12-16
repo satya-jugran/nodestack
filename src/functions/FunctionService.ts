@@ -18,10 +18,8 @@ import {
   FunctionExecutionResult,
   FunctionLog,
   FunctionRecordQueryOptions,
-  FunctionAuthPolicy,
 } from './types';
 
-export const ALLOWED_AUTH_POLICIES: readonly FunctionAuthPolicy[] = ['public', 'auth', 'admin', 'apiKey', 'custom'] as const;
 import { AppError, NotFoundError, ForbiddenError, UnauthorizedError, ValidationError, ConflictError } from '../core/errors/AppError';
 import { FlowValidator } from '../flows/FlowValidator';
 import { CronParser } from '../cron/CronParser';
@@ -30,8 +28,8 @@ import type { QueueService } from '../queue/QueueService';
 import type { AuthService, AuthClaims } from '../auth/AuthService';
 import type { ApiKeyService } from '../auth/ApiKeyService';
 import type { LogService } from '../logger/LogService';
+import type { AuthorizationService } from '../authz/AuthorizationService';
 import { getLogContext } from '../logger/LogContext';
-import { hasFunctionScope, hasQueueScope } from '../auth/ApiKeyService';
 
 export class FunctionConcurrencyLimitError extends AppError {
   constructor(message = 'Serverless function concurrency limit reached. Please retry shortly.') {
@@ -47,6 +45,7 @@ export interface FunctionServiceOptions {
   queueService?: QueueService;
   authService?: AuthService;
   apiKeyService?: ApiKeyService;
+  authorizationService?: AuthorizationService;
   cronService?: any;
   logService?: LogService;
 }
@@ -61,6 +60,7 @@ export class FunctionService {
   private queueService?: QueueService;
   private authService?: AuthService;
   private apiKeyService?: ApiKeyService;
+  private authzService?: AuthorizationService;
   private cronService?: any;
   private logService?: LogService;
 
@@ -80,9 +80,14 @@ export class FunctionService {
     this.queueService = options.queueService;
     this.authService = options.authService;
     this.apiKeyService = options.apiKeyService;
+    this.authzService = options.authorizationService;
     this.cronService = options.cronService;
     this.logService = options.logService;
     this.initTables();
+  }
+
+  public setAuthorizationService(authzService: AuthorizationService): void {
+    this.authzService = authzService;
   }
 
   public setLogService(logService: LogService): void {
@@ -132,8 +137,6 @@ export class FunctionService {
         description ${textType} DEFAULT '',
         code ${textType} NOT NULL,
         enabled INTEGER NOT NULL DEFAULT 1,
-        authPolicy VARCHAR(50) NOT NULL DEFAULT 'public',
-        invokeRule ${textType},
         methods VARCHAR(100) NOT NULL DEFAULT 'GET,POST',
         eventTrigger VARCHAR(255),
         timeoutMs INTEGER NOT NULL DEFAULT 1000,
@@ -145,16 +148,7 @@ export class FunctionService {
         updated VARCHAR(50) NOT NULL
       `);
       const ddlResult = this.db.exec(ddlFunctions);
-      const ensureInvokeRuleColumn = () => {
-        try {
-          const colSql = this.db.dialect.name === 'postgres'
-            ? `ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "invokeRule" ${textType}`
-            : this.db.dialect.addColumnSql('_functions', `invokeRule ${textType}`);
-          const colRes = this.db.exec(colSql);
-          if (colRes && typeof (colRes as any).then === 'function') {
-            void (colRes as Promise<any>).catch(() => {});
-          }
-        } catch {}
+      const ensureCronColumns = () => {
         try {
           const cols = [
             `cronSchedule ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`,
@@ -175,9 +169,9 @@ export class FunctionService {
         } catch {}
       };
       if (ddlResult && typeof (ddlResult as any).then === 'function') {
-        void (ddlResult as Promise<any>).then(ensureInvokeRuleColumn).catch(() => {});
+        void (ddlResult as Promise<any>).then(ensureCronColumns).catch(() => {});
       } else {
-        ensureInvokeRuleColumn();
+        ensureCronColumns();
       }
 
       const ddlLogs = this.db.dialect.createTableIfNotExists('_function_logs', `
@@ -241,14 +235,6 @@ export class FunctionService {
       throw new ValidationError('Function name cannot be blank');
     }
 
-    if (dto.authPolicy !== undefined) {
-      if (!ALLOWED_AUTH_POLICIES.includes(dto.authPolicy as FunctionAuthPolicy)) {
-        throw new ValidationError(
-          `Invalid auth policy '${dto.authPolicy}'. Allowed policies are: ${ALLOWED_AUTH_POLICIES.join(', ')}`
-        );
-      }
-    }
-
     if (dto.cronSchedule !== undefined && dto.cronSchedule !== null && String(dto.cronSchedule).trim() !== '') {
       const tz = dto.cronTimezone?.trim() || 'UTC';
       const validation = CronParser.validate(dto.cronSchedule.trim(), tz);
@@ -275,7 +261,6 @@ export class FunctionService {
     const allowedDomains = JSON.stringify(dto.allowedDomains || []);
     const env = JSON.stringify(dto.env || {});
 
-    const invokeRule = dto.invokeRule !== undefined ? dto.invokeRule : null;
     const cronSchedule = dto.cronSchedule || null;
     const cronTimezone = dto.cronTimezone || 'UTC';
     const cronMissedPolicy = dto.cronMissedPolicy || 'skip';
@@ -286,19 +271,17 @@ export class FunctionService {
 
     await this.db.run(`
       INSERT INTO _functions (
-        id, name, description, code, enabled, authPolicy, invokeRule, methods,
+        id, name, description, code, enabled, methods,
         eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronPayload,
         timeoutMs, memoryLimitMb, allowedDomains,
         elevated, env, created, updated
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       id,
       cleanName,
       dto.description || '',
       dto.code || 'export default async function(core, context) {\n  return { status: 200, body: { message: "Hello from " + context.app.slug } };\n}',
       dto.enabled === false ? 0 : 1,
-      dto.authPolicy || 'public',
-      invokeRule,
       methods,
       dto.eventTrigger || null,
       cronSchedule,
@@ -322,14 +305,6 @@ export class FunctionService {
   }
 
   public async updateFunction(id: string, dto: UpdateFunctionDto, actor?: any): Promise<FunctionConfig> {
-    if (dto.authPolicy !== undefined) {
-      if (!ALLOWED_AUTH_POLICIES.includes(dto.authPolicy as FunctionAuthPolicy)) {
-        throw new ValidationError(
-          `Invalid auth policy '${dto.authPolicy}'. Allowed policies are: ${ALLOWED_AUTH_POLICIES.join(', ')}`
-        );
-      }
-    }
-
     if (dto.cronSchedule !== undefined && dto.cronSchedule !== null && String(dto.cronSchedule).trim() !== '') {
       const tz = dto.cronTimezone?.trim() || 'UTC';
       const validation = CronParser.validate(dto.cronSchedule.trim(), tz);
@@ -365,8 +340,6 @@ export class FunctionService {
     const description = dto.description !== undefined ? dto.description : current.description;
     const code = dto.code !== undefined ? dto.code : current.code;
     const enabled = dto.enabled !== undefined ? (dto.enabled ? 1 : 0) : (current.enabled ? 1 : 0);
-    const authPolicy = dto.authPolicy || current.authPolicy;
-    const invokeRule = dto.invokeRule !== undefined ? dto.invokeRule : (current.invokeRule ?? null);
     const methods = dto.methods ? dto.methods.join(',') : current.methods.join(',');
     const eventTrigger = dto.eventTrigger !== undefined ? dto.eventTrigger : current.eventTrigger;
     const cronSchedule = dto.cronSchedule !== undefined ? dto.cronSchedule : (current.cronSchedule ?? null);
@@ -398,7 +371,7 @@ export class FunctionService {
 
     await this.db.run(`
       UPDATE _functions SET
-        name = ?, description = ?, code = ?, enabled = ?, authPolicy = ?, invokeRule = ?,
+        name = ?, description = ?, code = ?, enabled = ?,
         methods = ?, eventTrigger = ?, cronSchedule = ?, cronTimezone = ?, cronMissedPolicy = ?, cronPayload = ?,
         timeoutMs = ?, memoryLimitMb = ?, allowedDomains = ?, elevated = ?, env = ?, updated = ?
       WHERE id = ?
@@ -407,8 +380,6 @@ export class FunctionService {
       description,
       code,
       enabled,
-      authPolicy,
-      invokeRule,
       methods,
       eventTrigger,
       cronSchedule,
@@ -425,6 +396,9 @@ export class FunctionService {
     );
 
     await this.cascadeRenames(current.name, name, now);
+    if (name !== current.name && this.authzService) {
+      await this.authzService.renameResourcePolicies('function', current.name, name);
+    }
 
     const updated = await this.getFunctionById(id);
     if (this.cronService && updated) {
@@ -574,6 +548,9 @@ export class FunctionService {
     }
     await this.db.run('DELETE FROM _function_logs WHERE functionId = ?', current.id);
     await this.db.run('DELETE FROM _functions WHERE id = ?', current.id);
+    if (this.authzService) {
+      await this.authzService.deletePoliciesForResource('function', current.name);
+    }
     return true;
   }
 
@@ -581,63 +558,22 @@ export class FunctionService {
   // Execution & Testing
   // ==========================================
 
-  public verifyAuthPolicy(
-    fn: FunctionConfig,
-    auth?: any,
-    requestCtx?: { query?: Record<string, any>; data?: any }
-  ): void {
-    switch (fn.authPolicy) {
-      case 'admin':
-        if (!auth?.isAdmin) {
-          throw new ForbiddenError(`Superuser authorization required to invoke function '${fn.name}'`);
-        }
-        break;
-      case 'auth':
-        if (auth?.isAdmin) {
-          break;
-        }
-        if (!auth || !auth.id) {
-          throw new UnauthorizedError(`Authentication token required to invoke function '${fn.name}'`);
-        }
-        if (auth.isApiKey && !hasFunctionScope(auth, fn.name)) {
-          throw new ForbiddenError(
-            `API Key missing required scope for function invocation (e.g. 'functions:invoke', 'functions:execute', or 'functions:${fn.name}')`
-          );
-        }
-        break;
-      case 'apiKey':
-        if (!auth?.isApiKey && !auth?.isAdmin) {
-          throw new UnauthorizedError(`Valid API Key required to invoke function '${fn.name}'`);
-        }
-        if (!auth?.isAdmin && !hasFunctionScope(auth, fn.name)) {
-          throw new ForbiddenError(
-            `API Key missing required scope for function invocation (e.g. 'functions:invoke', 'functions:execute', or 'functions:*')`
-          );
-        }
-        break;
-      case 'custom':
-        if (auth?.isAdmin) {
-          break;
-        }
-        if (auth?.isApiKey) {
-          if (hasFunctionScope(auth, fn.name)) {
-            break;
-          }
-          throw new ForbiddenError(
-            `API Key missing required scope for function invocation (e.g. 'functions:invoke', 'functions:execute', or 'functions:${fn.name}')`
-          );
-        }
-        if (!fn.invokeRule || !fn.invokeRule.trim()) {
-          throw new ForbiddenError(`Function '${fn.name}' requires a valid custom invokeRule`);
-        }
-        if (!this.getRuleEngine().evaluate(fn.invokeRule, { auth, query: requestCtx?.query, data: requestCtx?.data })) {
-          throw new ForbiddenError(`You do not satisfy the access rule to invoke function '${fn.name}'`);
-        }
-        break;
-      case 'public':
-        break;
-      default:
-        throw new ForbiddenError(`Unsupported auth policy '${fn.authPolicy}'`);
+  public async authorizeInvoke(fn: FunctionConfig, auth?: any): Promise<void> {
+    if (auth?.isAdmin) {
+      return;
+    }
+    if (!this.authzService) {
+      if (!auth || !auth.id) {
+        throw new UnauthorizedError(`Authentication required to invoke function '${fn.name}'`);
+      }
+      throw new ForbiddenError(`Access denied to invoke function '${fn.name}'`);
+    }
+    const decision = await this.authzService.authorizeEntity(auth, 'function', fn.name, 'invoke');
+    if (!decision.allowed) {
+      if (!auth || !auth.id) {
+        throw new UnauthorizedError(decision.reason || `Authentication required to invoke function '${fn.name}'`);
+      }
+      throw new ForbiddenError(decision.reason || `You are not allowed to invoke function '${fn.name}'`);
     }
   }
 
@@ -731,15 +667,6 @@ export class FunctionService {
 
     if (!fn.enabled) {
       throw new AppError(`Function '${fn.name}' is currently disabled`, 403);
-    }
-
-    if (fn.authPolicy === 'admin' && !fn.elevated && !actor?.isAdmin) {
-      throw new ForbiddenError(
-        `Superuser authorization required to execute targetFunction '${fn.name}' for queue '${message.queue}'`
-      );
-    }
-    if (fn.authPolicy === 'custom' && !fn.elevated && !actor?.isAdmin) {
-      this.verifyAuthPolicy(fn, actor, { data: message.payload });
     }
 
     if (this.activeExecutions >= this.maxConcurrent) {
@@ -919,21 +846,27 @@ export class FunctionService {
       if (this.apiKeyService) {
         const result = await this.apiKeyService.verifyKey(key);
         if (result.valid && result.apiKey) {
-          const isSuperAdmin = result.apiKey.role === 'admin' || result.apiKey.scopes.includes('*') || result.apiKey.scopes.includes('admin:*');
+          const isNativeAdmin = result.apiKey.role === 'admin';
+          const resolvedAuth: any = {
+            id: result.apiKey.id,
+            email: `${result.apiKey.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}@service.nodestack.local`,
+            collection: '_api_keys',
+            tokenKey: result.apiKey.id,
+            authProvider: 'api_key',
+            isAdmin: isNativeAdmin,
+            isApiKey: true,
+            apiKeyId: result.apiKey.id,
+            apiKeyName: result.apiKey.name,
+            scopes: result.apiKey.scopes,
+            allowedIps: result.apiKey.allowedIps,
+          };
+          if (!resolvedAuth.isAdmin && this.authzService && (await this.authzService.isAppAdmin(resolvedAuth))) {
+            resolvedAuth.isAdmin = true;
+            resolvedAuth.elevatedByPolicy = true;
+          }
           return {
             hasAuthHeader: true,
-            resolvedAuth: {
-              id: result.apiKey.id,
-              email: `${result.apiKey.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}@service.nodestack.local`,
-              collection: '_api_keys',
-              tokenKey: result.apiKey.id,
-              isAdmin: isSuperAdmin,
-              isApiKey: true,
-              apiKeyId: result.apiKey.id,
-              apiKeyName: result.apiKey.name,
-              scopes: result.apiKey.scopes,
-              allowedIps: result.apiKey.allowedIps,
-            },
+            resolvedAuth,
           };
         }
       }
@@ -959,21 +892,27 @@ export class FunctionService {
           if (this.apiKeyService) {
             const result = await this.apiKeyService.verifyKey(token);
             if (result.valid && result.apiKey) {
-              const isSuperAdmin = result.apiKey.role === 'admin' || result.apiKey.scopes.includes('*') || result.apiKey.scopes.includes('admin:*');
+              const isNativeAdmin = result.apiKey.role === 'admin';
+              const resolvedAuth: any = {
+                id: result.apiKey.id,
+                email: `${result.apiKey.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}@service.nodestack.local`,
+                collection: '_api_keys',
+                tokenKey: result.apiKey.id,
+                authProvider: 'api_key',
+                isAdmin: isNativeAdmin,
+                isApiKey: true,
+                apiKeyId: result.apiKey.id,
+                apiKeyName: result.apiKey.name,
+                scopes: result.apiKey.scopes,
+                allowedIps: result.apiKey.allowedIps,
+              };
+              if (!resolvedAuth.isAdmin && this.authzService && (await this.authzService.isAppAdmin(resolvedAuth))) {
+                resolvedAuth.isAdmin = true;
+                resolvedAuth.elevatedByPolicy = true;
+              }
               return {
                 hasAuthHeader: true,
-                resolvedAuth: {
-                  id: result.apiKey.id,
-                  email: `${result.apiKey.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}@service.nodestack.local`,
-                  collection: '_api_keys',
-                  tokenKey: result.apiKey.id,
-                  isAdmin: isSuperAdmin,
-                  isApiKey: true,
-                  apiKeyId: result.apiKey.id,
-                  apiKeyName: result.apiKey.name,
-                  scopes: result.apiKey.scopes,
-                  allowedIps: result.apiKey.allowedIps,
-                },
+                resolvedAuth,
               };
             }
           }
@@ -983,6 +922,10 @@ export class FunctionService {
         if (this.authService) {
           try {
             const claims = await this.authService.verifyToken(token);
+            if (!claims.isAdmin && this.authzService && (await this.authzService.isAppAdmin(claims))) {
+              claims.isAdmin = true;
+              claims.elevatedByPolicy = true;
+            }
             return { hasAuthHeader: true, resolvedAuth: claims };
           } catch {
             return { hasAuthHeader: true, resolvedAuth: null };
@@ -1042,19 +985,17 @@ export class FunctionService {
       auth: effectiveAuth,
     };
 
-    if (fn.authPolicy && fn.authPolicy !== 'public') {
-      try {
-        this.verifyAuthPolicy(fn, effectiveActor, { query: requestCtx.query, data: requestCtx.body });
-      } catch (err: any) {
-        return {
-          status: 'error',
-          statusCode: err.statusCode || 401,
-          error: err.message,
-          durationMs: 0,
-          logs: [`[AuthError] ${err.message}`],
-          memoryUsedMb: 0,
-        };
-      }
+    try {
+      await this.authorizeInvoke(fn, effectiveActor);
+    } catch (err: any) {
+      return {
+        status: 'error',
+        statusCode: err.statusCode || 401,
+        error: err.message,
+        durationMs: 0,
+        logs: [`[AuthError] ${err.message}`],
+        memoryUsedMb: 0,
+      };
     }
 
     if (this.activeExecutions >= this.maxConcurrent) {
@@ -1371,7 +1312,7 @@ export class FunctionService {
               err?.message?.includes('not allowed to list records')
             ) {
               const col = await this.schemaService?.getCollection(collection);
-              if (col && col.listRule !== null && col.listRule !== undefined && col.listRule !== '') {
+              if (col && col.rlsEnabled) {
                 const limit = options?.perPage || 30;
                 const page = options?.page || 1;
                 return { items: [], totalItems: 0, totalPages: 0, page, perPage: limit };
@@ -1423,9 +1364,10 @@ export class FunctionService {
         if (options && typeof options === 'object' && typeof options.queue === 'string' && options.queue.trim().startsWith('_system:')) {
           throw new Error('Cannot enqueue messages into reserved _system:* queues from user functions');
         }
-        if (effectiveAuth?.isApiKey && !effectiveAuth?.isAdmin) {
-          if (!hasQueueScope(effectiveAuth, queueName, 'send')) {
-            throw new ForbiddenError(`API Key missing required scope to enqueue messages to '${queueName}'`);
+        if (!effectiveAuth?.isAdmin && this.authzService) {
+          const decision = await this.authzService.authorizeEntity(effectiveAuth, 'queue', queueName.trim(), 'send');
+          if (!decision.allowed) {
+            throw new ForbiddenError(decision.reason || `Access denied to enqueue messages to '${queueName}'`);
           }
         }
         return await this.queueService.send(queueName.trim(), payload, options);
@@ -1440,9 +1382,10 @@ export class FunctionService {
         if (queueName.trim().startsWith('_system:')) {
           throw new Error('Cannot claim messages from reserved _system:* queues from user functions');
         }
-        if (effectiveAuth?.isApiKey && !effectiveAuth?.isAdmin) {
-          if (!hasQueueScope(effectiveAuth, queueName, 'read')) {
-            throw new ForbiddenError(`API Key missing required scope to claim messages from '${queueName}'`);
+        if (!effectiveAuth?.isAdmin && this.authzService) {
+          const decision = await this.authzService.authorizeEntity(effectiveAuth, 'queue', queueName.trim(), 'read');
+          if (!decision.allowed) {
+            throw new ForbiddenError(decision.reason || `Access denied to claim messages from '${queueName}'`);
           }
         }
         const visibility = options?.visibilityTimeoutSeconds ?? 30;
@@ -1627,8 +1570,6 @@ export class FunctionService {
       description: row.description || '',
       code: row.code,
       enabled: Boolean(row.enabled),
-      authPolicy: row.authPolicy || 'public',
-      invokeRule: row.invokeRule ?? null,
       methods: row.methods ? row.methods.split(',').map((m: string) => m.trim()) : ['GET', 'POST'],
       eventTrigger: row.eventTrigger || null,
       cronSchedule: row.cronSchedule ?? null,

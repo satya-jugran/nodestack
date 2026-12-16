@@ -12,7 +12,7 @@ import { FtsService } from './FtsService';
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../core/errors/AppError';
 import { CollectionModel } from '../schema/models/Collection';
 import { SchemaField } from '../schema/models/Field';
-import { hasScope } from '../auth/ApiKeyService';
+import { AuthorizationService } from '../authz/AuthorizationService';
 import { validatePasswordStrength } from '../auth/AuthService';
 import { RecordValidator } from './RecordValidator';
 import { RecordSanitizer } from './RecordSanitizer';
@@ -82,6 +82,7 @@ export class RecordService {
   }
 
   private ruleEngine: RuleEngine;
+  private authz: AuthorizationService;
   private eventBus: EventBus;
   private realtimeService?: RealtimeService;
   private fileStorageService?: FileStorageService;
@@ -94,9 +95,11 @@ export class RecordService {
     eventBus?: EventBus,
     realtimeService?: RealtimeService,
     fileStorageService?: FileStorageService,
-    ftsService?: FtsService
+    ftsService?: FtsService,
+    authorizationService?: AuthorizationService
   ) {
     this.ruleEngine = ruleEngine || new RuleEngine();
+    this.authz = authorizationService || new AuthorizationService(this.db, this.schemaService, this.ruleEngine);
     this.eventBus = eventBus || new EventBus();
     this.realtimeService = realtimeService;
     this.fileStorageService = fileStorageService;
@@ -115,19 +118,13 @@ export class RecordService {
     const perPage = Math.min(500, Math.max(1, Number(options.perPage) || 30));
     const offset = (page - 1) * perPage;
 
-    if (auth?.isApiKey) {
-      if (!hasScope(auth, col.name, 'list')) {
-        throw new ForbiddenError(`API Key missing required scope for '${col.name}:list'`);
-      }
-    }
-
     const ruleAllowedFields = this.buildRuleAllowedFields(col);
     const clientFilterAllowedFields = this.buildClientFilterAllowedFields(col, auth);
 
-    // Rule check: listRule & row-level scope extraction
-    const listRuleResult = this.ruleEngine.buildListFilter(col.listRule, { auth, query: options }, ruleAllowedFields);
+    // Central PoLP & RLS policy check
+    const listRuleResult = await this.authz.authorizeCollectionList(auth, col, options, ruleAllowedFields, 'list');
     if (!listRuleResult.allowed) {
-      throw new ForbiddenError(`You are not allowed to list records in '${collectionName}'`);
+      throw new ForbiddenError(listRuleResult.reason || `You are not allowed to list records in '${collectionName}'`);
     }
 
     const searchTerm = typeof options.search === 'string' ? options.search.trim() : '';
@@ -322,15 +319,13 @@ export class RecordService {
       throw new NotFoundError(`Record with id '${id}' not found in '${collectionName}'`);
     }
 
-    if (auth?.isApiKey) {
-      if (!hasScope(auth, col.name, 'view')) {
-        throw new ForbiddenError(`API Key missing required scope for '${col.name}:view'`);
-      }
-    }
-
-    // Rule check: viewRule
-    if (!this.ruleEngine.evaluate(col.viewRule, { auth, record: raw, query: options })) {
-      throw new ForbiddenError(`You are not allowed to view this record in '${collectionName}'`);
+    // Central PoLP & RLS policy check
+    const viewDecision = await this.authz.authorizeCollectionRecord(auth, col, 'view', {
+      record: raw,
+      query: options,
+    });
+    if (!viewDecision.allowed) {
+      throw new ForbiddenError(viewDecision.reason || `You are not allowed to view this record in '${collectionName}'`);
     }
 
     const clean = this.sanitizeRecord(raw, col, auth);
@@ -353,15 +348,10 @@ export class RecordService {
     }
     const dialect = this.db.dialect;
 
-    if (auth?.isApiKey) {
-      if (!hasScope(auth, col.name, 'create')) {
-        throw new ForbiddenError(`API Key missing required scope for '${col.name}:create'`);
-      }
-    }
-
-    // Rule check: createRule
-    if (!this.ruleEngine.evaluate(col.createRule, { auth, data })) {
-      throw new ForbiddenError(`You are not allowed to create records in '${collectionName}'`);
+    // Central PoLP & RLS policy check
+    const createDecision = await this.authz.authorizeCollectionRecord(auth, col, 'create', { data });
+    if (!createDecision.allowed) {
+      throw new ForbiddenError(createDecision.reason || `You are not allowed to create records in '${collectionName}'`);
     }
 
     RecordValidator.assertProtectedFieldsOnCreate(col.schema, data, Boolean(auth?.isAdmin));
@@ -528,15 +518,13 @@ export class RecordService {
       throw new NotFoundError(`Record '${id}' not found in '${collectionName}'`);
     }
 
-    if (auth?.isApiKey) {
-      if (!hasScope(auth, col.name, 'update')) {
-        throw new ForbiddenError(`API Key missing required scope for '${col.name}:update'`);
-      }
-    }
-
-    // Rule check: updateRule
-    if (!this.ruleEngine.evaluate(col.updateRule, { auth, record: current, data })) {
-      throw new ForbiddenError(`You are not allowed to update this record in '${collectionName}'`);
+    // Central PoLP & RLS policy check
+    const updateDecision = await this.authz.authorizeCollectionRecord(auth, col, 'update', {
+      record: current,
+      data,
+    });
+    if (!updateDecision.allowed) {
+      throw new ForbiddenError(updateDecision.reason || `You are not allowed to update this record in '${collectionName}'`);
     }
 
     RecordValidator.assertProtectedFieldsOnUpdate(col.schema, current, data, Boolean(auth?.isAdmin));
@@ -653,15 +641,12 @@ export class RecordService {
       throw new NotFoundError(`Record '${id}' not found in '${collectionName}'`);
     }
 
-    if (auth?.isApiKey) {
-      if (!hasScope(auth, col.name, 'delete')) {
-        throw new ForbiddenError(`API Key missing required scope for '${col.name}:delete'`);
-      }
-    }
-
-    // Rule check: deleteRule
-    if (!this.ruleEngine.evaluate(col.deleteRule, { auth, record: current })) {
-      throw new ForbiddenError(`You are not allowed to delete this record in '${collectionName}'`);
+    // Central PoLP & RLS policy check
+    const deleteDecision = await this.authz.authorizeCollectionRecord(auth, col, 'delete', {
+      record: current,
+    });
+    if (!deleteDecision.allowed) {
+      throw new ForbiddenError(deleteDecision.reason || `You are not allowed to delete this record in '${collectionName}'`);
     }
 
     // Lifecycle hook: onRecordBeforeDelete
@@ -696,19 +681,13 @@ export class RecordService {
     const col = await this.schemaService.getCollectionOrThrow(collectionName);
     const dialect = this.db.dialect;
 
-    if (auth?.isApiKey) {
-      if (!hasScope(auth, col.name, 'export') && !hasScope(auth, col.name, 'read')) {
-        throw new ForbiddenError(`API Key missing required scope for '${col.name}:export'`);
-      }
-    }
-
     const ruleAllowedFields = this.buildRuleAllowedFields(col);
     const clientFilterAllowedFields = this.buildClientFilterAllowedFields(col, auth);
 
-    // Rule check: listRule & row-level scope extraction
-    const listRuleResult = this.ruleEngine.buildListFilter(col.listRule, { auth, query: options }, ruleAllowedFields);
+    // Central PoLP & RLS policy check for export
+    const listRuleResult = await this.authz.authorizeCollectionList(auth, col, options, ruleAllowedFields, 'export');
     if (!listRuleResult.allowed) {
-      throw new ForbiddenError(`You are not allowed to export records from '${collectionName}'`);
+      throw new ForbiddenError(listRuleResult.reason || `You are not allowed to export records from '${collectionName}'`);
     }
 
     const searchTerm = typeof options.search === 'string' ? options.search.trim() : '';
@@ -864,15 +843,10 @@ export class RecordService {
     }
     const dialect = this.db.dialect;
 
-    if (auth?.isApiKey) {
-      if (!hasScope(auth, col.name, 'import') && !hasScope(auth, col.name, 'write')) {
-        throw new ForbiddenError(`API Key missing required scope for '${col.name}:import'`);
-      }
-    }
-
-    // Rule check: createRule
-    if (!this.ruleEngine.evaluate(col.createRule, { auth })) {
-      throw new ForbiddenError(`You are not allowed to create records in '${collectionName}'`);
+    // Central PoLP & RLS policy check for import (coarse gate first, then per-row below for filtered policies)
+    const importGate = await this.authz.authorizeCollectionRecord(auth, col, 'import', { coarseOnly: true });
+    if (!importGate.allowed) {
+      throw new ForbiddenError(importGate.reason || `You are not allowed to import records into '${collectionName}'`);
     }
 
     if (!Array.isArray(records) || records.length === 0) {
@@ -903,6 +877,10 @@ export class RecordService {
       }
 
       try {
+        const rowImportDecision = await this.authz.authorizeCollectionRecord(auth, col, 'import', { data });
+        if (!rowImportDecision.allowed) {
+          throw new ForbiddenError(rowImportDecision.reason || `Row ${rowNumber}: not allowed to import record`);
+        }
         let safeId: string | undefined;
         try {
           safeId = RecordValidator.validateRecordId(data.id);

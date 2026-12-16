@@ -347,20 +347,13 @@ export class ExternalOidcVerifier {
         ? payload[actorKey]
         : undefined;
 
-    const isAdminByRole =
-      Array.isArray(this.oidcConfig.adminRoles) &&
-      this.oidcConfig.adminRoles.some((r) => roles.includes(r));
-    const isAdminByScope =
-      Array.isArray(this.oidcConfig.adminScopes) &&
-      this.oidcConfig.adminScopes.some((s) => scopes.includes(s));
-
     return {
       id: subject,
       subject,
       email,
       collection: this.oidcConfig.profileCollection || '_external_oidc',
       tokenKey: payload.jti ? String(payload.jti) : '',
-      isAdmin: Boolean(isAdminByRole || isAdminByScope),
+      isAdmin: false, // App-level admin elevation is evaluated centrally via _access_policies (app:admin)
       isSuperAdmin: false, // External tenant IdPs can NEVER escalate to host super-admin
       isTenantScoped: true,
       authProvider: 'external_oidc',

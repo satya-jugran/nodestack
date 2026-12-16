@@ -29,6 +29,7 @@ describe('CSV & JSON Import / Export Integration Tests', () => {
     app.schema.createCollection({
       name: 'products',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         { id: 'f_description', name: 'description', type: 'text' },
@@ -42,11 +43,14 @@ describe('CSV & JSON Import / Export Integration Tests', () => {
         },
         { id: 'f_metadata', name: 'metadata', type: 'json' },
       ],
-      listRule: '', // public list
-      viewRule: '', // public view
-      createRule: '', // public create
-      updateRule: '', // public update
-      deleteRule: '', // public delete
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Products Import/Export',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'products',
+      actions: ['list', 'view', 'create', 'update', 'delete', 'import', 'export'],
+      rowScope: 'all',
     });
   });
 

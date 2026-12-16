@@ -96,20 +96,18 @@ describe('Starter Templates / Recipes Tests', () => {
       expect(app.templates.get('unknown_template')).toBeUndefined();
     });
 
-    it('should dynamically derive category/product access rules from STORE_MANAGER_EMAIL', () => {
+    it('should dynamically derive category/product access policies from STORE_MANAGER_EMAIL', () => {
       const originalEnv = process.env.STORE_MANAGER_EMAIL;
       try {
         process.env.STORE_MANAGER_EMAIL = 'custom.admin@mystore.io';
         const ecom = app.templates.get('ecommerce')!;
-        const catDto = ecom.collections.find((c) => c.name === 'categories')!.dto;
-        const prodDto = ecom.collections.find((c) => c.name === 'products')!.dto;
+        const catPol = ecom.policies?.find((p) => p.id === 'pol_ecom_categories_manager');
+        const prodPol = ecom.policies?.find((p) => p.id === 'pol_ecom_products_manager');
 
-        expect(catDto.createRule).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(catDto.updateRule).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(catDto.deleteRule).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(prodDto.createRule).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(prodDto.updateRule).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(prodDto.deleteRule).toBe('@request.auth.email = "custom.admin@mystore.io"');
+        expect(catPol?.condition).toBe('@request.auth.email = "custom.admin@mystore.io"');
+        expect(catPol?.actions).toEqual(['create', 'update', 'delete']);
+        expect(prodPol?.condition).toBe('@request.auth.email = "custom.admin@mystore.io"');
+        expect(prodPol?.actions).toEqual(['create', 'update', 'delete']);
       } finally {
         if (originalEnv === undefined) {
           delete process.env.STORE_MANAGER_EMAIL;
@@ -236,8 +234,7 @@ describe('Starter Templates / Recipes Tests', () => {
             sqlite: 'SELECT id, name, price FROM products',
           },
         },
-        listRule: '',
-        viewRule: '',
+        rlsEnabled: true,
       });
 
       let caught: any;

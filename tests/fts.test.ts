@@ -20,6 +20,14 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       dataDir: testDataDir,
       port: PORT,
     });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public FTS Test Collections',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: '*',
+      actions: ['list', 'view', 'create', 'update', 'delete', 'export'],
+      rowScope: 'all',
+    });
   });
 
   afterEach(async () => {
@@ -63,11 +71,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     it('should automatically index records on insert via AFTER INSERT trigger', async () => {
       app.schema.createCollection({
         name: 'articles',
-        listRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
-        viewRule: '',
+        rlsEnabled: true,
         schema: [
           { id: 'f1', name: 'title', type: 'text' },
           { id: 'f2', name: 'body', type: 'text' },
@@ -90,11 +94,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     it('should automatically update FTS index on update via AFTER UPDATE trigger', async () => {
       app.schema.createCollection({
         name: 'notes',
-        listRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
-        viewRule: '',
+        rlsEnabled: true,
         schema: [
           { id: 'f1', name: 'title', type: 'text' },
           { id: 'f2', name: 'content', type: 'text' },
@@ -127,11 +127,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     it('should automatically delete FTS row on delete via AFTER DELETE trigger', async () => {
       app.schema.createCollection({
         name: 'todos',
-        listRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
-        viewRule: '',
+        rlsEnabled: true,
         schema: [{ id: 'f1', name: 'task', type: 'text' }],
       });
 
@@ -180,11 +176,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     it('should migrate FTS table and triggers when collection is renamed', async () => {
       const col = app.schema.createCollection({
         name: 'draft_posts',
-        listRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
-        viewRule: '',
+        rlsEnabled: true,
         schema: [{ id: 'f1', name: 'title', type: 'text' }],
       });
 
@@ -209,11 +201,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     it('should recreate FTS table and triggers when collection ftsLanguage or ftsTokenizer option changes', async () => {
       const col = app.schema.createCollection({
         name: 'multilingual_posts',
-        listRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
-        viewRule: '',
+        rlsEnabled: true,
         options: { ftsLanguage: 'english' },
         schema: [{ id: 'f1', name: 'title', type: 'text' }],
       });
@@ -430,11 +418,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     beforeEach(async () => {
       app.schema.createCollection({
         name: 'posts',
-        listRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
-        viewRule: '',
+        rlsEnabled: true,
         schema: [
           { id: 'f1', name: 'title', type: 'text' },
           { id: 'f2', name: 'content', type: 'text' },
@@ -702,11 +686,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       // Create a collection with user fields named 'score' and 'snippetLength'
       app.schema.createCollection({
         name: 'scored_articles',
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
+        rlsEnabled: true,
         schema: [
           { id: 'fa1', name: 'title', type: 'text' },
           { id: 'fa2', name: 'content', type: 'text' },
@@ -757,11 +737,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       // Create a collection with a user-defined 'rank' field
       app.schema.createCollection({
         name: 'ranked_players',
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
+        rlsEnabled: true,
         schema: [
           { id: 'fp1', name: 'name', type: 'text' },
           { id: 'fp2', name: 'bio', type: 'text' },
@@ -836,9 +812,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       // Collection with only number and boolean fields (no text, email, or url fields)
       app.schema.createCollection({
         name: 'sensor_metrics',
-        listRule: '',
-        viewRule: '',
-        createRule: '',
+        rlsEnabled: true,
         schema: [
           { id: 'f1', name: 'sensor_id', type: 'number' },
           { id: 'f2', name: 'reading', type: 'number' },
@@ -911,8 +885,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
           { id: 'f_title', name: 'title', type: 'text', required: true },
           { id: 'f_body', name: 'body', type: 'text' },
         ],
-        listRule: '',
-        createRule: '',
+        rlsEnabled: true,
       });
 
       await app.records.create('articles', {
@@ -946,8 +919,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
           { id: 'f_title', name: 'title', type: 'text', required: true },
           { id: 'f_content', name: 'content', type: 'text' },
         ],
-        listRule: '',
-        createRule: '',
+        rlsEnabled: true,
       });
 
       await app.records.create('notes', {
@@ -986,8 +958,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
           { id: 'f_title', name: 'title', type: 'text', required: true },
           { id: 'f_body', name: 'body', type: 'text' },
         ],
-        listRule: '',
-        createRule: '',
+        rlsEnabled: true,
       });
 
       await app.records.create('docs', {

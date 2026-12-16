@@ -6,7 +6,7 @@ import { CollectionModel } from '../schema/models/Collection';
 import { RecordSanitizer } from '../records/RecordSanitizer';
 import { AppError, ForbiddenError, UnauthorizedError } from '../core/errors/AppError';
 import { hashSecret, verifySecret } from '../core/crypto/secret';
-import { hasScope } from '../auth/ApiKeyService';
+import type { AuthorizationService } from '../authz/AuthorizationService';
 
 export type RealtimeAuthRevalidator = (auth: any) => boolean | Promise<boolean>;
 
@@ -44,7 +44,8 @@ export class RealtimeService {
 
   constructor(
     private ruleEngine: RuleEngine,
-    private schemaService: SchemaService
+    private schemaService: SchemaService,
+    private authz?: AuthorizationService
   ) {
     // Send keepalive pings every 25 seconds
     this.heartbeatInterval = setInterval(() => {
@@ -53,6 +54,10 @@ export class RealtimeService {
     if (this.heartbeatInterval && typeof this.heartbeatInterval.unref === 'function') {
       this.heartbeatInterval.unref();
     }
+  }
+
+  public setAuthorizationService(authz: AuthorizationService): void {
+    this.authz = authz;
   }
 
   public setAuthValidator(validator?: RealtimeAuthRevalidator): void {
@@ -117,7 +122,7 @@ export class RealtimeService {
     const client = this.clients.get(clientId);
     if (!client) return false;
 
-    const finishSetSubscriptions = (): boolean => {
+    const finishSetSubscriptions = async (): Promise<boolean> => {
       if (client.auth) {
         if (!callerAuth) {
           throw new UnauthorizedError('Authentication is required to manage subscriptions for this realtime client');
@@ -145,14 +150,20 @@ export class RealtimeService {
         const trimmed = sub.trim();
         if (!trimmed) continue;
 
-        if (client.auth?.isApiKey) {
+        if (!client.auth?.isAdmin && this.authz) {
           const parsed = this.parseSubscriptionTopic(trimmed);
-          if (!parsed.isGlobalWildcard) {
-            const requiredAction = parsed.isRecordSpecific ? 'view' : 'list';
-            if (!parsed.collectionName || !hasScope(client.auth, parsed.collectionName, requiredAction)) {
-              throw new ForbiddenError(
-                `API Key missing required scope for '${parsed.collectionName || trimmed}:${requiredAction}'`
-              );
+          if (!parsed.isGlobalWildcard && parsed.collectionName) {
+            const col = await Promise.resolve(this.schemaService.getCollection(parsed.collectionName));
+            if (col) {
+              const requiredAction = parsed.isRecordSpecific ? 'view' : 'list';
+              const decision = await this.authz.authorizeCollectionRecord(client.auth, col, requiredAction, {
+                coarseOnly: true,
+              });
+              if (!decision.allowed) {
+                throw new ForbiddenError(
+                  decision.reason || `Not allowed to subscribe to '${parsed.collectionName}'`
+                );
+              }
             }
           }
         }
@@ -489,22 +500,17 @@ export class RealtimeService {
         if (!isValid || !this.clients.has(client.id)) {
           continue;
         }
-
-        if (client.auth.isApiKey) {
-          const hasReadScope =
-            (matchesWildcard && hasScope(client.auth, collectionName, 'list')) ||
-            (matchesRecord && hasScope(client.auth, collectionName, 'view'));
-          if (!hasReadScope) {
-            continue;
-          }
-        }
       }
 
-      // Check viewRule permission for this client
-      const canView = this.ruleEngine.evaluate(collection.viewRule, {
-        auth: client.auth,
-        record,
-      });
+      // Check central PoLP & RLS view permission for this client
+      let canView = Boolean(client.auth?.isAdmin);
+      if (!canView && this.authz) {
+        const requiredAction = matchesRecord ? 'view' : 'view';
+        const decision = await this.authz.authorizeCollectionRecord(client.auth, collection, requiredAction, {
+          record,
+        });
+        canView = decision.allowed;
+      }
 
       if (!canView) continue;
 

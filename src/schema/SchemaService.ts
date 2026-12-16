@@ -7,7 +7,13 @@ import { AppError, ConflictError, NotFoundError } from '../core/errors/AppError'
 import { FtsService, isReservedFtsFieldName } from '../records/FtsService';
 import { ViewQueryValidator } from './ViewQueryValidator';
 import { ViewSchemaDiff, ViewSchemaInferrer } from './ViewSchemaInferrer';
-import { RuleEngine } from '../rules/RuleEngine';
+
+export interface CollectionPolicyLifecycleHooks {
+  onCollectionDeletedSync?: (name: string) => void;
+  onCollectionDeleted?: (name: string) => Promise<void>;
+  onCollectionRenamedSync?: (oldName: string, newName: string) => void;
+  onCollectionRenamed?: (oldName: string, newName: string) => Promise<void>;
+}
 
 class PreviewRollbackSignal<T> extends Error {
   constructor(public readonly result: T) {
@@ -19,8 +25,13 @@ export class SchemaService {
   private schemaMutationQueue: Promise<void> = Promise.resolve();
   private serializedStorage = new AsyncLocalStorage<boolean>();
   private pendingSerializedOps = 0;
+  private policyHooks?: CollectionPolicyLifecycleHooks;
 
   constructor(private db: DatabaseService, private ftsService?: FtsService) {}
+
+  public setPolicyLifecycleHooks(hooks: CollectionPolicyLifecycleHooks): void {
+    this.policyHooks = hooks;
+  }
 
   /**
    * Serializes async schema operations (such as file cleanup + collection drops or concurrent HTTP/CLI mutations)
@@ -178,11 +189,7 @@ export class SchemaService {
         id: f.id || `f_${crypto.randomBytes(4).toString('hex')}`,
       }));
 
-      const effectiveListRule = dto.listRule !== undefined ? dto.listRule : null;
-      const effectiveViewRule = dto.viewRule !== undefined ? dto.viewRule : null;
-      const effectiveCreateRule = type === 'view' ? null : (dto.createRule !== undefined ? dto.createRule : null);
-      const effectiveUpdateRule = type === 'view' ? null : (dto.updateRule !== undefined ? dto.updateRule : null);
-      const effectiveDeleteRule = type === 'view' ? null : (dto.deleteRule !== undefined ? dto.deleteRule : null);
+      const effectiveRlsEnabled = Boolean(dto.rlsEnabled);
 
       return {
         isSystem,
@@ -193,11 +200,7 @@ export class SchemaService {
         indexes,
         options,
         schema,
-        effectiveListRule,
-        effectiveViewRule,
-        effectiveCreateRule,
-        effectiveUpdateRule,
-        effectiveDeleteRule,
+        effectiveRlsEnabled,
       };
     };
 
@@ -211,11 +214,7 @@ export class SchemaService {
         indexes,
         options,
         schema,
-        effectiveListRule,
-        effectiveViewRule,
-        effectiveCreateRule,
-        effectiveUpdateRule,
-        effectiveDeleteRule,
+        effectiveRlsEnabled,
       } = prepareCreateParams();
 
       let validatedViewQuery: string | undefined;
@@ -241,7 +240,6 @@ export class SchemaService {
             existingCollections: existingCols,
             overrides: dto.schema,
           }) as SchemaField[];
-          this.assertViewRulesValid(cleanName, effectiveListRule, effectiveViewRule, finalSchema, 'create');
         } else {
           // 1. Create SQL table
           this.createSqlTable(cleanName, type, schema);
@@ -250,8 +248,8 @@ export class SchemaService {
         // 2. Insert into _collections
         this.db.prepareSync(`
           INSERT INTO _collections (
-            id, name, type, system, schema, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, created, updated
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           id,
           cleanName,
@@ -259,11 +257,7 @@ export class SchemaService {
           isSystem ? 1 : 0,
           JSON.stringify(finalSchema),
           JSON.stringify(indexes),
-          effectiveListRule,
-          effectiveViewRule,
-          effectiveCreateRule,
-          effectiveUpdateRule,
-          effectiveDeleteRule,
+          effectiveRlsEnabled ? 1 : 0,
           JSON.stringify(options),
           now,
           now
@@ -291,11 +285,7 @@ export class SchemaService {
         indexes,
         options,
         schema,
-        effectiveListRule,
-        effectiveViewRule,
-        effectiveCreateRule,
-        effectiveUpdateRule,
-        effectiveDeleteRule,
+        effectiveRlsEnabled,
       } = prepareCreateParams();
 
       const existing = await Promise.resolve(this.getCollection(cleanName));
@@ -317,7 +307,6 @@ export class SchemaService {
             existingCollections: existingCols,
             overrides: dto.schema,
           });
-          this.assertViewRulesValid(cleanName, effectiveListRule, effectiveViewRule, finalSchema, 'create');
         } else {
           // 1. Create SQL table
           await this.createSqlTable(cleanName, type, schema);
@@ -326,8 +315,8 @@ export class SchemaService {
         // 2. Insert into _collections
         await this.db.prepare(`
           INSERT INTO _collections (
-            id, name, type, system, schema, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, created, updated
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           id,
           cleanName,
@@ -335,11 +324,7 @@ export class SchemaService {
           isSystem ? 1 : 0,
           JSON.stringify(finalSchema),
           JSON.stringify(indexes),
-          effectiveListRule,
-          effectiveViewRule,
-          effectiveCreateRule,
-          effectiveUpdateRule,
-          effectiveDeleteRule,
+          effectiveRlsEnabled ? 1 : 0,
           JSON.stringify(options),
           now,
           now
@@ -399,11 +384,7 @@ export class SchemaService {
         }
 
         return this.createCollection({
-          listRule: '',
-          viewRule: '',
-          createRule: '',
-          updateRule: '',
-          deleteRule: '',
+          rlsEnabled: false,
           ...dto,
           name: cleanName,
           system: true,
@@ -522,11 +503,7 @@ export class SchemaService {
           deleteIncompatible,
         } = this.resolveUpdateDependencyPlan(current, dto, cleanNewName, initialAllCols, force, cascade);
 
-        const listRule = dto.listRule !== undefined ? dto.listRule : current.listRule;
-        const viewRule = dto.viewRule !== undefined ? dto.viewRule : current.viewRule;
-        const createRule = current.type === 'view' ? null : (dto.createRule !== undefined ? dto.createRule : current.createRule);
-        const updateRule = current.type === 'view' ? null : (dto.updateRule !== undefined ? dto.updateRule : current.updateRule);
-        const deleteRule = current.type === 'view' ? null : (dto.deleteRule !== undefined ? dto.deleteRule : current.deleteRule);
+        const rlsEnabled = dto.rlsEnabled !== undefined ? Boolean(dto.rlsEnabled) : current.rlsEnabled;
         const optionsVal = dto.options !== undefined ? dto.options : current.options;
         const indexes = dto.indexes !== undefined ? dto.indexes : current.indexes;
 
@@ -554,7 +531,6 @@ export class SchemaService {
             overrides: dto.schema !== undefined ? dto.schema : current.schema,
             ignoreMissingOverrides: dto.schema === undefined,
           }) as SchemaField[];
-          this.assertViewRulesValid(targetName, listRule, viewRule, newSchema);
         } else {
           if (cleanNewName && cleanNewName !== current.name) {
             if (this.ftsService) {
@@ -574,11 +550,7 @@ export class SchemaService {
             name = ?,
             schema = ?,
             indexes = ?,
-            listRule = ?,
-            viewRule = ?,
-            createRule = ?,
-            updateRule = ?,
-            deleteRule = ?,
+            rlsEnabled = ?,
             options = ?,
             updated = ?
           WHERE id = ?
@@ -586,15 +558,15 @@ export class SchemaService {
           targetName,
           JSON.stringify(newSchema),
           JSON.stringify(indexes),
-          listRule,
-          viewRule,
-          createRule,
-          updateRule,
-          deleteRule,
+          rlsEnabled ? 1 : 0,
           JSON.stringify(optionsVal),
           now,
           current.id
         );
+
+        if (targetName !== current.name) {
+          this.policyHooks?.onCollectionRenamedSync?.(current.name, targetName);
+        }
 
         const updated = this.getCollectionOrThrow(current.id);
         if (this.ftsService && updated.type !== 'view') {
@@ -647,11 +619,7 @@ export class SchemaService {
         this.validateSchemaFields(dto.schema, current.type);
       }
 
-      const listRule = dto.listRule !== undefined ? dto.listRule : current.listRule;
-      const viewRule = dto.viewRule !== undefined ? dto.viewRule : current.viewRule;
-      const createRule = current.type === 'view' ? null : (dto.createRule !== undefined ? dto.createRule : current.createRule);
-      const updateRule = current.type === 'view' ? null : (dto.updateRule !== undefined ? dto.updateRule : current.updateRule);
-      const deleteRule = current.type === 'view' ? null : (dto.deleteRule !== undefined ? dto.deleteRule : current.deleteRule);
+      const rlsEnabled = dto.rlsEnabled !== undefined ? Boolean(dto.rlsEnabled) : current.rlsEnabled;
       const optionsVal = dto.options !== undefined ? dto.options : current.options;
       const indexes = dto.indexes !== undefined ? dto.indexes : current.indexes;
 
@@ -687,7 +655,6 @@ export class SchemaService {
             overrides: dto.schema !== undefined ? dto.schema : current.schema,
             ignoreMissingOverrides: dto.schema === undefined,
           });
-          this.assertViewRulesValid(targetName, listRule, viewRule, newSchema);
         } else {
           if (cleanNewName && cleanNewName !== current.name) {
             if (this.ftsService) {
@@ -707,11 +674,7 @@ export class SchemaService {
             name = ?,
             schema = ?,
             indexes = ?,
-            listRule = ?,
-            viewRule = ?,
-            createRule = ?,
-            updateRule = ?,
-            deleteRule = ?,
+            rlsEnabled = ?,
             options = ?,
             updated = ?
           WHERE id = ?
@@ -719,15 +682,15 @@ export class SchemaService {
           targetName,
           JSON.stringify(newSchema),
           JSON.stringify(indexes),
-          listRule,
-          viewRule,
-          createRule,
-          updateRule,
-          deleteRule,
+          rlsEnabled ? 1 : 0,
           JSON.stringify(optionsVal),
           now,
           current.id
         );
+
+        if (targetName !== current.name) {
+          await this.policyHooks?.onCollectionRenamed?.(current.name, targetName);
+        }
 
         const updated = await this.getCollectionOrThrow(current.id);
         if (this.ftsService && updated.type !== 'view') {
@@ -799,6 +762,7 @@ export class SchemaService {
           for (const dep of [...dependents].reverse()) {
             this.db.execSync(this.db.dialect.dropViewIfExists(dep.name));
             this.db.prepareSync('DELETE FROM _collections WHERE id = ?').run(dep.id);
+            this.policyHooks?.onCollectionDeletedSync?.(dep.name);
           }
         }
         if (this.ftsService && current.type !== 'view') {
@@ -809,6 +773,7 @@ export class SchemaService {
           : this.db.dialect.dropTableIfExists(current.name);
         this.db.execSync(dropSql);
         this.db.prepareSync('DELETE FROM _collections WHERE id = ?').run(current.id);
+        this.policyHooks?.onCollectionDeletedSync?.(current.name);
       });
     };
 
@@ -823,6 +788,7 @@ export class SchemaService {
           for (const dep of [...dependents].reverse()) {
             await this.db.exec(this.db.dialect.dropViewIfExists(dep.name));
             await this.db.prepare('DELETE FROM _collections WHERE id = ?').run(dep.id);
+            await this.policyHooks?.onCollectionDeleted?.(dep.name);
           }
         }
         if (this.ftsService && current.type !== 'view') {
@@ -840,6 +806,7 @@ export class SchemaService {
           throw err;
         }
         await this.db.prepare('DELETE FROM _collections WHERE id = ?').run(current.id);
+        await this.policyHooks?.onCollectionDeleted?.(current.name);
       });
     };
 
@@ -959,8 +926,7 @@ export class SchemaService {
         const existing = existingCols.find((c) => c.name === cleanViewName && c.type === 'view');
         if (!existing) return {};
         const schemaDiff = ViewSchemaInferrer.diffSchemas(existing.schema, inferred);
-        const ruleWarnings = this.collectViewRuleWarnings(existing.listRule, existing.viewRule, inferred);
-        return { schemaDiff, ruleWarnings };
+        return { schemaDiff, ruleWarnings: [] as string[] };
       };
 
       type PreviewResult = {
@@ -1113,36 +1079,6 @@ export class SchemaService {
     }
 
     return validatedActive;
-  }
-
-  private collectViewRuleWarnings(
-    listRule: string | null | undefined,
-    viewRule: string | null | undefined,
-    newSchema: SchemaField[]
-  ): string[] {
-    const allowed = new Set(newSchema.map((f) => f.name));
-    const warnings: string[] = [];
-    for (const [label, rule] of [['listRule', listRule], ['viewRule', viewRule]] as const) {
-      for (const ref of RuleEngine.extractReferencedFields(rule)) {
-        if (!allowed.has(ref)) {
-          warnings.push(`${label} references missing column '${ref}'`);
-        }
-      }
-    }
-    return warnings;
-  }
-
-  private assertViewRulesValid(
-    viewName: string,
-    listRule: string | null | undefined,
-    viewRule: string | null | undefined,
-    newSchema: SchemaField[],
-    operation: 'create' | 'update' = 'update'
-  ): void {
-    const warnings = this.collectViewRuleWarnings(listRule, viewRule, newSchema);
-    if (warnings.length > 0) {
-      throw new AppError(`Cannot ${operation} view '${viewName}': ${warnings.join('; ')}`, 400);
-    }
   }
 
   private validateSchemaFields(schema: SchemaField[], type?: string): void {
@@ -1934,7 +1870,6 @@ export class SchemaService {
           overrides: dep.schema,
           ignoreMissingOverrides: true,
         }) as SchemaField[];
-        this.assertViewRulesValid(dep.name, dep.listRule, dep.viewRule, nextSchema);
         this.db
           .prepareSync('UPDATE _collections SET schema = ?, options = ?, updated = ? WHERE id = ?')
           .run(JSON.stringify(nextSchema), JSON.stringify(nextOptions), now, dep.id);
@@ -2008,7 +1943,6 @@ export class SchemaService {
           overrides: dep.schema,
           ignoreMissingOverrides: true,
         });
-        this.assertViewRulesValid(dep.name, dep.listRule, dep.viewRule, nextSchema);
         await this.db
           .prepare('UPDATE _collections SET schema = ?, options = ?, updated = ? WHERE id = ?')
           .run(JSON.stringify(nextSchema), JSON.stringify(nextOptions), now, dep.id);
@@ -2045,11 +1979,7 @@ export class SchemaService {
       system: Boolean(row.system),
       schema: typeof row.schema === 'string' ? JSON.parse(row.schema || '[]') : row.schema || [],
       indexes: typeof row.indexes === 'string' ? JSON.parse(row.indexes || '[]') : row.indexes || [],
-      listRule: row.listRule,
-      viewRule: row.viewRule,
-      createRule: row.createRule,
-      updateRule: row.updateRule,
-      deleteRule: row.deleteRule,
+      rlsEnabled: Boolean(row.rlsEnabled),
       options: typeof row.options === 'string' ? JSON.parse(row.options || '{}') : row.options || {},
       created: row.created,
       updated: row.updated,

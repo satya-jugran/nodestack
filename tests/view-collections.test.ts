@@ -24,6 +24,7 @@ import { RealtimeService } from '../src/realtime/RealtimeService';
 import { MockDataService } from '../src/records/MockDataService';
 import { FileStorageService } from '../src/files/FileStorageService';
 import { ForbiddenError } from '../src/core/errors/AppError';
+import { AuthorizationService } from '../src/authz/AuthorizationService';
 
 describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
   const testDir = path.resolve(__dirname, `../.test_view_collections_${Date.now()}`);
@@ -34,6 +35,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
   let ruleEngine: RuleEngine;
   let eventBus: EventBus;
   let realtime: RealtimeService;
+  let authz: AuthorizationService;
 
   beforeEach(async () => {
     if (fs.existsSync(testDir)) {
@@ -48,8 +50,18 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
     schema = new SchemaService(db, fts);
     ruleEngine = new RuleEngine();
     eventBus = new EventBus();
-    realtime = new RealtimeService(ruleEngine, schema);
-    records = new RecordService(db, schema, ruleEngine, eventBus, realtime, undefined, fts);
+    authz = new AuthorizationService(db, schema, ruleEngine);
+    await authz.createPolicy({
+      id: 'pol_view_test_public_read',
+      name: 'Public Read RLS Collections',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: '*',
+      actions: ['list', 'view', 'export'],
+      rowScope: 'all',
+    });
+    realtime = new RealtimeService(ruleEngine, schema, authz);
+    records = new RecordService(db, schema, ruleEngine, eventBus, realtime, undefined, fts, authz);
   });
 
   afterEach(async () => {
@@ -365,7 +377,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'f_vip', name: 'is_vip', type: 'bool' },
           { id: 'f_tier', name: 'tier', type: 'select', options: { values: ['free', 'pro', 'enterprise'] } },
         ],
-        listRule: '',
+        rlsEnabled: true,
         viewRule: '',
       });
 
@@ -379,7 +391,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'f_meta', name: 'meta', type: 'json' },
           { id: 'f_ordered', name: 'ordered_at', type: 'date' },
         ],
-        listRule: '',
+        rlsEnabled: true,
         viewRule: '',
       });
 
@@ -425,9 +437,19 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
     });
 
     it('infers join column types (including relation, select, email, bool, json, date) and supports expand & rules', async () => {
+      await authz.deletePolicy('pol_view_test_public_read');
+      await authz.createPolicy({
+        name: 'Customers Public Read',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'customers',
+        actions: ['list', 'view'],
+        rowScope: 'all',
+      });
       const viewCol = await schema.createCollection({
         name: 'order_details',
         type: 'view',
+        rlsEnabled: true,
         options: {
           viewQueries: {
             sqlite: `
@@ -447,14 +469,28 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: 'customer = @request.auth.id || paid = true',
-        viewRule: 'paid = true',
+      });
+      await authz.createPolicy({
+        name: 'Order Details List Policy',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'order_details',
+        actions: ['list'],
+        rowScope: 'filtered',
+        condition: 'customer = @request.auth.id || paid = true',
+      });
+      await authz.createPolicy({
+        name: 'Order Details View Policy',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'order_details',
+        actions: ['view'],
+        rowScope: 'filtered',
+        condition: 'paid = true',
       });
 
       expect(viewCol.type).toBe('view');
-      expect(viewCol.createRule).toBeNull();
-      expect(viewCol.updateRule).toBeNull();
-      expect(viewCol.deleteRule).toBeNull();
+      expect(viewCol.rlsEnabled).toBe(true);
 
       const fieldMap = new Map(viewCol.schema.map((f) => [f.name, f]));
       expect(fieldMap.get('customer')?.type).toBe('relation');
@@ -482,7 +518,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const searchRes = await records.getList('order_details', { search: 'Alice' });
       expect(searchRes.totalItems).toBe(2);
 
-      await expect(records.getOne('order_details', 'ord_3')).rejects.toThrow(/not allowed/i);
+      await expect(records.getOne('order_details', 'ord_3')).rejects.toThrow(/denied|not allowed/i);
       const oneRes = await records.getOne('order_details', 'ord_1');
       expect(oneRes.customer_name).toBe('Alice');
     });
@@ -504,7 +540,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
         viewRule: '',
       });
 
@@ -542,18 +578,17 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(schema.getCollection('broken_view')).toBeUndefined();
     });
 
-    it('enforces Rule Safeguard and reports Schema Diff when editing an existing view', async () => {
+    it('enforces Policy Safeguard and reports Schema Diff when editing an existing view', async () => {
       await schema.createCollection({
         name: 'guarded_view',
         type: 'view',
+        rlsEnabled: true,
         options: {
           viewQueries: { sqlite: 'SELECT id, amount, paid FROM orders' },
         },
-        listRule: 'paid = true',
-        viewRule: 'paid = true',
       });
 
-      // Preview removing 'paid' shows diff + ruleWarnings
+      // Preview removing 'paid' shows schemaDiff
       const preview = await schema.previewViewQuery({
         name: 'guarded_view',
         viewQueries: { sqlite: 'SELECT id, amount FROM orders' },
@@ -562,7 +597,6 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(preview.valid).toBe(true);
       expect(preview.schemaDiff?.removed.map((c) => c.name)).toEqual(['paid']);
       expect(preview.schemaDiff?.hasBreakingChanges).toBe(true);
-      expect(preview.ruleWarnings?.length).toBeGreaterThan(0);
 
       // Inactive dialect preview runs static validation only
       const pgPreview = await schema.previewViewQuery({
@@ -573,45 +607,56 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(pgPreview.valid).toBe(true);
       expect(pgPreview.staticOnly).toBe(true);
 
-      // Saving an edit that drops 'paid' without updating listRule/viewRule is blocked
-      expect(() =>
-        schema.updateCollection('guarded_view', {
-          options: { viewQueries: { sqlite: 'SELECT id, amount FROM orders' } },
-        })
-      ).toThrow(/listRule references missing column 'paid'/i);
-
-      // Updating the rules in the same PATCH succeeds
+      // Updating the view query succeeds
       const updated = await schema.updateCollection('guarded_view', {
         options: { viewQueries: { sqlite: 'SELECT id, amount FROM orders' } },
-        listRule: 'amount > 0',
-        viewRule: '',
       });
       expect(updated.schema.map((f) => f.name)).toEqual(['id', 'amount']);
+
+      // Creating a policy condition referencing dropped 'paid' column is rejected
+      await expect(
+        authz.createPolicy({
+          name: 'Invalid Paid Policy',
+          subjectType: 'public',
+          resourceType: 'collection',
+          resourceName: 'guarded_view',
+          actions: ['list'],
+          rowScope: 'filtered',
+          condition: 'paid = true',
+        })
+      ).rejects.toThrow(/missing|unknown|not found|column|field/i);
     });
 
-    it('rejects view creation when listRule or viewRule references a missing column (sync)', () => {
-      expect(() =>
-        schema.createCollection({
-          name: 'bad_list_rule_view',
-          type: 'view',
-          options: { viewQueries: { sqlite: 'SELECT id, amount FROM orders' } },
-          listRule: 'missing_col = 1',
-        })
-      ).toThrow(/Cannot create view 'bad_list_rule_view': listRule references missing column 'missing_col'/i);
-      expect(schema.getCollection('bad_list_rule_view')).toBeUndefined();
-      expect(() => db.allSync('SELECT * FROM "bad_list_rule_view"')).toThrow();
+    it('rejects view policy creation when condition references a missing column', async () => {
+      await schema.createCollection({
+        name: 'validated_policy_view',
+        type: 'view',
+        rlsEnabled: true,
+        options: { viewQueries: { sqlite: 'SELECT id, amount FROM orders' } },
+      });
 
-      expect(() =>
-        schema.createCollection({
-          name: 'bad_view_rule_view',
-          type: 'view',
-          options: { viewQueries: { sqlite: 'SELECT id, amount FROM orders' } },
-          listRule: 'amount > 0',
-          viewRule: "ghost_col != ''",
+      await expect(
+        authz.createPolicy({
+          name: 'Bad View Policy',
+          subjectType: 'public',
+          resourceType: 'collection',
+          resourceName: 'validated_policy_view',
+          actions: ['list'],
+          rowScope: 'filtered',
+          condition: 'missing_col = 1',
         })
-      ).toThrow(/Cannot create view 'bad_view_rule_view': viewRule references missing column 'ghost_col'/i);
-      expect(schema.getCollection('bad_view_rule_view')).toBeUndefined();
-      expect(() => db.allSync('SELECT * FROM "bad_view_rule_view"')).toThrow();
+      ).rejects.toThrow(/missing_col/i);
+
+      await expect(
+        authz.createPolicy({
+          name: 'Bad View Write Action',
+          subjectType: 'public',
+          resourceType: 'collection',
+          resourceName: 'validated_policy_view',
+          actions: ['create'],
+          rowScope: 'all',
+        })
+      ).rejects.toThrow(/read-only/i);
     });
 
     it('enforces read-only 405 on create, update, delete, importRecords, and MockDataService', async () => {
@@ -636,7 +681,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'dynamic_view',
         type: 'view',
         options: { viewQueries: { sqlite: 'SELECT id, amount FROM orders' } },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const updated = await schema.updateCollection('dynamic_view', {
@@ -685,7 +730,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'members',
         type: 'auth',
         schema: [{ id: 'f_nick', name: 'nickname', type: 'text' }],
-        listRule: '',
+        rlsEnabled: true,
         viewRule: '',
       });
 
@@ -714,7 +759,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id AS row_id, nickname, email AS member_email, LOWER(email) AS lower_email FROM members',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
         viewRule: '',
       });
 
@@ -745,7 +790,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT m.id AS uid, m.nickname, m.email AS contact_email, m.emailVisibility AS vis FROM members m',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const anonVisList = await records.getList('member_contacts_with_vis', { sort: 'nickname' });
@@ -784,13 +829,22 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(previewLeak.error).toMatch(/wildcard/i);
     });
 
-    it('enforces row-level listRules on authEmail view columns and auth email columns while still blocking client filter probing', async () => {
+    it('enforces row-level policies on authEmail view columns and auth email columns while still blocking client filter probing', async () => {
+      await authz.deletePolicy('pol_view_test_public_read');
       await schema.createCollection({
         name: 'auth_customers',
         type: 'auth',
+        rlsEnabled: true,
         schema: [{ id: 'f_nick', name: 'nickname', type: 'text' }],
-        listRule: 'email = @request.auth.email',
-        viewRule: 'email = @request.auth.email',
+      });
+      const authColPol = await authz.createPolicy({
+        name: 'Auth Customers Email Owner',
+        subjectType: 'authenticated',
+        resourceType: 'collection',
+        resourceName: 'auth_customers',
+        actions: ['list', 'view', 'export'],
+        rowScope: 'filtered',
+        condition: 'email = @request.auth.email',
       });
 
       const alice = await records.create('auth_customers', {
@@ -820,18 +874,26 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       await schema.createCollection({
         name: 'auth_customer_orders_view',
         type: 'view',
+        rlsEnabled: true,
         options: {
           viewQueries: {
             sqlite: 'SELECT id AS uid, nickname, email AS customer_email FROM auth_customers',
           },
         },
-        listRule: 'customer_email = @request.auth.email',
-        viewRule: 'customer_email = @request.auth.email',
+      });
+      const viewPol = await authz.createPolicy({
+        name: 'Auth Customer Orders View Owner',
+        subjectType: 'authenticated',
+        resourceType: 'collection',
+        resourceName: 'auth_customer_orders_view',
+        actions: ['list', 'view', 'export'],
+        rowScope: 'filtered',
+        condition: 'customer_email = @request.auth.email',
       });
 
       const aliceAuth = { id: alice.id, email: 'alice@example.com' };
 
-      // 1. View ownership listRule: Alice gets only her row (not 403), both in getList and exportRecords
+      // 1. View ownership policy: Alice gets only her row (not 403), both in getList and exportRecords
       const aliceViewList = await records.getList('auth_customer_orders_view', {}, aliceAuth);
       expect(aliceViewList.totalItems).toBe(1);
       expect(aliceViewList.items.map((r) => r.uid)).toEqual([alice.id]);
@@ -840,7 +902,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const aliceExportItems = JSON.parse(aliceViewExport.data);
       expect(aliceExportItems.map((r: any) => r.uid)).toEqual([alice.id]);
 
-      // Valid client filter composes with authEmail listRule
+      // Valid client filter composes with authEmail policy
       const aliceFilteredView = await records.getList('auth_customer_orders_view', { filter: "nickname = 'Alice'" }, aliceAuth);
       expect(aliceFilteredView.totalItems).toBe(1);
       expect(aliceFilteredView.items[0].uid).toBe(alice.id);
@@ -862,9 +924,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(adminViewList.totalItems).toBe(1);
       expect(adminViewList.items[0].uid).toBe(bob.id);
 
-      // 2. View negative listRule on authEmail column must filter out banned row (never fail-open)
-      await schema.updateCollection('auth_customer_orders_view', {
-        listRule: 'customer_email != "banned@example.com"',
+      // 2. View negative policy on authEmail column must filter out banned row (never fail-open)
+      await authz.updatePolicy(viewPol.id, {
+        condition: 'customer_email != "banned@example.com"',
       });
 
       const nonAdminNegView = await records.getList('auth_customer_orders_view', { sort: 'nickname' }, aliceAuth);
@@ -879,7 +941,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         records.getList('auth_customer_orders_view', { filter: "customer_email = 'banned@example.com'" }, aliceAuth)
       ).rejects.toThrow(/Invalid filter field/i);
 
-      // 3. Auth collection listRules on 'email' (ownership + negative) work for non-admins while blocking ?filter=email
+      // 3. Auth collection policies on 'email' (ownership + negative) work for non-admins while blocking ?filter=email
       const aliceAuthList = await records.getList('auth_customers', {}, aliceAuth);
       expect(aliceAuthList.items.map((r) => r.id)).toEqual([alice.id]);
 
@@ -890,8 +952,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         records.getList('auth_customers', { filter: "email = 'bob@example.com'" }, aliceAuth)
       ).rejects.toThrow(/Invalid filter field 'email'/i);
 
-      await schema.updateCollection('auth_customers', {
-        listRule: 'email != "banned@example.com"',
+      await authz.updatePolicy(authColPol.id, {
+        condition: 'email != "banned@example.com"',
       });
 
       const nonAdminNegAuth = await records.getList('auth_customers', { sort: 'nickname' }, aliceAuth);
@@ -910,7 +972,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'market_users',
         type: 'auth',
         schema: [{ id: 'f_handle', name: 'handle', type: 'text' }],
-        listRule: '',
+        rlsEnabled: true,
       });
       await schema.createCollection({
         name: 'market_deals',
@@ -919,7 +981,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'f_buyer', name: 'buyer_id', type: 'text', required: true },
           { id: 'f_seller', name: 'seller_id', type: 'text', required: true },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const buyer = await records.create('market_users', {
@@ -965,7 +1027,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const buyerEmailField = dealView.schema.find((f) => f.name === 'buyer_email');
@@ -1017,7 +1079,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       const partialSellerField = partialView.schema.find((f) => f.name === 'seller_email');
       expect(partialSellerField?.options?.authEmail).toBe(true);
@@ -1045,7 +1107,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       const coalescedField = coalescedView.schema.find((f) => f.name === 'contact');
       expect(coalescedField?.options?.authEmail).toBe(true);
@@ -1066,7 +1128,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'cte_users',
         type: 'auth',
         schema: [{ id: 'f_nick', name: 'nick', type: 'text' }],
-        listRule: '',
+        rlsEnabled: true,
       });
       await schema.createCollection({
         name: 'cte_orders',
@@ -1075,7 +1137,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'f_buyer', name: 'buyer_id', type: 'text', required: true },
           { id: 'f_seller', name: 'seller_id', type: 'text', required: true },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const u1 = await records.create('cte_users', {
@@ -1103,7 +1165,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'WITH u AS (SELECT id, email AS contact FROM cte_users) SELECT id, contact FROM u',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       const cteContact = cteBasic.schema.find((f) => f.name === 'contact');
       expect(cteContact?.options?.authEmail).toBe(true);
@@ -1130,7 +1192,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       expect(cteSelfJoin.schema.find((f) => f.name === 'b_mail')?.options?.authIdField).toBe('b_id');
       expect(cteSelfJoin.schema.find((f) => f.name === 's_mail')?.options?.authIdField).toBe('s_id');
@@ -1147,7 +1209,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT sub.id, sub.contact FROM (SELECT id, email AS contact FROM cte_users) sub',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       expect((await records.getList('v_derived_users', {})).items.every((r) => r.contact === undefined)).toBe(true);
       await expect(records.getList('v_derived_users', { filter: "contact = 'cte1@example.com'" })).rejects.toThrow(/Invalid filter field/i);
@@ -1161,7 +1223,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT o.id, (SELECT u.email FROM cte_users u WHERE u.id = o.buyer_id) AS buyer_email FROM cte_orders o',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       const scalarEmailField = scalarView.schema.find((f) => f.name === 'buyer_email');
       expect(scalarEmailField?.options?.authEmail).toBe(true);
@@ -1179,7 +1241,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT o.id AS id, v.contact AS mail FROM cte_orders o JOIN v_cte_basic v ON v.id = o.seller_id',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       const nestedMail = nestedView.schema.find((f) => f.name === 'mail');
       expect(nestedMail?.options?.authEmail).toBe(true);
@@ -1192,19 +1254,19 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'union_users',
         type: 'auth',
         schema: [],
-        listRule: '',
+        rlsEnabled: true,
       });
       await schema.createCollection({
         name: 'union_members',
         type: 'auth',
         schema: [],
-        listRule: '',
+        rlsEnabled: true,
       });
       await schema.createCollection({
         name: 'union_guests',
         type: 'base',
         schema: [{ id: 'f_gname', name: 'name', type: 'text', required: true }],
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const uu = await records.create('union_users', {
@@ -1230,7 +1292,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, name FROM union_guests UNION ALL SELECT id, email FROM union_users',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       const nameField = unionView.schema.find((f) => f.name === 'name');
       expect(nameField?.options?.authEmail).toBe(true);
@@ -1252,7 +1314,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, email FROM union_users UNION ALL SELECT id, email FROM union_members',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       const multiEmailField = multiAuthUnion.schema.find((f) => f.name === 'email');
       expect(multiEmailField?.options?.authEmail).toBe(true);
@@ -1269,7 +1331,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, email, 1 AS vis FROM union_users UNION ALL SELECT id, email, emailVisibility AS vis FROM union_users',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       expect(spoofVisUnion.schema.find((f) => f.name === 'email')?.options?.authEmailVisibilityField).toBeUndefined();
       expect((await records.getList('v_union_spoof_vis', {})).items.every((r) => r.email === undefined)).toBe(true);
@@ -1283,7 +1345,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, 1 AS emailVisibility, email FROM union_users',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       expect(spoofSingleVis.schema.find((f) => f.name === 'email')?.options?.authEmailVisibilityField).toBeUndefined();
       expect((await records.getList('v_literal_vis', {})).items[0].email).toBeUndefined();
@@ -1309,7 +1371,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             },
           },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
       const contactOverride = overrideAttempt.schema.find((f) => f.name === 'contact');
       expect(contactOverride?.options?.authEmail).toBe(true);
@@ -1325,7 +1387,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, LOWER(email) FROM union_users',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
       const exprCol = unaliasedExpr.schema.find((f) => f.name !== 'id');
       expect(exprCol?.options?.authEmail).toBe(true);
@@ -1543,7 +1605,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const buyerEmailSchema = dealsView.schema.find((f) => f.name === 'buyer_email');
@@ -1597,7 +1659,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const partialSellerField = partialView.schema.find((f) => f.name === 'seller_email');
@@ -1643,7 +1705,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'WITH u AS (SELECT id, email AS contact FROM users) SELECT id, contact FROM u',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const cteField = cteView.schema.find((f) => f.name === 'contact');
@@ -1683,7 +1745,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const bMail = chainedView.schema.find((f) => f.name === 'buyer_mail');
@@ -1729,7 +1791,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const anonRes = await records.getList('derived_and_scalar_view', {});
@@ -1787,7 +1849,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, name FROM guests UNION ALL SELECT id, email FROM users',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const nameField = unionView.schema.find((f) => f.name === 'name');
@@ -1817,7 +1879,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             `,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const spoofMail = spoofedUnion.schema.find((f) => f.name === 'email');
@@ -1836,7 +1898,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, email FROM users UNION ALL SELECT id, email FROM partners',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const multiMail = multiAuthUnion.schema.find((f) => f.name === 'email');
@@ -1891,7 +1953,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             },
           },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const litEmailField = litSpoofView.schema.find((f) => f.name === 'email');
@@ -1911,7 +1973,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, email AS mail FROM users',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const validOuterView = await schema.createCollection({
@@ -1922,7 +1984,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: `SELECT sn.target_id AS id, iv.mail FROM inner_user_view iv JOIN spoof_notes sn ON iv.id = '${victim.id}'`,
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const outerMailField = validOuterView.schema.find((f) => f.name === 'mail');
@@ -1951,7 +2013,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT id, LOWER(email) FROM users',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const exprField = unaliasedView.schema.find((f) => f.name !== 'id');
@@ -1988,7 +2050,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT a.id AS author, COUNT(art.id) AS article_count FROM authors a LEFT JOIN articles art ON art.author = a.id GROUP BY a.id',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const ts = TypeGenerator.generateFromCollections(schema.getAllCollections());
@@ -2010,7 +2072,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'items',
         type: 'base',
         schema: [{ id: 'f_price', name: 'price', type: 'number', required: true }],
-        listRule: '',
+        rlsEnabled: true,
       });
       await records.create('items', { id: 'i1', price: 10 }, { isAdmin: true });
       await records.create('items', { id: 'i2', price: 20 }, { isAdmin: true });
@@ -2019,7 +2081,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'item_totals',
         type: 'view',
         options: { viewQueries: { sqlite: 'SELECT COUNT(*) AS cnt, SUM(price) AS sum_price FROM items' } },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const analytics = new AnalyticsService(db, new ConfigService({ dataDir: testDir }), schema, realtime);
@@ -2076,7 +2138,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'products',
         type: 'base',
         schema: [{ id: 'f_price', name: 'price', type: 'number', required: true }],
-        listRule: '',
+        rlsEnabled: true,
       });
       await records.create('products', { id: 'p1', price: 15 }, { isAdmin: true });
 
@@ -2085,7 +2147,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'valid_view_1',
         type: 'view',
         options: { viewQueries: { sqlite: 'SELECT id, price FROM products' } },
-        listRule: '',
+        rlsEnabled: true,
       });
 
       // View 2 has drifted stored schema in _collections (simulating cross-dialect drift during migration)
@@ -2093,7 +2155,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         name: 'drifted_view_2',
         type: 'view',
         options: { viewQueries: { sqlite: 'SELECT id, price FROM products' } },
-        listRule: '',
+        rlsEnabled: true,
       });
       const corruptedSchema = JSON.stringify([
         { id: 'id', name: 'id', type: 'text', required: true },
@@ -2127,7 +2189,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'f_link', name: 'homepage', type: 'text' },
           { id: 'f_secret', name: 'internal_note', type: 'text' },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
       await records.create(
         'override_items',
@@ -2166,7 +2228,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             options: { hidden: true },
           },
         ],
-        listRule: '',
+        rlsEnabled: true,
         viewRule: '',
       });
       expect(created.schema.find((f) => f.name === 'payload')).toMatchObject({
@@ -2174,9 +2236,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         type: 'json',
       });
 
-      // 1. Rule-only PATCH omitting schema & options
+      // 1. Metadata-only PATCH omitting schema & options
       const afterRulePatch = await schema.updateCollection('override_view', {
-        listRule: '@request.auth.id != "" || id != ""',
+        rlsEnabled: true,
       });
       expect(afterRulePatch.options).toMatchObject({ customMeta: { owner: 'analytics', pinned: true } });
       expect(afterRulePatch.schema.find((f) => f.name === 'payload')).toMatchObject({
@@ -2304,7 +2366,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             { id: 'ov_state', name: 'state', type: 'select', options: { values: ['open', 'closed'] } },
             { id: 'ov_site', name: 'website', type: 'url' },
           ],
-          listRule: '',
+          rlsEnabled: true,
           viewRule: '',
         });
 
@@ -2402,27 +2464,24 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           schema: [{ id: 'f1', name: 'amount', type: 'number' }],
         });
 
+        await asyncSchema.createCollection({
+          name: 'async_policy_view',
+          type: 'view',
+          rlsEnabled: true,
+          options: { viewQueries: { mssql: 'SELECT id, amount FROM async_orders' } },
+        });
+        const asyncAuthz = new AuthorizationService(asyncDb, asyncSchema, ruleEngine);
         await expect(
-          asyncSchema.createCollection({
-            name: 'async_bad_rule_view',
-            type: 'view',
-            options: { viewQueries: { mssql: 'SELECT id, amount FROM async_orders' } },
-            listRule: 'missing_col = 1',
+          asyncAuthz.createPolicy({
+            name: 'Async Bad View Policy',
+            subjectType: 'public',
+            resourceType: 'collection',
+            resourceName: 'async_policy_view',
+            actions: ['list'],
+            rowScope: 'filtered',
+            condition: 'missing_col = 1',
           })
-        ).rejects.toThrow(/Cannot create view 'async_bad_rule_view': listRule references missing column 'missing_col'/i);
-        expect(await asyncSchema.getCollection('async_bad_rule_view')).toBeUndefined();
-        expect(() => innerDriver.prepare('SELECT * FROM "async_bad_rule_view"').all()).toThrow();
-
-        await expect(
-          asyncSchema.createCollection({
-            name: 'async_bad_view_rule_view',
-            type: 'view',
-            options: { viewQueries: { mssql: 'SELECT id, amount FROM async_orders' } },
-            listRule: 'amount > 0',
-            viewRule: "ghost_col != ''",
-          })
-        ).rejects.toThrow(/Cannot create view 'async_bad_view_rule_view': viewRule references missing column 'ghost_col'/i);
-        expect(await asyncSchema.getCollection('async_bad_view_rule_view')).toBeUndefined();
+        ).rejects.toThrow(/missing_col/i);
       } finally {
         await asyncDb.close();
       }
@@ -2519,21 +2578,17 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             system: params[3],
             schema: params[4],
             indexes: params[5],
-            listRule: params[6],
-            viewRule: params[7],
-            createRule: params[8],
-            updateRule: params[9],
-            deleteRule: params[10],
-            options: params[11],
-            created: params[12],
-            updated: params[13],
+            rlsEnabled: params[6],
+            options: params[7],
+            created: params[8],
+            updated: params[9],
           };
           collections.set(String(rec.name), rec);
           return { rows: [], rowCount: 1 };
         }
 
         if (/^UPDATE\s+["\[]?_collections["\]]?\s+SET/i.test(trimmed)) {
-          const targetId = params[11];
+          const targetId = params[7];
           for (const [k, existing] of collections.entries()) {
             if (existing.id === targetId) {
               collections.set(k, {
@@ -2542,13 +2597,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
                 system: params[1],
                 schema: params[2],
                 indexes: params[3],
-                listRule: params[4],
-                viewRule: params[5],
-                createRule: params[6],
-                updateRule: params[7],
-                deleteRule: params[8],
-                options: params[9],
-                updated: params[10],
+                rlsEnabled: params[4],
+                options: params[5],
+                updated: params[6],
               });
             }
           }
@@ -2690,7 +2741,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'f_mail', name: 'contact_mail', type: 'text' },
           { id: 'f_occurred', name: 'occurred_at', type: 'date' },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
       await records.create(
         'mig_events',
@@ -2751,7 +2802,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'ov_link', name: 'homepage', type: 'url' },
           { id: 'ov_mail', name: 'contact_mail', type: 'email', options: { hidden: true } },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const pgTarget = createSimulatedTargetDriver({
@@ -2888,7 +2939,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'f_title', name: 'title', type: 'text', required: true },
           { id: 'f_price', name: 'price', type: 'number', required: true },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
       await records.create('remig_items', { id: 'r1', title: 'Item 1', price: 25 }, { isAdmin: true });
 
@@ -2899,7 +2950,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           customTag: 'v1',
           viewQueries: { sqlite: 'SELECT id, title FROM remig_items' },
         },
-        listRule: '',
+        rlsEnabled: true,
         viewRule: '',
       });
 
@@ -2908,28 +2959,26 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), targetDriver);
 
         const initialMeta = targetDriver
-          .prepareSync("SELECT schema, options, listRule, viewRule FROM _collections WHERE name = 'remig_view'")
+          .prepareSync("SELECT schema, options, rlsEnabled FROM _collections WHERE name = 'remig_view'")
           .get<any>();
         expect(JSON.parse(initialMeta.schema).map((f: any) => f.name)).toEqual(['id', 'title']);
         expect(JSON.parse(initialMeta.options)).toMatchObject({ customTag: 'v1' });
-        expect(initialMeta.listRule).toBe('');
-        expect(initialMeta.viewRule).toBe('');
+        expect(Boolean(initialMeta.rlsEnabled)).toBe(true);
 
-        // Update source view SQL, schema override, options, and rules, then re-migrate onto same target
+        // Update source view SQL, schema override, options, and rlsEnabled, then re-migrate onto same target
         await schema.updateCollection('remig_view', {
           options: {
             customTag: 'v2',
             viewQueries: { sqlite: 'SELECT id, title, price FROM remig_items' },
           },
           schema: [{ id: 'custom_title_id', name: 'title', type: 'url' }],
-          listRule: 'price > 0',
-          viewRule: '@request.auth.id != ""',
+          rlsEnabled: false,
         });
 
         await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), targetDriver);
 
         const updatedMeta = targetDriver
-          .prepareSync("SELECT schema, options, listRule, viewRule FROM _collections WHERE name = 'remig_view'")
+          .prepareSync("SELECT schema, options, rlsEnabled FROM _collections WHERE name = 'remig_view'")
           .get<any>();
         const updatedSchema = JSON.parse(updatedMeta.schema);
         expect(updatedSchema.map((f: any) => [f.name, f.type])).toEqual([
@@ -2942,8 +2991,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           customTag: 'v2',
           viewQueries: { sqlite: 'SELECT id, title, price FROM remig_items' },
         });
-        expect(updatedMeta.listRule).toBe('price > 0');
-        expect(updatedMeta.viewRule).toBe('@request.auth.id != ""');
+        expect(Boolean(updatedMeta.rlsEnabled)).toBe(false);
 
         const targetRows = targetDriver.prepareSync('SELECT id, title, price FROM remig_view').all();
         expect(targetRows).toEqual([{ id: 'r1', title: 'Item 1', price: 25 }]);
@@ -2965,7 +3013,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           { id: 'f_region', name: 'region', type: 'text', required: true },
           { id: 'f_amount', name: 'amount', type: 'number', required: true },
         ],
-        listRule: '',
+        rlsEnabled: true,
       });
 
       const regions = ['zeta', 'alpha', 'delta', 'beta', 'epsilon'];
@@ -2985,7 +3033,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
             sqlite: 'SELECT region, SUM(amount) AS total_amount, COUNT(*) AS entry_count FROM sales_ledger GROUP BY region',
           },
         },
-        listRule: '',
+        rlsEnabled: true,
         viewRule: '',
       });
 
@@ -3015,7 +3063,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         const mockSchema: any = {
           getCollectionOrThrow: async () => viewCol,
         };
-        const dialectRecords = new RecordService(mockDb, mockSchema, ruleEngine, eventBus, realtime, undefined, fts);
+        const dialectRecords = new RecordService(mockDb, mockSchema, ruleEngine, eventBus, realtime, undefined, fts, authz);
         await dialectRecords.getList('region_totals', { page: 2, perPage: 2 });
 
         if (dialect.name === 'mssql') {
@@ -3034,7 +3082,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         id: 'col_view_auth_email_first',
         name: 'user_spend_summary',
         type: 'view',
-        listRule: '',
+        rlsEnabled: true,
         schema: [
           { id: 'f_mail', name: 'contact_email', type: 'email', options: { authEmail: true, authCollection: 'users' } },
           { id: 'f_tier', name: 'tier', type: 'text' },
@@ -3060,7 +3108,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         eventBus,
         realtime,
         undefined,
-        fts
+        fts,
+        authz
       );
       await anonRecords.getList('user_spend_summary', { page: 1, perPage: 10 });
       expect(anonSql).toContain('ORDER BY [tier] ASC');

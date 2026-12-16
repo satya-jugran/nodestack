@@ -250,29 +250,44 @@ describe('RuleBuilder', () => {
         const col = app.schema.createCollection({
           name: 'articles',
           type: 'base',
+          rlsEnabled: true,
           schema: [
             { id: 'f_title', name: 'title', type: 'text' },
             { id: 'f_author', name: 'author', type: 'text' },
           ],
-          listRule,
-          viewRule: listRule,
-          createRule,
-          updateRule: createRule,
-          deleteRule,
         });
 
-        expect(col.listRule).toBe('');
-        expect(col.createRule).toBe('@request.auth.id != ""');
-        expect(col.deleteRule).toBeNull();
+        expect(col.rlsEnabled).toBe(true);
+        expect(listRule).toBe('');
+        expect(createRule).toBe('@request.auth.id != ""');
+        expect(deleteRule).toBeNull();
+
+        await app.authz.createPolicy({
+          name: 'Articles Public Read',
+          subjectType: 'public',
+          resourceType: 'collection',
+          resourceName: 'articles',
+          actions: ['list', 'view'],
+          rowScope: 'all',
+        });
+        await app.authz.createPolicy({
+          name: 'Articles Auth Create Update',
+          subjectType: 'authenticated',
+          resourceType: 'collection',
+          resourceName: 'articles',
+          actions: ['create', 'update'],
+          rowScope: 'filtered',
+          condition: createRule!,
+        });
 
         // Test 1: Anonymous user can list
         const list = await app.records.getList('articles');
         expect(list.items).toEqual([]);
 
-        // Test 2: Anonymous user cannot create (createRule is auth only)
+        // Test 2: Anonymous user cannot create (only authenticated policy exists)
         await expect(
           app.records.create('articles', { title: 'First Article' }, undefined)
-        ).rejects.toThrow(/not allowed to create/);
+        ).rejects.toThrow(/no policy grants|not allowed/i);
 
         // Test 3: Authenticated user can create
         const authUser = { id: 'usr_writer_1', email: 'writer@test.com' };
@@ -284,10 +299,10 @@ describe('RuleBuilder', () => {
         expect(created.id).toBeDefined();
         expect(created.title).toBe('First Article');
 
-        // Test 4: Authenticated non-admin user cannot delete (deleteRule is admin only)
+        // Test 4: Authenticated non-admin user cannot delete (no delete policy -> admin only)
         await expect(
           app.records.delete('articles', created.id, authUser)
-        ).rejects.toThrow(/not allowed to delete/);
+        ).rejects.toThrow(/no policy grants|not allowed/i);
 
         // Test 5: Admin can delete
         const adminUser = { id: 'adm_1', email: 'admin@test.com', isAdmin: true };

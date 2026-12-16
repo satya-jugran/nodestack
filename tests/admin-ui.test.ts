@@ -130,7 +130,8 @@ describe('AdminUIService', () => {
     expect(html).toBeDefined();
     expect(html).toContain('NodeStack — Admin Dashboard');
     expect(html).toContain('const state =');
-    expect(html).toContain('API Access Rules');
+    expect(html).toContain('Row-Level Security');
+    expect(html).toContain('Access Policies');
   });
 
   it('should include in-context Plugin Tester Drawer in bundled HTML', () => {
@@ -834,81 +835,26 @@ describe('Schema Designer & Visual Rules Builder (schema.js & rules.js)', () => 
     });
   });
 
-  describe('Natural-Language Rule Summaries', () => {
-    it('should display human-readable translation beneath active preset for Public, Auth, and Admin', () => {
-      const { doc } = createSchemaAndRulesDOM();
+  describe('Collection PoLP Row-Level Security Section', () => {
+    it('should render RLS toggle and Manage Policies link for collections', () => {
+      const { doc, win } = createSchemaAndRulesDOM();
+      win.state.activeCollection.rlsEnabled = false;
+      win.renderAccessRulesSection(win.state.activeCollection);
 
-      // listRule is '' -> Public
-      const listCard = doc.getElementById('rule-card-list');
-      expect(listCard).not.toBeNull();
-      expect(listCard?.textContent).toContain('Anyone can read this without authentication (unrestricted).');
+      const wrapper = doc.getElementById('access-rules-container-wrapper');
+      expect(wrapper?.textContent).toContain('Row-Level Security');
+      expect(wrapper?.textContent).toContain('Admin Only');
+      expect(wrapper?.textContent).toContain('Manage Policies');
 
-      // createRule is '@request.auth.id != ""' -> Auth
-      const createCard = doc.getElementById('rule-card-create');
-      expect(createCard).not.toBeNull();
-      expect(createCard?.textContent).toContain('Only logged-in users with a valid token can access.');
+      const rlsToggle = doc.getElementById('schema-rls-enabled') as HTMLInputElement;
+      expect(rlsToggle).not.toBeNull();
+      expect(rlsToggle.checked).toBe(false);
 
-      // deleteRule is null -> Admin
-      const deleteCard = doc.getElementById('rule-card-delete');
-      expect(deleteCard).not.toBeNull();
-      expect(deleteCard?.textContent).toContain('Restricted strictly to superuser admins.');
-    });
-
-    it('should update human-readable translation dynamically when switching presets', () => {
-      const { doc } = createSchemaAndRulesDOM();
-
-      // deleteRule starts as Admin
-      const deleteCard = doc.getElementById('rule-card-delete') as HTMLElement;
-      const summaryEl = deleteCard.querySelector('#rule-preset-summary-delete');
-      expect(summaryEl?.textContent).toContain('Restricted strictly to superuser admins.');
-
-      // Click Public preset button
-      const publicBtn = deleteCard.querySelector('button[onclick*="\'delete\', \'public\'"]') as HTMLButtonElement;
-      expect(publicBtn).not.toBeNull();
-      publicBtn.click();
-
-      // Translation updates to Public with action-aware wording on delete card
-      const updatedDeleteCard = doc.getElementById('rule-card-delete') as HTMLElement;
-      const updatedSummary = updatedDeleteCard.querySelector('#rule-preset-summary-delete');
-      expect(updatedSummary?.textContent).toContain('Anyone can delete records without authentication (unrestricted).');
-
-      // Banner on delete card also uses action-aware wording
-      const bannerEl = updatedDeleteCard.querySelector('.rule-status-banner.public');
-      expect(bannerEl?.textContent).toContain('Anyone can delete records without authentication (unrestricted).');
-
-      // Click Auth preset button
-      const authBtn = updatedDeleteCard.querySelector('button[onclick*="\'delete\', \'auth\'"]') as HTMLButtonElement;
-      authBtn.click();
-
-      const authCard = doc.getElementById('rule-card-delete') as HTMLElement;
-      const authSummary = authCard.querySelector('#rule-preset-summary-delete');
-      expect(authSummary?.textContent).toContain('Only logged-in users with a valid token can access.');
-    });
-
-    it('should use action-aware wording across create, update, and delete rule cards', () => {
-      const { win, doc } = createSchemaAndRulesDOM();
-
-      // Create card set to Public
-      win.setRulePreset('create', 'public');
-      const createCard = doc.getElementById('rule-card-create');
-      expect(createCard?.textContent).toContain('Anyone can create records without authentication (unrestricted).');
-      expect(createCard?.querySelector('.rule-status-banner.public')?.textContent).toContain('Anyone can create records without authentication (unrestricted).');
-
-      // Update card set to Public
-      win.setRulePreset('update', 'public');
-      const updateCard = doc.getElementById('rule-card-update');
-      expect(updateCard?.textContent).toContain('Anyone can update records without authentication (unrestricted).');
-      expect(updateCard?.querySelector('.rule-status-banner.public')?.textContent).toContain('Anyone can update records without authentication (unrestricted).');
-
-      // Delete card set to Public
-      win.setRulePreset('delete', 'public');
-      const deleteCard = doc.getElementById('rule-card-delete');
-      expect(deleteCard?.textContent).toContain('Anyone can delete records without authentication (unrestricted).');
-      expect(deleteCard?.querySelector('.rule-status-banner.public')?.textContent).toContain('Anyone can delete records without authentication (unrestricted).');
-
-      // List & View cards use read wording
-      const listCard = doc.getElementById('rule-card-list');
-      expect(listCard?.textContent).toContain('Anyone can read this without authentication (unrestricted).');
+      // Enable RLS dynamically updates badge
+      rlsToggle.checked = true;
+      rlsToggle.dispatchEvent(new win.Event('change'));
+      expect(win.state.activeCollection.rlsEnabled).toBe(true);
+      expect(doc.getElementById('access-rules-container-wrapper')?.textContent).toContain('RLS Enabled');
     });
   });
 });
@@ -1955,6 +1901,20 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
           json: () => Promise.resolve({ items: win.state.apps }),
         });
       }
+      if (url.includes('/api/auth/policies')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ items: [], totalItems: 0 }),
+        });
+      }
+      if (url.includes('/api/auth/permissions')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ scopes: [], roles: [], summary: { totalPolicies: 0, enabledPolicies: 0, uniqueScopes: 0, uniqueRoles: 0 } }),
+        });
+      }
       if (url.includes('/api-keys')) {
         return Promise.resolve({
           ok: true,
@@ -1972,8 +1932,9 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     await win.selectNav('auth', false);
     expect(doc.getElementById('page-view-auth')?.style.display).toBe('block');
     expect(doc.getElementById('auth-tab-identity')?.classList.contains('active')).toBe(true);
+    expect(doc.getElementById('auth-tab-policies')).not.toBeNull();
     expect(doc.getElementById('page-view-auth')?.textContent).toContain('_identities');
-    expect(doc.getElementById('page-view-auth')?.textContent).toContain('@request.auth.identityId');
+    expect(doc.getElementById('page-view-auth')?.textContent).toContain('Central Access Policies');
 
     expect((doc.getElementById('auth-page-auth-mode-external') as HTMLInputElement).checked).toBe(true);
     expect((doc.getElementById('auth-page-oidc-issuer') as HTMLInputElement).value).toBe('https://auth.example.com/p1');
@@ -1991,14 +1952,14 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(errEl?.textContent).toContain('Issuer URL');
     expect(patchedBody).toBeNull();
 
-    // Restore valid issuer and add adminScopes -> PATCH preserves [REDACTED] introspection secret
+    // Restore valid issuer -> PATCH preserves [REDACTED] introspection secret and unexposed OIDC fields
     (doc.getElementById('auth-page-oidc-issuer') as HTMLInputElement).value = 'https://auth.example.com/p1';
-    (doc.getElementById('auth-page-oidc-admin-scopes') as HTMLInputElement).value = 'app:admin, crm:admin';
+    expect(doc.getElementById('auth-page-oidc-admin-scopes')).toBeNull();
+    expect(doc.getElementById('auth-page-oidc-admin-roles')).toBeNull();
     await win.handleAuthPageSave({ preventDefault: () => {} });
 
     expect(patchedUrl).toBe('/api/apps/my-oidc-app');
     expect(patchedBody.authMode).toBe('external_oidc');
-    expect(patchedBody.authConfig.oidc.adminScopes).toEqual(['app:admin', 'crm:admin']);
     expect(patchedBody.authConfig.oidc.introspection.clientSecret).toBe('[REDACTED]');
     expect(patchedBody.authConfig.oidc.algorithms).toEqual(['ML-DSA-65']);
     expect(patchedBody.authConfig.oidc.acceptedTokenTypes).toEqual(['at+jwt']);
@@ -2006,7 +1967,14 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(patchedBody.authConfig.oidc.clockToleranceSec).toBe(45);
     expect(patchedBody.authConfig.oidc.jwksCacheTtlSec).toBe(1200);
 
-    // Switch to Local -> sends authMode: 'local', authConfig: null
+    // Switch to Policies sub-tab inside Authentication
+    win.switchAuthSubTab('policies', false);
+    expect(doc.getElementById('auth-tab-policies')?.classList.contains('active')).toBe(true);
+    expect(doc.getElementById('auth-policies-mount')).not.toBeNull();
+    expect(doc.getElementById('btn-new-policy')).not.toBeNull();
+
+    // Switch back to Identity and switch to Local -> sends authMode: 'local', authConfig: null
+    win.switchAuthSubTab('identity', false);
     patchedBody = null;
     (doc.getElementById('auth-page-auth-mode-local') as HTMLInputElement).checked = true;
     win.onAppAuthModeChange('auth-page', 'local');

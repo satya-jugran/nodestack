@@ -19,15 +19,19 @@ describe('File Storage and Upload Integration Test', () => {
     app.schema.createCollection({
       name: 'documents',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         { id: 'f_file', name: 'file', type: 'file', required: false },
       ],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Documents Access',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'documents',
+      actions: ['list', 'view', 'create', 'update', 'delete', 'import', 'export'],
+      rowScope: 'all',
     });
   });
 

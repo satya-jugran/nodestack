@@ -26,15 +26,19 @@ describe('Latency & Chaos Simulation (For Testing Frontend States)', () => {
     app.schema.createCollection({
       name: 'posts',
       type: 'base',
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         { id: 'f_body', name: 'body', type: 'text' },
       ],
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Posts Access',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'posts',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
     });
 
     // Seed test post
@@ -583,9 +587,16 @@ describe('Latency & Chaos Simulation (For Testing Frontend States)', () => {
       prodApp.schema.createCollection({
         name: 'articles',
         type: 'base',
-        listRule: '',
-        createRule: '',
+        rlsEnabled: true,
         schema: [{ id: 'f_title', name: 'title', type: 'text' }],
+      });
+      await prodApp.defaultApp.authz.createPolicy({
+        name: 'Public Prod Articles',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'articles',
+        actions: ['list', 'view', 'create'],
+        rowScope: 'all',
       });
       await prodApp.records.create('articles', { title: 'Production Article' });
 

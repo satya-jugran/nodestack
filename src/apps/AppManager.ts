@@ -240,25 +240,57 @@ export class AppManager {
             await scope.db.run('UPDATE users SET passwordHash = ? WHERE email = ?', managerHash, managerEmail);
           }
 
-          // Ensure categories, products, and manager views collection rules match configured managerEmail
+          // Ensure categories, products, and manager views use RLS + central manager policies
           const managerRule = getStoreManagerRule();
           for (const colName of ['categories', 'products']) {
             const col = await scope.schema.getCollection(colName);
-            if (col && (col.createRule !== managerRule || col.updateRule !== managerRule || col.deleteRule !== managerRule)) {
-              await scope.schema.updateCollection(col.id, {
-                createRule: managerRule,
-                updateRule: managerRule,
-                deleteRule: managerRule,
+            if (col) {
+              if (!col.rlsEnabled) {
+                await scope.schema.updateCollection(col.id, { rlsEnabled: true });
+              }
+              await scope.authz.ensureSystemPolicy({
+                id: `pol_demo_${colName}_public_read`,
+                name: `Demo ${colName} Public Read`,
+                subjectType: 'public',
+                resourceType: 'collection',
+                resourceName: colName,
+                actions: ['list', 'view'],
+                rowScope: 'all',
               });
+              await scope.authz.ensureSystemPolicy(
+                {
+                  id: `pol_demo_${colName}_manager_write`,
+                  name: `Demo ${colName} Manager Write`,
+                  subjectType: 'authenticated',
+                  resourceType: 'collection',
+                  resourceName: colName,
+                  actions: ['create', 'update', 'delete'],
+                  rowScope: 'filtered',
+                  condition: managerRule,
+                },
+                { syncIfChanged: true }
+              );
             }
           }
           for (const viewName of ['manager_order_insights', 'manager_catalog_insights']) {
             const viewCol = await scope.schema.getCollection(viewName);
-            if (viewCol && (viewCol.listRule !== managerRule || viewCol.viewRule !== managerRule)) {
-              await scope.schema.updateCollection(viewCol.id, {
-                listRule: managerRule,
-                viewRule: managerRule,
-              });
+            if (viewCol) {
+              if (!viewCol.rlsEnabled) {
+                await scope.schema.updateCollection(viewCol.id, { rlsEnabled: true });
+              }
+              await scope.authz.ensureSystemPolicy(
+                {
+                  id: `pol_demo_${viewName}_manager_read`,
+                  name: `Demo ${viewName} Manager Read`,
+                  subjectType: 'authenticated',
+                  resourceType: 'collection',
+                  resourceName: viewName,
+                  actions: ['list', 'view'],
+                  rowScope: 'filtered',
+                  condition: managerRule,
+                },
+                { syncIfChanged: true }
+              );
             }
           }
         }
@@ -273,11 +305,7 @@ export class AppManager {
           await scope.schema.createCollection({
             name: 'cart_items',
             type: 'base',
-            listRule: '@request.auth.id != "" && user = @request.auth.id',
-            viewRule: '@request.auth.id != "" && user = @request.auth.id',
-            createRule: '@request.auth.id != "" && user = @request.auth.id',
-            updateRule: '@request.auth.id != "" && user = @request.auth.id',
-            deleteRule: '@request.auth.id != "" && user = @request.auth.id',
+            rlsEnabled: true,
             schema: [
               {
                 id: 'f_cart_user',

@@ -1,23 +1,12 @@
 import { TemplateCollectionDef, TemplateSeedContext, SeedRecordResult } from '../../types';
 import { TemplateImageGenerator } from '../../TemplateImageGenerator';
-import { getStoreManagerRule } from './access';
 
 export const categoriesCollection: TemplateCollectionDef = {
   name: 'categories',
   dto: {
     name: 'categories',
     type: 'base',
-    listRule: '',
-    viewRule: '',
-    get createRule() {
-      return getStoreManagerRule();
-    },
-    get updateRule() {
-      return getStoreManagerRule();
-    },
-    get deleteRule() {
-      return getStoreManagerRule();
-    },
+    rlsEnabled: true,
     schema: [
       { id: 'f_cat_name', name: 'name', type: 'text', required: true },
       { id: 'f_cat_slug', name: 'slug', type: 'text', required: true, unique: true },

@@ -27,6 +27,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
     app.schema.createCollection({
       name: 'members',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         { id: 'f_email', name: 'email', type: 'email', required: true },
@@ -34,11 +35,15 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
         { id: 'f_bio', name: 'bio', type: 'text', required: false },
         { id: 'f_score', name: 'score', type: 'number', required: false },
       ],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+    });
+    await app.schema.updateCollection('users', { rlsEnabled: true });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Grid Collections Access',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: '*',
+      actions: ['list', 'view', 'create', 'update', 'delete', 'export'],
+      rowScope: 'all',
     });
 
     // Seed test records
@@ -209,11 +214,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
         schema: [
           { id: 'f_name', name: 'name', type: 'text', required: true },
         ],
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
+        rlsEnabled: true,
       });
 
       await app.records.create('paged_items', { name: 'Item 1' });
@@ -335,11 +336,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
         schema: [
           { id: 'f_name', name: 'name', type: 'text', required: true },
         ],
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
+        rlsEnabled: true,
       });
 
       // Seed members with hidden email (emailVisibility: false) and visible email (emailVisibility: true)
@@ -581,11 +578,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
           { id: 'f_title', name: 'title', type: 'text', required: true },
           { id: 'f_path', name: 'path', type: 'text', required: false },
         ],
-        listRule: '',
-        viewRule: '',
-        createRule: '',
-        updateRule: '',
-        deleteRule: '',
+        rlsEnabled: true,
       });
 
       await app.records.create('books', {

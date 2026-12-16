@@ -41,15 +41,19 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
     app.schema.createCollection({
       name: 'projects',
       type: 'base',
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+      rlsEnabled: true,
       schema: [
         { name: 'title', type: 'text', required: true },
         { name: 'stars', type: 'number', required: false },
       ],
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Projects Snapshots Access',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'projects',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
     });
 
     // Seed 2 initial records
@@ -483,7 +487,7 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
         createRule: '',
         schema: [{ name: 'amount', type: 'number', required: true }],
       });
-      await scope.records.create('invoices', { amount: 500 });
+      await scope.records.create('invoices', { amount: 500 }, { isAdmin: true });
 
       // Create snapshot in tenant
       const tenantSnap = await scope.snapshots.createSnapshot({

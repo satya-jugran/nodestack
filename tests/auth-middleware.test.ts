@@ -20,17 +20,23 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
     await app.start();
     serverUrl = 'http://127.0.0.1:8149';
 
-    // Create a public collection (listRule: "" allows anonymous read)
+    // Create a public collection (rlsEnabled: true + public read policy)
     await app.schema.createCollection({
       name: 'articles',
       type: 'base',
+      rlsEnabled: true,
       schema: [
-        { name: 'title', type: 'text', required: true },
-        { name: 'content', type: 'text' },
+        { id: 'f_art_title', name: 'title', type: 'text', required: true },
+        { id: 'f_art_content', name: 'content', type: 'text' },
       ],
-      listRule: '',
-      viewRule: '',
-      createRule: '@request.auth.isAdmin == true',
+    });
+    await app.authz.createPolicy({
+      name: 'Articles Public Read',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'articles',
+      actions: ['list', 'view'],
+      rowScope: 'all',
     });
 
     // Populate a test record
@@ -59,7 +65,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       const user = await app.records.create('users', {
         email: 'user1@nodestack.test',
         password: 'UserPass123!',
-      });
+      }, { id: 'adm', isAdmin: true });
       const auth = await app.auth.authenticateRecord('users', 'user1@nodestack.test', 'UserPass123!');
 
       const middleware = new AuthMiddleware(app.auth);

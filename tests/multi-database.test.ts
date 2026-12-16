@@ -1746,7 +1746,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         ftsService
       );
 
-      const listResult = await recordService.getList('articles', { search: 'hello' });
+      const listResult = await recordService.getList('articles', { search: 'hello' }, { isAdmin: true });
       expect(listResult.items.length).toBe(1);
       expect(listResult.items[0].id).toBe('art_1');
 
@@ -1804,7 +1804,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
           run: async (...params: any[]) => {
             executedQueries.push(sql);
             if (sql.includes('INSERT INTO _collections')) {
-              const [id, name, type, system, schema, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, created, updated] = params;
+              const [id, name, type, system, schema, indexes, rlsEnabled, options, created, updated] = params;
               collectionsStore.push({
                 id,
                 name,
@@ -1812,17 +1812,13 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                 system,
                 schema,
                 indexes,
-                listRule,
-                viewRule,
-                createRule,
-                updateRule,
-                deleteRule,
+                rlsEnabled,
                 options,
                 created,
                 updated,
               });
             } else if (sql.includes('UPDATE _collections SET')) {
-              const [name, schema, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, updated, id] = params;
+              const [name, schema, indexes, rlsEnabled, options, updated, id] = params;
               const idx = collectionsStore.findIndex((c) => c.id === id);
               if (idx !== -1) {
                 collectionsStore[idx] = {
@@ -1830,11 +1826,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                   name,
                   schema,
                   indexes,
-                  listRule,
-                  viewRule,
-                  createRule,
-                  updateRule,
-                  deleteRule,
+                  rlsEnabled,
                   options,
                   updated,
                 };
@@ -2411,7 +2403,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         listRule: '',
         schema: [{ name: 'title', type: 'text' }],
       });
-      await app.records.create('posts', { title: 'Cross DB Test' });
+      await app.records.create('posts', { title: 'Cross DB Test' }, { isAdmin: true });
 
       const snapshot = await app.snapshots.createSnapshot({ name: 'Dual Engine Snapshot' });
       const snapDir = path.join(app.snapshots.snapshotsDir, snapshot.id);
@@ -2712,7 +2704,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         prepare: (sql: string) => ({
           run: async (...params: any[]) => {
             if (sql.includes('INSERT INTO _collections')) {
-              const [id, name, type, system, schema, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, created, updated] = params;
+              const [id, name, type, system, schema, indexes, rlsEnabled, options, created, updated] = params;
               collectionsStore.push({
                 id,
                 name,
@@ -2720,17 +2712,13 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                 system,
                 schema,
                 indexes,
-                listRule,
-                viewRule,
-                createRule,
-                updateRule,
-                deleteRule,
+                rlsEnabled,
                 options,
                 created,
                 updated,
               });
             } else if (sql.includes('UPDATE _collections SET')) {
-              const [name, schema, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, updated, id] = params;
+              const [name, schema, indexes, rlsEnabled, options, updated, id] = params;
               const idx = collectionsStore.findIndex((c) => c.id === id);
               if (idx !== -1) {
                 collectionsStore[idx] = {
@@ -2738,11 +2726,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                   name,
                   schema,
                   indexes,
-                  listRule,
-                  viewRule,
-                  createRule,
-                  updateRule,
-                  deleteRule,
+                  rlsEnabled,
                   options,
                   updated,
                 };
@@ -3089,7 +3073,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
           active: 'true',
           newsletter: 0,
         },
-      ]);
+      ], { isAdmin: true });
 
       expect(importResult.success).toBe(true);
       expect(importResult.imported).toBe(1);
@@ -3122,8 +3106,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         });
 
         const recordService = new RecordService(db, schemaService);
-        const r1 = await recordService.create('tasks', { title: 'One', active: 'true' });
-        const r2 = await recordService.create('tasks', { title: 'Two', active: 0 });
+        const r1 = await recordService.create('tasks', { title: 'One', active: 'true' }, { isAdmin: true });
+        const r2 = await recordService.create('tasks', { title: 'Two', active: 0 }, { isAdmin: true });
 
         expect(r1.active).toBe(true);
         expect(r2.active).toBe(false);
@@ -3133,7 +3117,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         expect(raw1.active).toBe(1);
         expect(raw2.active).toBe(0);
 
-        const activeOnly = await recordService.getList('tasks', { filter: 'active = true' });
+        const activeOnly = await recordService.getList('tasks', { filter: 'active = true' }, { isAdmin: true });
         expect(activeOnly.items).toHaveLength(1);
         expect(activeOnly.items[0].id).toBe(r1.id);
 

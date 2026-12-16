@@ -1,7 +1,6 @@
 import { MissedRunPolicy } from '../cron/types';
 
 export type FlowTriggerType = 'http' | 'event' | 'manual' | 'cron';
-export type FlowAuthPolicy = 'public' | 'auth' | 'admin' | 'apiKey' | 'custom';
 export type FlowExecutionStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'timeout' | 'cancelled' | 'aborted';
 export type FlowStateType = 'Task' | 'Choice' | 'Map' | 'Loop' | 'Parallel' | 'Pass' | 'Wait' | 'Succeed' | 'Fail';
 
@@ -134,8 +133,6 @@ export interface FlowConfig {
   description?: string;
   enabled: boolean;
   triggerType: FlowTriggerType;
-  authPolicy?: FlowAuthPolicy;
-  invokeRule?: string | null;
   eventTrigger?: string | null;
   cronSchedule?: string | null;
   cronTimezone?: string | null;
@@ -243,4 +240,9 @@ export interface FlowExecutionOptions {
    * Optional query parameters for RuleEngine evaluation.
    */
   query?: Record<string, any>;
+  /**
+   * Optional audit label recorded as `actorId` on the execution record when `actor` is null/anonymous
+   * (e.g. `event:orders:create`) without granting authenticated runtime privileges.
+   */
+  auditActorId?: string;
 }

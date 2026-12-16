@@ -396,7 +396,10 @@ export class FlowEngine {
         output: currentPayload,
         durationMs: totalDuration,
         stepLogs,
-        actorId: typeof options.actor === 'string' ? options.actor : (options.actor?.id || options.actor?.email || null),
+        actorId:
+          typeof options.actor === 'string'
+            ? options.actor
+            : (options.actor?.id || options.actor?.email || options.executionOptions?.auditActorId || null),
         actor: typeof options.actor === 'object' && options.actor !== null ? options.actor : (options.actor ? { id: options.actor } : null),
         startedAt,
         finishedAt: new Date().toISOString(),
@@ -425,7 +428,10 @@ export class FlowEngine {
         errorCode,
         durationMs: totalDuration,
         stepLogs,
-        actorId: typeof options.actor === 'string' ? options.actor : (options.actor?.id || options.actor?.email || null),
+        actorId:
+          typeof options.actor === 'string'
+            ? options.actor
+            : (options.actor?.id || options.actor?.email || options.executionOptions?.auditActorId || null),
         actor: typeof options.actor === 'object' && options.actor !== null ? options.actor : (options.actor ? { id: options.actor } : null),
         startedAt,
         finishedAt: new Date().toISOString(),

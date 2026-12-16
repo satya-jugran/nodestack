@@ -34,22 +34,19 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
     app.schema.createCollection({
       name: 'authors',
       type: 'auth',
+      rlsEnabled: true,
       schema: [
         { id: 'f_name', name: 'name', type: 'text', required: true },
         { id: 'f_avatar', name: 'avatar', type: 'file' },
         { id: 'f_bio', name: 'bio', type: 'text' },
       ],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
     });
 
     // 2. Create 'articles' base collection with relation to authors
     app.schema.createCollection({
       name: 'articles',
       type: 'base',
+      rlsEnabled: true,
       schema: [
         { id: 'f_title', name: 'title', type: 'text', required: true },
         { id: 'f_price', name: 'price', type: 'number' },
@@ -69,11 +66,14 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
         { id: 'f_tags', name: 'tags', type: 'json' },
         { id: 'f_is_featured', name: 'is_featured', type: 'bool' },
       ],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Public Mock Data Collections',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: '*',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
     });
 
     // Start HTTP server for API and Client SDK tests

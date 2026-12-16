@@ -225,8 +225,8 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         deleteRule: '',
       });
 
-      await records.create('orders', { customer: 'Alice', total: 120 });
-      await records.create('orders', { customer: 'Bob', total: 80 });
+      await records.create('orders', { customer: 'Alice', total: 120 }, { isAdmin: true });
+      await records.create('orders', { customer: 'Bob', total: 80 }, { isAdmin: true });
 
       schema.createCollection({
         name: 'order_summary',
@@ -369,15 +369,15 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       const summary = schema.getCollection('order_summary')!;
       expect(summary.options?.viewQueries?.sqlite).toContain('FROM customer_orders');
 
-      const vipRows = await records.getList('vip_orders', 1, 10);
+      const vipRows = await records.getList('vip_orders', { page: 1, perPage: 10 }, { isAdmin: true });
       expect(vipRows.items).toHaveLength(1);
       expect(vipRows.items[0].customer).toBe('Alice');
     });
 
     it('blocks any viewQueries modification on a parent view, allows rule-only edits, and refreshes/cleans up dependents on cascade', async () => {
-      // Rule-only update must succeed without force
-      const ruleUpdated = schema.updateCollection('order_summary', { listRule: '@request.auth.id != ""' });
-      expect(ruleUpdated.listRule).toBe('@request.auth.id != ""');
+      // Metadata-only (rlsEnabled) update must succeed without force
+      const ruleUpdated = schema.updateCollection('order_summary', { rlsEnabled: true });
+      expect(ruleUpdated.rlsEnabled).toBe(true);
 
       // Modifying SQL (even non-breaking extra column) must trigger 409 without force
       let errModify: any;
@@ -424,7 +424,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
       // Compatible view remains and works
       expect(schema.getCollection('customer_directory')).toBeDefined();
-      const dirRows = await records.getList('customer_directory', 1, 10);
+      const dirRows = await records.getList('customer_directory', { page: 1, perPage: 10 }, { isAdmin: true });
       expect(dirRows.items).toHaveLength(2);
 
       // Incompatible view (`vip_orders` referenced removed `total`) is completely cleaned up (no stale metadata or SQL view)
@@ -467,7 +467,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           'SELECT id, customer, total FROM orders'
         );
         expect(schema.getCollection('vip_orders')).toBeDefined();
-        const vipRows = await records.getList('vip_orders', 1, 10);
+        const vipRows = await records.getList('vip_orders', { page: 1, perPage: 10 }, { isAdmin: true });
         expect(vipRows.items).toHaveLength(1);
       } finally {
         inferSpy.mockRestore();
@@ -1670,14 +1670,10 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
                 system: params[3],
                 schema: params[4],
                 indexes: params[5],
-                listRule: params[6],
-                viewRule: params[7],
-                createRule: params[8],
-                updateRule: params[9],
-                deleteRule: params[10],
-                options: params[11],
-                created: params[12],
-                updated: params[13],
+                rlsEnabled: params[6],
+                options: params[7],
+                created: params[8],
+                updated: params[9],
               });
             }
             return { rows: [], rowCount: 1 };
@@ -2190,11 +2186,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           system INTEGER NOT NULL DEFAULT 0,
           schema TEXT NOT NULL,
           indexes TEXT NOT NULL DEFAULT '[]',
-          listRule TEXT,
-          viewRule TEXT,
-          createRule TEXT,
-          updateRule TEXT,
-          deleteRule TEXT,
+          rlsEnabled INTEGER NOT NULL DEFAULT 0,
           options TEXT NOT NULL DEFAULT '{}',
           created TEXT NOT NULL,
           updated TEXT NOT NULL
@@ -2721,9 +2713,9 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           listRule: '',
         });
 
-        // 1. Rule-only edit on parent view (no force needed) succeeds without 2BP01
-        const ruleUpdated = await h.schema.updateCollection('view_a', { listRule: '@request.auth.id != ""' });
-        expect(ruleUpdated.listRule).toBe('@request.auth.id != ""');
+        // 1. Metadata-only edit on parent view (no force needed) succeeds without 2BP01
+        const ruleUpdated = await h.schema.updateCollection('view_a', { rlsEnabled: true });
+        expect(ruleUpdated.rlsEnabled).toBe(true);
 
         // 2. Compatible query edit (adds filter & trailing column) with force=true, cascade=false succeeds via CREATE OR REPLACE VIEW
         const compatUpdated = await h.schema.updateCollection(
@@ -2896,7 +2888,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           });
           expect(viewCol.schema.find((f) => f.name === 'notes')?.type).toBe('text');
 
-          const listRes = await records.getList(viewName, { filter: 'notes = "priority"' });
+          const listRes = await records.getList(viewName, { filter: 'notes = "priority"' }, { isAdmin: true });
           expect(listRes.items).toHaveLength(1);
           expect(listRes.items[0].is_vip).toBe(true);
           expect(typeof listRes.items[0].is_vip).toBe('boolean');
@@ -2904,7 +2896,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           expect(listRes.items[0].notes).toBe('priority');
           expect(listRes.items[0]).not.toHaveProperty('secret_note');
 
-          const oneRes = await records.getOne(viewName, rec.id);
+          const oneRes = await records.getOne(viewName, rec.id, undefined, { isAdmin: true });
           expect(oneRes.is_vip).toBe(true);
           expect(oneRes.meta).toEqual({ tier: 'gold', points: 42 });
           expect(oneRes).not.toHaveProperty('secret_note');
@@ -2924,7 +2916,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         expect(schema.getCollection('orders_alias_star')?.schema.find((f) => f.name === 'notes')?.options?.hidden).toBe(
           true
         );
-        const afterHide = await records.getOne('orders_alias_star', rec.id);
+        const afterHide = await records.getOne('orders_alias_star', rec.id, undefined, { isAdmin: true });
         expect(afterHide).not.toHaveProperty('notes');
 
         // Renaming WITH column addition still requires force=true
@@ -3008,11 +3000,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           system INTEGER DEFAULT 0,
           schema TEXT DEFAULT '[]',
           indexes TEXT DEFAULT '[]',
-          listRule TEXT,
-          viewRule TEXT,
-          createRule TEXT,
-          updateRule TEXT,
-          deleteRule TEXT,
+          rlsEnabled INTEGER DEFAULT 0,
           options TEXT DEFAULT '{}',
           created TEXT NOT NULL,
           updated TEXT NOT NULL
@@ -3303,7 +3291,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           expect(vCol?.schema.find((f) => f.name === 'is_vip')?.type).toBe('bool');
           expect(vCol?.schema.find((f) => f.name === 'meta')?.type).toBe('json');
 
-          const res = await records.getList(vName, {});
+          const res = await records.getList(vName, {}, { isAdmin: true });
           expect(res.items).toHaveLength(1);
           expect(res.items[0].is_vip).toBe(true);
           expect(res.items[0].meta).toEqual({ region: 'apac' });
@@ -3505,7 +3493,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           expect(vCol?.schema.find((f) => f.name === 'is_vip')?.type).toBe('bool');
           expect(vCol?.schema.find((f) => f.name === 'notes')?.type).toBe('text');
 
-          const res = await records.getList(vName, {});
+          const res = await records.getList(vName, {}, { isAdmin: true });
           expect(res.items).toHaveLength(1);
           expect(res.items[0].is_vip).toBe(true);
           expect(res.items[0].notes).toBe('mssql-fresh');

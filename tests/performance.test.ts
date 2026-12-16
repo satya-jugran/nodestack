@@ -35,7 +35,7 @@ describe('Sprint 3 Performance & Architecture Tests', () => {
     authService = new AuthService(db, config, schema, undefined, undefined, undefined, eventBus);
     recordService = new RecordService(db, schema, undefined, eventBus);
 
-    // Update 'users' collection with custom fields if needed
+    // Update 'users' collection with custom fields and enable RLS + public policy for perf tests
     const usersCol = schema.getCollectionOrThrow('users');
     const existingFieldNames = new Set(usersCol.schema.map((f) => f.name));
     if (!existingFieldNames.has('name')) {
@@ -44,7 +44,19 @@ describe('Sprint 3 Performance & Architecture Tests', () => {
     if (!existingFieldNames.has('role')) {
       usersCol.schema.push({ name: 'role', type: 'text', required: false });
     }
+    usersCol.rlsEnabled = true;
     schema.updateCollection('users', usersCol);
+    const { AuthorizationService } = await import('../src/authz/AuthorizationService');
+    const authz = new AuthorizationService(db, schema);
+    await authz.createPolicy({
+      name: 'Perf Users Public',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'users',
+      actions: ['list', 'view', 'create', 'update', 'delete', 'import'],
+      rowScope: 'all',
+    });
+    recordService = new RecordService(db, schema, undefined, eventBus, undefined, undefined, undefined, authz);
   });
 
   afterEach(async () => {

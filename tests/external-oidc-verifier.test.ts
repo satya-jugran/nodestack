@@ -114,7 +114,8 @@ describe('ExternalOidcVerifier (RFC 9068, ML-DSA-65, DPoP, Introspection)', () =
     expect(claims.roles).toEqual(['member', 'app_admin']);
     expect(claims.amr).toEqual(['pwd', 'mfa']);
     expect(claims.actor).toEqual({ sub: 'admin_impersonator_1', ticket_ref: 'T-42' });
-    expect(claims.isAdmin).toBe(true);
+    // App-level admin elevation is evaluated centrally via _access_policies (app:admin)
+    expect(claims.isAdmin).toBe(false);
     expect(claims.isSuperAdmin).toBe(false);
     expect(claims.isTenantScoped).toBe(true);
 
@@ -166,7 +167,6 @@ describe('ExternalOidcVerifier (RFC 9068, ML-DSA-65, DPoP, Introspection)', () =
         jwksUri: `${issuer}/.well-known/jwks.json`,
         audience,
         requireDpop: true,
-        adminScopes: ['app:admin'],
       },
       { config: makeConfig(), customFetch: customFetch as any }
     );
@@ -213,7 +213,7 @@ describe('ExternalOidcVerifier (RFC 9068, ML-DSA-65, DPoP, Introspection)', () =
 
     const claims = await verifier.verify(accessToken, fakeReq);
     expect(claims.id).toBe('usr_pq_1');
-    expect(claims.isAdmin).toBe(true);
+    expect(claims.isAdmin).toBe(false);
     expect(claims.isSuperAdmin).toBe(false);
     expect(claims.scopes).toEqual(['orders:write', 'app:admin']);
 

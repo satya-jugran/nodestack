@@ -34,23 +34,39 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     await app.schema.createCollection({
       name: 'posts',
       type: 'base',
+      rlsEnabled: true,
       schema: [{ name: 'title', type: 'text', required: true }],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+    });
+    await app.defaultApp.authz.createPolicy({
+      id: 'pol_posts_public_read',
+      name: 'Public Posts Read',
+      subjectType: 'public',
+      resourceType: 'collection',
+      resourceName: 'posts',
+      actions: ['list', 'view', 'create', 'update', 'delete'],
+      rowScope: 'all',
+    });
+
+    await app.schema.updateCollection('users', { rlsEnabled: true });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Users Self Update',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'users',
+      actions: ['update'],
+      rowScope: 'filtered',
+      condition: 'id = @request.auth.id',
     });
 
     // Create two users: Alice and Bob
     await app.records.create('users', {
       email: 'alice@nodestack.test',
       password: 'AlicePassword123!',
-    });
+    }, { isAdmin: true });
     await app.records.create('users', {
       email: 'bob@nodestack.test',
       password: 'BobPassword123!',
-    });
+    }, { isAdmin: true });
 
     aliceToken = (await app.auth.authenticateRecord('users', 'alice@nodestack.test', 'AlicePassword123!')).token;
     bobToken = (await app.auth.authenticateRecord('users', 'bob@nodestack.test', 'BobPassword123!')).token;
@@ -411,7 +427,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     await app.records.create('users', {
       email: 'revoked@nodestack.test',
       password: 'RevokedPassword123!',
-    });
+    }, { isAdmin: true });
     const revokedAuth = await app.auth.authenticateRecord('users', 'revoked@nodestack.test', 'RevokedPassword123!');
     const revokedSSE = await connectSSE({ token: revokedAuth.token });
     try {
@@ -564,19 +580,23 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     await app.schema.createCollection({
       name: 'private_notes',
       type: 'base',
+      rlsEnabled: true,
       schema: [{ name: 'body', type: 'text', required: true }],
-      listRule: '@request.auth.id != ""',
-      viewRule: '@request.auth.id != ""',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Authenticated Private Notes',
+      subjectType: 'authenticated',
+      resourceType: 'collection',
+      resourceName: 'private_notes',
+      actions: ['list', 'view'],
+      rowScope: 'all',
     });
 
     // 1. User session revocation stops further protected events
     await app.records.create('users', {
       email: 'sse-revoke@nodestack.test',
       password: 'OldPassword123!',
-    });
+    }, { isAdmin: true });
     const auth1 = await app.auth.authenticateRecord('users', 'sse-revoke@nodestack.test', 'OldPassword123!');
     const sse1 = await connectSSE({ token: auth1.token });
 
@@ -614,7 +634,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     const user2 = await app.records.create('users', {
       email: 'sse-pw@nodestack.test',
       password: 'StartPassword123!',
-    });
+    }, { isAdmin: true });
     const auth2 = await app.auth.authenticateRecord('users', 'sse-pw@nodestack.test', 'StartPassword123!');
     const claims2 = await app.auth.verifyToken(auth2.token);
     const sse2 = await connectSSE({ token: auth2.token });
@@ -651,7 +671,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     const user3 = await app.records.create('users', {
       email: 'sse-del@nodestack.test',
       password: 'DeletePassword123!',
-    });
+    }, { isAdmin: true });
     const auth3 = await app.auth.authenticateRecord('users', 'sse-del@nodestack.test', 'DeletePassword123!');
     const sse3 = await connectSSE({ token: auth3.token });
 
@@ -681,35 +701,27 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
   });
 
   it('should revalidate and close expired JWTs, revoked/rotated API keys, and revoked super-admin sessions across scopes', async () => {
-    // Ensure admin_notes exists on default and tenant-a
+    // Ensure admin_notes exists on default and tenant-a (RLS disabled = Admin-only PoLP)
     await app.schema.createCollection({
       name: 'admin_notes',
       type: 'base',
+      rlsEnabled: false,
       schema: [{ name: 'secret', type: 'text', required: true }],
-      listRule: '@request.auth.isAdmin == true',
-      viewRule: '@request.auth.isAdmin == true',
-      createRule: '@request.auth.isAdmin == true',
-      updateRule: '@request.auth.isAdmin == true',
-      deleteRule: '@request.auth.isAdmin == true',
     });
 
     const tenantScope = await app.apps.getAsync('tenant-a');
     await tenantScope.schema.createCollection({
       name: 'tenant_admin_notes',
       type: 'base',
+      rlsEnabled: false,
       schema: [{ name: 'secret', type: 'text', required: true }],
-      listRule: '@request.auth.isAdmin == true',
-      viewRule: '@request.auth.isAdmin == true',
-      createRule: '@request.auth.isAdmin == true',
-      updateRule: '@request.auth.isAdmin == true',
-      deleteRule: '@request.auth.isAdmin == true',
     });
 
     // 1. Short-lived JWT expiring while SSE stream remains open
     await app.records.create('users', {
       email: 'sse-exp@nodestack.test',
       password: 'ExpPassword123!',
-    });
+    }, { isAdmin: true });
     const expAuth = await app.auth.authenticateRecord('users', 'sse-exp@nodestack.test', 'ExpPassword123!');
     const claims = await app.auth.verifyToken(expAuth.token);
     const shortToken = app.auth.generateToken(
@@ -880,15 +892,49 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
   });
 
   it('should enforce API key read scopes on subscriptions and wildcard realtime delivery', async () => {
+    // Replace public posts policy with explicit scope-based policies for this test
+    await app.defaultApp.authz.deletePolicy('pol_posts_public_read');
     await app.schema.createCollection({
       name: 'private_posts',
       type: 'base',
+      rlsEnabled: true,
       schema: [{ name: 'title', type: 'text', required: true }],
-      listRule: '@request.auth.id != ""',
-      viewRule: '@request.auth.id != ""',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Posts Read Scope',
+      subjectType: 'scope',
+      subjectValue: 'posts:read',
+      resourceType: 'collection',
+      resourceName: 'posts',
+      actions: ['list', 'view'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Posts Write Scope',
+      subjectType: 'scope',
+      subjectValue: 'posts:write',
+      resourceType: 'collection',
+      resourceName: 'posts',
+      actions: ['create', 'update', 'delete'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'Posts View Scope',
+      subjectType: 'scope',
+      subjectValue: 'posts:view',
+      resourceType: 'collection',
+      resourceName: 'posts',
+      actions: ['view'],
+      rowScope: 'all',
+    });
+    await app.defaultApp.authz.createPolicy({
+      name: 'All Collections Read Scope',
+      subjectType: 'scope',
+      subjectValue: '*:read',
+      resourceType: 'collection',
+      resourceName: '*',
+      actions: ['list', 'view'],
+      rowScope: 'all',
     });
 
     // apiKey1Secret is scoped ONLY to ['posts:read']

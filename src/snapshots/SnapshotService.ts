@@ -720,7 +720,7 @@ export class SnapshotService {
       hash.update(`col:${c.id}:${c.name}:${c.type}:${c.system ? 1 : 0}`);
       hash.update(`schema:${JSON.stringify(c.schema || [])}`);
       hash.update(`indexes:${JSON.stringify(c.indexes || [])}`);
-      hash.update(`rules:${c.listRule}:${c.viewRule}:${c.createRule}:${c.updateRule}:${c.deleteRule}`);
+      hash.update(`rls:${c.rlsEnabled ? 1 : 0}`);
       hash.update(`options:${JSON.stringify(c.options || {})}`);
     }
 

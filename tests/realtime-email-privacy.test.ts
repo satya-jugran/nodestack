@@ -19,11 +19,7 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
         { name: 'settings', type: 'json', required: false },
       ],
       indexes: [],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+      rlsEnabled: true,
       options: {},
       created: new Date().toISOString(),
       updated: new Date().toISOString(),
@@ -39,11 +35,7 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
         { name: 'email', type: 'email', required: false },
       ],
       indexes: [],
-      listRule: '',
-      viewRule: '',
-      createRule: '',
-      updateRule: '',
-      deleteRule: '',
+      rlsEnabled: true,
       options: {},
       created: new Date().toISOString(),
       updated: new Date().toISOString(),
@@ -160,8 +152,7 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
           { name: 'seller_vis', type: 'bool' },
         ],
         indexes: [],
-        listRule: '',
-        viewRule: '',
+        rlsEnabled: true,
         options: {},
         created: new Date().toISOString(),
         updated: new Date().toISOString(),
@@ -234,9 +225,17 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
       const adminAuth = await app.auth.authenticateAdmin('admin@realtime-privacy.test', 'AdminPassword123!');
       adminToken = adminAuth.token;
 
-      // Update users collection viewRule to "" (publicly viewable user directory)
+      // Enable RLS and allow public read/create on users for this SSE privacy test
       await app.schema.updateCollection('users', {
-        viewRule: '',
+        rlsEnabled: true,
+      });
+      await app.defaultApp.authz.createPolicy({
+        name: 'Public Users Directory & Signup',
+        subjectType: 'public',
+        resourceType: 'collection',
+        resourceName: 'users',
+        actions: ['list', 'view', 'create'],
+        rowScope: 'all',
       });
     });
 

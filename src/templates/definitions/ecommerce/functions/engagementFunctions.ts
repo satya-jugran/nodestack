@@ -4,7 +4,6 @@ export const upvoteReviewFunction: CreateFunctionDto = {
   name: 'upvote-review',
   description: 'Increments or decrements the helpfulVotes counter on a customer review in SQLite',
   enabled: true,
-  authPolicy: 'public',
   methods: ['POST'],
   timeoutMs: 2000,
   memoryLimitMb: 32,

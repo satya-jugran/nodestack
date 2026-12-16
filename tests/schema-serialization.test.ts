@@ -51,9 +51,9 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
     expect(col.name).toBe('sync_idle_items');
 
     const updated = app.schema.updateCollection('sync_idle_items', {
-      listRule: '',
+      rlsEnabled: true,
     });
-    expect(updated.listRule).toBe('');
+    expect(updated.rlsEnabled).toBe(true);
 
     const delRes = app.schema.deleteCollection('sync_idle_items');
     expect(delRes).toBeUndefined();
@@ -254,7 +254,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
       });
 
       const concurrentUpdate = Promise.resolve(
-        app.schema.updateCollection('posts', { listRule: '' })
+        app.schema.updateCollection('posts', { rlsEnabled: true })
       ).then((c) => {
         order.push('update');
         return c;
@@ -291,7 +291,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
       expect(overwriteRes.success).toBe(true);
       expect(overwriteRes.skipped).toBe(false);
       expect(createdCol.name).toBe('concurrent_sdk_col');
-      expect(updatedCol.listRule).toBe('');
+      expect(updatedCol.rlsEnabled).toBe(true);
       expect(app.schema.getCollection('concurrent_sdk_col')).toBeUndefined();
       expect(secondTemplateRes.skipped).toBe(true);
       expect(order).toEqual(['overwrite', 'create', 'update', 'delete', 'template2']);
@@ -310,11 +310,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
         system INTEGER NOT NULL DEFAULT 0,
         schema TEXT NOT NULL,
         indexes TEXT NOT NULL,
-        listRule TEXT,
-        viewRule TEXT,
-        createRule TEXT,
-        updateRule TEXT,
-        deleteRule TEXT,
+        rlsEnabled INTEGER NOT NULL DEFAULT 0,
         options TEXT NOT NULL,
         created TEXT NOT NULL,
         updated TEXT NOT NULL
@@ -389,7 +385,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
 
       // Concurrent update + delete must serialize cleanly without transaction interleaving
       const [updateOutcome, deleteOutcome] = await Promise.allSettled([
-        pgSchema.updateCollection('async_items', { listRule: '' }),
+        pgSchema.updateCollection('async_items', { rlsEnabled: true }),
         pgSchema.deleteCollection('async_items'),
       ]);
       expect(updateOutcome.status).toBe('fulfilled');

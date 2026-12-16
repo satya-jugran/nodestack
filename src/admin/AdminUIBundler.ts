@@ -67,6 +67,7 @@ export class AdminUIBundler {
         'queues.js',
         'cron.js',
         'auth.js',
+        'policies.js',
         'api-keys.js',
         'database.js',
         'app.js',

@@ -264,11 +264,7 @@ export interface ImportJsonOptions {
   data: any;
   type?: CollectionType;
   schemaOverrides?: ImportSchemaOverride[];
-  listRule?: string | null;
-  viewRule?: string | null;
-  createRule?: string | null;
-  updateRule?: string | null;
-  deleteRule?: string | null;
+  rlsEnabled?: boolean;
 }
 
 export interface ImportJsonResult {
@@ -588,11 +584,7 @@ export class SchemaInferenceService {
       name: cleanName,
       type: options.type || 'base',
       schema: fields,
-      listRule: options.listRule !== undefined ? options.listRule : '',
-      viewRule: options.viewRule !== undefined ? options.viewRule : '',
-      createRule: options.createRule !== undefined ? options.createRule : null,
-      updateRule: options.updateRule !== undefined ? options.updateRule : null,
-      deleteRule: options.deleteRule !== undefined ? options.deleteRule : null,
+      rlsEnabled: Boolean(options.rlsEnabled),
     });
 
     // 5. Populate records inside a high-speed SQLite transaction
