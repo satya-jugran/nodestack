@@ -7,7 +7,11 @@ description: User authentication, password hashing, and token issuance
 
 Authentication & JWT
 
-NodeStack provides native authentication with zero external dependencies.
+NodeStack provides native authentication with zero external dependencies, as well as per-application **External OIDC / JWKS** and **Hybrid** authentication modes.
+
+:::tip Using an External Identity Provider?
+In **v2.11.0+**, each application can be configured in `local`, `external_oidc`, or `hybrid` mode with stateless JWKS verification (including Post-Quantum `ML-DSA-*`), optional DPoP and Token Introspection, and an auto-provisioned `_identities` system collection. See the [**External OIDC & `_identities` Guide**](./external-oidc.md).
+:::
 
 ---
 

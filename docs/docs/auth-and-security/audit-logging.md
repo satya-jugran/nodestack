@@ -18,7 +18,9 @@ For each mutation event, NodeStack records:
 * **`collection`**: Name of the affected collection.
 * **`recordId`**: Target record identifier.
 * **`action`**: Operation type (`create`, `update`, `delete`).
-* **`actorId`**: ID of the authenticated user or superuser who initiated the request.
+* **`authId`**: ID of the authenticated user, OIDC subject, or API key (`authEmail` and `authCollection` are also stored when available).
+* **`actorId`**: Delegated actor subject (`actor.sub` from RFC 8693 `act` claims when acting on behalf of another principal) *(v2.11.0)*.
+* **`authProvider`**: Authentication provider that issued the credentials (`local`, `external_oidc`, or `api_key`) *(v2.11.0)*.
 * **`ip`**: Client IP address.
 * **`timestamp`**: UTC timestamp of execution.
 * **`diff`**: JSON structure containing field changes with previous (`old`) and new (`new`) values:

@@ -5,7 +5,7 @@
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-blue.svg)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24.0-green.svg)](https://nodejs.org/)
-[![Version](https://img.shields.io/badge/version-2.10.1-blue.svg)](https://github.com/satya-jugran/nodestack/releases)
+[![Version](https://img.shields.io/badge/version-2.11.0-blue.svg)](https://github.com/satya-jugran/nodestack/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Documentation](https://img.shields.io/badge/docs-online-blue.svg)](https://satya-jugran.github.io/nodestack/)
 
@@ -41,6 +41,7 @@ NodeStack delivers an instant, complete backend stack in a **single Node.js proc
   <img width="850" alt="NodeStack Single-Process Architecture & Solution Map" src="./assets/nodestack-infographic.png" />
 </p>
 
+* **External OIDC / JWKS Auth & `_identities` System Collection (v2.11.0)**: Configure per-app `local`, `external_oidc`, or `hybrid` authentication with stateless RFC 9068 JWT verification (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) & RFC 7662 token introspection, encrypted secret storage, auto-provisioned `_identities` mapping (`@request.auth.identityId`) for native `relation`/`?expand=` support, exact membership rule operators (`?=` / `?!`), and a unified Admin UI **Authentication** console.
 * **Zero-Config Global Default & Unified `.nodestack/` (v2.10.0)**: Run `npx @nodestackapp/server` anywhere with automatic `~/.nodestack/data` storage, or use `nodestack init` to isolate a project under a single `./.nodestack/` folder (`config.json`, auto-generated `.gitignore`, and `data/`).
 * **Observability Logging Platform (v2.9.0)**: Structured multi-category logging (`http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with trace context propagation, hot/archive retention policies, duration comparison filters, batch ingestion, live SSE log tailing, `client.logs` SDK support, and a dedicated Admin UI **Logs Explorer**.
 * **Project Configuration & Modular CLI (v2.9.0)**: Declarative `.nodestack/config.json` project setup via `nodestack init` and `nodestack config` (`show`, `get`, `set`, `unset`, `path`) alongside a modularized CLI command architecture.

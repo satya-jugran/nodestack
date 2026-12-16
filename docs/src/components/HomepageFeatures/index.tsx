@@ -19,10 +19,11 @@ const FeatureList: FeatureItem[] = [
     ),
   },
   {
-    title: 'Access Management with API Keys',
+    title: 'External OIDC, RBAC & API Keys',
+    badge: 'v2.11.0',
     description: (
       <>
-        Unified cross-subsystem RBAC authorization engine, scoped M2M API keys with auto role-downgrade stripping, and real-time permission simulation testing.
+        Per-app Local, External OIDC (JWKS, DPoP &amp; Post-Quantum ML-DSA), or Hybrid auth with auto-provisioned <code>_identities</code>, unified RBAC, and scoped M2M API keys.
       </>
     ),
   },
@@ -76,7 +77,6 @@ const FeatureList: FeatureItem[] = [
   },
   {
     title: 'Logs, Audit Trail & FTS5 Search',
-    badge: 'v2.9.0',
     description: (
       <>
         Structured observability logs with live SSE tailing, hot/archive retention &amp; trace IDs, immutable audit diffs, and embedded FTS5 BM25 search.

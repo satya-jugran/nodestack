@@ -397,7 +397,7 @@ export class QuickJsWasmRuntime implements IFunctionRuntime {
           };
 
           globalThis.core = {
-            version: '2.10.1',
+            version: '2.11.0',
             sdk: {
               collection: function(colName) {
                 return {

@@ -55,7 +55,7 @@ Every tenant in NodeStack is isolated across all 10 core backend subsystems:
 | :--- | :--- | :--- |
 | **Embedded Database** | **Physical File Isolation** | Each app receives a separate SQLite database file (`data/<app-id>/data.db`) with its own WAL journal and triggers. |
 | **File Storage** | **Directory Isolation** | Uploaded media, attachments, and protected files are stored in `data/<app-id>/storage/`. |
-| **Authentication & Users** | **Scoped Auth Collections** | User tables, password hashes, and JWT signatures are scoped strictly per application. |
+| **Authentication & Users** | **Per-App Auth Mode & Isolated Pools** | Each app independently chooses `local`, `external_oidc`, or `hybrid` auth, with scoped `users` / `_identities` collections and per-app OIDC verifiers. |
 | **Realtime SSE** | **Isolated Event Bus** | Realtime SSE event streams (`/api/realtime?app=:slug`) broadcast mutations exclusively to connected clients of that app. |
 | **Audit Logs** | **Independent Audit Trail** | Record diffs and mutation histories are maintained in each app's dedicated `_audit_logs` collection. |
 | **Outbound Webhooks** | **App-Scoped Triggers** | Webhook targets, delivery attempt histories, and HMAC signing keys are isolated per application. |

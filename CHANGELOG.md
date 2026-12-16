@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.11.0] - 2026-12-16
+
+Release v2.11.0 introduces **External OIDC / JWKS Authentication** with per-application `local`, `external_oidc`, and `hybrid` auth modes, an auto-provisioned **`_identities` System Collection** mapping external `(issuer, subject)` pairs to stable internal record IDs (`@request.auth.identityId`), exact array/token membership rule operators (`?=` / `?!`), actor/provider audit attribution, and a unified Admin UI **Authentication** console.
+
+### Added
+
+#### 1. External OIDC / JWKS Authentication (`f578135`)
+* **Per-Application Auth Modes & Encrypted Config (`App.ts`, `AppRegistry.ts`, `AppScope.ts`, `secret.ts`)**:
+  * Added `authMode` (`'local' | 'external_oidc' | 'hybrid'`) and `authConfig` (`oidc`, `allowSuperAdminBypass`) to `_apps` across SQLite, PostgreSQL, and MSSQL with live hot-reloading via `AppScope.reloadAuthConfig()`.
+  * Added AES-256-GCM secret encryption helpers (`deriveEncryptionKey`, `encryptSecretValue`, `decryptSecretValue`, `isEncryptedSecretValue`) in `src/core/crypto/secret.ts` to encrypt OIDC introspection `clientSecret` values at rest, and redacted them as `[REDACTED]` in `AppController` responses.
+* **Stateless RFC 9068 OIDC Verifier (`ExternalOidcVerifier.ts`)**:
+  * Added `jose` (`^6.3.1`) and implemented `ExternalOidcVerifier` supporting classical asymmetric algorithms (`RS*`, `ES*`, `PS*`, `EdDSA`) and Post-Quantum `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87` (`kty: 'AKP'`) while rejecting `none` and `HS*`.
+  * Supports OIDC discovery (`.well-known/openid-configuration`) and JWKS caching with refresh cooldown, `iss`/`aud`/`azp`/`client_id` validation, claim mapping overrides, tenant-scoped `adminRoles` / `adminScopes` (never granting host `isSuperAdmin`), optional DPoP enforcement (RFC 9449), and optional RFC 7662 Token Introspection with caching.
+* **Auth Middleware, Scopes, Endpoints & Local Auth Enforcement**:
+  * Updated `AuthMiddleware` to route JWTs by app `authMode` (peeking `iss`/`alg` in `hybrid` mode), support optional host super-admin bypass, and attach external token revalidation.
+  * Extended `AuthClaims` with `authProvider`, `identityId`, `issuer`, `subject`, `roles`, `clientId`, `jti`, `amr`, and `actor`, and enabled `external_oidc` token `scopes` across `ApiKeyService` scope helpers (resources, queues, cron, logs).
+  * Added public auth discovery endpoints `GET /api/auth/config` and `GET /api/apps/:appId/auth/config`.
+  * Enforced `EXTERNAL_AUTH_ENFORCED` (`403`) in `AuthController` and `RecordController` when `authMode === 'external_oidc'` to block local password/OAuth/verification flows and local auth record creation, password updates, imports, and mock generation; added optional `code` field on `AppError`.
+* **Rules Engine, Audit Logs, Realtime & Security Config**:
+  * Added exact array/token membership operators `?=` and `?!` and safe nested path resolution (e.g. `@request.auth.actor.sub`) in `RuleEngine` and `RuleBuilder`.
+  * Added `actorId` and `authProvider` columns (plus `idx_audit_actor` index) to `_audit_logs` in `SystemMigrations` and `AuditLogService`.
+  * Updated `RealtimeService` to isolate and match `external_oidc` clients by `authProvider` and `issuer` (supporting refreshed tokens with new `jti`) and revalidate token expiration/claims.
+  * Added `NODESTACK_OIDC_ALLOWED_INTERNAL_HOSTS` (`oidcAllowedInternalHosts`) and `NODESTACK_TRUST_PROXY` (`trustProxy`) to `ConfigService` / `HttpServer`, and hardened `SsrfGuard` with link-local / IPv4-mapped metadata blocking and explicit private-host allowlisting for OIDC endpoints.
+* **Unified Admin UI Authentication Console (`src/admin/ui/js/auth.js`)**:
+  * Replaced the standalone API Keys nav item with **Authentication** featuring **Identity** and **API Keys** sub-tabs, auth-mode badges (`Local` / `OIDC` / `Hybrid`) in the sidebar and app switcher, OIDC configuration forms in App settings and Authentication, Rule Builder support for `?=` / `?!` and OIDC claims, and `OIDC` / delegated `via actor` badges in Audit Logs.
+
+#### 2. `_identities` System Collection (`042d6c4`)
+* **Stable Internal IDs for External Identities (`ExternalIdentityService.ts`, `AppScope.ts`, `AuthMiddleware.ts`)**:
+  * Added `ExternalIdentityService`, which auto-provisions the `_identities` system collection (`identityKey`, `issuer`, `subject`, `email`, `lastSeenAt`) for apps using `external_oidc` or `hybrid` auth (on startup, auth config reload, and snapshot restore).
+  * Lazily resolves or creates a `_identities` record during external JWT verification and attaches it to `req.auth.identityId` (with LRU caching, in-flight deduplication, throttled `lastSeenAt` updates, and cache invalidation on update/delete events), enabling native `relation` fields and `?expand=` regardless of upstream IdP `sub` format.
+  * Added `@request.auth.identityId` to `RuleBuilder`, Admin UI rule helpers, and `src/index.ts` exports.
+
+---
+
 ## [2.10.1] - 2026-12-10
 
 Patch release v2.10.1 fixes a first-time onboarding issue where a stale `Authorization` token left in browser `localStorage` from a prior instance blocked initial superuser creation with `401 Invalid or expired authentication token`.

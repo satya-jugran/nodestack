@@ -24,6 +24,7 @@ Building modern web and mobile apps often requires juggling separate database en
 
 NodeStack packages this entire backend architecture into a **single Node.js process**:
 
+- **External OIDC / JWKS Auth & `_identities` (v2.11.0)**: Configure per-application `local`, `external_oidc`, or `hybrid` authentication with stateless RFC 9068 JWT verification (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) and RFC 7662 token introspection, auto-provisioned `_identities` mapping (`@request.auth.identityId`) for native `relation`/`?expand=` support, exact membership rule operators (`?=` / `?!`), and a unified Admin UI **Authentication** console.
 - **Zero-Config Global Default & Unified `.nodestack/` (v2.10.0)**: Run `npx @nodestackapp/server` out of the box using `~/.nodestack/data`, or isolate any project under `./.nodestack/` (`config.json`, `.gitignore`, and `data/`) with `nodestack init`.
 - **Observability Logging Platform (v2.9.0)**: Structured multi-category logging (`http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with cross-request trace context propagation, hot/archive retention policies, duration comparison filters, batch ingestion, live SSE tailing, `client.logs` SDK support, and a dedicated Admin UI **Logs Explorer**.
 - **Project Configuration & Modular CLI (v2.9.0)**: Declarative `.nodestack/config.json` project setup via `nodestack init` and `nodestack config` (`show`, `get`, `set`, `unset`, `path`) backed by a modularized CLI command architecture.

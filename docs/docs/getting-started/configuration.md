@@ -23,6 +23,8 @@ NodeStack can be configured via environment variables, CLI flags, or programmati
 | `NODESTACK_MAX_UPLOAD_SIZE` | `52428800` (50MB) | Maximum file size in bytes for multipart uploads. |
 | `NODESTACK_CORS_ORIGIN` | `*` | Allowed CORS origins for browser clients. |
 | `NODESTACK_LOG_LEVEL` | `info` | Logging verbosity (`fatal`, `error`, `warn`, `info`, `debug`, `trace`). |
+| `NODESTACK_OIDC_ALLOWED_INTERNAL_HOSTS` | *(empty)* | Comma-separated allowlist of private/internal hostnames permitted for External OIDC discovery, JWKS, and introspection requests (cloud metadata and link-local IPs remain blocked). |
+| `NODESTACK_TRUST_PROXY` | `false` | Trust reverse-proxy `X-Forwarded-*` headers in Fastify (recommended when enforcing DPoP behind a load balancer or reverse proxy). |
 
 ---
 
@@ -109,6 +111,8 @@ const app = new NodeStack({
     origin: ['https://myapp.com', 'http://localhost:3000'],
     credentials: true,
   },
+  oidcAllowedInternalHosts: ['keycloak.internal'],
+  trustProxy: true,
 });
 
 await app.start();

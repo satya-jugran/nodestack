@@ -40,9 +40,21 @@ Access rules can reference both the authenticated user (`@request.auth.*`) and t
 | :--- | :--- |
 | `@request.auth.id != ""` | Must be logged in as any authenticated user. |
 | `@request.auth.id = author` | Only the user who created the record can view/edit it. |
+| `owner = @request.auth.identityId` | Match a `relation` field pointing to the auto-provisioned `_identities` record for an External OIDC user (v2.11.0). |
 | `@request.auth.role = 'admin'` | Only users with `role == 'admin'` in their token. |
+| `@request.auth.roles ?= "editor"` | Exact element match on an array or whitespace-delimited token list (v2.11.0). |
+| `@request.auth.scopes ?= "orders:write"` | Require a specific OAuth2/OIDC or API key scope using exact membership (v2.11.0). |
+| `@request.auth.roles ?! "banned"` | Negated exact membership match (v2.11.0). |
+| `@request.auth.actor.sub != ""` | Nested path access for delegated actor claims (v2.11.0). |
 | `status = 'published'` | Only records where `status` is 'published' can be read. |
 | `@request.auth.id = id` | Users can only modify their own user profile in `users`. |
+
+### Exact Membership Operators (`?=` / `?!`) & Nested Paths (v2.11.0)
+
+In addition to `=`, `!=`, `>`, `>=`, `<`, `<=`, and substring match `~` / `!~`, NodeStack supports:
+* **`?=` (Contains exact element)**: Matches when the left-hand array (such as `@request.auth.roles` or `@request.auth.scopes`) or whitespace-delimited string contains the exact right-hand value.
+* **`?!` (Does not contain exact element)**: Negated exact membership check (evaluates to `false` when the left-hand `@request.*` operand is unresolved).
+* **Nested Paths**: `@request.auth.*`, `@request.data.*`, and `@request.query.*` safely resolve dot-separated paths (e.g., `@request.auth.actor.sub`) while blocking prototype pollution keys.
 
 ---
 

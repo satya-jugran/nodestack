@@ -64,10 +64,12 @@ GET /_/openapi.json
 | `PATCH` | `/api/collections/:collection/records/:id` | Update record fields. |
 | `DELETE` | `/api/collections/:collection/records/:id` | Delete record. |
 
-### Authentication & OAuth2
+### Authentication, External OIDC & OAuth2
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/collections/:collection/auth-with-password` | Authenticate user with identity & password. |
+| `GET` | `/api/auth/config` | Retrieve public auth mode (`local` \| `external_oidc` \| `hybrid`) and safe OIDC metadata for the default app (v2.11.0). |
+| `GET` | `/api/apps/:appId/auth/config` | Retrieve public auth mode and safe OIDC metadata for a specific tenant application (v2.11.0). |
+| `POST` | `/api/collections/:collection/auth-with-password` | Authenticate user with identity & password (blocked with `EXTERNAL_AUTH_ENFORCED` in `external_oidc` mode). |
 | `GET` | `/api/collections/:collection/auth-methods` | List active OAuth2 providers with PKCE challenge and auth URLs. |
 | `POST` | `/api/collections/:collection/auth-with-oauth2` | Exchange OAuth2 code and PKCE codeVerifier for session JWT. |
 | `GET` | `/api/collections/:collection/records/:id/external-auths` | List linked social identities for an authenticated user. |
@@ -159,9 +161,9 @@ GET /_/openapi.json
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/apps` | List all applications (Superuser). |
-| `POST` | `/api/apps` | Create a new application with optional template (Superuser). |
-| `GET` | `/api/apps/:id` | Get details for an application by ID or slug (Superuser). |
-| `PATCH` | `/api/apps/:id` | Update application name or metadata (Superuser). |
+| `POST` | `/api/apps` | Create a new application with optional template, `authMode`, and `authConfig` (Superuser). |
+| `GET` | `/api/apps/:id` | Get details for an application by ID or slug with redacted OIDC secrets (Superuser). |
+| `PATCH` | `/api/apps/:id` | Update application metadata, `authMode`, or `authConfig` with live verifier reload (Superuser). |
 | `DELETE` | `/api/apps/:id` | Delete an application, its database, and files (`default` app is protected) (Superuser). |
 | Any | `/api/apps/:appId/*` | Route any collection, auth, file, or search request to a specific application tenant. |
 

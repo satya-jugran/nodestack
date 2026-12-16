@@ -207,7 +207,7 @@ Authorization in NodeStack is deeply woven into all runtime components:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│                   NodeStack Core Engine (v2.10.0)                      │
+│                   NodeStack Core Engine (v2.11.0)                      │
 ├────────────────────┬───────────────────────────────────────────────────┤
 │ Subsystem          │ Authorization Enforcement Mechanism               │
 ├────────────────────┼───────────────────────────────────────────────────┤
@@ -219,7 +219,8 @@ Authorization in NodeStack is deeply woven into all runtime components:
 │ **Queues**         │ Required read/claim scopes & tenant isolation     │
 │ **Scheduler**      │ RBAC scopes (cron:read, cron:write, cron:run)     │
 │ **Webhooks**       │ HMAC-SHA256 signature verification & SSRF guard   │
-│ **API Keys**       │ Unified RBAC scopes with auto role-downgrade strip │
+│ **API Keys**       │ Unified RBAC scopes with auto role-downgrade strip│
+│ **External OIDC**  │ JWKS/DPoP/Introspection, _identities & scopes     │
 │ **Session State**  │ tokenKey cache with instant realtime revocation   │
 └────────────────────┴───────────────────────────────────────────────────┘
 ```
