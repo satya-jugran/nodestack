@@ -2835,4 +2835,81 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
     expect(colNameInput?.disabled).toBe(true);
     expect(colDisplayInput?.disabled).toBe(false);
   });
+
+  it('populates all IAM sub-tab count badges consistently on refresh regardless of active sub-tab', async () => {
+    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const bundledHtml = AdminUIBundler.bundle(uiDir);
+    const dom = new JSDOM(bundledHtml, {
+      url: 'http://localhost:8090/_/auth',
+      runScripts: 'dangerously',
+      beforeParse(window: any) {
+        window.fetch = vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          json: async () => ({ items: [], totalItems: 0 }),
+        });
+      },
+    });
+    const win = dom.window as any;
+    const doc = win.document;
+
+    win.state.activeApp = {
+      id: 'app_blog',
+      name: 'test-blog',
+      displayName: 'Test Blog',
+      environment: 'development',
+      isDefault: false,
+      authMode: 'local',
+      authConfig: {},
+    };
+    win.api = vi.fn().mockImplementation(async (endpoint: string) => {
+      if (endpoint.startsWith('/api/auth/users')) {
+        if (endpoint.includes('search=nomatch')) {
+          return { items: [], totalItems: 0, totalPages: 1 };
+        }
+        return { items: [{ id: 'usr_1', email: 'a@test.dev' }], totalItems: 3, totalPages: 1 };
+      }
+      if (endpoint === '/api/auth/access') {
+        return {
+          items: [
+            { resourceType: 'collection', resourceName: 'authors', enabled: true, rules: [] },
+            { resourceType: 'collection', resourceName: 'posts', enabled: false, rules: [] },
+            { resourceType: 'collection', resourceName: 'tags', enabled: true, rules: [] },
+          ],
+        };
+      }
+      if (endpoint === '/api/auth/roles') {
+        return { items: [{ id: 'rol_1', name: 'Editor', permissions: [] }] };
+      }
+      if (endpoint.includes('/api-keys')) {
+        return [
+          { id: 'key_1', status: 'active', scopes: [] },
+          { id: 'key_2', status: 'revoked', scopes: [] },
+          { id: 'key_3', status: 'active', scopes: [] },
+        ];
+      }
+      return { items: [] };
+    });
+
+    win.authState.subTab = 'identity';
+    win.renderAuthView();
+    await win.refreshAuthTabCounts({ skipSubTab: 'identity' });
+
+    expect(doc.getElementById('auth-tab-users-count')?.textContent).toBe('3');
+    expect(doc.getElementById('auth-tab-users-count')?.style.display).toBe('inline-block');
+    expect(doc.getElementById('auth-tab-policies-count')?.textContent).toBe('2');
+    expect(doc.getElementById('auth-tab-policies-count')?.style.display).toBe('inline-block');
+    expect(doc.getElementById('auth-tab-roles-count')?.textContent).toBe('1');
+    expect(doc.getElementById('auth-tab-roles-count')?.style.display).toBe('inline-block');
+    expect(doc.getElementById('auth-tab-api-keys-count')?.textContent).toBe('2');
+    expect(doc.getElementById('auth-tab-api-keys-count')?.style.display).toBe('inline-block');
+
+    // Searching with zero results on Users tab must NOT wipe the Users tab badge count
+    win.authState.subTab = 'users';
+    win.renderAuthView();
+    win.iamUsersState.search = 'nomatch';
+    await win.loadIamUsers(1);
+    expect(doc.getElementById('auth-tab-users-count')?.textContent).toBe('3');
+    expect(doc.getElementById('auth-tab-users-count')?.style.display).toBe('inline-block');
+  });
 });

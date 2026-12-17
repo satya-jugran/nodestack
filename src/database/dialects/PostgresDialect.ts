@@ -171,17 +171,18 @@ export function rewritePlaceholdersToNumbered(
       continue;
     }
 
-    // Preserve and quote unquoted camelCase identifiers (e.g. listRule, passwordHash, emailVisibility)
+    // Preserve and quote unquoted camelCase identifiers (e.g. listRule, passwordHash, authorName, author_firstName)
     if (shouldQuoteCamelCase && /[a-zA-Z_]/.test(char)) {
       const prevChar = i > 0 ? sql[i - 1] : '';
-      if (!/[a-zA-Z0-9_"\[]/.test(prevChar)) {
+      const prevTwo = i >= 2 ? sql.slice(i - 2, i) : '';
+      if (!/[a-zA-Z0-9_"\[]/.test(prevChar) && prevTwo !== '::') {
         let word = '';
         let j = i;
         while (j < sql.length && /[a-zA-Z0-9_]/.test(sql[j])) {
           word += sql[j];
           j++;
         }
-        if (/^[a-z]+[A-Z][a-zA-Z0-9]*$/.test(word)) {
+        if (/^[a-z][a-z0-9_]*[A-Z][a-zA-Z0-9_]*$/.test(word)) {
           let k = j;
           while (k < sql.length && /\s/.test(sql[k])) k++;
           const isFunctionCall = sql[k] === '(' && !isNonFunctionParenTarget(sql, i);

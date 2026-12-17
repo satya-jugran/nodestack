@@ -1390,6 +1390,13 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       await pgDriver.exec(nonViewExecWithJsonbOp);
       expect(executed[7]).toBe("DELETE FROM items WHERE data ? 'obsolete' AND \"listRule\" IS NULL");
 
+      const createCamelCaseViewSql =
+        'CREATE OR REPLACE VIEW "test_view" AS SELECT comments.post, comments.authorName, posts.title FROM comments INNER JOIN posts ON comments.post = posts.id';
+      await pgDriver.exec(createCamelCaseViewSql);
+      expect(executed[10]).toBe(
+        'CREATE OR REPLACE VIEW "test_view" AS SELECT comments.post, comments."authorName", posts.title FROM comments INNER JOIN posts ON comments.post = posts.id'
+      );
+
       await pgDriver.close();
     });
 

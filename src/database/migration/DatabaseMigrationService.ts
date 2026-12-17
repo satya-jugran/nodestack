@@ -521,35 +521,67 @@ export class DatabaseMigrationService {
       // Save metadata in target _collections and ensure table within transaction
       let targetColumns: Set<string>;
 
+      const toTargetBool = (val: any) => (targetDriver.dialect.name === 'postgres' ? Boolean(val) : (val ? 1 : 0));
+      const serializedSchema = typeof col.schema === 'string' ? col.schema : JSON.stringify(col.schema || []);
+      const serializedIndexes = typeof col.indexes === 'string' ? col.indexes : JSON.stringify(col.indexes || []);
+      const serializedOptions = typeof col.options === 'string' ? col.options : JSON.stringify(col.options || {});
+      const displayName = col.displayName ?? col.name;
+
       const insertCollectionSql = `
         INSERT INTO _collections (
-          id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
       const insertParams = [
         col.id,
         col.name,
+        displayName,
         col.type,
-        col.system ? 1 : 0,
-        typeof col.schema === 'string' ? col.schema : JSON.stringify(col.schema || []),
-        typeof col.indexes === 'string' ? col.indexes : JSON.stringify(col.indexes || []),
-        col.rlsEnabled ? 1 : 0,
-        typeof col.options === 'string' ? col.options : JSON.stringify(col.options || {}),
+        toTargetBool(col.system),
+        serializedSchema,
+        serializedIndexes,
+        toTargetBool(col.rlsEnabled),
+        serializedOptions,
         col.created,
         col.updated,
+      ];
+      const updateCollectionSql = `
+        UPDATE _collections SET
+          displayName = ?,
+          type = ?,
+          system = ?,
+          schema = ?,
+          indexes = ?,
+          rlsEnabled = ?,
+          options = ?,
+          updated = ?
+        WHERE id = ?
+      `;
+      const buildUpdateParams = (existingId: string) => [
+        displayName,
+        col.type,
+        toTargetBool(col.system),
+        serializedSchema,
+        serializedIndexes,
+        toTargetBool(col.rlsEnabled),
+        serializedOptions,
+        col.updated || new Date().toISOString(),
+        existingId,
       ];
 
       if (targetDriver.dialect.name === 'sqlite') {
         targetColumns = await DatabaseMigrationService.executeSqliteTransaction(targetDriver, async () => {
           const exists = await targetDriver
             .prepare('SELECT id FROM _collections WHERE name = ?')
-            .get(col.name);
+            .get<{ id: string }>(col.name);
 
           const cols = await DatabaseMigrationService.ensurePhysicalCollectionTable(col, targetDriver);
           await DatabaseMigrationService.ensureCollectionIndexes(col, targetDriver);
 
           if (!exists) {
             await targetDriver.prepare(insertCollectionSql).run(...insertParams);
+          } else {
+            await targetDriver.prepare(updateCollectionSql).run(...buildUpdateParams(exists.id));
           }
           return cols;
         });
@@ -557,13 +589,15 @@ export class DatabaseMigrationService {
         targetColumns = await targetDriver.transaction(async (tx) => {
           const exists = await tx
             .prepare('SELECT id FROM _collections WHERE name = ?')
-            .get(col.name);
+            .get<{ id: string }>(col.name);
 
           const cols = await DatabaseMigrationService.ensurePhysicalCollectionTable(col, tx);
           await DatabaseMigrationService.ensureCollectionIndexes(col, tx);
 
           if (!exists) {
             await tx.prepare(insertCollectionSql).run(...insertParams);
+          } else {
+            await tx.prepare(updateCollectionSql).run(...buildUpdateParams(exists.id));
           }
           return cols;
         });
@@ -572,13 +606,15 @@ export class DatabaseMigrationService {
         try {
           const exists = await targetDriver
             .prepare('SELECT id FROM _collections WHERE name = ?')
-            .get(col.name);
+            .get<{ id: string }>(col.name);
 
           targetColumns = await DatabaseMigrationService.ensurePhysicalCollectionTable(col, targetDriver);
           await DatabaseMigrationService.ensureCollectionIndexes(col, targetDriver);
 
           if (!exists) {
             await targetDriver.prepare(insertCollectionSql).run(...insertParams);
+          } else {
+            await targetDriver.prepare(updateCollectionSql).run(...buildUpdateParams(exists.id));
           }
           await targetDriver.exec('COMMIT;');
         } catch (colErr) {
@@ -730,19 +766,23 @@ export class DatabaseMigrationService {
                   const serializedOptions =
                     typeof col.options === 'string' ? col.options : JSON.stringify(col.options || {});
 
+                  const toViewBool = (val: any) => (txDriver.dialect.name === 'postgres' ? Boolean(val) : (val ? 1 : 0));
+                  const viewDisplayName = col.displayName ?? col.name;
+
                   if (!exists) {
                     await txDriver.prepare(`
                       INSERT INTO _collections (
-                        id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
-                      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated
+                      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     `).run(
                       col.id,
                       col.name,
+                      viewDisplayName,
                       col.type,
-                      col.system ? 1 : 0,
+                      toViewBool(col.system),
                       JSON.stringify(targetInferred),
                       serializedIndexes,
-                      col.rlsEnabled ? 1 : 0,
+                      toViewBool(col.rlsEnabled),
                       serializedOptions,
                       col.created,
                       col.updated
@@ -750,6 +790,7 @@ export class DatabaseMigrationService {
                   } else {
                     await txDriver.prepare(`
                       UPDATE _collections SET
+                        displayName = ?,
                         type = ?,
                         system = ?,
                         schema = ?,
@@ -759,11 +800,12 @@ export class DatabaseMigrationService {
                         updated = ?
                       WHERE id = ?
                     `).run(
+                      viewDisplayName,
                       col.type,
-                      col.system ? 1 : 0,
+                      toViewBool(col.system),
                       JSON.stringify(targetInferred),
                       serializedIndexes,
-                      col.rlsEnabled ? 1 : 0,
+                      toViewBool(col.rlsEnabled),
                       serializedOptions,
                       col.updated || new Date().toISOString(),
                       exists.id

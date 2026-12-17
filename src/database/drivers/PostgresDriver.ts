@@ -4,7 +4,6 @@ import { IDatabaseDriver, IPreparedStatement, RunResult } from './IDatabaseDrive
 import { ISqlDialect } from '../dialects/ISqlDialect';
 import { PostgresDialect, rewritePlaceholdersToNumbered } from '../dialects/PostgresDialect';
 import { loadDriverPackage } from './DriverPackageLoader';
-import { stripCommentsAndStringLiteralsOnly } from '../../schema/view/ViewQueryLexer';
 
 export interface PostgresSslOptions {
   rejectUnauthorized?: boolean;
@@ -419,12 +418,7 @@ export class PostgresDriver implements IDatabaseDriver {
 
   public async exec(sql: string): Promise<void> {
     this.checkOpen();
-    const stripped = stripCommentsAndStringLiteralsOnly(sql, 'postgres');
-    const isCreateView =
-      /\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMP|TEMPORARY|RECURSIVE|MATERIALIZED)\s+)*VIEW\b/i.test(stripped);
-    const finalSql = isCreateView
-      ? sql
-      : rewritePlaceholdersToNumbered(sql, (idx) => `$${idx}`, { rewritePlaceholders: false });
+    const finalSql = rewritePlaceholdersToNumbered(sql, (idx) => `$${idx}`, { rewritePlaceholders: false });
     await this.withClient(this.client || this.pool, async (conn) => {
       await conn.query(finalSql);
     });

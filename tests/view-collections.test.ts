@@ -2422,36 +2422,31 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         }
 
         if (/^INSERT\s+INTO\s+["\[]?_collections["\]]?/i.test(trimmed)) {
-          const rec = {
-            id: params[0],
-            name: params[1],
-            type: params[2],
-            system: params[3],
-            schema: params[4],
-            indexes: params[5],
-            rlsEnabled: params[6],
-            options: params[7],
-            created: params[8],
-            updated: params[9],
-          };
+          const colsMatch = trimmed.match(/INSERT\s+INTO\s+["\[]?_collections["\]]?\s*\(([^)]+)\)/i);
+          const colNames = colsMatch
+            ? colsMatch[1].split(',').map((c) => c.trim().replace(/^["\[]|["\]]$/g, ''))
+            : ['id', 'name', 'displayName', 'type', 'system', 'schema', 'indexes', 'rlsEnabled', 'options', 'created', 'updated'];
+          const rec: Record<string, any> = {};
+          colNames.forEach((colName, idx) => {
+            rec[colName] = params[idx];
+          });
           collections.set(String(rec.name), rec);
           return { rows: [], rowCount: 1 };
         }
 
         if (/^UPDATE\s+["\[]?_collections["\]]?\s+SET/i.test(trimmed)) {
-          const targetId = params[7];
+          const setMatch = trimmed.match(/UPDATE\s+["\[]?_collections["\]]?\s+SET\s+([\s\S]+?)\s+WHERE\s+/i);
+          const setCols = setMatch
+            ? setMatch[1].split(',').map((part) => part.split('=')[0].trim().replace(/^["\[]|["\]]$/g, ''))
+            : ['displayName', 'type', 'system', 'schema', 'indexes', 'rlsEnabled', 'options', 'updated'];
+          const targetId = params[setCols.length];
           for (const [k, existing] of collections.entries()) {
             if (existing.id === targetId) {
-              collections.set(k, {
-                ...existing,
-                type: params[0],
-                system: params[1],
-                schema: params[2],
-                indexes: params[3],
-                rlsEnabled: params[4],
-                options: params[5],
-                updated: params[6],
+              const updated: Record<string, any> = { ...existing };
+              setCols.forEach((colName, idx) => {
+                updated[colName] = params[idx];
               });
+              collections.set(k, updated);
             }
           }
           return { rows: [], rowCount: 1 };

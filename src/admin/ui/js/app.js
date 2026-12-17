@@ -517,21 +517,18 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('view-title').style.display = 'none';
     document.getElementById('view-actions').innerHTML = '';
     if (typeof renderAuthView === 'function') renderAuthView();
-    if (typeof authState !== 'undefined' && authState.subTab === 'users' && typeof loadIamUsers === 'function') {
+    const currentAuthSubTab = (typeof authState !== 'undefined' && authState.subTab) || 'identity';
+    if (currentAuthSubTab === 'users' && typeof loadIamUsers === 'function') {
       loadIamUsers();
-    } else if (typeof authState !== 'undefined' && authState.subTab === 'api-keys' && typeof loadApiKeys === 'function') {
+    } else if (currentAuthSubTab === 'api-keys' && typeof loadApiKeys === 'function') {
       loadApiKeys();
-    } else if (typeof authState !== 'undefined' && authState.subTab === 'policies' && typeof loadPolicies === 'function') {
+    } else if (currentAuthSubTab === 'policies' && typeof loadPolicies === 'function') {
       loadPolicies();
-    } else if (typeof authState !== 'undefined' && authState.subTab === 'roles' && typeof loadRoles === 'function') {
+    } else if (currentAuthSubTab === 'roles' && typeof loadRoles === 'function') {
       loadRoles();
-    } else if (typeof authState !== 'undefined' && authState.subTab === 'identity') {
-      if ((state.activeApp?.authMode || 'local') !== 'external_oidc' && typeof loadRoles === 'function') {
-        loadRoles();
-      }
-      if (typeof loadIamUsers === 'function' && (typeof iamUsersState === 'undefined' || !iamUsersState.loaded)) {
-        loadIamUsers({ silent: true });
-      }
+    }
+    if (typeof refreshAuthTabCounts === 'function') {
+      refreshAuthTabCounts({ skipSubTab: currentAuthSubTab });
     }
   } else if (nav === 'snapshots') {
     state.activeCollection = null;

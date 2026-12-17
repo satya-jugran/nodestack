@@ -354,15 +354,21 @@ async function selectApp(nameOrId) {
     } else if (state.activeNav === 'auth') {
       if (typeof renderAuthView === 'function') renderAuthView();
       if (typeof updateBreadcrumbs === 'function') updateBreadcrumbs();
-      if (typeof loadIamUsers === 'function') {
-        await loadIamUsers({ silent: authState?.subTab !== 'users' });
+      const currentAuthSubTab = (typeof authState !== 'undefined' && authState.subTab) || 'identity';
+      const authLoadTasks = [];
+      if (currentAuthSubTab === 'users' && typeof loadIamUsers === 'function') {
+        authLoadTasks.push(loadIamUsers());
+      } else if (currentAuthSubTab === 'api-keys' && typeof loadApiKeys === 'function') {
+        authLoadTasks.push(loadApiKeys());
+      } else if (currentAuthSubTab === 'policies' && typeof loadPolicies === 'function') {
+        authLoadTasks.push(loadPolicies());
+      } else if (currentAuthSubTab === 'roles' && (app.authMode || 'local') !== 'external_oidc' && typeof loadRoles === 'function') {
+        authLoadTasks.push(loadRoles());
       }
-      if (typeof loadPolicies === 'function') {
-        await loadPolicies();
+      if (typeof refreshAuthTabCounts === 'function') {
+        authLoadTasks.push(refreshAuthTabCounts({ skipSubTab: currentAuthSubTab }));
       }
-      if ((app.authMode || 'local') !== 'external_oidc' && typeof loadRoles === 'function') {
-        await loadRoles();
-      }
+      await Promise.all(authLoadTasks);
     } else if (state.activeNav === 'plugins' && typeof renderPluginsHubView === 'function') {
       renderPluginsHubView();
     } else if (state.pluginNavItems && state.pluginNavItems.some(i => i.id === state.activeNav)) {

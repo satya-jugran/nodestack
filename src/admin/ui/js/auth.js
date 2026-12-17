@@ -27,15 +27,15 @@ function updateSidebarAuthBadge() {
   const activeMode = (typeof state !== 'undefined' && state.activeApp?.authMode) || 'local';
   if (activeMode === 'external_oidc') {
     badge.textContent = 'OIDC';
-    badge.className = 'badge app-switcher-auth-pill is-oidc';
+    badge.className = 'badge badge-primary sidebar-status-pill is-oidc';
     badge.style.display = 'inline-flex';
   } else if (activeMode === 'hybrid') {
     badge.textContent = 'Hybrid';
-    badge.className = 'badge app-switcher-auth-pill is-hybrid';
+    badge.className = 'badge badge-primary sidebar-status-pill is-hybrid';
     badge.style.display = 'inline-flex';
   } else {
     badge.textContent = 'Local';
-    badge.className = 'badge app-switcher-default-badge';
+    badge.className = 'badge badge-primary sidebar-status-pill';
     badge.style.display = 'inline-flex';
   }
 }
@@ -651,9 +651,11 @@ function renderAuthView() {
   const isApiKeys = subTab === 'api-keys';
 
   const activeUsersCount =
-    typeof iamUsersState !== 'undefined' && Number.isFinite(Number(iamUsersState.totalItems))
-      ? Number(iamUsersState.totalItems)
-      : 0;
+    typeof iamUsersState !== 'undefined' && Number.isFinite(Number(iamUsersState.totalUsersCount))
+      ? Number(iamUsersState.totalUsersCount)
+      : typeof iamUsersState !== 'undefined' && Number.isFinite(Number(iamUsersState.totalItems))
+        ? Number(iamUsersState.totalItems)
+        : 0;
   const activeKeysCount =
     typeof apiKeysState !== 'undefined' && Array.isArray(apiKeysState.keys)
       ? apiKeysState.keys.filter((k) => k.status === 'active').length
@@ -915,6 +917,7 @@ async function handleAuthPageSave(event) {
     }
 
     renderAuthView();
+    refreshAuthTabCounts({ skipSubTab: authState.subTab });
   } catch (err) {
     if (typeof toast === 'function') {
       toast('Failed to save authentication settings: ' + (err.message || String(err)), 'error');
@@ -929,10 +932,114 @@ async function handleAuthPageSave(event) {
   }
 }
 
+let authTabCountsReqId = 0;
+
+function syncDefaultSignupRolesRow(roles) {
+  if (typeof document === 'undefined' || !Array.isArray(roles) || roles.length === 0) return;
+  const row = document.getElementById('auth-page-default-roles-row');
+  if (!row || row.querySelectorAll('.auth-page-default-role-cb').length > 0) return;
+  const activeApp = typeof state !== 'undefined' ? state.activeApp : null;
+  if ((activeApp?.authMode || 'local') === 'external_oidc') return;
+  const defaultRoleIds = new Set(Array.isArray(activeApp?.authConfig?.defaultRoleIds) ? activeApp.authConfig.defaultRoleIds : []);
+  row.style.display = 'block';
+  row.innerHTML = `
+    <div class="form-label" style="margin-bottom: 6px;">Default Signup Roles</div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px 16px;">
+      ${roles.map((role) => `
+        <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;">
+          <input
+            type="checkbox"
+            class="auth-page-default-role-cb"
+            value="${escapeHtml(role.id)}"
+            ${defaultRoleIds.has(role.id) ? 'checked' : ''}
+            style="width: 14px; height: 14px; accent-color: var(--accent-primary);"
+          />
+          <span>${escapeHtml(role.name)}</span>
+        </label>
+      `).join('')}
+    </div>
+  `;
+}
+
+async function refreshAuthTabCounts(options = {}) {
+  const skipSubTab = options?.skipSubTab || '';
+  const reqId = ++authTabCountsReqId;
+  const getCurrentApp = () =>
+    (typeof getActiveAppName === 'function' ? getActiveAppName() : (typeof state !== 'undefined' && state.activeApp?.name)) || 'default';
+  const appAtStart = getCurrentApp();
+  const activeMode = (typeof state !== 'undefined' && state.activeApp?.authMode) || 'local';
+  const isCurrent = () => reqId === authTabCountsReqId && getCurrentApp() === appAtStart;
+
+  const jobs = [];
+
+  if (skipSubTab !== 'users' && typeof api === 'function') {
+    jobs.push(
+      api('/api/auth/users?page=1&perPage=1')
+        .then((res) => {
+          if (!isCurrent() || typeof iamUsersState === 'undefined') return;
+          const total = Number(res?.totalItems ?? (Array.isArray(res?.items) ? res.items.length : 0));
+          iamUsersState.totalUsersCount = Number.isFinite(total) ? total : 0;
+          if (!iamUsersState.loaded) {
+            iamUsersState.totalItems = iamUsersState.totalUsersCount;
+          }
+          if (typeof updateIamUsersTabBadge === 'function') updateIamUsersTabBadge();
+        })
+        .catch(() => {})
+    );
+  }
+
+  if (skipSubTab !== 'policies' && typeof api === 'function') {
+    jobs.push(
+      api('/api/auth/access')
+        .then((res) => {
+          if (!isCurrent() || typeof policiesState === 'undefined') return;
+          policiesState.resources = Array.isArray(res?.items) ? res.items : [];
+          if (typeof updatePoliciesTabBadge === 'function') updatePoliciesTabBadge();
+        })
+        .catch(() => {})
+    );
+  }
+
+  if (skipSubTab !== 'roles' && activeMode !== 'external_oidc' && typeof api === 'function') {
+    jobs.push(
+      api('/api/auth/roles')
+        .then((res) => {
+          if (!isCurrent()) return;
+          const items = Array.isArray(res?.items) ? res.items : [];
+          if (typeof rolesState !== 'undefined') {
+            rolesState.roles = items;
+            if (typeof updateRolesTabBadge === 'function') updateRolesTabBadge();
+          }
+          if (typeof iamUsersState !== 'undefined') {
+            iamUsersState.availableRoles = items;
+          }
+          syncDefaultSignupRolesRow(items);
+        })
+        .catch(() => {})
+    );
+  }
+
+  if (skipSubTab !== 'api-keys' && typeof api === 'function') {
+    const keysEndpoint = typeof getApiKeysApiPrefix === 'function' ? getApiKeysApiPrefix() : '/api/api-keys';
+    jobs.push(
+      api(keysEndpoint)
+        .then((res) => {
+          if (!isCurrent() || typeof apiKeysState === 'undefined') return;
+          apiKeysState.keys = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : []);
+          if (typeof updateSidebarApiKeysBadge === 'function') updateSidebarApiKeysBadge(apiKeysState.keys);
+        })
+        .catch(() => {})
+    );
+  }
+
+  await Promise.all(jobs);
+}
+
 if (typeof window !== 'undefined') {
   window.authState = authState;
   window.switchAuthSubTab = switchAuthSubTab;
   window.renderAuthView = renderAuthView;
+  window.refreshAuthTabCounts = refreshAuthTabCounts;
   window.handleAuthPageSave = handleAuthPageSave;
   window.updateSidebarAuthBadge = updateSidebarAuthBadge;
   window.renderAppAuthFieldsHtml = renderAppAuthFieldsHtml;

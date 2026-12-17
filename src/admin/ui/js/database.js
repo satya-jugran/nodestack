@@ -57,13 +57,7 @@ function updateDatabaseStatusUI(status) {
   const sidebarBadge = document.getElementById('sidebar-database-badge');
   if (sidebarBadge) {
     sidebarBadge.textContent = providerLabel;
-    if (provider === 'sqlite') {
-      sidebarBadge.className = 'badge badge-primary';
-    } else if (provider === 'postgres') {
-      sidebarBadge.className = 'badge badge-success';
-    } else {
-      sidebarBadge.className = 'badge badge-warning';
-    }
+    sidebarBadge.className = 'badge badge-primary sidebar-status-pill';
   }
 
   // Home view header badge

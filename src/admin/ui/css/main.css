@@ -1160,6 +1160,28 @@ html.light {
       border-color: #c7d2fe;
     }
 
+    .sidebar-count-badge {
+      margin-left: auto;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.3;
+      padding: 1px 6px;
+      min-width: 22px;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .sidebar-status-pill {
+      margin-left: auto;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.3;
+      padding: 1px 6px;
+      letter-spacing: 0.01em;
+      text-transform: none;
+      flex-shrink: 0;
+    }
+
     .app-auth-mode-fieldset {
       border: none;
       padding: 0;

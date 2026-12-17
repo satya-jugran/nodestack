@@ -5,9 +5,11 @@
 const iamUsersState = {
   users: [],
   totalItems: 0,
+  totalUsersCount: 0,
   totalPages: 1,
   page: 1,
   perPage: 25,
+  loaded: false,
   loading: false,
   search: '',
   filterSource: 'all', // 'all' | 'local' | 'oauth2' | 'external_oidc'
@@ -30,7 +32,7 @@ function updateIamUsersTabBadge() {
   if (typeof document === 'undefined') return;
   const el = document.getElementById('auth-tab-users-count');
   if (!el) return;
-  const count = Number(iamUsersState.totalItems || 0);
+  const count = Number(iamUsersState.totalUsersCount || 0);
   el.textContent = String(count);
   el.style.display = count > 0 ? 'inline-block' : 'none';
 }
@@ -38,8 +40,10 @@ function updateIamUsersTabBadge() {
 function resetIamUsersState() {
   iamUsersState.users = [];
   iamUsersState.totalItems = 0;
+  iamUsersState.totalUsersCount = 0;
   iamUsersState.totalPages = 1;
   iamUsersState.page = 1;
+  iamUsersState.loaded = false;
   iamUsersState.search = '';
   iamUsersState.filterSource = 'all';
   iamUsersState.filterStatus = 'all';
@@ -49,18 +53,34 @@ function resetIamUsersState() {
   updateIamUsersTabBadge();
 }
 
-async function loadIamUsers(pageOverride) {
-  if (pageOverride !== undefined) {
-    iamUsersState.page = Math.max(1, Number(pageOverride) || 1);
+async function loadIamUsers(pageOrOptions) {
+  let silent = false;
+  let refreshTotal = false;
+  if (pageOrOptions && typeof pageOrOptions === 'object') {
+    silent = Boolean(pageOrOptions.silent);
+    refreshTotal = Boolean(pageOrOptions.refreshTotal);
+    if (pageOrOptions.page !== undefined) {
+      iamUsersState.page = Math.max(1, Number(pageOrOptions.page) || 1);
+    }
+  } else if (pageOrOptions !== undefined) {
+    iamUsersState.page = Math.max(1, Number(pageOrOptions) || 1);
   }
   iamUsersState.loading = true;
-  renderIamUsersView();
+  if (!silent) {
+    renderIamUsersView();
+  }
 
   try {
     const params = new URLSearchParams();
     params.set('page', String(iamUsersState.page));
     params.set('perPage', String(iamUsersState.perPage));
-    if (iamUsersState.search && iamUsersState.search.trim()) {
+    const hasSearch = Boolean(iamUsersState.search && iamUsersState.search.trim());
+    const hasFilter =
+      hasSearch ||
+      (iamUsersState.filterSource && iamUsersState.filterSource !== 'all') ||
+      (iamUsersState.filterStatus && iamUsersState.filterStatus !== 'all') ||
+      Boolean(iamUsersState.filterRoleId);
+    if (hasSearch) {
       params.set('search', iamUsersState.search.trim());
     }
     if (iamUsersState.filterSource && iamUsersState.filterSource !== 'all') {
@@ -74,26 +94,41 @@ async function loadIamUsers(pageOverride) {
     }
 
     const activeMode = (typeof state !== 'undefined' && state.activeApp?.authMode) || 'local';
-    const [usersRes, rolesRes] = await Promise.all([
+    const [usersRes, rolesRes, unfilteredTotalRes] = await Promise.all([
       api(`${getIamUsersApiPrefix()}?${params.toString()}`),
       activeMode !== 'external_oidc'
         ? api('/api/auth/roles').catch(() => ({ items: [] }))
         : Promise.resolve({ items: [] }),
+      hasFilter && (refreshTotal || !iamUsersState.loaded)
+        ? api(`${getIamUsersApiPrefix()}?page=1&perPage=1`).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     iamUsersState.users = Array.isArray(usersRes?.items) ? usersRes.items : [];
     iamUsersState.totalItems = Number(usersRes?.totalItems ?? iamUsersState.users.length);
+    if (!hasFilter) {
+      iamUsersState.totalUsersCount = iamUsersState.totalItems;
+    } else if (unfilteredTotalRes && Number.isFinite(Number(unfilteredTotalRes.totalItems))) {
+      iamUsersState.totalUsersCount = Number(unfilteredTotalRes.totalItems);
+    }
     iamUsersState.totalPages = Math.max(1, Number(usersRes?.totalPages ?? 1));
     iamUsersState.page = Math.min(iamUsersState.page, iamUsersState.totalPages);
+    iamUsersState.loaded = true;
     iamUsersState.availableRoles = Array.isArray(rolesRes?.items) ? rolesRes.items : [];
+    if (activeMode !== 'external_oidc' && typeof rolesState !== 'undefined' && Array.isArray(rolesRes?.items)) {
+      rolesState.roles = rolesRes.items;
+      if (typeof updateRolesTabBadge === 'function') updateRolesTabBadge();
+    }
     updateIamUsersTabBadge();
   } catch (err) {
-    if (typeof toast === 'function') {
+    if (!silent && typeof toast === 'function') {
       toast('Failed to load IAM users: ' + (err.message || String(err)), 'error');
     }
   } finally {
     iamUsersState.loading = false;
-    renderIamUsersView();
+    if (!silent) {
+      renderIamUsersView();
+    }
   }
 }
 
@@ -818,7 +853,7 @@ async function saveIamUserDrawer(event) {
     }
 
     closeIamUserDrawer();
-    await loadIamUsers();
+    await loadIamUsers({ refreshTotal: true });
   } catch (err) {
     setFormError(err.message || String(err));
   } finally {
@@ -926,7 +961,7 @@ async function deleteIamUser(userId) {
       method: 'DELETE',
     });
     if (typeof toast === 'function') toast('User deleted permanently', 'success');
-    await loadIamUsers();
+    await loadIamUsers({ refreshTotal: true });
   } catch (err) {
     if (typeof toast === 'function') {
       toast('Failed to delete user: ' + (err.message || String(err)), 'error');

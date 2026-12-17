@@ -293,6 +293,75 @@ describe('DatabaseMigrationService - Migration Transaction Safety', () => {
     await targetDriver.close();
   });
 
+  it('should update existing target _collections metadata (including rlsEnabled and displayName) during migrateAppScope', async () => {
+    const sourceDriver = new NodeSqliteDriver(':memory:');
+    const targetDriver = new NodeSqliteDriver(':memory:');
+
+    await SystemMigrations.run(sourceDriver);
+    await SystemMigrations.run(targetDriver);
+
+    const oldTime = '2026-11-15T06:45:42.921Z';
+    const newTime = '2026-12-17T16:52:24.655Z';
+
+    // Target already has an older copy of `authors` with rlsEnabled = 0 (e.g., migrating Postgres -> existing SQLite)
+    await targetDriver.exec(`
+      CREATE TABLE authors (id TEXT PRIMARY KEY, name TEXT, created TEXT NOT NULL, updated TEXT NOT NULL);
+    `);
+    await targetDriver.prepare(`
+      INSERT INTO _collections (id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated)
+      VALUES ('c_authors', 'authors', 'authors', 'base', 0, '[{"id":"f1","name":"name","type":"text"}]', '[]', 0, '{}', ?, ?)
+    `).run(oldTime, oldTime);
+
+    // Source has `authors` with rlsEnabled = 1, updated displayName, updated schema, plus _resource_access and _roles
+    const updatedSchema = JSON.stringify([
+      { id: 'f1', name: 'name', type: 'text' },
+      { id: 'f2', name: 'bio', type: 'text' },
+    ]);
+    await sourceDriver.exec(`
+      CREATE TABLE authors (id TEXT PRIMARY KEY, name TEXT, bio TEXT, created TEXT NOT NULL, updated TEXT NOT NULL);
+    `);
+    await sourceDriver.prepare(`
+      INSERT INTO _collections (id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated)
+      VALUES ('c_authors', 'authors', 'Blog Authors', 'base', 0, ?, '[]', 1, '{}', ?, ?)
+    `).run(updatedSchema, oldTime, newTime);
+    await sourceDriver.prepare(`
+      INSERT INTO _resource_access (id, resourceType, resourceName, enabled, rules, system, created, updated)
+      VALUES ('acc_authors', 'collection', 'authors', 1, '[{"id":"r1","subject":"permissioned","actions":["list","view"],"rowScope":"all"}]', 0, ?, ?)
+    `).run(newTime, newTime);
+    await sourceDriver.prepare(`
+      INSERT INTO _roles (id, name, description, permissions, created, updated)
+      VALUES ('rol_test', 'test', NULL, '["collection:authors:list","collection:authors:view"]', ?, ?)
+    `).run(newTime, newTime);
+
+    await DatabaseMigrationService.migrateAppScope(sourceDriver, targetDriver);
+
+    const migratedCol = await targetDriver
+      .prepare('SELECT id, name, displayName, schema, rlsEnabled, updated FROM _collections WHERE name = ?')
+      .get<any>('authors');
+    expect(migratedCol).toBeTruthy();
+    expect(migratedCol.rlsEnabled).toBe(1);
+    expect(migratedCol.displayName).toBe('Blog Authors');
+    expect(JSON.parse(migratedCol.schema)).toHaveLength(2);
+    expect(migratedCol.updated).toBe(newTime);
+
+    const migratedAccess = await targetDriver
+      .prepare('SELECT enabled, rules FROM _resource_access WHERE resourceType = ? AND resourceName = ?')
+      .get<any>('collection', 'authors');
+    expect(migratedAccess?.enabled).toBe(1);
+    expect(JSON.parse(migratedAccess?.rules || '[]')[0]?.subject).toBe('permissioned');
+
+    const migratedRole = await targetDriver
+      .prepare('SELECT permissions FROM _roles WHERE id = ?')
+      .get<any>('rol_test');
+    expect(JSON.parse(migratedRole?.permissions || '[]')).toEqual([
+      'collection:authors:list',
+      'collection:authors:view',
+    ]);
+
+    await sourceDriver.close();
+    await targetDriver.close();
+  });
+
   it('should support PostgreSQL driver transactions with rollback on failure', async () => {
     const executed: string[] = [];
     let released = false;
