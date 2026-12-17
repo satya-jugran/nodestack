@@ -104,10 +104,15 @@ export class SqliteQueueDriver implements IQueueDriver {
         : (existing ? (existing.isSystem ? 1 : 0) : 0);
       const id = existing?.id || generateId('que');
       const created = existing?.created || now;
+      const displayName =
+        dto.displayName !== undefined && dto.displayName !== null && String(dto.displayName).trim() !== ''
+          ? String(dto.displayName).trim()
+          : (existing?.displayName || dto.name);
 
       const cols = [
         'id',
         'name',
+        'displayName',
         'concurrency',
         'visibilityTimeoutSeconds',
         'maxAttempts',
@@ -125,6 +130,7 @@ export class SqliteQueueDriver implements IQueueDriver {
       await this.db.prepare(upsertSql).run(
         id,
         dto.name,
+        displayName,
         concurrency,
         visibilityTimeoutSeconds,
         maxAttempts,

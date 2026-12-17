@@ -669,8 +669,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       // Save an unreachable postgres configuration for app 'unreachable-app'
       const scope = await app.apps.create({
-        name: 'Unreachable App',
-        slug: 'unreachable-app',
+        name: 'unreachable-app',
+        displayName: 'Unreachable App',
       });
       await app.databaseConfig.saveConfig({
         provider: 'postgres',
@@ -950,8 +950,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       // Register a tenant app
       await registry.createApp({
-        slug: 'store',
-        name: 'Store App',
+        name: 'store',
+        displayName: 'Store App',
       });
 
       const appManager = new AppManager(registry, config);
@@ -998,8 +998,9 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const mockRows: any[] = [
         {
           id: 'app_tenant_x',
-          name: 'Tenant X',
-          slug: 'tenant-x',
+          name: 'tenant-x',
+          displayName: 'Tenant X',
+          environment: 'development',
           description: '',
           icon: 'box',
           isDefault: 0,
@@ -1011,12 +1012,13 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const mockAsyncDriver: any = {
         dialect: new PostgresDialect(),
         prepare: (sql: string) => ({
-          get: async (idOrSlug: string) => {
-            if (idOrSlug === 'default' || idOrSlug === 'app_default') {
+          get: async (idOrName: string) => {
+            if (idOrName === 'default' || idOrName === 'app_default') {
               return {
                 id: 'app_default',
-                name: 'Default App',
-                slug: 'default',
+                name: 'default',
+                displayName: 'Default App',
+                environment: 'development',
                 description: '',
                 icon: 'zap',
                 isDefault: 1,
@@ -1024,7 +1026,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                 updated: new Date().toISOString(),
               };
             }
-            return mockRows.find((r) => r.id === idOrSlug || r.slug === idOrSlug);
+            return mockRows.find((r) => r.id === idOrName || r.name === idOrName);
           },
           all: async () => mockRows,
           run: async () => ({ changes: 0, lastInsertRowid: 0 }),
@@ -1044,12 +1046,12 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       // 1. Synchronous get('default') must not throw "Application 'default' not found"
       expect(() => appManager.get('default')).not.toThrow();
       const defaultScope = appManager.get('default');
-      expect(defaultScope.app.slug).toBe('default');
+      expect(defaultScope.app.name).toBe('default');
 
       // 2. Asynchronous getAsync for tenant app must resolve via registry.getApp()
       const tenantScope = await appManager.getAsync('tenant-x');
       expect(tenantScope).toBeDefined();
-      expect(tenantScope.app.slug).toBe('tenant-x');
+      expect(tenantScope.app.name).toBe('tenant-x');
 
       // 3. Subsequent synchronous get finds it in appCache
       expect(appManager.get('tenant-x')).toBe(tenantScope);
@@ -1084,8 +1086,9 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       const failingApp = {
         id: 'app_failing',
-        name: 'Failing App',
-        slug: 'failing',
+        name: 'failing',
+        displayName: 'Failing App',
+        environment: 'development',
         description: '',
         icon: 'box',
         isDefault: false,
@@ -1804,10 +1807,11 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
           run: async (...params: any[]) => {
             executedQueries.push(sql);
             if (sql.includes('INSERT INTO _collections')) {
-              const [id, name, type, system, schema, indexes, rlsEnabled, options, created, updated] = params;
+              const [id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated] = params;
               collectionsStore.push({
                 id,
                 name,
+                displayName,
                 type,
                 system,
                 schema,
@@ -1818,12 +1822,13 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                 updated,
               });
             } else if (sql.includes('UPDATE _collections SET')) {
-              const [name, schema, indexes, rlsEnabled, options, updated, id] = params;
+              const [name, displayName, schema, indexes, rlsEnabled, options, updated, id] = params;
               const idx = collectionsStore.findIndex((c) => c.id === id);
               if (idx !== -1) {
                 collectionsStore[idx] = {
                   ...collectionsStore[idx],
                   name,
+                  displayName,
                   schema,
                   indexes,
                   rlsEnabled,
@@ -2579,8 +2584,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       // Create a second app
       const storeAppScope = await app.apps.create({
-        name: 'Store App',
-        slug: 'store-app',
+        name: 'store-app',
+        displayName: 'Store App',
       });
       expect(storeAppScope.db.dialect.name).toBe('sqlite');
 
@@ -2594,7 +2599,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         url: '/api/system/database/switch',
         headers: { Authorization: `Bearer ${adminToken}` },
         payload: {
-          appSlug: 'store-app',
+          appName: 'store-app',
           config: { provider: 'sqlite', dbPath: ':memory:' },
           migrateData: true,
           confirmText: 'migrate',
@@ -2602,7 +2607,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       });
       expect(switchRes.statusCode).toBe(200);
       expect(switchRes.json().success).toBe(true);
-      expect(switchRes.json().appSlug).toBe('store-app');
+      expect(switchRes.json().appName).toBe('store-app');
 
       // Verify store-app config is active for store-app in _db_configs
       const storeConfig = await app.databaseConfig.getActiveConfig('store-app');
@@ -2624,8 +2629,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const { token: adminToken } = await app.auth.authenticateAdmin('same_db_admin@nodestack.dev', 'password123');
 
       const blogScope = await app.apps.create({
-        name: 'Blog App',
-        slug: 'blog-app',
+        name: 'blog-app',
+        displayName: 'Blog App',
       });
       expect(blogScope.db.dialect.name).toBe('sqlite');
 
@@ -2635,7 +2640,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         url: '/api/system/database/switch',
         headers: { Authorization: `Bearer ${adminToken}` },
         payload: {
-          appSlug: 'blog-app',
+          appName: 'blog-app',
           config: { provider: 'sqlite' },
           migrateData: true,
           confirmText: 'migrate',
@@ -2704,10 +2709,11 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         prepare: (sql: string) => ({
           run: async (...params: any[]) => {
             if (sql.includes('INSERT INTO _collections')) {
-              const [id, name, type, system, schema, indexes, rlsEnabled, options, created, updated] = params;
+              const [id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated] = params;
               collectionsStore.push({
                 id,
                 name,
+                displayName,
                 type,
                 system,
                 schema,
@@ -2718,12 +2724,13 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                 updated,
               });
             } else if (sql.includes('UPDATE _collections SET')) {
-              const [name, schema, indexes, rlsEnabled, options, updated, id] = params;
+              const [name, displayName, schema, indexes, rlsEnabled, options, updated, id] = params;
               const idx = collectionsStore.findIndex((c) => c.id === id);
               if (idx !== -1) {
                 collectionsStore[idx] = {
                   ...collectionsStore[idx],
                   name,
+                  displayName,
                   schema,
                   indexes,
                   rlsEnabled,
@@ -3150,6 +3157,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                   const [
                     id,
                     name,
+                    displayName,
                     concurrency,
                     visibilityTimeoutSeconds,
                     maxAttempts,
@@ -3165,6 +3173,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                   if (existing && (sql.includes('WHEN MATCHED THEN UPDATE') || sql.includes('DO UPDATE SET'))) {
                     queues.set(name, {
                       ...existing,
+                      displayName,
                       concurrency,
                       visibilityTimeoutSeconds,
                       maxAttempts,
@@ -3179,6 +3188,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                     queues.set(name, {
                       id,
                       name,
+                      displayName,
                       concurrency,
                       visibilityTimeoutSeconds,
                       maxAttempts,
@@ -3273,12 +3283,12 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const upsertCall = queries.find((c) => c.method === 'run' && c.sql.includes('_queues'));
       expect(upsertCall).toBeDefined();
       expect(upsertCall!.sql).toContain('MERGE INTO [_queues] AS target');
-      expect(upsertCall!.sql).toContain('USING (VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12))');
+      expect(upsertCall!.sql).toContain('USING (VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12, @p13))');
       expect(upsertCall!.sql).toContain('WHEN MATCHED THEN UPDATE SET');
       expect(upsertCall!.sql).toContain('WHEN NOT MATCHED THEN INSERT');
       expect(upsertCall!.sql).not.toContain('ON CONFLICT');
       expect(upsertCall!.sql).not.toContain('?');
-      expect(upsertCall!.params).toHaveLength(12);
+      expect(upsertCall!.params).toHaveLength(13);
 
       queries.length = 0;
 
@@ -3346,7 +3356,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const upsertCall = queries.find((c) => c.method === 'run' && c.sql.includes('_queues'));
       expect(upsertCall).toBeDefined();
       expect(upsertCall!.sql).toContain('INSERT INTO "_queues"');
-      expect(upsertCall!.sql).toContain('VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)');
+      expect(upsertCall!.sql).toContain('VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)');
       expect(upsertCall!.sql).toContain('ON CONFLICT ("name") DO UPDATE SET');
       expect(upsertCall!.sql).toContain('"concurrency" = EXCLUDED."concurrency"');
 

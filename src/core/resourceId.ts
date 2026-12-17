@@ -114,7 +114,7 @@ export function validateResourceKey(
 
 /**
  * Formats a globally unique NodeStack Resource Identifier:
- * `ns:<appSlug>:<resourceType>:<resourceKey>`
+ * `ns:<appName>:<resourceType>:<resourceKey>`
  *
  * Examples:
  *  - `ns:crm-app:collection:order_items`
@@ -125,23 +125,23 @@ export function validateResourceKey(
  *  - `ns:crm-app:app:*`
  */
 export function formatResourceId(
-  appSlug: string,
+  appName: string,
   resourceType: PolicyResourceType,
   resourceKey: string
 ): string {
-  const cleanApp = String(appSlug || 'default').trim().toLowerCase() || 'default';
+  const cleanApp = String(appName || 'default').trim().toLowerCase() || 'default';
   const key = resourceType === 'app' ? '*' : String(resourceKey || '').trim().toLowerCase();
   return `ns:${cleanApp}:${resourceType}:${key}`;
 }
 
 export interface ParsedResourceId {
-  appSlug: string;
+  appName: string;
   resourceType: PolicyResourceType;
   resourceKey: string;
 }
 
 /**
- * Parses a NodeStack Resource Identifier (`ns:<appSlug>:<resourceType>:<resourceKey>`).
+ * Parses a NodeStack Resource Identifier (`ns:<appName>:<resourceType>:<resourceKey>`).
  * Returns null if the string is not a valid resource identifier.
  */
 export function parseResourceId(resourceId: string): ParsedResourceId | null {
@@ -149,22 +149,22 @@ export function parseResourceId(resourceId: string): ParsedResourceId | null {
   const parts = resourceId.trim().split(':');
   if (parts.length !== 4 || parts[0] !== 'ns') return null;
 
-  const appSlug = parts[1].toLowerCase();
+  const appName = parts[1].toLowerCase();
   const resourceType = parts[2].toLowerCase() as PolicyResourceType;
   const resourceKey = parts[3].toLowerCase();
 
-  if (!appSlug || !RESOURCE_SLUG_REGEX.test(appSlug)) return null;
+  if (!appName || !RESOURCE_SLUG_REGEX.test(appName)) return null;
   if (!POLICY_RESOURCE_TYPES.includes(resourceType)) return null;
   if (resourceType === 'app') {
     if (resourceKey !== '*') return null;
-    return { appSlug, resourceType, resourceKey: '*' };
+    return { appName, resourceType, resourceKey: '*' };
   }
   if (resourceType === 'collection') {
     if (!COLLECTION_NAME_REGEX.test(resourceKey) && !SYSTEM_COLLECTION_NAME_REGEX.test(resourceKey)) {
       return null;
     }
-    return { appSlug, resourceType, resourceKey };
+    return { appName, resourceType, resourceKey };
   }
   if (!RESOURCE_SLUG_REGEX.test(resourceKey)) return null;
-  return { appSlug, resourceType, resourceKey };
+  return { appName, resourceType, resourceKey };
 }

@@ -11,7 +11,7 @@ async function fetchDemoStatus() {
   // Also fetch scheduled snapshot backup if snapshot service is supported
   if (state.demo && state.demo.supported !== false) {
     try {
-      const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const cronUrl = slug && slug !== 'default' ? `/api/apps/${slug}/cron/schedules?targetType=snapshot` : '/api/cron/schedules?targetType=snapshot';
       const cronRes = await api(cronUrl);
       const schedules = Array.isArray(cronRes) ? cronRes : (cronRes && cronRes.schedules ? cronRes.schedules : []);
@@ -73,213 +73,176 @@ function renderSnapshotsView() {
 
   if (demoState && demoState.supported === false) {
     const providerName = (demoState.provider || 'remote').toUpperCase();
-    const appName = state.activeApp?.name || 'Default App';
+    const appName = state.activeApp?.displayName || state.activeApp?.name || 'Default App';
     main.innerHTML = `
-      <div style="width: 100%; max-width: 800px; margin: 2rem auto; display: flex; flex-direction: column; gap: 1.5rem;">
-        <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 2.5rem 2rem; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 1rem; box-shadow: 0 4px 14px rgba(0,0,0,0.06);">
-          <div style="width: 56px; height: 56px; border-radius: 50%; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.25); display: flex; align-items: center; justify-content: center; font-size: 26px;">
-            📸
+      <div style="width: 100%; max-width: 680px; margin: 2.5rem auto;">
+        <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 2rem; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 0.75rem;">
+          <div style="width: 44px; height: 44px; border-radius: 10px; background: rgba(59, 130, 246, 0.1); color: var(--accent-primary); display: flex; align-items: center; justify-content: center;">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
           </div>
-          <div>
-            <h3 style="font-size: 18px; font-weight: 800; color: var(--text-heading); margin: 0 0 8px 0;">
-              In-App Snapshots are Exclusive to SQLite Applications
-            </h3>
-            <p style="font-size: 13px; color: var(--text-muted); line-height: 1.55; margin: 0; max-width: 560px;">
-              <strong>${appName}</strong> is currently running on <strong>${providerName}</strong>. In-app snapshots are designed for zero-overhead dev, test, and demo checkpoints on embedded SQLite. For production databases, use native cloud backups and automated disaster recovery tools.
-            </p>
-          </div>
-          <div style="display: flex; gap: 10px; margin-top: 0.5rem;">
-            <button class="btn btn-secondary btn-sm" onclick="selectNav('database')" style="font-weight: 600; padding: 6px 14px;">
-              Configure Database Engine
-            </button>
-          </div>
+          <h3 style="font-size: 16px; font-weight: 700; color: var(--text-heading); margin: 0;">
+            Snapshots require SQLite
+          </h3>
+          <p style="font-size: 12.5px; color: var(--text-muted); line-height: 1.5; margin: 0; max-width: 460px;">
+            <strong>${escapeHtml(appName)}</strong> uses <strong>${escapeHtml(providerName)}</strong>. In-app checkpoints are only available for embedded SQLite databases.
+          </p>
+          <button class="btn btn-secondary btn-sm" onclick="selectNav('database')" style="margin-top: 0.25rem;">
+            Database Settings
+          </button>
         </div>
       </div>
     `;
     return;
   }
 
-  // 1. Top Header Bar
+  const formatBytes = (bytes) => {
+    const n = Number(bytes || 0);
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(n / 1024).toFixed(1)} KB`;
+  };
+
+  // 1. Clean Top Header Bar
   const headerHtml = `
-    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; padding-bottom:0.75rem; border-bottom:1px solid var(--border-subtle);">
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem;">
       <div>
-        <div style="display:flex; align-items:center; gap:10px;">
-          <h2 style="font-size:18px; font-weight:800; color: var(--text-heading); margin:0;">Application Snapshots</h2>
-          <span class="badge" class="badge badge-primary" style="font-size:11.5px; font-weight:600; padding:2px 8px;">
-            ${total} / ${maxLimit} Used
+        <div style="display:flex; align-items:center; gap:8px;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-heading); flex-shrink: 0;"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+          <h2 style="font-size:18px; font-weight:700; color: var(--text-heading); margin:0;">Snapshots</h2>
+          <span class="badge" style="font-size:11px; font-weight:600; padding:2px 8px; background: var(--bg-input); color: var(--text-muted); border: 1px solid var(--border-subtle);">
+            ${total} / ${maxLimit}
           </span>
         </div>
-        <p style="font-size:12.5px; color:var(--text-muted); margin:4px 0 0 0;">
-          Point-in-time full application checkpoints (SQLite database & storage files). Jump between any checkpoints without losing history.
+        <p style="font-size:12.5px; color:var(--text-muted); margin:3px 0 0 0;">
+          Point-in-time checkpoints of your SQLite database and storage files.
         </p>
       </div>
 
       <div style="display:flex; align-items:center; gap:8px;">
-        <button class="btn btn-primary" onclick="openCreateSnapshotModal()" style="font-size:12.5px; padding:6px 14px; font-weight:600;">
-          + Create Snapshot
-        </button>
         ${snapshots.length > 0 ? `
-          <button class="btn btn-secondary btn-sm" onclick="openClearAllSnapshotsModal()" style="font-size:11.5px; padding:6px 10px; color:#f87171;">
+          <button class="btn btn-secondary btn-sm" onclick="openClearAllSnapshotsModal()" style="font-size:12px; color:#ef4444;">
             Clear All
           </button>
         ` : ''}
+        <button class="btn btn-primary btn-sm" onclick="openCreateSnapshotModal()" style="font-size:12.5px; padding:6px 14px; font-weight:600;">
+          + Create Snapshot
+        </button>
       </div>
     </div>
   `;
 
-  // 2. Active Baseline Drift Card (clean left accent, no tacky icon box)
-  let activeCardHtml = '';
-  if (activeSnap) {
-    const snapTime = new Date(activeSnap.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  // 2. Slim Drift Notice (only shown when live data has diverged from the active baseline)
+  let driftBannerHtml = '';
+  if (activeSnap && isModified) {
     const recDelta = drift?.recordsDelta !== undefined
       ? (drift.recordsDelta >= 0 ? `+${drift.recordsDelta}` : `${drift.recordsDelta}`)
-      : '0';
-    const driftLabel = (drift?.recordsDelta !== 0 && drift?.recordsDelta !== undefined)
+      : null;
+    const deltaText = (drift?.recordsDelta !== 0 && recDelta !== null)
       ? `${recDelta} records`
-      : 'Content modified';
+      : 'changes detected';
 
-    const statusBadge = isModified
-      ? `<span class="badge badge-warning" style="font-size:11px; padding:2px 8px;">Live Data Modified (${driftLabel})</span>`
-      : `<span class="badge badge-success" style="font-size:11px; padding:2px 8px;">Live Matches Baseline</span>`;
-
-    activeCardHtml = `
-      <div style="background: var(--bg-card); border: 1px solid rgba(59, 130, 246, 0.35); border-left: 3px solid #3b82f6; border-radius: 8px; padding: 1.1rem 1.25rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
-        <div>
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <span style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--text-muted); letter-spacing:0.06em;">Active Restore Baseline:</span>
-            <strong style="font-size: 15px; color: var(--text-heading);">${activeSnap.name}</strong>
-            ${statusBadge}
-          </div>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-            Captured on <strong style="color: var(--text-heading);">${snapTime}</strong> • ${activeSnap.totalRecords} records across ${activeSnap.totalCollections} collections
-          </div>
+    driftBannerHtml = `
+      <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 8px; padding: 0.65rem 1rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-heading);">
+          <span style="width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; flex-shrink: 0;"></span>
+          <span>Live data modified (<strong>${escapeHtml(deltaText)}</strong>) since <strong>${escapeHtml(activeSnap.name)}</strong></span>
         </div>
-
-        <div>
-          <button class="btn btn-warning btn-sm" onclick="openRestoreSnapshotModal('${activeSnap.id}')" style="font-weight:700; padding:6px 12px; font-size:12px;">
-            Restore Baseline
-          </button>
-        </div>
+        <button class="btn btn-warning btn-sm" onclick="openRestoreSnapshotModal('${escapeHtml(activeSnap.id)}')" style="font-weight:600; font-size:12px; padding:4px 10px;">
+          Restore Baseline
+        </button>
       </div>
     `;
   }
 
-  // 3. Snapshots Timeline / History List (clean minimalist rows, no tacky icons)
+  // 3. Compact Checkpoints Table
   let listHtml = '';
   if (snapshots.length > 0) {
-    // Reverse chronologically so newest is at the top
     const displayList = [...snapshots].reverse();
 
     listHtml = `
-      <div style="display:flex; flex-direction:column; gap:0.85rem;">
-        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
-          <h3 style="font-size:13.5px; font-weight:700; color: var(--text-heading); margin:0;">
-            Saved Checkpoints (${snapshots.length} of ${maxLimit})
-          </h3>
-          <span style="font-size:11.5px; color:var(--text-muted);">
-            Oldest snapshot is automatically pruned when taking snapshot #11 after confirmation.
-          </span>
-        </div>
+      <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; overflow: hidden;">
+        <div style="overflow-x: auto;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--border-subtle); background: var(--bg-input); text-align: left;">
+                <th style="padding: 0.6rem 1rem; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Checkpoint</th>
+                <th style="padding: 0.6rem 0.75rem; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Contents</th>
+                <th style="padding: 0.6rem 0.75rem; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Size</th>
+                <th style="padding: 0.6rem 0.75rem; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Created</th>
+                <th style="padding: 0.6rem 1rem; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${displayList.map((snap, idx) => {
+                const isSnapActive = activeSnap && snap.id === activeSnap.id;
+                const snapTime = new Date(snap.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+                const totalBytes = Number(snap.dbSizeBytes || 0) + Number(snap.storageSizeBytes || 0);
+                const sizeTitle = `DB: ${formatBytes(snap.dbSizeBytes)} • Storage: ${formatBytes(snap.storageSizeBytes)}`;
+                const borderTop = idx > 0 ? 'border-top: 1px solid var(--border-subtle);' : '';
 
-        <div style="display:grid; grid-template-columns:1fr; gap:0.65rem;">
-          ${displayList.map((snap) => {
-            const isSnapActive = activeSnap && snap.id === activeSnap.id;
-            const snapTime = new Date(snap.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-            const storageKb = (snap.storageSizeBytes / 1024).toFixed(1);
-            const dbKb = (snap.dbSizeBytes / 1024).toFixed(1);
-
-            return `
-              <div style="background:var(--bg-card); border:1px solid ${isSnapActive ? 'rgba(59, 130, 246, 0.45)' : 'var(--border-subtle)'}; border-left:${isSnapActive ? '3px solid #3b82f6' : '1px solid var(--border-subtle)'}; border-radius:8px; padding:1rem 1.25rem; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; transition:border-color 0.15s ease;">
-                <div style="flex:1; min-width:240px;">
-                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <h4 style="font-size:14px; font-weight:700; color: var(--text-heading); margin:0;">${snap.name}</h4>
-                    ${isSnapActive ? `<span class="badge badge-get" style="font-size:10px; padding:2px 6px;">Active Baseline</span>` : ''}
-                    <code style="font-size:10.5px; color:var(--text-muted); background:var(--bg-input); padding:2px 6px; border-radius:4px; font-family:var(--font-mono);">${snap.id}</code>
-                  </div>
-                  <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">
-                    ${snap.description ? `${snap.description} • ` : ''}Created on <strong style="color:var(--text-heading);">${snapTime}</strong>
-                  </div>
-
-                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; font-size:11.5px; color:var(--text-muted);">
-                    <span><strong style="color:var(--accent-primary);">${snap.totalRecords}</strong> records</span>
-                    <span style="opacity:0.35;">•</span>
-                    <span><strong style="color: var(--text-heading);">${snap.totalCollections}</strong> collections</span>
-                    <span style="opacity:0.35;">•</span>
-                    <span><strong style="color:var(--text-heading);">${snap.totalFiles}</strong> files (${storageKb} KB)</span>
-                    <span style="opacity:0.35;">•</span>
-                    <span><strong style="color:var(--text-heading);">${dbKb} KB</strong> SQLite</span>
-                  </div>
-                </div>
-
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <button class="btn btn-secondary btn-sm" onclick="openRestoreSnapshotModal('${snap.id}')" style="font-weight:600; font-size:11.5px; padding:5px 12px;">
-                    Restore
-                  </button>
-                  <button class="btn btn-secondary btn-sm" onclick="deleteSnapshot('${snap.id}')" title="Delete snapshot" style="font-size:11px; padding:5px 10px; color:#f87171;">
-                    Delete
-                  </button>
-                </div>
-              </div>
-            `;
-          }).join('')}
+                return `
+                  <tr style="${borderTop}">
+                    <td style="padding: 0.75rem 1rem; vertical-align: middle;">
+                      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span style="font-weight: 600; color: var(--text-heading);" title="${escapeHtml(snap.id)}">${escapeHtml(snap.name)}</span>
+                        ${isSnapActive
+                          ? `<span class="badge badge-get" style="font-size: 10px; padding: 1px 6px;">${isModified ? 'Baseline' : 'Active'}</span>`
+                          : ''}
+                      </div>
+                      ${snap.description
+                        ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 2px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(snap.description)}">${escapeHtml(snap.description)}</div>`
+                        : ''}
+                    </td>
+                    <td style="padding: 0.75rem 0.75rem; vertical-align: middle; font-size: 12px; color: var(--text-muted); white-space: nowrap;">
+                      <strong style="color: var(--text-heading);">${snap.totalRecords}</strong> records
+                      <span style="opacity: 0.4; margin: 0 4px;">·</span>
+                      ${snap.totalCollections} collections
+                      <span style="opacity: 0.4; margin: 0 4px;">·</span>
+                      ${snap.totalFiles} files
+                    </td>
+                    <td style="padding: 0.75rem 0.75rem; vertical-align: middle; font-size: 12px; color: var(--text-muted); white-space: nowrap;" title="${escapeHtml(sizeTitle)}">
+                      ${formatBytes(totalBytes)}
+                    </td>
+                    <td style="padding: 0.75rem 0.75rem; vertical-align: middle; font-size: 12px; color: var(--text-muted); white-space: nowrap;">
+                      ${escapeHtml(snapTime)}
+                    </td>
+                    <td style="padding: 0.75rem 1rem; vertical-align: middle; text-align: right; white-space: nowrap;">
+                      <div style="display: inline-flex; align-items: center; gap: 6px;">
+                        <button class="btn btn-secondary btn-sm" onclick="openRestoreSnapshotModal('${escapeHtml(snap.id)}')" style="font-weight: 600; font-size: 11.5px; padding: 4px 10px;">
+                          Restore
+                        </button>
+                        <button class="btn btn-secondary btn-sm" onclick="deleteSnapshot('${escapeHtml(snap.id)}')" title="Delete snapshot" style="font-size: 11.5px; padding: 4px 10px; color: #ef4444;">
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
         </div>
       </div>
     `;
   } else {
-    // Empty State (no tacky icons)
     listHtml = `
-      <div style="background: var(--bg-card); border: 1px dashed var(--border-subtle); border-radius: 8px; padding: 2.5rem 1.5rem; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem;">
-        <h2 style="font-size: 16px; font-weight: 700; color: var(--text-heading); margin: 0;">No Snapshots Saved Yet</h2>
-        <p style="font-size: 13px; color: var(--text-muted); line-height: 1.5; margin: 0; max-width: 480px;">
-          Capture full application state snapshots of your database and storage files. Restore from any point in time without losing newer checkpoints.
+      <div style="background: var(--bg-card); border: 1px dashed var(--border-subtle); border-radius: 8px; padding: 2.5rem 1.5rem; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+        <div style="font-size: 14px; font-weight: 600; color: var(--text-heading);">No snapshots yet</div>
+        <p style="font-size: 12.5px; color: var(--text-muted); margin: 0;">
+          Create a checkpoint to save your current database and storage files.
         </p>
-        <button class="btn btn-primary" onclick="openCreateSnapshotModal()" style="font-size: 12.5px; padding: 6px 16px; margin-top: 0.5rem;">
-          + Create First Snapshot
+        <button class="btn btn-primary btn-sm" onclick="openCreateSnapshotModal()" style="margin-top: 0.5rem;">
+          + Create Snapshot
         </button>
       </div>
     `;
   }
 
-  // 4. Feature Guide Card (clean and structured)
-  const guideHtml = `
-    <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 1.25rem;">
-      <h3 style="font-size: 13.5px; font-weight: 700; color: var(--text-heading); margin-bottom: 0.75rem;">
-        How Application Snapshots Work
-      </h3>
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem;">
-        <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0.85rem 1rem;">
-          <div style="font-size: 12px; font-weight: 700; color: #60a5fa; margin-bottom: 4px;">1. Full State Checkpoints</div>
-          <div style="font-size: 12px; color: var(--text-muted); line-height: 1.4;">
-            Captures atomic SQLite WAL database state and uploaded file assets into an independent, self-contained backup.
-          </div>
-        </div>
-        <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0.85rem 1rem;">
-          <div style="font-size: 12px; font-weight: 700; color: var(--accent-success); margin-bottom: 4px;">2. Non-Destructive Restore</div>
-          <div style="font-size: 12px; color: var(--text-muted); line-height: 1.4;">
-            Restoring an earlier snapshot never destroys newer checkpoints. Jump backward and forward freely across your history.
-          </div>
-        </div>
-        <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0.85rem 1rem;">
-          <div style="font-size: 12px; font-weight: 700; color: var(--accent-warning); margin-bottom: 4px;">3. 10-Snapshot Rolling Cap</div>
-          <div style="font-size: 12px; color: var(--text-muted); line-height: 1.4;">
-            Stores up to 10 snapshots. If the limit is reached, you are prompted with a confirmation before the oldest snapshot is purged.
-          </div>
-        </div>
-      </div>
-      <div style="margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 11.5px; color: var(--text-muted);">
-        <span>CLI: <code style="color: #60a5fa;">npx nodestack snapshots list</code></span>
-        <span>SDK: <code style="color: #60a5fa;">await client.snapshots.create({ name: 'Before migration' })</code></span>
-      </div>
-    </div>
-  `;
-
   main.innerHTML = `
-    <div style="max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 1.25rem; padding: 1rem 0;">
+    <div style="max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; padding: 1rem 0;">
       ${headerHtml}
-      ${activeCardHtml}
+      ${driftBannerHtml}
       ${renderScheduledBackupsCardHtml()}
       ${listHtml}
-      ${guideHtml}
     </div>
   `;
 }
@@ -723,46 +686,45 @@ function renderScheduledBackupsCardHtml() {
   const nextRun = sched?.nextRunAt ? new Date(sched.nextRunAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Not scheduled';
 
   return `
-    <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 1.1rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem;">
-      <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <div style="width: 32px; height: 32px; border-radius: 6px; background: rgba(16, 185, 129, 0.12); display: flex; align-items: center; justify-content: center; font-size: 16px;">
-            ⏱️
+    <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0.75rem 1rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <div style="width: 30px; height: 30px; border-radius: 6px; background: rgba(16, 185, 129, 0.1); color: #10b981; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+        </div>
+        <div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 13px; font-weight: 600; color: var(--text-heading);">Automated Scheduled Backups</span>
+            ${isEnabled
+              ? `<span class="badge badge-success" style="font-size: 10px; padding: 1px 6px;">Active</span>`
+              : `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: var(--bg-input); color: var(--text-muted);">${sched ? 'Paused' : 'Off'}</span>`
+            }
           </div>
-          <div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <h3 style="font-size: 14px; font-weight: 700; color: var(--text-heading); margin: 0;">Automated Scheduled Backups</h3>
-              ${isEnabled
-                ? `<span class="badge badge-success" style="font-size: 10.5px; padding: 2px 7px;">● Active</span>`
-                : `<span class="badge" style="font-size: 10.5px; padding: 2px 7px; background: var(--bg-input); color: var(--text-muted);">○ ${sched ? 'Paused' : 'Not Configured'}</span>`
-              }
-            </div>
-            <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
-              ${sched
-                ? `Recurring schedule: <code style="font-family: var(--font-mono); font-size: 11px; background: var(--bg-input); padding: 1px 5px; border-radius: 3px;">${escapeHtml(sched.cronExpression)}</code> (${escapeHtml(sched.timezone || 'UTC')}) • Next run: <strong>${nextRun}</strong>`
-                : 'Automatically capture point-in-time snapshots of database and storage files on a recurring schedule.'
-              }
-            </div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 1px;">
+            ${sched
+              ? `<code style="font-family: var(--font-mono); font-size: 11px; background: var(--bg-input); padding: 1px 5px; border-radius: 3px;">${escapeHtml(sched.cronExpression)}</code> (${escapeHtml(sched.timezone || 'UTC')}) · Next: ${escapeHtml(nextRun)}`
+              : 'Schedule automatic recurring snapshots.'
+            }
           </div>
         </div>
+      </div>
 
-        <div style="display: flex; align-items: center; gap: 8px;">
-          ${sched ? `
-            <button class="btn btn-secondary btn-sm" onclick="triggerSnapshotScheduleNow('${sched.id}')" style="font-size: 11.5px; padding: 5px 10px;" title="Trigger immediate backup">
-              ▶ Run Backup Now
-            </button>
-            <button class="btn btn-secondary btn-sm" onclick="toggleSnapshotSchedule('${sched.id}', ${!isEnabled})" style="font-size: 11.5px; padding: 5px 10px;">
-              ${isEnabled ? 'Pause' : 'Resume'}
-            </button>
-            <button class="btn btn-secondary btn-sm" onclick="openSnapshotScheduleModal()" style="font-size: 11.5px; padding: 5px 10px; font-weight: 600;">
-              ⚙️ Configure
-            </button>
-          ` : `
-            <button class="btn btn-primary btn-sm" onclick="openSnapshotScheduleModal()" style="font-size: 12px; padding: 5px 12px; font-weight: 600;">
-              + Set Up Automated Backups
-            </button>
-          `}
-        </div>
+      <div style="display: flex; align-items: center; gap: 6px;">
+        ${sched ? `
+          <button class="btn btn-secondary btn-sm" onclick="triggerSnapshotScheduleNow('${escapeHtml(sched.id)}')" style="font-size: 11.5px; padding: 4px 10px; display: inline-flex; align-items: center; gap: 4px;" title="Trigger immediate backup">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            Run Now
+          </button>
+          <button class="btn btn-secondary btn-sm" onclick="toggleSnapshotSchedule('${escapeHtml(sched.id)}', ${!isEnabled})" style="font-size: 11.5px; padding: 4px 10px;">
+            ${isEnabled ? 'Pause' : 'Resume'}
+          </button>
+          <button class="btn btn-secondary btn-sm" onclick="openSnapshotScheduleModal()" style="font-size: 11.5px; padding: 4px 10px; font-weight: 600;">
+            Configure
+          </button>
+        ` : `
+          <button class="btn btn-secondary btn-sm" onclick="openSnapshotScheduleModal()" style="font-size: 12px; padding: 5px 12px; font-weight: 600;">
+            Configure Schedule
+          </button>
+        `}
       </div>
     </div>
   `;
@@ -906,7 +868,7 @@ function updateSnapshotScheduleModalPreview() {
     }
 
     try {
-      const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const url = slug && slug !== 'default' ? `/api/apps/${slug}/cron/preview` : '/api/cron/preview';
       const res = await api(url, {
         method: 'POST',
@@ -940,7 +902,7 @@ async function saveSnapshotScheduleModal(e) {
   const missedRunPolicy = policyInput ? policyInput.value : 'catch_up_once';
   const enabled = enabledInput ? enabledInput.checked : true;
 
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
   const baseUrl = slug && slug !== 'default' ? `/api/apps/${slug}/cron/schedules` : '/api/cron/schedules';
 
   try {
@@ -962,7 +924,8 @@ async function saveSnapshotScheduleModal(e) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: 'Automated Snapshot Backup',
+          name: 'automated-snapshot-backup',
+          displayName: 'Automated Snapshot Backup',
           targetType: 'snapshot',
           targetId: 'snapshot_auto',
           cronExpression,
@@ -983,7 +946,7 @@ async function saveSnapshotScheduleModal(e) {
 
 async function toggleSnapshotSchedule(id, enable) {
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const baseUrl = slug && slug !== 'default' ? `/api/apps/${slug}/cron/schedules` : '/api/cron/schedules';
     await api(`${baseUrl}/${id}`, {
       method: 'PATCH',
@@ -999,7 +962,7 @@ async function toggleSnapshotSchedule(id, enable) {
 
 async function triggerSnapshotScheduleNow(id) {
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const baseUrl = slug && slug !== 'default' ? `/api/apps/${slug}/cron/schedules` : '/api/cron/schedules';
     toast('Triggering snapshot backup...', 'info');
     await api(`${baseUrl}/${id}/trigger`, { method: 'POST' });
@@ -1011,9 +974,22 @@ async function triggerSnapshotScheduleNow(id) {
 }
 
 async function deleteSnapshotSchedule(id) {
-  if (!confirm('Are you sure you want to remove the automated snapshot schedule?')) return;
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'Remove Automated Backup Schedule',
+        message: 'Are you sure you want to remove the automated snapshot backup schedule?',
+        messageText: 'Are you sure you want to remove the automated snapshot schedule?',
+        warning: 'Scheduled automatic snapshots will stop running until you configure a new schedule.',
+        warningType: 'danger',
+        confirmText: 'Remove Schedule',
+        cancelText: 'Cancel',
+        variant: 'danger',
+        icon: '⚠️',
+      })
+    : confirm('Are you sure you want to remove the automated snapshot schedule?');
+  if (!confirmed) return;
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const baseUrl = slug && slug !== 'default' ? `/api/apps/${slug}/cron/schedules` : '/api/cron/schedules';
     await api(`${baseUrl}/${id}`, { method: 'DELETE' });
     toast('Automated backup schedule removed', 'info');

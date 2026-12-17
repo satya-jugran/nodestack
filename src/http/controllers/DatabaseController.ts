@@ -20,21 +20,21 @@ export class DatabaseController extends BaseController {
     super();
   }
 
-  private resolveAppSlug(req: any): string {
-    const fromBody = req.body?.appSlug;
+  private resolveAppName(req: any): string {
+    const fromBody = req.body?.appName || req.body?.app;
     const fromHeader = req.headers?.['x-nodestack-app'];
-    const fromQuery = req.query?.app || req.query?.appSlug;
-    const fromScope = req.appScope?.app?.slug;
+    const fromQuery = req.query?.app || req.query?.appName;
+    const fromScope = req.appScope?.app?.name;
     const resolved = (fromBody || fromHeader || fromQuery || fromScope || 'default').trim();
     return resolved || 'default';
   }
 
   public async getStatus(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     try {
-      const appSlug = this.resolveAppSlug(req);
-      const scope = await this.appManager.getAsync(appSlug);
+      const appName = this.resolveAppName(req);
+      const scope = await this.appManager.getAsync(appName);
       const driver = scope.db.getRootDriver();
-      const status = await this.dbConfigService.getStatus(driver, appSlug);
+      const status = await this.dbConfigService.getStatus(driver, appName);
       if (scope.db.isDatabaseLocked()) {
         status.connected = false;
         status.error = scope.db.getLockReason();
@@ -66,16 +66,16 @@ export class DatabaseController extends BaseController {
   }
 
   public async switchDatabase(
-    req: FastifyRequest<{ Body: { config: DatabaseConfig; migrateData?: boolean; confirmText?: string; appSlug?: string } }>,
+    req: FastifyRequest<{ Body: { config: DatabaseConfig; migrateData?: boolean; confirmText?: string; appName?: string; app?: string } }>,
     reply: FastifyReply
   ): Promise<void> {
-    const { config, migrateData = false, confirmText, appSlug: bodySlug } = req.body || {};
+    const { config, migrateData = false, confirmText, appName: bodyAppName, app: bodyApp } = req.body || {};
     if (!config || !config.provider) {
       this.error(reply, "Missing target database configuration or 'provider'", 400);
       return;
     }
 
-    const appSlug = (bodySlug || this.resolveAppSlug(req)).trim();
+    const appName = (bodyAppName || bodyApp || this.resolveAppName(req)).trim();
 
     // Mandatory user consent check when migrating data
     if (migrateData) {
@@ -92,7 +92,7 @@ export class DatabaseController extends BaseController {
     if (config.provider === 'sqlite') {
       const activeDataDir = this.appManager?.config?.dataDir || DriverRegistry.getDefaultSqlitePaths().dataDir;
       const activeAppsDir = this.appManager?.config?.appsDir || DriverRegistry.getDefaultSqlitePaths().appsDir;
-      const activeDbPath = this.appManager?.config?.getAppDbPath(appSlug) || DriverRegistry.getDefaultSqlitePaths().dbPath;
+      const activeDbPath = this.appManager?.config?.getAppDbPath(appName) || DriverRegistry.getDefaultSqlitePaths().dbPath;
 
       config.dataDir = activeDataDir || config.dataDir;
       config.appsDir = activeAppsDir || config.appsDir;
@@ -112,15 +112,15 @@ export class DatabaseController extends BaseController {
     this.activeMigrationProgress = {
       phase: 'starting',
       percent: 1,
-      message: `Initializing cutover to ${config.provider.toUpperCase()} for application '${appSlug}'...`,
+      message: `Initializing cutover to ${config.provider.toUpperCase()} for application '${appName}'...`,
     };
 
     let scope: any;
     try {
       if (typeof this.appManager.getAsync === 'function') {
-        scope = await this.appManager.getAsync(appSlug);
+        scope = await this.appManager.getAsync(appName);
       } else if (typeof this.appManager.get === 'function') {
-        scope = this.appManager.get(appSlug);
+        scope = this.appManager.get(appName);
       }
     } catch {
       // App scope may not exist in mock environments
@@ -140,7 +140,7 @@ export class DatabaseController extends BaseController {
         if (migrateData) {
           this.error(
             reply,
-            `Application '${appSlug}' is already running on this SQLite database. Migration cannot target the active database.`,
+            `Application '${appName}' is already running on this SQLite database. Migration cannot target the active database.`,
             400
           );
           return;
@@ -167,7 +167,7 @@ export class DatabaseController extends BaseController {
       try {
         // 2. Perform symmetric migration for this single app scope if requested
         if (migrateData) {
-          const targetAppDriver = await newDriver.withSchema(appSlug);
+          const targetAppDriver = await newDriver.withSchema(appName);
           try {
             migrationSummary = await DatabaseMigrationService.migrateAppScope(
               oldDriver,
@@ -175,7 +175,7 @@ export class DatabaseController extends BaseController {
               (progress) => {
                 this.activeMigrationProgress = { ...progress };
               },
-              { appIndex: 0, totalApps: 1, appSlug }
+              { appIndex: 0, totalApps: 1, appName }
             );
           } finally {
             if (targetAppDriver && targetAppDriver !== newDriver) {
@@ -189,14 +189,14 @@ export class DatabaseController extends BaseController {
         this.activeMigrationProgress = {
           phase: 'verifying',
           percent: 96,
-          message: `Hot-swapping active driver for application '${appSlug}'...`,
+          message: `Hot-swapping active driver for application '${appName}'...`,
         };
 
         // 3. Hot-swap active driver for this application scope
         if (typeof this.appManager.switchAppDriver === 'function') {
-          await this.appManager.switchAppDriver(appSlug, newDriver);
+          await this.appManager.switchAppDriver(appName, newDriver);
         } else if (typeof this.appManager.switchDriver === 'function') {
-          await this.appManager.switchDriver(newDriver, appSlug);
+          await this.appManager.switchDriver(newDriver, appName);
         }
 
         this.activeMigrationProgress = {
@@ -205,13 +205,13 @@ export class DatabaseController extends BaseController {
           message: 'Saving updated database engine configuration...',
         };
 
-        // 4. Persist new encrypted config for appSlug in control plane SQLite (_db_configs) only after hot-swap succeeds
-        await this.dbConfigService.saveConfig(config, true, appSlug);
+        // 4. Persist new encrypted config for appName in control plane SQLite (_db_configs) only after hot-swap succeeds
+        await this.dbConfigService.saveConfig(config, true, appName);
 
         this.activeMigrationProgress = {
           phase: 'completed',
           percent: 100,
-          message: `Application '${appSlug}' database switched successfully to ${config.provider.toUpperCase()}`,
+          message: `Application '${appName}' database switched successfully to ${config.provider.toUpperCase()}`,
         };
 
         return migrationSummary;
@@ -245,19 +245,19 @@ export class DatabaseController extends BaseController {
           if (config.provider === 'sqlite') {
             await scope.snapshots.createSnapshot({
               name: 'Post-Migration Baseline',
-              description: `Automatic baseline snapshot created after migrating '${appSlug}' to SQLite.`,
+              description: `Automatic baseline snapshot created after migrating '${appName}' to SQLite.`,
             });
           }
         } catch (snapErr: any) {
-          console.warn(`[DatabaseController] Post-migration snapshot note for '${appSlug}': ${snapErr.message}`);
+          console.warn(`[DatabaseController] Post-migration snapshot note for '${appName}': ${snapErr.message}`);
         }
       }
 
       this.ok(reply, {
         success: true,
-        message: `Database switched successfully to ${config.provider} for application '${appSlug}'`,
+        message: `Database switched successfully to ${config.provider} for application '${appName}'`,
         provider: config.provider,
-        appSlug,
+        appName,
         migration: migrationSummary,
       });
     } catch (err: any) {

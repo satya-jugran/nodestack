@@ -280,7 +280,7 @@ export class QuickJsWasmRuntime implements IFunctionRuntime {
 
       // 4. Inject guest bridge runtime and context object
       const safeContextPayload = {
-        app: hostServices.context.app || { id: 'default', slug: 'default' },
+        app: hostServices.context.app || { id: 'default', name: 'default' },
         request: hostServices.context.request || {
           method: 'POST',
           path: '/api/functions',

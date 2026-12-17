@@ -187,7 +187,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       enabled: true,
       rules: [{ subject: 'permissioned', actions: ['send', 'read'] }],
     });
-    await ns.authz.setResourceAccess('cron', schedule.slug, {
+    await ns.authz.setResourceAccess('cron', schedule.name, {
       enabled: true,
       rules: [{ subject: 'permissioned', actions: ['read', 'trigger'] }],
     });
@@ -215,8 +215,8 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
         'flow:approve-order:execute',
         'queue:emails:send',
         'queue:emails:read',
-        `cron:${schedule.slug}:read`,
-        `cron:${schedule.slug}:trigger`,
+        `cron:${schedule.name}:read`,
+        `cron:${schedule.name}:trigger`,
       ])
     );
 
@@ -238,8 +238,8 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
         'function:send-email:invoke',
         'flow:approve-order:execute',
         'queue:emails:send',
-        `cron:${schedule.slug}:read`,
-        `cron:${schedule.slug}:trigger`,
+        `cron:${schedule.name}:read`,
+        `cron:${schedule.name}:trigger`,
       ],
     });
     expect(
@@ -755,8 +755,8 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
 
     // 7. External OIDC app rejects local role mutations with 403 EXTERNAL_AUTH_ENFORCED
     const oidcApp = await ns.apps.create({
-      name: 'OIDC Tenant',
-      slug: 'oidc-tenant',
+      name: 'oidc-tenant',
+      displayName: 'OIDC Tenant',
       authMode: 'external_oidc',
       authConfig: {
         oidc: {
@@ -767,7 +767,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     });
     const blockedRoleRes = await ns.server.app.inject({
       method: 'POST',
-      url: `/api/apps/${oidcApp.app.slug}/auth/roles`,
+      url: `/api/apps/${oidcApp.app.name}/auth/roles`,
       headers: { Authorization: `Bearer ${adminToken}` },
       payload: { name: 'Blocked', permissions: [] },
     });
@@ -947,7 +947,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       method: 'POST',
       url: '/api/apps',
       headers: { Authorization: `Bearer ${login.token}` },
-      payload: { name: 'Unauthorized App', slug: 'unauth-app' },
+      payload: { name: 'unauth-app', displayName: 'Unauthorized App' },
     });
     expect(hostAppsRes.statusCode).toBe(403);
   });
@@ -977,16 +977,16 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     expect(isValidCanonicalScopeString('APP:ADMIN')).toBe(true);
 
     const flow = await ns.flows.createFlow({
-      name: 'My Checkout Flow',
+      displayName: 'My Checkout Flow',
       enabled: true,
       triggerType: 'http',
       definition: { startAt: 'Done', states: { Done: { type: 'Pass', end: true } } },
     });
-    expect(flow.slug).toBe('my-checkout-flow');
-    const flowScope = getCanonicalScope('flow', flow.slug, 'execute');
+    expect(flow.name).toBe('my-checkout-flow');
+    const flowScope = getCanonicalScope('flow', flow.name, 'execute');
     expect(flowScope).toBe('flow:my-checkout-flow:execute');
     expect(isValidCanonicalScopeString(flowScope)).toBe(true);
-    expect(matchesCanonicalScope([flowScope], 'flow', flow.slug, 'execute')).toBe(true);
+    expect(matchesCanonicalScope([flowScope], 'flow', flow.name, 'execute')).toBe(true);
 
     // Assigning the flow slug scope to a Local Role succeeds without validation failure
     const role = await ns.authz.createRole({

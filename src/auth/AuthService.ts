@@ -35,7 +35,7 @@ export interface AuthClaims {
   scopes?: string[];
   allowedIps?: string[];
   appId?: string;
-  appSlug?: string;
+  appName?: string;
   authProvider?: 'local' | 'external_oidc' | 'api_key';
   identityId?: string;
   issuer?: string;
@@ -68,7 +68,7 @@ const RESERVED_AUTH_CLAIM_KEYS = new Set([
   'scopes',
   'allowedIps',
   'appId',
-  'appSlug',
+  'appName',
   'authProvider',
   'identityId',
   'issuer',
@@ -84,7 +84,7 @@ const RESERVED_AUTH_CLAIM_KEYS = new Set([
 
 export interface AuthServiceOptions {
   appId?: string;
-  appSlug?: string;
+  appName?: string;
   isControlPlane?: boolean;
 }
 
@@ -166,7 +166,7 @@ export class AuthService {
   ) {
     this.isControlPlane = options?.isControlPlane !== undefined
       ? Boolean(options.isControlPlane)
-      : Boolean(this.registry && (!options?.appSlug || options.appSlug === 'default'));
+      : Boolean(this.registry && (!options?.appName || options.appName === 'default'));
     this.oauthRegistry = oauthRegistry || new OAuthProviderRegistry(undefined, this.options?.appId);
     if (this.options?.appId && !this.oauthRegistry.appId) {
       this.oauthRegistry.setAppId(this.options.appId);
@@ -424,7 +424,7 @@ export class AuthService {
     if (decoded.collection === '_admins' || (decoded.isAdmin && !decoded.elevatedByPolicy)) {
       const isTenantBound = Boolean(
         decoded.isTenantScoped ||
-        (decoded.appSlug && decoded.appSlug !== 'default') ||
+        (decoded.appName && decoded.appName !== 'default') ||
         (decoded.appId && decoded.appId !== 'default' && decoded.appId !== 'app_default')
       );
 
@@ -744,7 +744,7 @@ export class AuthService {
       throw new UnauthorizedError('Invalid admin credentials');
     }
 
-    const isSuper = Boolean(this.isControlPlane && (!this.options?.appSlug || this.options.appSlug === 'default'));
+    const isSuper = Boolean(this.isControlPlane && (!this.options?.appName || this.options.appName === 'default'));
     const claims: AuthClaims = {
       id: admin.id,
       email: admin.email,
@@ -754,7 +754,7 @@ export class AuthService {
       isSuperAdmin: isSuper,
       isTenantScoped: !isSuper,
       appId: this.options?.appId || (isSuper ? 'default' : undefined),
-      appSlug: this.options?.appSlug || (isSuper ? 'default' : undefined),
+      appName: this.options?.appName || (isSuper ? 'default' : undefined),
     };
 
     const token = this.generateToken(claims, '14d');
@@ -1065,8 +1065,8 @@ export class AuthService {
     tokenKey?: string,
     expiresIn: string | number = '24h'
   ): string {
-    const currentAppSlug = (this.options?.appSlug || (this.isControlPlane ? 'default' : undefined) || 'default').trim().toLowerCase();
-    const currentAppId = this.options?.appId || (currentAppSlug === 'default' ? 'app_default' : undefined);
+    const currentAppName = (this.options?.appName || (this.isControlPlane ? 'default' : undefined) || 'default').trim().toLowerCase();
+    const currentAppId = this.options?.appId || (currentAppName === 'default' ? 'app_default' : undefined);
 
     const payload = {
       id: recordId,
@@ -1076,7 +1076,7 @@ export class AuthService {
       type: 'verification',
       action: 'verify-email',
       appId: currentAppId,
-      appSlug: currentAppSlug,
+      appName: currentAppName,
     };
     return jwt.sign(payload, this.config.jwtSecret, { expiresIn: expiresIn as any });
   }
@@ -1087,7 +1087,7 @@ export class AuthService {
     collection: string;
     tokenKey: string;
     appId?: string;
-    appSlug?: string;
+    appName?: string;
   }> {
     let decoded: any;
     try {
@@ -1102,15 +1102,15 @@ export class AuthService {
 
     // Tenant / Application binding verification:
     // Reject tokens issued for another application to prevent cross-tenant token replay attacks
-    const expectedAppSlug = (this.options?.appSlug || (this.isControlPlane ? 'default' : undefined) || 'default').trim().toLowerCase();
-    const tokenAppSlug = (decoded.appSlug || '').trim().toLowerCase();
+    const expectedAppName = (this.options?.appName || (this.isControlPlane ? 'default' : undefined) || 'default').trim().toLowerCase();
+    const tokenAppName = (decoded.appName || '').trim().toLowerCase();
 
-    if (!tokenAppSlug || tokenAppSlug !== expectedAppSlug) {
+    if (!tokenAppName || tokenAppName !== expectedAppName) {
       throw new UnauthorizedError('Verification token was issued for a different application');
     }
 
     if (decoded.appId && this.options?.appId) {
-      const isDefaultMatch = expectedAppSlug === 'default' &&
+      const isDefaultMatch = expectedAppName === 'default' &&
         (decoded.appId === 'default' || decoded.appId === 'app_default') &&
         (this.options.appId === 'default' || this.options.appId === 'app_default');
 
@@ -1137,7 +1137,7 @@ export class AuthService {
       if (decoded.tokenKey && admin.tokenKey && decoded.tokenKey !== admin.tokenKey) {
         throw new UnauthorizedError('Verification token has been invalidated');
       }
-      return { id: admin.id, email: adminEmail, collection: '_admins', tokenKey: admin.tokenKey, appId: decoded.appId, appSlug: decoded.appSlug };
+      return { id: admin.id, email: adminEmail, collection: '_admins', tokenKey: admin.tokenKey, appId: decoded.appId, appName: decoded.appName };
     } else {
       const col = await this.schemaService.getCollectionOrThrow(decoded.collection);
       if (col.type !== 'auth') {
@@ -1156,7 +1156,7 @@ export class AuthService {
       if (decoded.tokenKey && record.tokenKey && decoded.tokenKey !== record.tokenKey) {
         throw new UnauthorizedError('Verification token has been invalidated');
       }
-      return { id: record.id, email: recordEmail, collection: col.name, tokenKey: record.tokenKey, appId: decoded.appId, appSlug: decoded.appSlug };
+      return { id: record.id, email: recordEmail, collection: col.name, tokenKey: record.tokenKey, appId: decoded.appId, appName: decoded.appName };
     }
   }
 
@@ -1229,7 +1229,7 @@ export class AuthService {
         email: cleanEmail,
         token,
         appId: this.options?.appId,
-        appSlug: this.options?.appSlug,
+        appName: this.options?.appName,
       });
     } catch {
       // non-fatal
@@ -1292,7 +1292,7 @@ export class AuthService {
           id: claims.id,
           email: claims.email,
           appId: this.options?.appId,
-          appSlug: this.options?.appSlug,
+          appName: this.options?.appName,
         });
       } catch {
         // non-fatal

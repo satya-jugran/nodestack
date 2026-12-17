@@ -1,4 +1,5 @@
 export type AppAuthMode = 'local' | 'external_oidc' | 'hybrid';
+export type AppEnvironment = 'development' | 'production';
 
 export interface ExternalOidcClaimsConfig {
   subject?: string;
@@ -97,8 +98,12 @@ export function getPublicAppAuthConfig(app: Pick<AppModel, 'authMode' | 'authCon
 
 export interface AppModel {
   id: string;
+  /** Canonical URL, scope, and resourceId identifier (immutable after create) */
   name: string;
-  slug: string;
+  /** Human-readable display label (always editable) */
+  displayName: string;
+  /** Deployment environment mode controlling production safeguards (Super-Admin only) */
+  environment: AppEnvironment;
   resourceId?: string;
   description: string;
   icon: string;
@@ -116,8 +121,9 @@ export interface AppModel {
 }
 
 export interface CreateAppDto {
-  name: string;
-  slug?: string;
+  name?: string;
+  displayName?: string;
+  environment?: AppEnvironment;
   description?: string;
   icon?: string;
   template?: 'ecommerce' | 'blog' | 'crm' | string;
@@ -126,7 +132,8 @@ export interface CreateAppDto {
 }
 
 export interface UpdateAppDto {
-  name?: string;
+  displayName?: string;
+  environment?: AppEnvironment;
   description?: string;
   icon?: string;
   authMode?: AppAuthMode;

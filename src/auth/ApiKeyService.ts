@@ -70,7 +70,7 @@ export interface SimulateKeyOptions {
   resource: string;
   action: string;
   clientIp?: string;
-  appSlug?: string;
+  appName?: string;
 }
 
 export interface SimulateKeyResult {
@@ -896,8 +896,8 @@ export class ApiKeyService {
     }
 
     const keyToken = key?.redactedKey ? `${key.keyPrefix}...` : 'YOUR_API_KEY';
-    const pathPrefix = options.appSlug && options.appSlug !== 'default'
-      ? `/api/apps/${encodeURIComponent(options.appSlug)}`
+    const pathPrefix = options.appName && options.appName !== 'default'
+      ? `/api/apps/${encodeURIComponent(options.appName)}`
       : '/api';
     let curlExample = '';
     if (mappedResourceType === 'collection') {

@@ -413,7 +413,7 @@ async function openFunctionEditor(idOrName = 'new', pushState = true, initialTab
 
     if (!fn) {
       try {
-        const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+        const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
         const endpoint = slug && slug !== 'default'
           ? `/api/apps/${slug}/functions/${encodeURIComponent(idOrName)}`
           : `/api/functions/${encodeURIComponent(idOrName)}`;
@@ -502,7 +502,7 @@ function syncEditorFunctionName(val) {
   }
   const preview = document.getElementById('fn-editor-endpoint-preview');
   if (preview) {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const prefix = slug && slug !== 'default' ? `/api/apps/${slug}/functions` : '/api/functions';
     preview.textContent = `ANY ${prefix}/${clean || '{name}'}/invoke`;
   }
@@ -698,6 +698,8 @@ function renderWorkbenchCodePane(fn) {
 }
 
 function renderWorkbenchConfigPane(fn, isNew, allowedDomainsString, envString) {
+  const isProd = typeof isActiveAppProduction === 'function' && isActiveAppProduction();
+  const lockName = !isNew && isProd;
   return `
     <div id="fn-editor-pane-config" class="fn-editor-pane" style="display: ${functionsState.editorTab === 'config' ? 'grid' : 'none'}; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start;">
       <!-- Column 1: General & Triggers -->
@@ -707,9 +709,13 @@ function renderWorkbenchConfigPane(fn, isNew, allowedDomainsString, envString) {
             General Settings
           </div>
           <div>
-            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Function Identifier (Name)</label>
-            <input type="text" id="fn-editor-name" class="input" value="${escapeHtml(fn.name || '')}" ${isNew ? 'placeholder="e.g. calculate-discount" oninput="syncEditorFunctionName(this.value)"' : 'readonly'} style="width: 100%; font-family: monospace; ${!isNew ? 'background: var(--bg-input); opacity: 0.85;' : ''}">
-            <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px; display: block;">Immutable endpoint slug for API invocation routes. Alphanumeric characters, underscores, and dashes only.</span>
+            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Display Name</label>
+            <input type="text" id="fn-editor-display-name" class="input" value="${escapeHtml(fn.displayName || fn.name || '')}" placeholder="e.g. Calculate Discount" style="width: 100%;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Function Name (Canonical Key)${lockName ? ' <span style="font-weight: 500; color: var(--accent-warning);">(Locked in Production)</span>' : ''}</label>
+            <input type="text" id="fn-editor-name" class="input" value="${escapeHtml(fn.name || '')}" ${isNew ? 'placeholder="e.g. calculate-discount" oninput="syncEditorFunctionName(this.value)"' : (lockName ? 'disabled' : 'oninput="syncEditorFunctionName(this.value)"')} style="width: 100%; font-family: monospace; ${lockName ? 'background: var(--bg-input); opacity: 0.7; cursor: not-allowed;' : ''}">
+            <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px; display: block;">${lockName ? 'Canonical endpoint name cannot be changed while the application is in Production mode.' : 'Canonical endpoint name for API invocation and scopes. Lowercase letters, numbers, underscores, and hyphens.'}</span>
           </div>
           <div>
             <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Description</label>
@@ -819,7 +825,7 @@ function renderFunctionEditorView(fn) {
   if (!container) return;
 
   const isNew = !!fn.isNew;
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
   const invokePrefix = slug && slug !== 'default'
     ? `/api/apps/${slug}/functions`
     : `/api/functions`;
@@ -957,7 +963,12 @@ async function saveFunctionEditor() {
       ? Array.from(methodCbs).map(cb => cb.value)
       : (fn.methods || ['GET', 'POST']);
 
+    const displayNameEl = document.getElementById('fn-editor-display-name');
+    const displayName = displayNameEl ? displayNameEl.value.trim() : (fn.displayName || undefined);
+    const isProd = typeof isActiveAppProduction === 'function' && isActiveAppProduction();
     const payload = {
+      ...(displayName ? { displayName } : {}),
+      ...(!isNew && !isProd && name && name !== fn.name ? { name } : {}),
       description,
       methods,
       eventTrigger: eventTrigger || null,
@@ -972,7 +983,7 @@ async function saveFunctionEditor() {
       env,
     };
 
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const baseUrl = slug && slug !== 'default' ? `/api/apps/${slug}/functions` : '/api/functions';
 
     if (isNew) {

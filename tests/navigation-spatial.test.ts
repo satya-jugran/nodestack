@@ -198,7 +198,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(adminColItem?.textContent).toContain('_admins');
     });
 
-    it('should have primary sidebar navigation items in order: Overview, Collections, Webhooks, Functions, Flows, Queues, Schedules, API Keys, Plugins, Snapshots, Database, Observability', () => {
+    it('should have primary sidebar navigation items in order: Overview, Collections, IAM, Webhooks, Functions, Flows, Queues, Schedules, Plugins, Snapshots, Database, Observability', () => {
       const { doc } = createTestDOM();
 
       const topNav = doc.querySelector('.sidebar > div[style*="flex-direction: column"]') as HTMLElement;
@@ -210,12 +210,12 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(navItems).toEqual([
         { id: 'nav-home', label: 'Overview' },
         { id: 'nav-collections', label: 'Collections' },
+        { id: 'nav-auth', label: 'IAM' },
         { id: 'nav-webhooks', label: 'Webhooks' },
         { id: 'nav-functions', label: 'Functions' },
         { id: 'nav-flows', label: 'Flows' },
         { id: 'nav-queues', label: 'Queues' },
         { id: 'nav-schedules', label: 'Schedules' },
-        { id: 'nav-auth', label: 'Authentication' },
         { id: 'nav-plugins', label: 'Plugins' },
         { id: 'nav-snapshots', label: 'Snapshots' },
         { id: 'sidebar-database-link', label: 'Database' },
@@ -1043,11 +1043,11 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.auditState.subTab).toBe('traffic');
     });
 
-    it('should preserve multi-app query parameter ?app=:slug across URL changes', async () => {
+    it('should preserve multi-app query parameter ?app=:name across URL changes', async () => {
       const { win } = createTestDOM();
 
       // Configure active non-default app
-      win.state.activeApp = { id: 'app_store', slug: 'store', name: 'Store App' };
+      win.state.activeApp = { id: 'app_store', name: 'store', displayName: 'Store App', environment: 'development' };
       win.history.replaceState(null, '', '/_/?app=store');
 
       await win.selectNav('functions');
@@ -1066,8 +1066,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
     it('should resolve and synchronize state.activeApp from ?app= query parameter on deep link', async () => {
       const { win } = createTestDOM();
 
-      const defaultApp = { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
-      const storeApp = { id: 'app_store', slug: 'store', name: 'Store App' };
+      const defaultApp = { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
+      const storeApp = { id: 'app_store', name: 'store', displayName: 'Store App', environment: 'development' };
       win.state.apps = [defaultApp, storeApp];
       win.state.activeApp = defaultApp;
 
@@ -1076,17 +1076,17 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       await win.parseUrlAndNavigate(true);
 
       // Verify active application is synchronized to store app
-      expect(win.state.activeApp.slug).toBe('store');
-      expect(win.state.activeApp.name).toBe('Store App');
-      expect(win.getActiveAppSlug()).toBe('store');
+      expect(win.state.activeApp.name).toBe('store');
+      expect(win.state.activeApp.displayName).toBe('Store App');
+      expect(win.getActiveAppName()).toBe('store');
       expect(win.state.activeNav).toBe('functions');
     });
 
     it('should fetch apps on deep link if state.apps is not yet populated and synchronize target app', async () => {
       const { win } = createTestDOM();
 
-      const defaultApp = { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
-      const storeApp = { id: 'app_store', slug: 'store', name: 'Store App' };
+      const defaultApp = { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
+      const storeApp = { id: 'app_store', name: 'store', displayName: 'Store App', environment: 'development' };
 
       win.state.token = 'test-admin-token';
       win.state.apps = [];
@@ -1105,49 +1105,49 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       await win.parseUrlAndNavigate(true);
 
       expect(win.state.apps.length).toBe(2);
-      expect(win.state.activeApp.slug).toBe('store');
-      expect(win.getActiveAppSlug()).toBe('store');
+      expect(win.state.activeApp.name).toBe('store');
+      expect(win.getActiveAppName()).toBe('store');
       expect(win.state.activeNav).toBe('functions');
     });
 
     it('should synchronize state.activeApp on back/forward navigation between different apps', async () => {
       const { win } = createTestDOM();
 
-      const defaultApp = { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
-      const storeApp = { id: 'app_store', slug: 'store', name: 'Store App' };
+      const defaultApp = { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
+      const storeApp = { id: 'app_store', name: 'store', displayName: 'Store App', environment: 'development' };
       win.state.apps = [defaultApp, storeApp];
       win.state.activeApp = defaultApp;
 
       // Navigate to store app functions
       win.history.pushState(null, '', '/_/functions?app=store');
       await win.parseUrlAndNavigate(false);
-      expect(win.state.activeApp.slug).toBe('store');
+      expect(win.state.activeApp.name).toBe('store');
       expect(win.state.activeNav).toBe('functions');
 
       // Navigate back to default app collections (no ?app= in URL)
       win.history.pushState(null, '', '/_/collections');
       await win.parseUrlAndNavigate(false);
-      expect(win.state.activeApp.slug).toBe('default');
+      expect(win.state.activeApp.name).toBe('default');
       expect(win.state.activeNav).toBe('collections');
     });
 
     it('should update URL with ?app= when switching apps via selectApp', async () => {
       const { win } = createTestDOM();
 
-      const defaultApp = { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
-      const storeApp = { id: 'app_store', slug: 'store', name: 'Store App' };
+      const defaultApp = { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
+      const storeApp = { id: 'app_store', name: 'store', displayName: 'Store App', environment: 'development' };
       win.state.apps = [defaultApp, storeApp];
       win.state.activeApp = defaultApp;
 
       win.history.replaceState(null, '', '/_/functions');
 
       await win.selectApp('store');
-      expect(win.state.activeApp.slug).toBe('store');
+      expect(win.state.activeApp.name).toBe('store');
       expect(win.location.pathname).toBe('/_/functions');
       expect(win.location.search).toBe('?app=store');
 
       await win.selectApp('default');
-      expect(win.state.activeApp.slug).toBe('default');
+      expect(win.state.activeApp.name).toBe('default');
       expect(win.location.pathname).toBe('/_/functions');
       expect(win.location.search).toBe('');
     });

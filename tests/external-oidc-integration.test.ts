@@ -128,8 +128,8 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       url: '/api/apps',
       headers: { Authorization: `Bearer ${superAdminToken}` },
       payload: {
-        name: 'Tenant A',
-        slug: 'tenant-a',
+        name: 'tenant-a',
+        displayName: 'Tenant A',
         authMode: 'external_oidc',
         authConfig: {
           allowSuperAdminBypass: true,
@@ -220,8 +220,8 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       url: '/api/apps',
       headers: { Authorization: `Bearer ${superAdminToken}` },
       payload: {
-        name: 'Tenant B',
-        slug: 'tenant-b',
+        name: 'tenant-b',
+        displayName: 'Tenant B',
         authMode: 'external_oidc',
         authConfig: {
           allowSuperAdminBypass: false,
@@ -238,7 +238,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       method: 'POST',
       url: '/api/apps',
       headers: { Authorization: `Bearer ${superAdminToken}` },
-      payload: { name: 'Local App', slug: 'local-app' },
+      payload: { name: 'local-app', displayName: 'Local App' },
     });
     expect(createLocal.statusCode).toBe(201);
     expect(JSON.parse(createLocal.body).authMode).toBe('local');
@@ -660,8 +660,8 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       url: '/api/apps',
       headers: { Authorization: `Bearer ${superAdminToken}` },
       payload: {
-        name: 'SSRF App',
-        slug: 'ssrf-v6-mapped',
+        name: 'ssrf-v6-mapped',
+        displayName: 'SSRF App',
         authMode: 'external_oidc',
         authConfig: {
           oidc: {

@@ -75,8 +75,8 @@ export class RealtimeService extends BaseService {
         if (this.client.authStore.token) {
           queryParams.append('token', this.client.authStore.token);
         }
-        if (this.client.appSlug) {
-          queryParams.append('app', this.client.appSlug);
+        if (this.client.appName) {
+          queryParams.append('app', this.client.appName);
         }
 
         const qs = queryParams.toString();

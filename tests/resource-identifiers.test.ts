@@ -68,12 +68,12 @@ describe('Core Prefixed ULID Generator & Generic Resource Identifiers', () => {
     const rid = formatResourceId('crm-app', 'cron', 'check-email-health');
     expect(rid).toBe('ns:crm-app:cron:check-email-health');
     expect(parseResourceId(rid)).toEqual({
-      appSlug: 'crm-app',
+      appName: 'crm-app',
       resourceType: 'cron',
       resourceKey: 'check-email-health',
     });
     expect(parseResourceId('ns:crm-app:app:*')).toEqual({
-      appSlug: 'crm-app',
+      appName: 'crm-app',
       resourceType: 'app',
       resourceKey: '*',
     });
@@ -133,25 +133,34 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('assigns 30-char prefixed ULIDs and ns:<app>:<type>:<key> resourceId across all entities', async () => {
-    const scope = await ns.apps.create({ name: 'CRM App', slug: 'crm-app' });
+  it('assigns 30-char prefixed ULIDs, universal name + displayName, and ns:<app>:<type>:<name> resourceId across all 6 entities with zero slug fields', async () => {
+    const scope = await ns.apps.create({ name: 'crm-app', displayName: 'CRM App' });
     const app = scope.app;
     expect(isPrefixedUlid(app.id, 'app')).toBe(true);
+    expect(app.name).toBe('crm-app');
+    expect(app.displayName).toBe('CRM App');
+    expect(app.environment).toBe('development');
     expect(app.resourceId).toBe('ns:crm-app:app:*');
+    expect('slug' in app).toBe(false);
 
     const col = await scope.schema.createCollection({
       name: 'order_items',
+      displayName: 'Order Items',
       schema: [{ name: 'sku', type: 'text', required: true }],
     });
     expect(isPrefixedUlid(col.id, 'col')).toBe(true);
     expect(isPrefixedUlid(col.schema[0].id, 'fld')).toBe(true);
+    expect(col.name).toBe('order_items');
+    expect(col.displayName).toBe('Order Items');
     expect(col.resourceId).toBe('ns:crm-app:collection:order_items');
+    expect('slug' in col).toBe(false);
 
     const rec = await scope.records.create('order_items', { sku: 'SKU-1' }, { id: 'adm', isAdmin: true });
     expect(isPrefixedUlid(rec.id, 'rec')).toBe(true);
 
     const fn = await scope.functions.createFunction({
       name: 'send-email',
+      displayName: 'Send Email',
       code: 'export default async function() { return { status: 200, body: { sent: true } }; }',
       enabled: true,
       methods: ['POST'],
@@ -162,7 +171,10 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       env: {},
     });
     expect(isPrefixedUlid(fn.id, 'fnc')).toBe(true);
+    expect(fn.name).toBe('send-email');
+    expect(fn.displayName).toBe('Send Email');
     expect(fn.resourceId).toBe('ns:crm-app:function:send-email');
+    expect('slug' in fn).toBe(false);
 
     // Invalid function name with spaces is rejected strictly (no silent mangling)
     await expect(
@@ -180,7 +192,7 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     ).rejects.toThrow(/invalid/i);
 
     const flow = await scope.flows.createFlow({
-      name: "Customer's Checkout",
+      displayName: "Customer's Checkout",
       enabled: true,
       triggerType: 'http',
       definition: {
@@ -189,24 +201,31 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       },
     });
     expect(isPrefixedUlid(flow.id, 'flw')).toBe(true);
-    expect(flow.slug).toBe('customers-checkout');
+    expect(flow.name).toBe('customers-checkout');
+    expect(flow.displayName).toBe("Customer's Checkout");
     expect(flow.resourceId).toBe('ns:crm-app:flow:customers-checkout');
+    expect('slug' in flow).toBe(false);
 
-    const queue = await scope.queue.createQueue({ name: 'email-jobs' });
+    const queue = await scope.queue.createQueue({ name: 'email-jobs', displayName: 'Email Jobs' });
     expect(isPrefixedUlid(queue.id, 'que')).toBe(true);
+    expect(queue.name).toBe('email-jobs');
+    expect(queue.displayName).toBe('Email Jobs');
     expect(queue.resourceId).toBe('ns:crm-app:queue:email-jobs');
+    expect('slug' in queue).toBe(false);
     const msg = await scope.queue.send('email-jobs', { to: 'a@b.com' });
     expect(isPrefixedUlid(msg.id, 'msg')).toBe(true);
 
     const cron = await scope.cron.createSchedule({
-      name: 'Check Email Health',
+      displayName: 'Check Email Health',
       targetType: 'function',
       targetId: fn.id,
       cronExpression: '*/15 * * * *',
     });
     expect(isPrefixedUlid(cron.id, 'crn')).toBe(true);
-    expect(cron.slug).toBe('check-email-health');
+    expect(cron.name).toBe('check-email-health');
+    expect(cron.displayName).toBe('Check Email Health');
     expect(cron.resourceId).toBe('ns:crm-app:cron:check-email-health');
+    expect('slug' in cron).toBe(false);
 
     const role = await scope.authz.createRole({
       name: 'Ops',
@@ -221,7 +240,7 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     });
     expect(isPrefixedUlid(apiKey.id, 'key')).toBe(true);
 
-    // Switchboard exposes resourceId and clean slugs (zero GUIDs)
+    // Switchboard exposes resourceId, canonical names, and human displayNames (zero GUIDs)
     const entries = await scope.authz.listSwitchboardResources();
     const cronEntry = entries.find((e) => e.resourceType === 'cron' && e.resourceName === 'check-email-health');
     expect(cronEntry).toBeDefined();
@@ -232,9 +251,12 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     expect(flowEntry).toBeDefined();
     expect(flowEntry?.displayName).toBe("Customer's Checkout");
     expect(flowEntry?.resourceId).toBe('ns:crm-app:flow:customers-checkout');
+
+    const colEntry = entries.find((e) => e.resourceType === 'collection' && e.resourceName === 'order_items');
+    expect(colEntry?.displayName).toBe('Order Items');
   });
 
-  it('authorizes Cron & Flow endpoints by either slug or ULID and cascades slug renames to roles & API keys', async () => {
+  it('authorizes Cron endpoints by either canonical name or ULID and cascades name renames to roles & API keys', async () => {
     const fn = await ns.functions.createFunction({
       name: 'health-ping',
       code: 'export default async function() { return { status: 200, body: { ok: true } }; }',
@@ -248,14 +270,14 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     });
 
     const cron = await ns.cron.createSchedule({
-      name: 'Check Email Health',
+      displayName: 'Check Email Health',
       targetType: 'function',
       targetId: fn.id,
       cronExpression: '0 * * * *',
     });
 
-    // Enable permissioned trigger on cron slug
-    await ns.authz.setResourceAccess('cron', cron.slug, {
+    // Enable permissioned trigger on cron canonical name
+    await ns.authz.setResourceAccess('cron', cron.name, {
       enabled: true,
       rules: [{ subject: 'permissioned', actions: ['read', 'trigger'], rowScope: 'all' }],
     });
@@ -271,14 +293,14 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       scopes: ['cron:check-email-health:read', 'cron:check-email-health:trigger'],
     });
 
-    // Trigger works via BOTH slug AND internal ULID (`crn_...`)
-    const bySlugRes = await ns.server.app.inject({
+    // Trigger works via BOTH canonical name AND internal ULID (`crn_...`)
+    const byNameRes = await ns.server.app.inject({
       method: 'POST',
-      url: `/api/cron/schedules/${cron.slug}/trigger`,
+      url: `/api/cron/schedules/${cron.name}/trigger`,
       headers: { Authorization: `ApiKey ${secretKey}` },
     });
-    expect(bySlugRes.statusCode).toBe(200);
-    expect(isPrefixedUlid(bySlugRes.json().id, 'crr')).toBe(true);
+    expect(byNameRes.statusCode).toBe(200);
+    expect(isPrefixedUlid(byNameRes.json().id, 'crr')).toBe(true);
 
     const byIdRes = await ns.server.app.inject({
       method: 'POST',
@@ -287,9 +309,10 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     });
     expect(byIdRes.statusCode).toBe(200);
 
-    // Rename cron slug -> cascades to _resource_access, _roles, and _api_keys
-    const renamed = await ns.cron.updateSchedule(cron.slug, { slug: 'email-health-check' });
-    expect(renamed.slug).toBe('email-health-check');
+    // Rename cron canonical name -> cascades to _resource_access, _roles, and _api_keys
+    const renamed = await ns.cron.updateSchedule(cron.name, { name: 'email-health-check' });
+    expect(renamed.name).toBe('email-health-check');
+    expect(renamed.displayName).toBe('Check Email Health');
     expect(renamed.resourceId).toBe('ns:default:cron:email-health-check');
 
     const updatedRole = await ns.authz.getRole(role.id);
@@ -304,7 +327,7 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       'cron:email-health-check:trigger',
     ]);
 
-    // Trigger now works under the new slug
+    // Trigger now works under the new canonical name
     const afterRenameRes = await ns.server.app.inject({
       method: 'POST',
       url: `/api/cron/schedules/email-health-check/trigger`,
@@ -312,7 +335,7 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     });
     expect(afterRenameRes.statusCode).toBe(200);
 
-    // Admin route also accepts slug for GET / PATCH / DELETE
+    // Admin route also accepts canonical name for GET / PATCH / DELETE
     const adminGet = await ns.server.app.inject({
       method: 'GET',
       url: '/api/cron/schedules/email-health-check',
@@ -321,18 +344,18 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     expect(adminGet.statusCode).toBe(200);
     expect(adminGet.json().id).toBe(cron.id);
 
-    // CronService.getRuns and clearRuns accept schedule slug (NB1)
-    const runsBySlug = await ns.cron.getRuns({ scheduleId: 'email-health-check' });
-    expect(runsBySlug.items.length).toBeGreaterThanOrEqual(3);
+    // CronService.getRuns and clearRuns accept schedule canonical name
+    const runsByName = await ns.cron.getRuns({ scheduleId: 'email-health-check' });
+    expect(runsByName.items.length).toBeGreaterThanOrEqual(3);
     const clearedCount = await ns.cron.clearRuns('email-health-check');
     expect(clearedCount).toBeGreaterThanOrEqual(3);
     const runsAfterClear = await ns.cron.getRuns({ scheduleId: 'email-health-check' });
     expect(runsAfterClear.items.length).toBe(0);
   });
 
-  it('authorizes Flow HTTP execution and /executions lookup by slug or ULID and cascades Flow slug renames', async () => {
+  it('authorizes Flow HTTP execution and /executions lookup by canonical name or ULID and cascades Flow name renames', async () => {
     const flow = await ns.flows.createFlow({
-      name: "Customer's Checkout",
+      displayName: "Customer's Checkout",
       triggerType: 'http',
       enabled: true,
       definition: {
@@ -343,9 +366,10 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       },
     });
     expect(isPrefixedUlid(flow.id, 'flw')).toBe(true);
-    expect(flow.slug).toBe('customers-checkout');
+    expect(flow.name).toBe('customers-checkout');
+    expect(flow.displayName).toBe("Customer's Checkout");
 
-    await ns.authz.setResourceAccess('flow', flow.slug, {
+    await ns.authz.setResourceAccess('flow', flow.name, {
       enabled: true,
       rules: [{ subject: 'permissioned', actions: ['execute'], rowScope: 'all' }],
     });
@@ -360,15 +384,15 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       scopes: ['flow:customers-checkout:execute'],
     });
 
-    // Execute by slug AND by ULID
-    const execBySlug = await ns.server.app.inject({
+    // Execute by canonical name AND by ULID
+    const execByName = await ns.server.app.inject({
       method: 'POST',
-      url: `/api/flows/${flow.slug}/execute?wait=true`,
+      url: `/api/flows/${flow.name}/execute?wait=true`,
       headers: { Authorization: `ApiKey ${secretKey}` },
       payload: { input: { order: 1 } },
     });
-    expect(execBySlug.statusCode).toBe(200);
-    expect(isPrefixedUlid(execBySlug.json().id, 'flx')).toBe(true);
+    expect(execByName.statusCode).toBe(200);
+    expect(isPrefixedUlid(execByName.json().id, 'flx')).toBe(true);
 
     const execById = await ns.server.app.inject({
       method: 'POST',
@@ -378,14 +402,14 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     });
     expect(execById.statusCode).toBe(200);
 
-    // GET /executions works by both slug and ULID (B2)
-    const listBySlug = await ns.server.app.inject({
+    // GET /executions works by both canonical name and ULID
+    const listByName = await ns.server.app.inject({
       method: 'GET',
-      url: `/api/flows/${flow.slug}/executions`,
+      url: `/api/flows/${flow.name}/executions`,
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    expect(listBySlug.statusCode).toBe(200);
-    expect(listBySlug.json().items.length).toBe(2);
+    expect(listByName.statusCode).toBe(200);
+    expect(listByName.json().items.length).toBe(2);
 
     const listById = await ns.server.app.inject({
       method: 'GET',
@@ -395,30 +419,31 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     expect(listById.statusCode).toBe(200);
     expect(listById.json().items.length).toBe(2);
 
-    // DELETE /executions works by slug (B2)
-    const clearBySlug = await ns.server.app.inject({
+    // DELETE /executions works by canonical name
+    const clearByName = await ns.server.app.inject({
       method: 'DELETE',
-      url: `/api/flows/${flow.slug}/executions`,
+      url: `/api/flows/${flow.name}/executions`,
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    expect(clearBySlug.statusCode).toBe(200);
+    expect(clearByName.statusCode).toBe(200);
 
     const afterClear = await ns.server.app.inject({
       method: 'GET',
-      url: `/api/flows/${flow.slug}/executions`,
+      url: `/api/flows/${flow.name}/executions`,
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     expect(afterClear.json().items.length).toBe(0);
 
-    // Rename Flow slug -> cascades to _resource_access, _roles, _api_keys
-    const renamed = await ns.flows.updateFlow(flow.slug, { slug: 'checkout-v2' });
-    expect(renamed.slug).toBe('checkout-v2');
+    // Rename Flow canonical name -> cascades to _resource_access, _roles, _api_keys
+    const renamed = await ns.flows.updateFlow(flow.name, { name: 'checkout-v2' });
+    expect(renamed.name).toBe('checkout-v2');
+    expect(renamed.displayName).toBe("Customer's Checkout");
     expect(renamed.resourceId).toBe('ns:default:flow:checkout-v2');
 
     expect((await ns.authz.getRole(role.id))?.permissions).toEqual(['flow:checkout-v2:execute']);
     expect((await ns.apiKeys.getKey(apiKey.id))?.scopes).toEqual(['flow:checkout-v2:execute']);
 
-    // Execution works under new slug with existing key
+    // Execution works under new canonical name with existing key
     const execRenamed = await ns.server.app.inject({
       method: 'POST',
       url: '/api/flows/checkout-v2/execute?wait=true',
@@ -662,16 +687,16 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     expect((updatedKey?.scopes || []).sort()).toEqual(['cron:new-slug:read', 'cron:new-slug:trigger']);
   });
 
-  it('backfills NULL slugs and queue IDs BEFORE creating unique indexes in SystemMigrations (B3)', async () => {
+  it('backfills displayName, canonical unique name, and queue IDs BEFORE creating unique indexes in SystemMigrations', async () => {
     const migDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-mig-backfill-'));
     const dbPath = path.join(migDir, 'legacy.db');
     const driver = new NodeSqliteDriver(dbPath);
     try {
-      // Simulate pre-upgrade tables missing _flows.slug, _cron_schedules.slug, and _queues.id
+      // Simulate pre-upgrade tables missing displayName and _queues.id, with human names in _flows/_cron_schedules
       driver.execSync(`
         CREATE TABLE _flows (
           id TEXT PRIMARY KEY,
-          name TEXT NOT NULL,
+          name TEXT NOT NULL UNIQUE,
           description TEXT,
           enabled INTEGER NOT NULL DEFAULT 1,
           triggerType TEXT NOT NULL DEFAULT 'http',
@@ -707,18 +732,28 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
         );
       `);
       const now = new Date().toISOString();
+      const t1 = '2026-01-01T00:00:00.000Z';
+      const t2 = '2026-01-02T00:00:00.000Z';
+      const t3 = '2026-01-03T00:00:00.000Z';
+      // Older non-canonical row ('Daily Sync') collides with a newer already-canonical row ('daily-sync') (B3)
       driver.prepareSync(
         'INSERT INTO _flows (id, name, created, updated) VALUES (?, ?, ?, ?)'
-      ).run('flw_legacy1', 'Daily Sync', now, now);
+      ).run('flw_legacy1', 'Daily Sync', t1, t1);
       driver.prepareSync(
         'INSERT INTO _flows (id, name, created, updated) VALUES (?, ?, ?, ?)'
-      ).run('flw_legacy2', 'Daily Sync', now, now);
+      ).run('flw_legacy2', 'daily-sync', t2, t2);
+      driver.prepareSync(
+        'INSERT INTO _flows (id, name, created, updated) VALUES (?, ?, ?, ?)'
+      ).run('flw_legacy3', 'Other Flow', t3, t3);
       driver.prepareSync(
         'INSERT INTO _cron_schedules (id, name, targetType, targetId, cronExpression, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)'
-      ).run('crn_legacy1', '2026 Report', 'function', 'fn1', '0 * * * *', now, now);
+      ).run('crn_legacy1', '2026 Report', 'function', 'fn1', '0 * * * *', t1, t1);
       driver.prepareSync(
         'INSERT INTO _cron_schedules (id, name, targetType, targetId, cronExpression, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)'
-      ).run('crn_legacy2', '2026 Report', 'function', 'fn2', '0 * * * *', now, now);
+      ).run('crn_legacy2', 'cron-2026-report', 'function', 'fn2', '0 * * * *', t2, t2);
+      driver.prepareSync(
+        'INSERT INTO _cron_schedules (id, name, targetType, targetId, cronExpression, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run('crn_legacy3', 'Nightly Cleanup', 'function', 'fn3', '0 3 * * *', t3, t3);
       driver.prepareSync(
         'INSERT INTO _queues (name, created, updated) VALUES (?, ?, ?)'
       ).run('emails', now, now);
@@ -728,26 +763,29 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
 
       await SystemMigrations.run(driver);
 
-      const flows = driver.prepareSync('SELECT id, slug FROM _flows ORDER BY id ASC').all() as any[];
-      expect(flows.map((r) => r.slug)).toEqual(['daily-sync', 'daily-sync-2']);
+      const flows = driver.prepareSync('SELECT id, name, displayName FROM _flows ORDER BY id ASC').all() as any[];
+      expect(flows.map((r) => r.name)).toEqual(['daily-sync-2', 'daily-sync', 'other-flow']);
+      expect(flows.map((r) => r.displayName)).toEqual(['Daily Sync', 'daily-sync', 'Other Flow']);
 
-      const crons = driver.prepareSync('SELECT id, slug FROM _cron_schedules ORDER BY id ASC').all() as any[];
-      expect(crons.map((r) => r.slug)).toEqual(['cron-2026-report', 'cron-2026-report-2']);
+      const crons = driver.prepareSync('SELECT id, name, displayName FROM _cron_schedules ORDER BY id ASC').all() as any[];
+      expect(crons.map((r) => r.name)).toEqual(['cron-2026-report-2', 'cron-2026-report', 'nightly-cleanup']);
+      expect(crons.map((r) => r.displayName)).toEqual(['2026 Report', 'cron-2026-report', 'Nightly Cleanup']);
 
-      const queues = driver.prepareSync('SELECT id, name FROM _queues ORDER BY name ASC').all() as any[];
+      const queues = driver.prepareSync('SELECT id, name, displayName FROM _queues ORDER BY name ASC').all() as any[];
       expect(queues.every((q) => isPrefixedUlid(q.id, 'que'))).toBe(true);
+      expect(queues.map((q) => q.displayName)).toEqual(['emails', 'webhooks']);
       expect(new Set(queues.map((q) => q.id)).size).toBe(2);
 
       // Unique indexes must exist and enforce uniqueness
       const indexes = driver
-        .prepareSync("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_flows_slug', 'idx_cron_slug', 'idx_queues_id')")
+        .prepareSync("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_flows_name', 'idx_cron_name', 'idx_queues_id')")
         .all() as any[];
-      expect(indexes.map((i) => i.name).sort()).toEqual(['idx_cron_slug', 'idx_flows_slug', 'idx_queues_id']);
+      expect(indexes.map((i) => i.name).sort()).toEqual(['idx_cron_name', 'idx_flows_name', 'idx_queues_id']);
 
       expect(() =>
         driver
-          .prepareSync('INSERT INTO _flows (id, name, slug, created, updated) VALUES (?, ?, ?, ?)')
-          .run('flw_dup', 'Dup', 'daily-sync', now, now)
+          .prepareSync('INSERT INTO _flows (id, name, displayName, created, updated) VALUES (?, ?, ?, ?, ?)')
+          .run('flw_dup', 'daily-sync', 'Dup', now, now)
       ).toThrow();
     } finally {
       try {
@@ -755,5 +793,252 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       } catch {}
       fs.rmSync(migDir, { recursive: true, force: true });
     }
+  });
+
+  it('enforces per-app Development vs Production mode (Super-Admin only toggle, immutable names, disabled generate-mock, editable displayName, reversible downgrade)', async () => {
+    // 1. Create isolated app (defaults to development)
+    const scope = await ns.apps.create({ name: 'shop-app', displayName: 'Shop App' });
+    expect(scope.app.environment).toBe('development');
+
+    const col = await scope.schema.createCollection({
+      name: 'products',
+      displayName: 'Products',
+      schema: [{ name: 'title', type: 'text', required: true }],
+    });
+    const fn = await scope.functions.createFunction({
+      name: 'calc-tax',
+      displayName: 'Calculate Tax',
+      code: 'export default async function() { return { status: 200, body: { tax: 10 } }; }',
+      enabled: true,
+      methods: ['POST'],
+      timeoutMs: 1000,
+      memoryLimitMb: 32,
+      allowedDomains: [],
+      elevated: false,
+      env: {},
+    });
+    const flow = await scope.flows.createFlow({
+      name: 'checkout-flow',
+      displayName: 'Checkout Flow',
+      triggerType: 'http',
+      enabled: true,
+      definition: { startAt: 'Done', states: { Done: { type: 'Pass', result: { ok: true }, end: true } } },
+    });
+    const cron = await scope.cron.createSchedule({
+      name: 'daily-digest',
+      displayName: 'Daily Digest',
+      targetType: 'function',
+      targetId: fn.id,
+      cronExpression: '0 8 * * *',
+    });
+    const queue = await scope.queue.upsertQueue({
+      name: 'order-queue',
+      displayName: 'Order Queue',
+    });
+
+    // 2. Super-Admin-only enforcement for changing environment
+    await scope.authz.setResourceAccess('app', '*', {
+      enabled: true,
+      rules: [{ subject: 'permissioned', actions: ['admin'], rowScope: 'all' }],
+    });
+    const { secretKey: tenantAdminKey } = await scope.apiKeys.createKey({
+      name: 'Tenant App Admin Key',
+      role: 'service',
+      scopes: ['app:admin'],
+    });
+    const tenantAdminAttempt = await ns.server.app.inject({
+      method: 'PATCH',
+      url: '/api/apps/shop-app',
+      headers: { Authorization: `ApiKey ${tenantAdminKey}` },
+      payload: { environment: 'production' },
+    });
+    expect(tenantAdminAttempt.statusCode).toBe(403);
+
+    const localUser = await scope.records.create(
+      'users',
+      { email: 'tenantadmin@shop.test', password: 'Password123!', passwordConfirm: 'Password123!' },
+      { id: 'adm', isAdmin: true }
+    );
+    await scope.authz.setUserPermissions('users', localUser.id, ['app:admin']);
+    const localLoginRes = await ns.server.app.inject({
+      method: 'POST',
+      url: '/api/apps/shop-app/collections/users/auth-with-password',
+      payload: { identity: 'tenantadmin@shop.test', password: 'Password123!' },
+    });
+    expect(localLoginRes.statusCode).toBe(200);
+    const localLogin = localLoginRes.json();
+    const localUserAttempt = await ns.server.app.inject({
+      method: 'PATCH',
+      url: '/api/apps/shop-app',
+      headers: { Authorization: `Bearer ${localLogin.token}`, 'x-nodestack-app': 'shop-app' },
+      payload: { environment: 'production' },
+    });
+    expect([401, 403]).toContain(localUserAttempt.statusCode);
+
+    // 3. In development: renames and generate-mock succeed; app name itself is always immutable
+    const appRenameAttempt = await ns.server.app.inject({
+      method: 'PATCH',
+      url: '/api/apps/shop-app',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { name: 'renamed-shop' },
+    });
+    expect(appRenameAttempt.statusCode).toBe(400);
+
+    const devMockRes = await ns.server.app.inject({
+      method: 'POST',
+      url: `/api/apps/shop-app/collections/${col.name}/generate-mock`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { count: 2 },
+    });
+    expect(devMockRes.statusCode).toBe(201);
+    expect(devMockRes.json().count).toBe(2);
+
+    const devRenameCol = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/collections/${col.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { name: 'catalog_items' },
+    });
+    expect(devRenameCol.statusCode).toBe(200);
+    expect(devRenameCol.json().name).toBe('catalog_items');
+
+    // 4. Super-Admin promotes app to Production
+    const promoteRes = await ns.server.app.inject({
+      method: 'PATCH',
+      url: '/api/apps/shop-app',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { environment: 'production', displayName: 'Shop App Live' },
+    });
+    expect(promoteRes.statusCode).toBe(200);
+    expect(promoteRes.json().environment).toBe('production');
+    expect(promoteRes.json().displayName).toBe('Shop App Live');
+
+    // 5. In Production: renaming canonical `name` on Collection, Function, Flow, Cron returns 403 PRODUCTION_IMMUTABLE
+    const prodColRename = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/collections/${col.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { name: 'products_v2' },
+    });
+    expect(prodColRename.statusCode).toBe(403);
+    expect(prodColRename.json().code).toBe('PRODUCTION_IMMUTABLE');
+
+    const prodFnRename = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/functions/${fn.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { name: 'calc-tax-v2' },
+    });
+    expect(prodFnRename.statusCode).toBe(403);
+    expect(prodFnRename.json().code).toBe('PRODUCTION_IMMUTABLE');
+
+    const prodFlowRename = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/flows/${flow.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { name: 'checkout-flow-v2' },
+    });
+    expect(prodFlowRename.statusCode).toBe(403);
+    expect(prodFlowRename.json().code).toBe('PRODUCTION_IMMUTABLE');
+
+    const prodCronRename = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/cron/schedules/${cron.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { name: 'daily-digest-v2' },
+    });
+    expect(prodCronRename.statusCode).toBe(403);
+    expect(prodCronRename.json().code).toBe('PRODUCTION_IMMUTABLE');
+
+    // 6. In Production: generate-mock returns 403 PRODUCTION_MOCK_DISABLED (HTTP + Service)
+    const prodMockRes = await ns.server.app.inject({
+      method: 'POST',
+      url: '/api/apps/shop-app/collections/catalog_items/generate-mock',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { count: 2 },
+    });
+    expect(prodMockRes.statusCode).toBe(403);
+    expect(prodMockRes.json().code).toBe('PRODUCTION_MOCK_DISABLED');
+
+    await expect(scope.mockData.generate('catalog_items', 2)).rejects.toThrow(/production/i);
+
+    // 7. In Production: editing displayName STILL succeeds on all 6 resources
+    const colDisp = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/collections/${col.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { displayName: 'Catalog Items Prod' },
+    });
+    expect(colDisp.statusCode).toBe(200);
+    expect(colDisp.json().displayName).toBe('Catalog Items Prod');
+
+    const fnDisp = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/functions/${fn.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { displayName: 'Calculate Tax Prod' },
+    });
+    expect(fnDisp.statusCode).toBe(200);
+    expect(fnDisp.json().displayName).toBe('Calculate Tax Prod');
+
+    const flowDisp = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/flows/${flow.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { displayName: 'Checkout Flow Prod' },
+    });
+    expect(flowDisp.statusCode).toBe(200);
+    expect(flowDisp.json().displayName).toBe('Checkout Flow Prod');
+
+    const cronDisp = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/cron/schedules/${cron.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { displayName: 'Daily Digest Prod' },
+    });
+    expect(cronDisp.statusCode).toBe(200);
+    expect(cronDisp.json().displayName).toBe('Daily Digest Prod');
+
+    const updatedQueue = await scope.queue.upsertQueue({
+      name: queue.name,
+      displayName: 'Order Queue Prod',
+    });
+    expect(updatedQueue.displayName).toBe('Order Queue Prod');
+
+    // 8. Super-Admin downgrades back to Development -> renames & generate-mock work immediately
+    const downgradeRes = await ns.server.app.inject({
+      method: 'PATCH',
+      url: '/api/apps/shop-app',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { environment: 'development' },
+    });
+    expect(downgradeRes.statusCode).toBe(200);
+    expect(downgradeRes.json().environment).toBe('development');
+
+    const reenabledRename = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/cron/schedules/${cron.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { name: 'daily-digest-v2' },
+    });
+    expect(reenabledRename.statusCode).toBe(200);
+    expect(reenabledRename.json().name).toBe('daily-digest-v2');
+
+    const reenabledMock = await ns.server.app.inject({
+      method: 'POST',
+      url: '/api/apps/shop-app/collections/catalog_items/generate-mock',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { count: 1 },
+    });
+    expect(reenabledMock.statusCode).toBe(201);
+
+    // 9. Non-string function name returns 400 (NB2 — no TypeError)
+    const nonStringFnName = await ns.server.app.inject({
+      method: 'PATCH',
+      url: `/api/apps/shop-app/functions/${fn.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      payload: { name: null },
+    });
+    expect(nonStringFnName.statusCode).toBe(400);
   });
 });

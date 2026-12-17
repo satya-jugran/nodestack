@@ -71,7 +71,7 @@ export class AuthMiddleware {
 
     if (apiKeyToken && apiKeyToken.startsWith('nsk_')) {
       const appScope = (req as any)?.appScope;
-      const isTenantApp = Boolean(appScope && !appScope.app?.isDefault && appScope.app?.slug !== 'default');
+      const isTenantApp = Boolean(appScope && !appScope.app?.isDefault && appScope.app?.name !== 'default');
       const apiKeyService = this.getApiKeyService(req);
       if (apiKeyService) {
         const clientIp = req.ip || (req.socket ? req.socket.remoteAddress : undefined);
@@ -439,13 +439,13 @@ export class AuthMiddleware {
       let resourceName =
         (resourceNameParam ? String((req.params as any)?.[resourceNameParam] || '').trim() : '') || '*';
 
-      // Normalize ID-or-slug route parameters to the canonical resource key used in _resource_access
+      // Normalize ID-or-name route parameters to the canonical resource key used in _resource_access
       if (resourceName !== '*') {
         if (resourceType === 'cron' && (req as any)?.appScope?.cron) {
           try {
             const sched = await (req as any).appScope.cron.getSchedule(resourceName);
-            if (sched?.slug) {
-              resourceName = sched.slug;
+            if (sched?.name) {
+              resourceName = sched.name;
             }
           } catch {
             // Fall through with original param so unauthorized callers get uniform 401/403

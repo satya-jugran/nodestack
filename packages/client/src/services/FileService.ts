@@ -54,10 +54,10 @@ export class FileService extends BaseService {
     const cleanCol = encodeURIComponent(collectionName);
     const cleanId = encodeURIComponent(recordId);
     const cleanFile = encodeURIComponent(filename);
-    const appSlug = options.app || this.client.appSlug;
+    const appName = options.app || this.client.appName;
 
-    let url = appSlug && appSlug !== 'default'
-      ? `${cleanBase}/api/apps/${encodeURIComponent(appSlug)}/files/${cleanCol}/${cleanId}/${cleanFile}`
+    let url = appName && appName !== 'default'
+      ? `${cleanBase}/api/apps/${encodeURIComponent(appName)}/files/${cleanCol}/${cleanId}/${cleanFile}`
       : `${cleanBase}/api/files/${cleanCol}/${cleanId}/${cleanFile}`;
 
     const queryParts: string[] = [];

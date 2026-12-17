@@ -8,7 +8,7 @@ export type CronRunStatus = 'running' | 'succeeded' | 'failed' | 'skipped';
 export interface CronSchedule {
   id: string;
   name: string;
-  slug: string;
+  displayName: string;
   resourceId?: string;
   targetType: CronTargetType;
   targetId: string;
@@ -37,8 +37,8 @@ export interface CronSchedule {
 
 export type CreateCronScheduleDto = {
   id?: string;
-  name: string;
-  slug?: string;
+  name?: string;
+  displayName?: string;
   targetType: CronTargetType;
   targetId: string;
   cronExpression: string;
@@ -112,7 +112,7 @@ export interface CronListRunsOptions {
 
 export class CronService extends BaseService {
   private getBasePath(): string {
-    return this.client.appSlug ? `/api/apps/${encodeURIComponent(this.client.appSlug)}/cron` : '/api/cron';
+    return this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}/cron` : '/api/cron';
   }
 
   public async preview(

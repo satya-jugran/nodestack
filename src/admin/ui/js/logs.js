@@ -766,7 +766,7 @@ function renderLogsTableRows() {
         message: log.message || undefined,
         traceId: log.traceId,
         requestId: log.requestId,
-        appSlug: log.appSlug,
+        appName: log.appName,
         method: log.method || undefined,
         url: log.url || undefined,
         status: log.status || undefined,
@@ -914,7 +914,7 @@ function startLiveTail() {
     }
   }
 
-  const activeSlug = typeof state !== 'undefined' ? state.activeApp?.slug : '';
+  const activeSlug = typeof state !== 'undefined' ? state.activeApp?.name : '';
   const appPrefix = activeSlug && activeSlug !== 'default'
     ? `/api/apps/${encodeURIComponent(activeSlug)}`
     : '/api';

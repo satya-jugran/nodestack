@@ -211,8 +211,8 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
 
     it('should reject verification tokens replayed across different applications/tenants', async () => {
       // 1. Create two isolated tenant scopes
-      const tenantA = await app.apps.create({ name: 'Tenant A', slug: 'tenant-a' });
-      const tenantB = await app.apps.create({ name: 'Tenant B', slug: 'tenant-b' });
+      const tenantA = await app.apps.create({ name: 'tenant-a', displayName: 'Tenant A' });
+      const tenantB = await app.apps.create({ name: 'tenant-b', displayName: 'Tenant B' });
 
       // 2. In tenantA, create a user with a specific record ID and email
       const userA = await tenantA.records.create('users', {

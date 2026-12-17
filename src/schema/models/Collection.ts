@@ -12,6 +12,7 @@ export interface CollectionOptions {
 export interface CollectionModel {
   id: string;
   name: string;
+  displayName: string;
   resourceId?: string;
   type: CollectionType;
   system: boolean;
@@ -31,6 +32,7 @@ export interface CollectionModel {
 export interface CreateCollectionDto {
   id?: string;
   name: string;
+  displayName?: string;
   type?: CollectionType;
   system?: boolean;
   schema?: SchemaField[];
@@ -41,6 +43,7 @@ export interface CreateCollectionDto {
 
 export interface UpdateCollectionDto {
   name?: string;
+  displayName?: string;
   schema?: SchemaField[];
   indexes?: string[];
   rlsEnabled?: boolean;

@@ -55,7 +55,7 @@ export class AuthorizationService {
     private readonly db: DatabaseService,
     private readonly schema: SchemaService,
     private readonly ruleEngine: RuleEngine,
-    private readonly appSlug: string = 'default'
+    private readonly appName: string = 'default'
   ) {}
 
   public setOnChangeCallback(cb: (() => void) | undefined): void {
@@ -813,10 +813,10 @@ export class AuthorizationService {
       const enabled = Boolean(col.rlsEnabled && access?.enabled);
       const rules = access?.rules || [];
       entries.push({
-        resourceId: formatResourceId(this.appSlug, 'collection', col.name),
+        resourceId: formatResourceId(this.appName, 'collection', col.name),
         resourceType: 'collection',
         resourceName: col.name,
-        displayName: col.name,
+        displayName: col.displayName || col.name,
         enabled,
         rules,
         canonicalScopes: enabled ? deriveScopesForRules('collection', col.name, rules) : [],
@@ -832,7 +832,7 @@ export class AuthorizationService {
     }
 
     // 2. Functions
-    const fnRows = await this.safeQueryRows('SELECT id, name, enabled, methods FROM _functions ORDER BY name ASC');
+    const fnRows = await this.safeQueryRows('SELECT id, name, displayName, enabled, methods FROM _functions ORDER BY name ASC');
     for (const fn of fnRows) {
       const name = String(fn.name || '').trim();
       if (!name) continue;
@@ -840,10 +840,10 @@ export class AuthorizationService {
       const enabled = Boolean(access?.enabled);
       const rules = access?.rules || [];
       entries.push({
-        resourceId: formatResourceId(this.appSlug, 'function', name),
+        resourceId: formatResourceId(this.appName, 'function', name),
         resourceType: 'function',
         resourceName: name,
-        displayName: name,
+        displayName: String(fn.displayName || '').trim() || name,
         enabled,
         rules,
         canonicalScopes: enabled ? deriveScopesForRules('function', name, rules) : [],
@@ -853,30 +853,30 @@ export class AuthorizationService {
       });
     }
 
-    // 3. Flows (addressed by URL-safe slug; human name shown as displayName)
-    const flowRows = await this.safeQueryRows('SELECT id, name, slug, enabled, triggerType FROM _flows ORDER BY name ASC');
+    // 3. Flows
+    const flowRows = await this.safeQueryRows('SELECT id, name, displayName, enabled, triggerType FROM _flows ORDER BY name ASC');
     for (const fl of flowRows) {
-      const slug = String(fl.slug || fl.name || '').trim();
-      if (!slug) continue;
-      const access = accessMap.get(this.makeCacheKey('flow', slug));
+      const name = String(fl.name || '').trim();
+      if (!name) continue;
+      const access = accessMap.get(this.makeCacheKey('flow', name));
       const enabled = Boolean(access?.enabled);
       const rules = access?.rules || [];
       entries.push({
-        resourceId: formatResourceId(this.appSlug, 'flow', slug),
+        resourceId: formatResourceId(this.appName, 'flow', name),
         resourceType: 'flow',
-        resourceName: slug,
-        displayName: String(fl.name || slug),
+        resourceName: name,
+        displayName: String(fl.displayName || '').trim() || name,
         enabled,
         rules,
-        canonicalScopes: enabled ? deriveScopesForRules('flow', slug, rules) : [],
-        availableScopes: getAvailableScopesForResource('flow', slug),
+        canonicalScopes: enabled ? deriveScopesForRules('flow', name, rules) : [],
+        availableScopes: getAvailableScopesForResource('flow', name),
         system: Boolean(access?.system),
-        meta: { id: fl.id, slug, triggerType: fl.triggerType, flowEnabled: Boolean(fl.enabled) },
+        meta: { id: fl.id, triggerType: fl.triggerType, flowEnabled: Boolean(fl.enabled) },
       });
     }
 
     // 4. Queues (exclude internal _system:* / isSystem queues)
-    const queueRows = await this.safeQueryRows('SELECT id, name, isSystem, targetFunction FROM _queues ORDER BY name ASC');
+    const queueRows = await this.safeQueryRows('SELECT id, name, displayName, isSystem, targetFunction FROM _queues ORDER BY name ASC');
     for (const q of queueRows) {
       const name = String(q.name || '').trim();
       if (!name || name.startsWith('_system:') || Boolean(q.isSystem)) continue;
@@ -884,10 +884,10 @@ export class AuthorizationService {
       const enabled = Boolean(access?.enabled);
       const rules = access?.rules || [];
       entries.push({
-        resourceId: formatResourceId(this.appSlug, 'queue', name),
+        resourceId: formatResourceId(this.appName, 'queue', name),
         resourceType: 'queue',
         resourceName: name,
-        displayName: name,
+        displayName: String(q.displayName || '').trim() || name,
         enabled,
         rules,
         canonicalScopes: enabled ? deriveScopesForRules('queue', name, rules) : [],
@@ -897,30 +897,30 @@ export class AuthorizationService {
       });
     }
 
-    // 5. Cron Schedules (addressed by URL-safe slug; human name shown as displayName)
+    // 5. Cron Schedules
     const cronRows = await this.safeQueryRows(
-      'SELECT id, name, slug, enabled, targetType, targetId FROM _cron_schedules ORDER BY name ASC'
+      'SELECT id, name, displayName, enabled, targetType, targetId FROM _cron_schedules ORDER BY name ASC'
     );
     for (const cr of cronRows) {
-      const slug = String(cr.slug || cr.id || '').trim();
-      if (!slug) continue;
-      const access = accessMap.get(this.makeCacheKey('cron', slug));
+      const name = String(cr.name || cr.id || '').trim();
+      if (!name) continue;
+      const access = accessMap.get(this.makeCacheKey('cron', name));
       const enabled = Boolean(access?.enabled);
       const rules = access?.rules || [];
+      const displayName = String(cr.displayName || '').trim() || name;
       entries.push({
-        resourceId: formatResourceId(this.appSlug, 'cron', slug),
+        resourceId: formatResourceId(this.appName, 'cron', name),
         resourceType: 'cron',
-        resourceName: slug,
-        displayName: cr.name ? `${cr.name}` : slug,
+        resourceName: name,
+        displayName,
         enabled,
         rules,
-        canonicalScopes: enabled ? deriveScopesForRules('cron', slug, rules) : [],
-        availableScopes: getAvailableScopesForResource('cron', slug),
+        canonicalScopes: enabled ? deriveScopesForRules('cron', name, rules) : [],
+        availableScopes: getAvailableScopesForResource('cron', name),
         system: Boolean(access?.system),
         meta: {
           id: cr.id,
-          slug,
-          scheduleName: cr.name || slug,
+          scheduleName: displayName,
           targetType: cr.targetType,
           targetId: cr.targetId,
           scheduleEnabled: Boolean(cr.enabled),
@@ -933,7 +933,7 @@ export class AuthorizationService {
     const appEnabled = Boolean(appAccess?.enabled);
     const appRules = appAccess?.rules || [];
     entries.push({
-      resourceId: formatResourceId(this.appSlug, 'app', '*'),
+      resourceId: formatResourceId(this.appName, 'app', '*'),
       resourceType: 'app',
       resourceName: '*',
       displayName: 'App Admin',

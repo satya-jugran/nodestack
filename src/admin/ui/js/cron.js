@@ -51,7 +51,7 @@ if (typeof window !== 'undefined') {
   window.cronState = cronState;
 }
 
-function previewCronSlug(raw) {
+function previewCronName(raw) {
   const input = String(raw || '').trim();
   if (!input) return '';
   const normalized = input
@@ -60,28 +60,28 @@ function previewCronSlug(raw) {
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/-{2,}/g, '-')
     .replace(/^[-_]+|[-_]+$/g, '');
-  let slug = normalized;
-  if (!slug) {
-    slug = 'cron';
-  } else if (!/^[a-z]/.test(slug)) {
-    slug = `cron-${slug}`;
+  let key = normalized;
+  if (!key) {
+    key = 'cron';
+  } else if (!/^[a-z]/.test(key)) {
+    key = `cron-${key}`;
   }
-  return slug.slice(0, 63).replace(/[-_]+$/g, '') || 'cron';
+  return key.slice(0, 63).replace(/[-_]+$/g, '') || 'cron';
 }
 
 function getCronApiPrefix() {
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
-  return slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/cron` : '/api/cron';
+  const appName = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
+  return appName && appName !== 'default' ? `/api/apps/${encodeURIComponent(appName)}/cron` : '/api/cron';
 }
 
 function getFunctionsListApiPrefix() {
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
-  return slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/functions` : '/api/functions';
+  const appName = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
+  return appName && appName !== 'default' ? `/api/apps/${encodeURIComponent(appName)}/functions` : '/api/functions';
 }
 
 function getFlowsListApiPrefix() {
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
-  return slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/flows` : '/api/flows';
+  const appName = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
+  return appName && appName !== 'default' ? `/api/apps/${encodeURIComponent(appName)}/flows` : '/api/flows';
 }
 
 function getSupportedIanaTimezones() {
@@ -672,8 +672,22 @@ async function handleTriggerSchedule(id) {
 
 async function handleDeleteSchedule(id) {
   const schedule = cronState.schedules.find(s => s.id === id);
-  const name = schedule ? schedule.name : id;
-  if (!confirm(`Are you sure you want to delete schedule "${name}"? This will cancel future runs and delete execution history for this schedule.`)) {
+  const name = schedule ? (schedule.displayName || schedule.name) : id;
+  const safeName = typeof escapeHtml === 'function' ? escapeHtml(name) : name;
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'Delete Cron Schedule',
+        message: `Are you sure you want to delete schedule <strong>${safeName}</strong>?`,
+        messageText: `Are you sure you want to delete schedule "${name}"? This will cancel future runs and delete execution history for this schedule.`,
+        warning: 'This will cancel future scheduled runs and permanently delete execution history for this schedule.',
+        warningType: 'danger',
+        confirmText: 'Delete Schedule',
+        cancelText: 'Cancel',
+        variant: 'danger',
+        icon: '⚠️',
+      })
+    : confirm(`Are you sure you want to delete schedule "${name}"? This will cancel future runs and delete execution history for this schedule.`);
+  if (!confirmed) {
     return;
   }
 
@@ -850,8 +864,26 @@ async function handleClearRunHistory() {
     : (scheduleId
       ? 'Are you sure you want to clear execution history for the selected schedule?'
       : 'Are you sure you want to clear all execution run history logs across ALL schedules?');
+  const safeSchedName = typeof escapeHtml === 'function' ? escapeHtml(schedName || '') : (schedName || '');
+  const confirmHtml = targetSched
+    ? `Are you sure you want to clear execution history for schedule <strong>${safeSchedName}</strong>?`
+    : confirmMsg;
 
-  if (!confirm(confirmMsg)) {
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'Clear Run History',
+        message: confirmHtml,
+        messageText: confirmMsg,
+        warning: 'This action cannot be undone. Stored cron run logs will be permanently deleted.',
+        warningType: 'danger',
+        confirmText: 'Clear History',
+        cancelText: 'Cancel',
+        variant: 'danger',
+        icon: '⚠️',
+      })
+    : confirm(confirmMsg);
+
+  if (!confirmed) {
     return;
   }
   try {
@@ -1182,12 +1214,12 @@ function renderScheduleDrawer() {
       <!-- Drawer Body (Form) -->
       <form id="cron-schedule-form" onsubmit="handleSaveSchedule(event)" style="display: flex; flex-direction: column; flex: 1; overflow: hidden; margin: 0;">
         <div class="drawer-body" style="flex: 1; overflow-y: auto; padding: 1.25rem 1.5rem; display: flex; flex-direction: column; gap: 1.25rem;">
-          <!-- Schedule Name & Enabled -->
+          <!-- Schedule Display Name, Name & Enabled -->
           <div class="drawer-card">
             <div style="display: flex; gap: 12px; align-items: flex-end;">
               <div style="flex: 1;">
-                <label for="sched-input-name" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Schedule Name *</label>
-                <input type="text" id="sched-input-name" class="input" required value="${escapeHtml(s.name)}" placeholder="e.g. Daily Metrics Aggregation" style="width: 100%;" oninput="const sl=document.getElementById('sched-input-slug'); if(sl && !sl.dataset.edited) { const p=previewCronSlug(this.value); sl.placeholder=p ? ('Auto: ' + p) : 'e.g. daily-metrics-aggregation'; }">
+                <label for="sched-input-display-name" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Display Name *</label>
+                <input type="text" id="sched-input-display-name" class="input" required value="${escapeHtml(s.displayName || s.name || '')}" placeholder="e.g. Daily Metrics Aggregation" style="width: 100%;" oninput="const sl=document.getElementById('sched-input-name'); if(sl && !sl.disabled && !sl.dataset.edited) { const p=previewCronName(this.value); sl.placeholder=p ? ('Auto: ' + p) : 'e.g. daily-metrics-aggregation'; }">
               </div>
               <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
                 <label class="switch">
@@ -1198,8 +1230,13 @@ function renderScheduleDrawer() {
               </div>
             </div>
             <div style="margin-top: 10px;">
-              <label for="sched-input-slug" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Slug <span style="font-weight: 400; color: var(--text-muted);">(URL &amp; scope identifier, optional)</span></label>
-              <input type="text" id="sched-input-slug" class="input" value="${escapeHtml(isEdit ? (s.slug || '') : '')}" data-edited="" data-original-slug="${escapeHtml(isEdit ? (s.slug || '') : '')}" placeholder="${escapeHtml(isEdit && s.slug ? s.slug : 'e.g. daily-metrics-aggregation')}" style="width: 100%; font-family: monospace;" oninput="this.dataset.edited = this.value.trim() ? '1' : '';">
+              ${(() => {
+                const isProdLocked = isEdit && typeof isActiveAppProduction === 'function' && isActiveAppProduction();
+                return `
+                  <label for="sched-input-name" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Name <span style="font-weight: 400; color: var(--text-muted);">${isProdLocked ? '(Locked in Production)' : '(URL &amp; scope identifier, optional)'}</span></label>
+                  <input type="text" id="sched-input-name" class="input" value="${escapeHtml(isEdit ? (s.name || '') : '')}" data-edited="" data-original-name="${escapeHtml(isEdit ? (s.name || '') : '')}" placeholder="${escapeHtml(isEdit && s.name ? s.name : 'e.g. daily-metrics-aggregation')}" style="width: 100%; font-family: monospace;" ${isProdLocked ? 'disabled title="Locked in Production mode. Switch to Development to rename."' : ''} oninput="this.dataset.edited = this.value.trim() ? '1' : '';">
+                `;
+              })()}
             </div>
           </div>
 
@@ -1565,18 +1602,21 @@ async function handleSaveSchedule(e) {
   }
 
   const isEdit = Boolean(cronState.activeScheduleForEdit);
-  const slugEl = document.getElementById('sched-input-slug');
-  const rawSlugVal = slugEl ? slugEl.value.trim() : '';
-  const originalSlug = slugEl ? (slugEl.dataset.originalSlug || '') : '';
-  const shouldSendSlug = Boolean(
-    slugEl &&
-    slugEl.dataset.edited === '1' &&
-    rawSlugVal &&
-    (!isEdit || rawSlugVal !== originalSlug)
+  const displayNameEl = document.getElementById('sched-input-display-name');
+  const nameKeyEl = document.getElementById('sched-input-name');
+  const displayNameVal = displayNameEl ? displayNameEl.value.trim() : '';
+  const rawNameVal = nameKeyEl ? nameKeyEl.value.trim() : '';
+  const originalName = nameKeyEl ? (nameKeyEl.dataset.originalName || '') : '';
+  const shouldSendName = Boolean(
+    nameKeyEl &&
+    !nameKeyEl.disabled &&
+    nameKeyEl.dataset.edited === '1' &&
+    rawNameVal &&
+    (!isEdit || rawNameVal !== originalName)
   );
   const dto = {
-    name: nameEl.value.trim(),
-    ...(shouldSendSlug ? { slug: rawSlugVal } : {}),
+    ...(displayNameVal ? { displayName: displayNameVal } : {}),
+    ...(shouldSendName ? { name: rawNameVal } : {}),
     targetType: targetTypeEl.value,
     targetId: targetIdEl.value.trim(),
     cronExpression: exprEl.value.trim(),

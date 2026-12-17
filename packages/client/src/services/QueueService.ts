@@ -63,6 +63,7 @@ export interface QueueStats {
 export interface QueueConfig {
   id: string;
   name: string;
+  displayName?: string;
   resourceId?: string;
   concurrency: number;
   visibilityTimeoutSeconds: number;
@@ -78,6 +79,7 @@ export interface QueueConfig {
 }
 
 export interface UpsertQueueOptions {
+  displayName?: string;
   concurrency?: number;
   visibilityTimeoutSeconds?: number;
   maxAttempts?: number;
@@ -91,7 +93,7 @@ export class QueueService {
   constructor(protected readonly client: ClientInterface, public readonly queueName: string) {}
 
   private getAppPrefix(): string {
-    return this.client.appSlug ? `/api/apps/${encodeURIComponent(this.client.appSlug)}` : '/api';
+    return this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
   }
 
   /**

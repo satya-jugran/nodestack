@@ -2,7 +2,8 @@ import { CreateFlowDto } from '../../../flows/types';
 
 export const ecommerceFlows: CreateFlowDto[] = [
   {
-    name: 'OrderFulfillmentFlow',
+    name: 'order-fulfillment-flow',
+    displayName: 'Order Fulfillment Flow',
     description:
       'Automated order processing pipeline with validation, parallel inventory & tracking fulfillment, and VIP rewards',
     enabled: true,
@@ -93,7 +94,8 @@ export const ecommerceFlows: CreateFlowDto[] = [
     },
   },
   {
-    name: 'CheckoutPromotionFlow',
+    name: 'checkout-promotion-flow',
+    displayName: 'Checkout Promotion Flow',
     description: 'Step-function pipeline evaluating promo codes and unlocking bundle perks',
     enabled: true,
     triggerType: 'http',

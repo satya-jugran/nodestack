@@ -76,18 +76,19 @@ export class AppScope {
     this.app = app;
     this.config = config;
     this.db = db;
-    const lockFile = path.join(config.dataDir, `.maintenance_${app.slug || 'default'}.lock`);
+    const lockFile = path.join(config.dataDir, `.maintenance_${app.name || 'default'}.lock`);
     this.maintenanceGate = new MaintenanceGate({ lockFilePath: lockFile });
     this.eventBus = new EventBus();
+    const isProduction = () => this.app.environment === 'production';
 
     if (this.db.dialect.name === 'sqlite') {
       this.db.initSync();
     }
 
     this.fts = new FtsService(this.db);
-    this.schema = new SchemaService(this.db, this.fts, app.slug);
+    this.schema = new SchemaService(this.db, this.fts, app.name, { isProduction });
     this.ruleEngine = new RuleEngine();
-    this.authz = new AuthorizationService(this.db, this.schema, this.ruleEngine, app.slug);
+    this.authz = new AuthorizationService(this.db, this.schema, this.ruleEngine, app.name);
     this.schema.setPolicyLifecycleHooks({
       onCollectionDeletedSync: (name) => this.authz.deleteResourceAccessSync('collection', name),
       onCollectionDeleted: (name) => this.authz.deleteResourceAccess('collection', name),
@@ -101,16 +102,16 @@ export class AppScope {
     this.initPromise.catch(() => {});
 
     this.typegen = new TypeGenerator(this.schema);
-    const openApiTitle = app.slug === 'default'
+    const openApiTitle = app.name === 'default'
       ? `${config?.appName || 'NodeStack'} API`
-      : `${app.name} API`;
+      : `${app.displayName || app.name} API`;
     this.openapi = new OpenApiGenerator(this.schema, {
       title: openApiTitle,
-      appSlug: app.slug,
       appName: app.name,
+      appDisplayName: app.displayName || app.name,
     });
 
-    const isControlPlane = Boolean(app.isDefault || app.slug === 'default');
+    const isControlPlane = Boolean(app.isDefault || app.name === 'default');
     this.auth = new AuthService(
       this.db,
       this.config,
@@ -122,14 +123,14 @@ export class AppScope {
       undefined,
       {
         appId: app.id,
-        appSlug: app.slug,
+        appName: app.name,
         isControlPlane,
       }
     );
     this.apiKeys = new ApiKeyService(this.db, this.config);
     this.apiKeys.setAuthorizationService(this.authz);
 
-    const appStorageDir = config.getAppStorageDir(app.slug);
+    const appStorageDir = config.getAppStorageDir(app.name);
     if (!fs.existsSync(appStorageDir)) {
       fs.mkdirSync(appStorageDir, { recursive: true });
     }
@@ -172,7 +173,7 @@ export class AppScope {
     this.externalAuth = this.createExternalAuthVerifier(app);
     this.logs = new LogService(this.db, {
       config: this.config,
-      appSlug: app.slug,
+      appName: app.name,
       enableAutoRetention: true,
     });
     this.auth.setLogService(this.logs);
@@ -198,12 +199,13 @@ export class AppScope {
       this.schema,
       this.files,
       this.eventBus,
-      this.realtime
+      this.realtime,
+      { isProduction }
     );
 
-    const isDefaultApp = Boolean(app.isDefault || app.slug === 'default');
-    const appDbPath = config.getAppDbPath(app.slug);
-    const appSnapshotDir = config.getAppSnapshotDir(app.slug);
+    const isDefaultApp = Boolean(app.isDefault || app.name === 'default');
+    const appDbPath = config.getAppDbPath(app.name);
+    const appSnapshotDir = config.getAppSnapshotDir(app.name);
     this.snapshots = new SnapshotService(
       this.config,
       this.db,
@@ -232,15 +234,15 @@ export class AppScope {
       this.records,
       this.ruleEngine,
       this.eventBus,
-      { id: app.id, slug: app.slug, name: app.name },
-      { authService: this.auth, apiKeyService: this.apiKeys, authorizationService: this.authz, logService: this.logs }
+      { id: app.id, name: app.name, displayName: app.displayName },
+      { authService: this.auth, apiKeyService: this.apiKeys, authorizationService: this.authz, logService: this.logs, isProduction }
     );
     this.queue = new QueueService(
       new SqliteQueueDriver(this.db),
       this.config,
       this.functions,
       this.db,
-      { eventBus: this.eventBus, appSlug: app.slug }
+      { eventBus: this.eventBus, appName: app.name }
     );
     this.queue.setLogService(this.logs);
     this.queue.setAuthorizationService(this.authz);
@@ -249,8 +251,8 @@ export class AppScope {
       this.db,
       this.functions,
       this.eventBus,
-      { id: app.id, slug: app.slug, name: app.name },
-      { queueService: this.queue, authorizationService: this.authz, logService: this.logs }
+      { id: app.id, name: app.name, displayName: app.displayName },
+      { queueService: this.queue, authorizationService: this.authz, logService: this.logs, isProduction }
     );
     this.functions.setFlowService(this.flows);
 
@@ -261,7 +263,8 @@ export class AppScope {
       flowService: this.flows,
       snapshotService: this.snapshots,
       authorizationService: this.authz,
-      appSlug: app.slug,
+      appName: app.name,
+      isProduction,
     });
     this.cron.setLogService(this.logs);
     this.cron.setAuthorizationService(this.authz);
@@ -388,11 +391,11 @@ export class AppScope {
   }
 
   private async doInit(): Promise<void> {
-    if (this.app.slug !== 'default' && this.db.getRootDriver()?.withSchema) {
-      const cleanSchema = `app_${this.app.slug.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+    if (this.app.name !== 'default' && this.db.getRootDriver()?.withSchema) {
+      const cleanSchema = `app_${this.app.name.replace(/[^a-zA-Z0-9_]/g, '_')}`;
       const currentSchema = (this.db.getRootDriver() as any).getSchemaName?.();
       if (currentSchema && currentSchema !== cleanSchema) {
-        const schemaDriver = await this.db.getRootDriver().withSchema(this.app.slug);
+        const schemaDriver = await this.db.getRootDriver().withSchema(this.app.name);
         await this.db.switchDriver(schemaDriver);
       }
     }
@@ -416,19 +419,19 @@ export class AppScope {
     customDriver?: IDatabaseDriver,
     driverFactory?: (app: AppModel, defaultDbPath: string) => IDatabaseDriver
   ): AppScope {
-    const appDir = config.getAppDir(app.slug);
+    const appDir = config.getAppDir(app.name);
     if (!fs.existsSync(appDir)) {
       fs.mkdirSync(appDir, { recursive: true });
     }
 
-    const appDbPath = config.getAppDbPath(app.slug);
+    const appDbPath = config.getAppDbPath(app.name);
 
     let db: DatabaseService;
     const factoryDriver = driverFactory ? driverFactory(app, appDbPath) : undefined;
     if (factoryDriver) {
       db = new DatabaseService(config, factoryDriver, appDbPath);
     } else if (customDriver) {
-      if (app.slug === 'default' || app.isDefault) {
+      if (app.name === 'default' || app.isDefault) {
         db = new DatabaseService(config, customDriver, appDbPath);
       } else if (customDriver.dialect.name !== 'sqlite') {
         if (customDriver.dialect.name === 'postgres' && (customDriver as any).pool) {
@@ -436,7 +439,7 @@ export class AppScope {
             pool: (customDriver as any).pool,
             replicaPools: (customDriver as any).replicaPools,
             connectionString: (customDriver as any).connectionString,
-            schemaName: `app_${app.slug.replace(/[^a-zA-Z0-9_]/g, '_')}`,
+            schemaName: `app_${app.name.replace(/[^a-zA-Z0-9_]/g, '_')}`,
             isSharedPool: true,
           });
           db = new DatabaseService(config, schemaDriver, appDbPath);
@@ -444,7 +447,7 @@ export class AppScope {
           const schemaDriver = new MssqlDriver({
             connectionPool: (customDriver as any).pool,
             replicaPools: (customDriver as any).replicaPools,
-            schemaName: `app_${app.slug.replace(/[^a-zA-Z0-9_]/g, '_')}`,
+            schemaName: `app_${app.name.replace(/[^a-zA-Z0-9_]/g, '_')}`,
             isSharedPool: true,
           });
           db = new DatabaseService(config, schemaDriver, appDbPath);
@@ -455,7 +458,7 @@ export class AppScope {
         db = new DatabaseService(config, undefined, appDbPath);
       }
     } else {
-      if (app.slug === 'default') {
+      if (app.name === 'default') {
         AppScope.migrateLegacyDefault(config, registry);
       }
       db = new DatabaseService(config, undefined, appDbPath);

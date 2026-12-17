@@ -7,6 +7,7 @@ import { formatResourceId, slugifyResourceName, validateResourceKey } from '../c
 import {
   AppAuthConfig,
   AppAuthMode,
+  AppEnvironment,
   AppModel,
   CreateAppDto,
   ExternalOidcConfig,
@@ -45,8 +46,9 @@ export class AppRegistry {
       this.driver.execSync(`
         CREATE TABLE IF NOT EXISTS _apps (
           id TEXT PRIMARY KEY,
-          name TEXT NOT NULL,
-          slug TEXT UNIQUE NOT NULL,
+          name TEXT UNIQUE NOT NULL,
+          displayName TEXT NOT NULL DEFAULT '',
+          environment TEXT NOT NULL DEFAULT 'development',
           description TEXT NOT NULL DEFAULT '',
           icon TEXT NOT NULL DEFAULT 'cube',
           isDefault INTEGER NOT NULL DEFAULT 0,
@@ -55,7 +57,7 @@ export class AppRegistry {
           created TEXT NOT NULL,
           updated TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_apps_slug ON _apps(slug);
+        CREATE INDEX IF NOT EXISTS idx_apps_name ON _apps(name);
 
         CREATE TABLE IF NOT EXISTS _admins (
           id TEXT PRIMARY KEY,
@@ -68,29 +70,71 @@ export class AppRegistry {
           updated TEXT NOT NULL
         );
       `);
+      try { this.driver.execSync("ALTER TABLE _apps ADD COLUMN displayName TEXT NOT NULL DEFAULT '';"); } catch {}
+      try { this.driver.execSync("ALTER TABLE _apps ADD COLUMN environment TEXT NOT NULL DEFAULT 'development';"); } catch {}
       try { this.driver.execSync("ALTER TABLE _apps ADD COLUMN authMode TEXT NOT NULL DEFAULT 'local';"); } catch {}
       try { this.driver.execSync('ALTER TABLE _apps ADD COLUMN authConfig TEXT;'); } catch {}
       try { this.driver.execSync('ALTER TABLE _admins ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;'); } catch {}
 
-      const defaultExists = this.driver.prepareSync('SELECT id FROM _apps WHERE slug = ? OR isDefault = 1').get('default');
+      // Upgrade any pre-existing SQLite _apps table that still carries a legacy NOT NULL `slug` column
+      try {
+        const appCols = (this.driver.prepareSync('PRAGMA table_info(_apps)').all() as any[]).map((c) => c.name);
+        if (appCols.includes('slug')) {
+          this.driver.execSync(`
+            CREATE TABLE _apps_v2 (
+              id TEXT PRIMARY KEY,
+              name TEXT UNIQUE NOT NULL,
+              displayName TEXT NOT NULL DEFAULT '',
+              environment TEXT NOT NULL DEFAULT 'development',
+              description TEXT NOT NULL DEFAULT '',
+              icon TEXT NOT NULL DEFAULT 'cube',
+              isDefault INTEGER NOT NULL DEFAULT 0,
+              authMode TEXT NOT NULL DEFAULT 'local',
+              authConfig TEXT,
+              created TEXT NOT NULL,
+              updated TEXT NOT NULL
+            );
+            INSERT INTO _apps_v2 (id, name, displayName, environment, description, icon, isDefault, authMode, authConfig, created, updated)
+            SELECT
+              id,
+              slug,
+              CASE WHEN displayName IS NOT NULL AND displayName != '' THEN displayName ELSE name END,
+              COALESCE(NULLIF(environment, ''), 'development'),
+              COALESCE(description, ''),
+              COALESCE(icon, 'cube'),
+              COALESCE(isDefault, 0),
+              COALESCE(authMode, 'local'),
+              authConfig,
+              created,
+              updated
+            FROM _apps;
+            DROP TABLE _apps;
+            ALTER TABLE _apps_v2 RENAME TO _apps;
+            CREATE INDEX IF NOT EXISTS idx_apps_name ON _apps(name);
+          `);
+        }
+      } catch {}
+
+      const defaultExists = this.driver.prepareSync('SELECT id FROM _apps WHERE name = ? OR isDefault = 1').get('default');
       if (!defaultExists) {
         const now = new Date().toISOString();
         this.driver.prepareSync(`
-          INSERT INTO _apps (id, name, slug, description, icon, isDefault, created, updated)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run('app_default', 'Default App', 'default', 'Default system application', 'zap', 1, now, now);
+          INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, created, updated)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run('app_default', 'default', 'Default App', 'development', 'Default system application', 'zap', 1, now, now);
       }
 
-      const demoExists = this.driver.prepareSync('SELECT id FROM _apps WHERE slug = ?').get('ecommerce-demo');
+      const demoExists = this.driver.prepareSync('SELECT id FROM _apps WHERE name = ?').get('ecommerce-demo');
       if (!demoExists) {
         const now = new Date().toISOString();
         this.driver.prepareSync(`
-          INSERT INTO _apps (id, name, slug, description, icon, isDefault, created, updated)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, created, updated)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           'app_ecommerce_demo',
-          'E-Commerce Demo',
           'ecommerce-demo',
+          'E-Commerce Demo',
+          'development',
           'Retail storefront showcase pre-seeded with catalog, serverless lambdas, and event-driven flows',
           'shopping-bag',
           0,
@@ -115,8 +159,9 @@ export class AppRegistry {
           '_apps',
           `
         id ${pk} PRIMARY KEY,
-        name ${txt} NOT NULL,
-        slug ${unq} UNIQUE NOT NULL,
+        name ${unq} UNIQUE NOT NULL,
+        displayName ${txt} NOT NULL DEFAULT '',
+        environment ${txt} NOT NULL DEFAULT 'development',
         description ${txt} NOT NULL DEFAULT '',
         icon ${txt} NOT NULL DEFAULT 'cube',
         isDefault ${bool} NOT NULL DEFAULT ${boolFalse},
@@ -128,12 +173,16 @@ export class AppRegistry {
         )
       );
       try {
-        await this.driver.exec(dialect.createIndexIfNotExists('idx_apps_slug', '_apps', 'slug'));
+        await this.driver.exec(dialect.createIndexIfNotExists('idx_apps_name', '_apps', 'name'));
       } catch {}
       if (dialect.name === 'postgres') {
+        try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "displayName" ${txt} NOT NULL DEFAULT ''`); } catch {}
+        try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "environment" ${txt} NOT NULL DEFAULT 'development'`); } catch {}
         try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "authMode" ${txt} NOT NULL DEFAULT 'local'`); } catch {}
         try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "authConfig" ${txt}`); } catch {}
       } else {
+        try { await this.driver.exec(dialect.addColumnSql('_apps', `displayName ${txt} NOT NULL DEFAULT ''`)); } catch {}
+        try { await this.driver.exec(dialect.addColumnSql('_apps', `environment ${txt} NOT NULL DEFAULT 'development'`)); } catch {}
         try { await this.driver.exec(dialect.addColumnSql('_apps', `authMode ${txt} NOT NULL DEFAULT 'local'`)); } catch {}
         try { await this.driver.exec(dialect.addColumnSql('_apps', `authConfig ${txt}`)); } catch {}
       }
@@ -161,8 +210,9 @@ export class AppRegistry {
       await this.driver.exec(`
         CREATE TABLE IF NOT EXISTS _apps (
           id TEXT PRIMARY KEY,
-          name TEXT NOT NULL,
-          slug TEXT UNIQUE NOT NULL,
+          name TEXT UNIQUE NOT NULL,
+          displayName TEXT NOT NULL DEFAULT '',
+          environment TEXT NOT NULL DEFAULT 'development',
           description TEXT NOT NULL DEFAULT '',
           icon TEXT NOT NULL DEFAULT 'cube',
           isDefault INTEGER NOT NULL DEFAULT 0,
@@ -171,7 +221,7 @@ export class AppRegistry {
           created TEXT NOT NULL,
           updated TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_apps_slug ON _apps(slug);
+        CREATE INDEX IF NOT EXISTS idx_apps_name ON _apps(name);
 
         CREATE TABLE IF NOT EXISTS _admins (
           id TEXT PRIMARY KEY,
@@ -185,6 +235,12 @@ export class AppRegistry {
         );
       `);
       try {
+        await this.driver.exec("ALTER TABLE _apps ADD COLUMN displayName TEXT NOT NULL DEFAULT '';");
+      } catch {}
+      try {
+        await this.driver.exec("ALTER TABLE _apps ADD COLUMN environment TEXT NOT NULL DEFAULT 'development';");
+      } catch {}
+      try {
         await this.driver.exec("ALTER TABLE _apps ADD COLUMN authMode TEXT NOT NULL DEFAULT 'local';");
       } catch {}
       try {
@@ -196,13 +252,13 @@ export class AppRegistry {
     }
 
     const isDefaultVal = (dialect && dialect.name === 'postgres') ? true : 1;
-    const defaultExists = await this.driver.prepare('SELECT id FROM _apps WHERE slug = ? OR isDefault = 1').get('default');
+    const defaultExists = await this.driver.prepare('SELECT id FROM _apps WHERE name = ? OR isDefault = 1').get('default');
     if (!defaultExists) {
       const now = new Date().toISOString();
       await this.driver.prepare(`
-        INSERT INTO _apps (id, name, slug, description, icon, isDefault, created, updated)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run('app_default', 'Default App', 'default', 'Default system application', 'zap', isDefaultVal, now, now);
+        INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, created, updated)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run('app_default', 'default', 'Default App', 'development', 'Default system application', 'zap', isDefaultVal, now, now);
     }
   }
 
@@ -218,8 +274,9 @@ export class AppRegistry {
     const now = new Date().toISOString();
     return {
       id: 'app_default',
-      name: 'Default App',
-      slug: 'default',
+      name: 'default',
+      displayName: 'Default App',
+      environment: 'development',
       resourceId: formatResourceId('default', 'app', '*'),
       description: 'Default system application',
       icon: 'zap',
@@ -231,13 +288,13 @@ export class AppRegistry {
     };
   }
 
-  public getAppSync(slugOrId: string): AppModel | undefined {
+  public getAppSync(nameOrId: string): AppModel | undefined {
     if (this.driver instanceof NodeSqliteDriver) {
-      const row = this.driver.prepareSync('SELECT * FROM _apps WHERE id = ? OR slug = ?').get<any>(slugOrId, slugOrId);
+      const row = this.driver.prepareSync('SELECT * FROM _apps WHERE id = ? OR name = ?').get<any>(nameOrId, nameOrId);
       if (!row) return undefined;
       return this.mapRow(row);
     }
-    if (slugOrId === 'default' || slugOrId === 'app_default') {
+    if (nameOrId === 'default' || nameOrId === 'app_default') {
       return this.getDefaultAppModel();
     }
     return undefined;
@@ -248,37 +305,50 @@ export class AppRegistry {
     return (rows || []).map((r: any) => this.mapRow(r));
   }
 
-  public async getApp(slugOrId: string): Promise<AppModel | undefined> {
-    const row = await this.driver.prepare('SELECT * FROM _apps WHERE id = ? OR slug = ?').get<any>(slugOrId, slugOrId);
+  public async getApp(nameOrId: string): Promise<AppModel | undefined> {
+    const row = await this.driver.prepare('SELECT * FROM _apps WHERE id = ? OR name = ?').get<any>(nameOrId, nameOrId);
     if (!row) return undefined;
     return this.mapRow(row);
   }
 
-  public async getAppOrThrow(slugOrId: string): Promise<AppModel> {
-    const app = await this.getApp(slugOrId);
+  public async getAppOrThrow(nameOrId: string): Promise<AppModel> {
+    const app = await this.getApp(nameOrId);
     if (!app) {
-      throw new NotFoundError(`Application '${slugOrId}' not found`);
+      throw new NotFoundError(`Application '${nameOrId}' not found`);
     }
     return app;
   }
 
+  private normalizeEnvironment(raw: unknown, fallback: AppEnvironment = 'development'): AppEnvironment {
+    if (raw === undefined || raw === null || raw === '') {
+      return fallback;
+    }
+    const clean = String(raw).trim().toLowerCase();
+    if (clean !== 'development' && clean !== 'production') {
+      throw new AppError(`Invalid application environment '${raw}'. Allowed: development, production`, 400);
+    }
+    return clean;
+  }
+
   public async createApp(dto: CreateAppDto): Promise<AppModel> {
-    const name = (dto.name || '').trim();
-    if (!name) {
-      throw new AppError('Application name is required', 400);
+    const rawName = dto.name !== undefined && dto.name !== null ? String(dto.name).trim() : '';
+    const rawDisplay = dto.displayName !== undefined && dto.displayName !== null ? String(dto.displayName).trim() : '';
+    if (!rawName && !rawDisplay) {
+      throw new AppError('Application name or displayName is required', 400);
     }
 
-    const rawSlug = dto.slug !== undefined && dto.slug !== null && String(dto.slug).trim() !== ''
-      ? String(dto.slug).trim()
-      : slugifyResourceName(name, 'app');
-    const slug = validateResourceKey(rawSlug, 'Application slug');
+    const name = rawName
+      ? validateResourceKey(rawName, 'Application name')
+      : validateResourceKey(slugifyResourceName(rawDisplay, 'app'), 'Application name');
+    const displayName = rawDisplay || name;
+    const environment = this.normalizeEnvironment(dto.environment, 'development');
 
-    const existing = await this.getApp(slug);
+    const existing = await this.getApp(name);
     if (existing) {
-      throw new ConflictError(`Application with slug '${slug}' already exists`);
+      throw new ConflictError(`Application with name '${name}' already exists`);
     }
 
-    const id = slug === 'ecommerce-demo' ? 'app_ecommerce_demo' : generateId('app');
+    const id = name === 'ecommerce-demo' ? 'app_ecommerce_demo' : generateId('app');
     const now = new Date().toISOString();
     const description = (dto.description || '').trim();
     const icon = (dto.icon || 'cube').trim();
@@ -286,16 +356,23 @@ export class AppRegistry {
     const serializedAuthConfig = this.validateAndSerializeAuthConfig(authMode, dto.authConfig);
 
     await this.driver.prepare(`
-      INSERT INTO _apps (id, name, slug, description, icon, isDefault, authMode, authConfig, created, updated)
-      VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
-    `).run(id, name, slug, description, icon, authMode, serializedAuthConfig, now, now);
+      INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, authMode, authConfig, created, updated)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+    `).run(id, name, displayName, environment, description, icon, authMode, serializedAuthConfig, now, now);
 
     return await this.getAppOrThrow(id);
   }
 
-  public async updateApp(slugOrId: string, dto: UpdateAppDto): Promise<AppModel> {
-    const current = await this.getAppOrThrow(slugOrId);
-    const name = dto.name !== undefined ? dto.name.trim() : current.name;
+  public async updateApp(nameOrId: string, dto: UpdateAppDto): Promise<AppModel> {
+    const current = await this.getAppOrThrow(nameOrId);
+    if ((dto as any).name !== undefined && String((dto as any).name).trim() !== current.name) {
+      throw new AppError('Application name is immutable and cannot be changed', 400);
+    }
+    const displayName = dto.displayName !== undefined ? dto.displayName.trim() : current.displayName;
+    const environment =
+      dto.environment !== undefined
+        ? this.normalizeEnvironment(dto.environment, current.environment)
+        : current.environment;
     const description = dto.description !== undefined ? dto.description.trim() : current.description;
     const icon = dto.icon !== undefined ? dto.icon.trim() : current.icon;
     const authMode: AppAuthMode = dto.authMode !== undefined ? dto.authMode : (current.authMode || 'local');
@@ -303,25 +380,25 @@ export class AppRegistry {
     const serializedAuthConfig = this.validateAndSerializeAuthConfig(authMode, nextAuthConfigInput, current);
     const now = new Date().toISOString();
 
-    if (!name) {
-      throw new AppError('Application name cannot be empty', 400);
+    if (!displayName) {
+      throw new AppError('Application displayName cannot be empty', 400);
     }
 
     await this.driver.prepare(`
       UPDATE _apps
-      SET name = ?, description = ?, icon = ?, authMode = ?, authConfig = ?, updated = ?
+      SET displayName = ?, environment = ?, description = ?, icon = ?, authMode = ?, authConfig = ?, updated = ?
       WHERE id = ?
-    `).run(name, description, icon, authMode, serializedAuthConfig, now, current.id);
+    `).run(displayName, environment, description, icon, authMode, serializedAuthConfig, now, current.id);
 
     return await this.getAppOrThrow(current.id);
   }
 
-  public async deleteApp(slugOrId: string): Promise<AppModel> {
-    if (slugOrId === 'default') {
+  public async deleteApp(nameOrId: string): Promise<AppModel> {
+    if (nameOrId === 'default') {
       throw new AppError('Cannot delete the default application', 400);
     }
-    const app = await this.getAppOrThrow(slugOrId);
-    if (app.isDefault || app.slug === 'default') {
+    const app = await this.getAppOrThrow(nameOrId);
+    if (app.isDefault || app.name === 'default') {
       throw new AppError('Cannot delete the default application', 400);
     }
     await this.driver.prepare('DELETE FROM _apps WHERE id = ?').run(app.id);
@@ -599,11 +676,17 @@ export class AppRegistry {
       }
     }
 
+    const environment: AppEnvironment =
+      r.environment === 'production' ? 'production' : 'development';
+    const canonicalName = String(r.name || 'default');
+    const displayName = String(r.displayName || '').trim() || canonicalName;
+
     return {
       id: r.id,
-      name: r.name,
-      slug: r.slug,
-      resourceId: formatResourceId(r.slug, 'app', '*'),
+      name: canonicalName,
+      displayName,
+      environment,
+      resourceId: formatResourceId(canonicalName, 'app', '*'),
       description: r.description || '',
       icon: r.icon || 'cube',
       isDefault: Boolean(r.isDefault),

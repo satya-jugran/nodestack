@@ -425,7 +425,7 @@ function updateBreadcrumbs() {
   } else if (state.activeNav === 'auth') {
     const subTab = typeof authState !== 'undefined' ? authState.subTab : 'identity';
     crumbs.push({
-      label: 'Authentication',
+      label: 'IAM',
       clickable: true,
       action: () => {
         if (typeof switchAuthSubTab === 'function') switchAuthSubTab('identity');

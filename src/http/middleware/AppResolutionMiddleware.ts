@@ -71,7 +71,7 @@ export class AppResolutionMiddleware {
         (req as any).appScope = scope;
         (req as any).appContext = {
           app: scope.app,
-          slug: scope.app.slug,
+          name: scope.app.name,
           id: scope.app.id,
         };
       } catch (err: any) {
@@ -82,7 +82,7 @@ export class AppResolutionMiddleware {
             (req as any).appScope = fallbackScope;
             (req as any).appContext = {
               app: fallbackScope.app,
-              slug: fallbackScope.app.slug,
+              name: fallbackScope.app.name,
               id: fallbackScope.app.id,
             };
             return;

@@ -191,7 +191,7 @@ export class PluginManager {
         this.provisionScope(scope);
         if (typeof (scope as any).onClose === 'function') {
           (scope as any).onClose(() => {
-            this.disposeScope(scope.app.slug);
+            this.disposeScope(scope.app.name);
           });
         }
       });
@@ -226,7 +226,7 @@ export class PluginManager {
     const isDefaultScope =
       !targetScope ||
       targetScope === this.app.defaultApp ||
-      targetScope.app.slug === 'default' ||
+      targetScope.app.name === 'default' ||
       targetScope.db === this.app.db;
 
     const targetDb = targetScope ? targetScope.db : this.app.db;
@@ -379,7 +379,7 @@ export class PluginManager {
               break;
           }
 
-          this.addScopedHookUnsubscriber(targetScope.app.slug, pluginName, unsubscribe);
+          this.addScopedHookUnsubscriber(targetScope.app.name, pluginName, unsubscribe);
         },
         getService,
         bindService: () => {},
@@ -1200,8 +1200,8 @@ export class PluginManager {
     this.updateMemorySettings(targetDb, name, dbSettings);
 
     if (targetScope) {
-      this.removeScopedHooks(targetScope.app.slug, name);
-      this.provisionedScopes.delete(`${targetScope.app.slug}:${name}`);
+      this.removeScopedHooks(targetScope.app.name, name);
+      this.provisionedScopes.delete(`${targetScope.app.name}:${name}`);
     }
 
     const isEnabledInAnyOtherApp = this.isPluginEnabledInAnyApp(name, targetDb);
@@ -1241,7 +1241,7 @@ export class PluginManager {
       }
       for (const app of this.app.apps.registry.getAllAppsSync()) {
         try {
-          const scope = this.app.apps.get(app.slug);
+          const scope = this.app.apps.get(app.name);
           if (scope && (scope.db === db || (scope.db as any)?.driver === (db as any)?.driver)) {
             return scope;
           }
@@ -1289,7 +1289,7 @@ export class PluginManager {
     if (this.app.apps) {
       for (const app of this.app.apps.registry.getAllAppsSync()) {
         try {
-          const scope = this.app.apps.get(app.slug);
+          const scope = this.app.apps.get(app.name);
           if (scope && scope.db !== excludeDb && this.isPluginEnabledInDb(pluginName, scope.db)) {
             return true;
           }
@@ -1369,7 +1369,7 @@ export class PluginManager {
       const scopedPlugin: INodeStackPlugin = def ? def.factory() : plugin;
 
       const scopedContext = this.createPluginContext(scopedPlugin.name, scope);
-      const key = this.getScopedHookKey(scope.app.slug, scopedPlugin.name);
+      const key = this.getScopedHookKey(scope.app.name, scopedPlugin.name);
       this.scopedPlugins.set(key, { plugin: scopedPlugin, context: scopedContext });
 
       if (typeof (scopedPlugin as any).onRegister === 'function') {
@@ -1377,7 +1377,7 @@ export class PluginManager {
         if (regRes instanceof Promise) {
           this.pendingInits.push(
             regRes.catch((err: any) => {
-              console.error(`[PluginManager] Scoped onRegister error for "${scopedPlugin.name}" in app "${scope.app.slug}":`, err);
+              console.error(`[PluginManager] Scoped onRegister error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
             })
           );
         }
@@ -1388,7 +1388,7 @@ export class PluginManager {
         if (regRes instanceof Promise) {
           this.pendingInits.push(
             regRes.catch((err) => {
-              console.error(`[PluginManager] Scoped register error for "${scopedPlugin.name}" in app "${scope.app.slug}":`, err);
+              console.error(`[PluginManager] Scoped register error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
             })
           );
         }
@@ -1399,7 +1399,7 @@ export class PluginManager {
         if (initRes instanceof Promise) {
           this.pendingInits.push(
             initRes.catch((err) => {
-              console.error(`[PluginManager] Scoped init error for "${scopedPlugin.name}" in app "${scope.app.slug}":`, err);
+              console.error(`[PluginManager] Scoped init error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
             })
           );
         }
@@ -1415,13 +1415,13 @@ export class PluginManager {
         } catch {}
       }
     } catch (err: any) {
-      console.error(`[PluginManager] Error wiring scoped lifecycle for "${plugin.name}" in app "${scope.app.slug}":`, err);
+      console.error(`[PluginManager] Error wiring scoped lifecycle for "${plugin.name}" in app "${scope.app.name}":`, err);
     }
   }
 
   public provisionPluginForScope(plugin: INodeStackPlugin, scope: AppScope): void {
     if (!plugin || !scope) return;
-    const key = `${scope.app.slug}:${plugin.name}`;
+    const key = `${scope.app.name}:${plugin.name}`;
     if (this.provisionedScopes.has(key)) {
       return;
     }
@@ -1435,7 +1435,7 @@ export class PluginManager {
     }
 
     // 2. For non-default scopes, wire up scoped context, lifecycle, and eventBus hooks
-    const isDefaultScope = scope === this.app.defaultApp || scope.app.slug === 'default' || scope.db === this.app.db;
+    const isDefaultScope = scope === this.app.defaultApp || scope.app.name === 'default' || scope.db === this.app.db;
     if (!isDefaultScope) {
       this.wireScopedPluginLifecycle(plugin, scope);
     }
@@ -1446,7 +1446,7 @@ export class PluginManager {
     this.initSettingsTable(scope.db);
 
     // 1. If it's the default app, ensure all plugins registered via app.use() have collections provisioned
-    const isDefaultScope = scope === this.app.defaultApp || scope.app.slug === 'default' || scope.db === this.app.db;
+    const isDefaultScope = scope === this.app.defaultApp || scope.app.name === 'default' || scope.db === this.app.db;
     if (isDefaultScope) {
       for (const record of this.plugins.values()) {
         this.provisionPluginForScope(record.plugin, scope);
@@ -1515,8 +1515,8 @@ export class PluginManager {
       try {
         const apps = this.app.apps.registry.getAllAppsSync();
         for (const app of apps) {
-          if (app.slug !== 'default') {
-            const scope = this.app.apps.get(app.slug);
+          if (app.name !== 'default') {
+            const scope = this.app.apps.get(app.name);
             this.provisionScope(scope);
           }
         }
@@ -1538,8 +1538,8 @@ export class PluginManager {
       try {
         const apps = this.app.apps.registry.getAllAppsSync();
         for (const app of apps) {
-          if (app.slug !== 'default') {
-            const scope = this.app.apps.get(app.slug);
+          if (app.name !== 'default') {
+            const scope = this.app.apps.get(app.name);
             await this.provisionScope(scope);
           }
         }
@@ -2049,7 +2049,7 @@ export class PluginManager {
 
     // Compute effective full configuration with raw secrets for runtime update
     const targetScope = this.findScopeForDb(targetDb);
-    const isDefaultDb = !db || targetDb === this.app.db || targetScope?.app.slug === 'default' || (targetScope && targetScope === this.app.defaultApp);
+    const isDefaultDb = !db || targetDb === this.app.db || targetScope?.app.name === 'default' || (targetScope && targetScope === this.app.defaultApp);
 
     if (isDefaultDb) {
       if (typeof record.plugin.onConfigUpdate === 'function') {
@@ -2057,7 +2057,7 @@ export class PluginManager {
         await record.plugin.onConfigUpdate(effectiveConfig);
       }
     } else if (targetScope) {
-      const key = this.getScopedHookKey(targetScope.app.slug, name);
+      const key = this.getScopedHookKey(targetScope.app.name, name);
       let scopedEntry = this.scopedPlugins.get(key);
       if (!scopedEntry && this.isPluginEnabledInDb(name, targetDb)) {
         this.provisionPluginForScope(record.plugin, targetScope);

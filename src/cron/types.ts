@@ -4,8 +4,10 @@ export type CronRunStatus = 'running' | 'succeeded' | 'failed' | 'skipped';
 
 export interface CronSchedule {
   id: string;
+  /** Canonical URL, scope, and resourceId identifier */
   name: string;
-  slug: string;
+  /** Human-readable display label (always editable) */
+  displayName: string;
   resourceId?: string;
   targetType: CronTargetType;
   targetId: string;
@@ -34,8 +36,8 @@ export interface CronSchedule {
 
 export type CreateCronScheduleDto = {
   id?: string;
-  name: string;
-  slug?: string;
+  name?: string;
+  displayName?: string;
   targetType: CronTargetType;
   targetId: string;
   cronExpression: string;

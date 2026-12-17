@@ -23,13 +23,13 @@ if (typeof window !== 'undefined') {
 // ==========================================
 
 function getFlowsApiBase() {
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : (typeof state !== 'undefined' && state?.activeApp?.slug ? state.activeApp.slug : 'default');
-  return slug && slug !== 'default' ? `/api/apps/${slug}/flows` : '/api/flows';
+  const appName = typeof getActiveAppName === 'function' ? getActiveAppName() : (typeof state !== 'undefined' && state?.activeApp?.name ? state.activeApp.name : 'default');
+  return appName && appName !== 'default' ? `/api/apps/${appName}/flows` : '/api/flows';
 }
 
 function getFunctionsApiBase() {
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : (typeof state !== 'undefined' && state?.activeApp?.slug ? state.activeApp.slug : 'default');
-  return slug && slug !== 'default' ? `/api/apps/${slug}/functions` : '/api/functions';
+  const appName = typeof getActiveAppName === 'function' ? getActiveAppName() : (typeof state !== 'undefined' && state?.activeApp?.name ? state.activeApp.name : 'default');
+  return appName && appName !== 'default' ? `/api/apps/${appName}/functions` : '/api/functions';
 }
 
 if (typeof window !== 'undefined') {
@@ -499,7 +499,7 @@ function deleteFlowPrompt(flowId, name) {
   openDeleteFlowModal(flowId, name);
 }
 
-function previewFlowSlug(raw) {
+function previewFlowName(raw) {
   const input = String(raw || '').trim();
   if (!input) return '';
   const normalized = input
@@ -508,13 +508,13 @@ function previewFlowSlug(raw) {
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/-{2,}/g, '-')
     .replace(/^[-_]+|[-_]+$/g, '');
-  let slug = normalized;
-  if (!slug) {
-    slug = 'flow';
-  } else if (!/^[a-z]/.test(slug)) {
-    slug = `flow-${slug}`;
+  let key = normalized;
+  if (!key) {
+    key = 'flow';
+  } else if (!/^[a-z]/.test(key)) {
+    key = `flow-${key}`;
   }
-  return slug.slice(0, 63).replace(/[-_]+$/g, '') || 'flow';
+  return key.slice(0, 63).replace(/[-_]+$/g, '') || 'flow';
 }
 
 function openCreateFlowModal() {
@@ -534,22 +534,22 @@ function openCreateFlowModal() {
         <form onsubmit="handleCreateFlowSubmit(event)">
           <div class="modal-body">
             <div class="form-group">
-              <label class="form-label" for="new-flow-name">Flow Name *</label>
+              <label class="form-label" for="new-flow-display-name">Display Name *</label>
               <input
                 type="text"
-                id="new-flow-name"
+                id="new-flow-display-name"
                 class="form-input"
                 placeholder="e.g. Customer's Checkout"
                 required
                 autofocus
-                oninput="const s=document.getElementById('new-flow-slug'); if(s && !s.dataset.edited) { const p=previewFlowSlug(this.value); s.placeholder=p ? ('Auto: ' + p) : 'e.g. customers-checkout'; }"
+                oninput="const s=document.getElementById('new-flow-name'); if(s && !s.dataset.edited) { const p=previewFlowName(this.value); s.placeholder=p ? ('Auto: ' + p) : 'e.g. customers-checkout'; }"
               />
             </div>
             <div class="form-group">
-              <label class="form-label" for="new-flow-slug">Slug <span style="font-weight: 400; color: var(--text-muted);">(URL &amp; scope identifier, optional)</span></label>
+              <label class="form-label" for="new-flow-name">Name <span style="font-weight: 400; color: var(--text-muted);">(URL &amp; scope identifier, optional)</span></label>
               <input
                 type="text"
-                id="new-flow-slug"
+                id="new-flow-name"
                 class="form-input"
                 style="font-family: var(--font-mono);"
                 data-edited=""
@@ -646,8 +646,8 @@ function toggleFlowTriggerInput(val) {
 
 async function handleCreateFlowSubmit(e) {
   e.preventDefault();
+  const displayNameInput = document.getElementById('new-flow-display-name');
   const nameInput = document.getElementById('new-flow-name');
-  const slugInput = document.getElementById('new-flow-slug');
   const descInput = document.getElementById('new-flow-desc');
   const triggerInput = document.getElementById('new-flow-trigger');
   const eventInput = document.getElementById('new-flow-event');
@@ -655,12 +655,12 @@ async function handleCreateFlowSubmit(e) {
   const tzInput = document.getElementById('new-flow-timezone');
   const concurrencyInput = document.getElementById('new-flow-concurrency');
 
-  const name = nameInput ? nameInput.value.trim() : '';
-  if (!name) return;
-  const slug =
-    slugInput && slugInput.dataset.edited === '1' && slugInput.value.trim()
-      ? slugInput.value.trim()
+  const displayName = displayNameInput ? displayNameInput.value.trim() : '';
+  const name =
+    nameInput && nameInput.dataset.edited === '1' && nameInput.value.trim()
+      ? nameInput.value.trim()
       : undefined;
+  if (!displayName && !name) return;
 
   const triggerType = triggerInput ? triggerInput.value : 'http';
   const eventTrigger = triggerType === 'event' && eventInput ? eventInput.value.trim() : null;
@@ -670,8 +670,8 @@ async function handleCreateFlowSubmit(e) {
   const maxConcurrentExecutions = rawConcurrency !== '' ? parseInt(rawConcurrency, 10) : null;
 
   const initialFlow = {
-    name,
-    ...(slug ? { slug } : {}),
+    ...(displayName ? { displayName } : {}),
+    ...(name ? { name } : {}),
     description: descInput ? descInput.value.trim() : '',
     enabled: true,
     triggerType,

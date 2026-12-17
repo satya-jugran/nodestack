@@ -5,9 +5,9 @@
 function getAppQueryParam() {
   if (typeof window === 'undefined' || !window.location) return '';
   const searchParams = new URLSearchParams(window.location.search);
-  const activeSlug = getActiveAppSlug();
-  if (activeSlug && activeSlug !== 'default') {
-    searchParams.set('app', activeSlug);
+  const activeName = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
+  if (activeName && activeName !== 'default') {
+    searchParams.set('app', activeName);
   } else {
     searchParams.delete('app');
   }
@@ -31,26 +31,26 @@ function updateUrl(targetPath, replace = false) {
 async function parseUrlAndNavigate(initial = false) {
   if (typeof window === 'undefined' || !window.location) return;
 
-  // Resolve and synchronize active application from URL query parameter (?app=<slugOrId>)
+  // Resolve and synchronize active application from URL query parameter (?app=<nameOrId>)
   const searchParams = new URLSearchParams(window.location.search || '');
-  const requestedAppSlug = searchParams.get('app');
+  const requestedAppName = searchParams.get('app');
 
-  if (requestedAppSlug) {
-    let targetApp = (state.apps || []).find(a => a.slug === requestedAppSlug || a.id === requestedAppSlug || (requestedAppSlug === 'default' && a.isDefault));
+  if (requestedAppName) {
+    let targetApp = (state.apps || []).find(a => a.name === requestedAppName || a.id === requestedAppName || (requestedAppName === 'default' && a.isDefault));
     if (!targetApp) {
       try {
         await fetchApps();
-        targetApp = (state.apps || []).find(a => a.slug === requestedAppSlug || a.id === requestedAppSlug || (requestedAppSlug === 'default' && a.isDefault));
+        targetApp = (state.apps || []).find(a => a.name === requestedAppName || a.id === requestedAppName || (requestedAppName === 'default' && a.isDefault));
       } catch (_) {}
     }
-    const currentSlug = getActiveAppSlug();
-    if (targetApp && currentSlug !== targetApp.slug) {
+    const currentName = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
+    if (targetApp && currentName !== targetApp.name) {
       state.activeApp = targetApp;
       try {
         localStorage.setItem('nodestack_active_app', JSON.stringify(targetApp));
       } catch (_) {}
       updateAppSwitcherUI();
-      updateDocsLinks(targetApp.slug);
+      updateDocsLinks(targetApp.name);
       try {
         await loadCollections();
       } catch (_) {}
@@ -58,16 +58,16 @@ async function parseUrlAndNavigate(initial = false) {
         try { await loadCronStats(); } catch (_) {}
       }
     }
-  } else if (!initial && state.activeApp && state.activeApp.slug !== 'default') {
+  } else if (!initial && state.activeApp && state.activeApp.name !== 'default') {
     // Navigating back/forward (popstate) to a route without ?app= query parameter; restore default app
-    const defaultApp = (state.apps || []).find(a => a.isDefault || a.slug === 'default') || { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
-    if (state.activeApp.slug !== defaultApp.slug) {
+    const defaultApp = (state.apps || []).find(a => a.isDefault || a.name === 'default') || { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
+    if (state.activeApp.name !== defaultApp.name) {
       state.activeApp = defaultApp;
       try {
         localStorage.setItem('nodestack_active_app', JSON.stringify(defaultApp));
       } catch (_) {}
       updateAppSwitcherUI();
-      updateDocsLinks(defaultApp.slug);
+      updateDocsLinks(defaultApp.name);
       try {
         await loadCollections();
       } catch (_) {}
@@ -507,7 +507,7 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('collection-tabs').style.display = 'none';
     document.getElementById('view-badge').style.display = 'none';
     document.getElementById('nav-auth')?.classList.add('active');
-    document.getElementById('view-title').textContent = 'Authentication';
+    document.getElementById('view-title').textContent = 'IAM';
     document.getElementById('view-title').style.display = 'none';
     document.getElementById('view-actions').innerHTML = '';
     if (typeof renderAuthView === 'function') renderAuthView();

@@ -357,8 +357,9 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       const docsService = app.docs;
       const maliciousApp = {
         id: 'xss-app',
-        name: '<script>alert("xss")</script><img src=x onerror=alert(1)>',
-        slug: 'test" onfocus="alert(2)',
+        name: 'test" onfocus="alert(2)',
+        displayName: '<script>alert("xss")</script><img src=x onerror=alert(1)>',
+        environment: 'development',
         created: new Date().toISOString(),
         updated: new Date().toISOString(),
       };

@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseService } from '../database/DatabaseService';
 import { CollectionModel, CollectionOptions, CreateCollectionDto, UpdateCollectionDto, ViewDialect } from './models/Collection';
 import { SchemaField, FieldType } from './models/Field';
-import { AppError, ConflictError, NotFoundError } from '../core/errors/AppError';
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
 import { formatResourceId, validateCollectionName as validateCanonicalCollectionName } from '../core/resourceId';
 import { FtsService, isReservedFtsFieldName } from '../records/FtsService';
@@ -31,11 +31,16 @@ export class SchemaService {
   private pendingSerializedOps = 0;
   private policyHooks?: CollectionPolicyLifecycleHooks;
 
+  private isProduction?: () => boolean;
+
   constructor(
     private db: DatabaseService,
     private ftsService?: FtsService,
-    private appSlug: string = 'default'
-  ) {}
+    private appName: string = 'default',
+    options?: { isProduction?: () => boolean }
+  ) {
+    this.isProduction = options?.isProduction;
+  }
 
   public setPolicyLifecycleHooks(hooks: CollectionPolicyLifecycleHooks): void {
     this.policyHooks = hooks;
@@ -151,6 +156,12 @@ export class SchemaService {
     if (current.system) {
       throw new AppError('Cannot rename system collections', 400);
     }
+    if (this.isProduction?.()) {
+      throw new ForbiddenError(
+        `Cannot rename collection '${current.name}' while the application is in production mode. Update displayName or switch the application to development mode.`,
+        { code: 'PRODUCTION_IMMUTABLE' }
+      );
+    }
     return this.validateCollectionName(normalizedName, false);
   }
 
@@ -188,10 +199,15 @@ export class SchemaService {
       }));
 
       const effectiveRlsEnabled = Boolean(dto.rlsEnabled);
+      const displayName =
+        dto.displayName !== undefined && dto.displayName !== null && String(dto.displayName).trim() !== ''
+          ? String(dto.displayName).trim()
+          : cleanName;
 
       return {
         isSystem,
         cleanName,
+        displayName,
         id,
         now,
         type,
@@ -206,6 +222,7 @@ export class SchemaService {
       const {
         isSystem,
         cleanName,
+        displayName,
         id,
         now,
         type,
@@ -246,11 +263,12 @@ export class SchemaService {
         // 2. Insert into _collections
         this.db.prepareSync(`
           INSERT INTO _collections (
-            id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           id,
           cleanName,
+          displayName,
           type,
           isSystem ? 1 : 0,
           JSON.stringify(finalSchema),
@@ -277,6 +295,7 @@ export class SchemaService {
       const {
         isSystem,
         cleanName,
+        displayName,
         id,
         now,
         type,
@@ -313,11 +332,12 @@ export class SchemaService {
         // 2. Insert into _collections
         await this.db.prepare(`
           INSERT INTO _collections (
-            id, name, type, system, schema, indexes, rlsEnabled, options, created, updated
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           id,
           cleanName,
+          displayName,
           type,
           isSystem ? 1 : 0,
           JSON.stringify(finalSchema),
@@ -543,9 +563,17 @@ export class SchemaService {
           }
         }
 
+        const nextDisplayName =
+          dto.displayName !== undefined
+            ? (String(dto.displayName || '').trim() || targetName)
+            : (current.displayName === current.name && targetName !== current.name
+                ? targetName
+                : current.displayName);
+
         this.db.prepareSync(`
           UPDATE _collections SET
             name = ?,
+            displayName = ?,
             schema = ?,
             indexes = ?,
             rlsEnabled = ?,
@@ -554,6 +582,7 @@ export class SchemaService {
           WHERE id = ?
         `).run(
           targetName,
+          nextDisplayName,
           JSON.stringify(newSchema),
           JSON.stringify(indexes),
           rlsEnabled ? 1 : 0,
@@ -670,9 +699,17 @@ export class SchemaService {
           }
         }
 
+        const nextDisplayName =
+          dto.displayName !== undefined
+            ? (String(dto.displayName || '').trim() || targetName)
+            : (current.displayName === current.name && targetName !== current.name
+                ? targetName
+                : current.displayName);
+
         await this.db.prepare(`
           UPDATE _collections SET
             name = ?,
+            displayName = ?,
             schema = ?,
             indexes = ?,
             rlsEnabled = ?,
@@ -681,6 +718,7 @@ export class SchemaService {
           WHERE id = ?
         `).run(
           targetName,
+          nextDisplayName,
           JSON.stringify(newSchema),
           JSON.stringify(indexes),
           rlsEnabled ? 1 : 0,
@@ -1976,10 +2014,12 @@ export class SchemaService {
   }
 
   private mapRowToCollection(row: any): CollectionModel {
+    const displayName = String(row.displayName || '').trim() || row.name;
     return {
       id: row.id,
       name: row.name,
-      resourceId: formatResourceId(this.appSlug, 'collection', row.name),
+      displayName,
+      resourceId: formatResourceId(this.appName, 'collection', row.name),
       type: row.type,
       system: Boolean(row.system),
       schema: typeof row.schema === 'string' ? JSON.parse(row.schema || '[]') : row.schema || [],

@@ -207,8 +207,8 @@
               <span>Import CSV</span>
             </button>
 
-            ${!col.system ? `
-            <button class="btn btn-secondary btn-sm" onclick="openMockDataModal()" title="1-Click Generate Mock Data (Built-in Faker Engine)" style="color: var(--accent-primary);">
+            ${!col.system && !(typeof isActiveAppProduction === 'function' && isActiveAppProduction()) ? `
+            <button class="btn btn-secondary btn-sm" id="btn-generate-mock-data" onclick="openMockDataModal()" title="1-Click Generate Mock Data (Built-in Faker Engine)" style="color: var(--accent-primary);">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
               <span>Generate Mock Data</span>
             </button>
@@ -426,10 +426,12 @@
                     Populate your collection in seconds with realistic human names, emails, prices, avatars, and linked relations.
                   </div>
                   <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
+                    ${!(typeof isActiveAppProduction === 'function' && isActiveAppProduction()) ? `
                     <button class="btn btn-primary btn-sm" onclick="openMockDataModal()">
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
                       <span>Generate Mock Data</span>
                     </button>
+                    ` : ''}
                     <button class="btn btn-secondary btn-sm" onclick="openNewRecordModal()">
                       <span>+ New Record</span>
                     </button>

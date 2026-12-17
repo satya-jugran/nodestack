@@ -1389,13 +1389,13 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     const win = dom.window;
 
     win.state.apps = [
-      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true },
-      { id: 'app_crm', slug: 'crm-launchpad', name: 'CRM Launchpad', isDefault: false },
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true },
+      { id: 'app_crm', name: 'crm-launchpad', displayName: 'CRM Launchpad', environment: 'development', isDefault: false },
     ];
     win.state.activeApp = win.state.apps[0];
 
     await win.selectApp('crm-launchpad');
-    expect(win.state.activeApp.slug).toBe('crm-launchpad');
+    expect(win.state.activeApp.name).toBe('crm-launchpad');
 
     const navDocs = win.document.getElementById('nav-docs');
     if (navDocs) {
@@ -1413,16 +1413,16 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     win.state.token = 'test-token';
     win.state.apps = [
-      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true },
-      { id: 'app_ecommerce', slug: 'ecommerce', name: 'E-Commerce', isDefault: false },
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true },
+      { id: 'app_ecommerce', name: 'ecommerce', displayName: 'E-Commerce', environment: 'development', isDefault: false },
     ];
     win.state.activeApp = win.state.apps[0];
 
     // Mock API calls
     win.api = vi.fn().mockImplementation(async (path: string) => {
       if (path === '/api/webhooks/stats') {
-        const appSlug = win.state.activeApp?.slug;
-        if (appSlug === 'default') {
+        const appName = win.state.activeApp?.name;
+        if (appName === 'default') {
           return { totalWebhooks: 2, activeWebhooks: 2, totalDeliveries: 10, successDeliveries: 10, failedDeliveries: 0, successRate: '100%' };
         } else {
           return { totalWebhooks: 0, activeWebhooks: 0, totalDeliveries: 0, successDeliveries: 0, failedDeliveries: 0, successRate: '100%' };
@@ -1443,13 +1443,13 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     // 2. Switch to ecommerce app (0 webhooks)
     await win.selectApp('ecommerce');
-    expect(win.state.activeApp.slug).toBe('ecommerce');
+    expect(win.state.activeApp.name).toBe('ecommerce');
     expect(badge.textContent).toBe('0');
     expect(badge.style.display).toBe('none');
 
     // 3. Switch back to default app (2 webhooks)
     await win.selectApp('default');
-    expect(win.state.activeApp.slug).toBe('default');
+    expect(win.state.activeApp.name).toBe('default');
     expect(badge.textContent).toBe('2');
     expect(badge.style.display).toBe('inline-block');
   });
@@ -1463,7 +1463,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     const win = dom.window as any;
 
     win.state.token = 'test-token';
-    win.state.activeApp = { id: 'app_stale', slug: 'stale-deleted-app', name: 'Deleted App' };
+    win.state.activeApp = { id: 'app_stale', name: 'stale-deleted-app', displayName: 'Deleted App', environment: 'development' };
 
     const callHeaders: Record<string, Record<string, string>> = {};
     win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
@@ -1471,7 +1471,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
       return Promise.resolve({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ items: [{ id: 'app_default', slug: 'default', name: 'Default App', isDefault: true }] }),
+        json: () => Promise.resolve({ items: [{ id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true }] }),
       });
     });
 
@@ -1494,7 +1494,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     const win = dom.window as any;
 
     win.state.token = 'test-token';
-    win.state.activeApp = { id: 'app_stale', slug: 'stale-deleted-app', name: 'Deleted App' };
+    win.state.activeApp = { id: 'app_stale', name: 'stale-deleted-app', displayName: 'Deleted App', environment: 'development' };
     win.localStorage.setItem('nodestack_active_app', JSON.stringify(win.state.activeApp));
 
     win.fetch = vi.fn().mockImplementation((url: string) => {
@@ -1517,7 +1517,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
           ok: true,
           status: 200,
           json: () => Promise.resolve({
-            items: [{ id: 'app_default', slug: 'default', name: 'Default App', isDefault: true }],
+            items: [{ id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true }],
           }),
         });
       }
@@ -1530,8 +1530,8 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     // fetchApps should detect that stale-deleted-app is not in the apps list and reset to default
     await win.fetchApps();
-    expect(win.state.activeApp.slug).toBe('default');
-    expect(JSON.parse(win.localStorage.getItem('nodestack_active_app')).slug).toBe('default');
+    expect(win.state.activeApp.name).toBe('default');
+    expect(JSON.parse(win.localStorage.getItem('nodestack_active_app')).name).toBe('default');
   });
 
   it('should render delete button for non-default apps in app switcher and open confirmation modal', async () => {
@@ -1545,8 +1545,8 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     win.state.token = 'test-token';
     win.state.apps = [
-      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true },
-      { id: 'app_crm', slug: 'crm-launchpad', name: 'CRM Launchpad', isDefault: false },
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true },
+      { id: 'app_crm', name: 'crm-launchpad', displayName: 'CRM Launchpad', environment: 'development', isDefault: false },
     ];
     win.state.activeApp = win.state.apps[1];
 
@@ -1584,8 +1584,8 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     win.state.token = 'test-token';
     win.state.apps = [
-      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true },
-      { id: 'app_crm', slug: 'crm-launchpad', name: 'CRM Launchpad', isDefault: false },
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true },
+      { id: 'app_crm', name: 'crm-launchpad', displayName: 'CRM Launchpad', environment: 'development', isDefault: false },
     ];
     win.state.activeApp = win.state.apps[1];
 
@@ -1618,7 +1618,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
           ok: true,
           status: 200,
           json: () => Promise.resolve({
-            items: [{ id: 'app_default', slug: 'default', name: 'Default App', isDefault: true }],
+            items: [{ id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true }],
           }),
         });
       }
@@ -1634,7 +1634,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     expect(deletedUrl).toBe('/api/apps/crm-launchpad');
     expect(deletedMethod).toBe('DELETE');
-    expect(win.state.activeApp.slug).toBe('default');
+    expect(win.state.activeApp.name).toBe('default');
 
     const modalRoot = doc.getElementById('modal-root');
     expect(modalRoot?.innerHTML).toBe('');
@@ -1644,8 +1644,8 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     const bundled = AdminUIBundler.bundle(uiDir);
     const appHeaderCalls: Array<{ url: string; appHeader: string | null }> = [];
     let appsList: any[] = [
-      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true },
-      { id: 'app_shop', slug: 'shop-mvp', name: 'Shop MVP', isDefault: false },
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true },
+      { id: 'app_shop', name: 'shop-mvp', displayName: 'Shop MVP', environment: 'development', isDefault: false },
     ];
 
     const dom = new JSDOM(bundled, {
@@ -1714,7 +1714,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     await win.selectApp('shop-mvp');
 
-    expect(win.state.activeApp.slug).toBe('shop-mvp');
+    expect(win.state.activeApp.name).toBe('shop-mvp');
     expect(win.cwLogState.traceId).toBe('');
     expect(appHeaderCalls.length).toBeGreaterThanOrEqual(1);
     expect(appHeaderCalls.every((c) => c.appHeader === 'shop-mvp')).toBe(true);
@@ -1732,19 +1732,21 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     win.state.token = 'test-token';
     win.state.apps = [
-      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true, authMode: 'local' },
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true, authMode: 'local' },
       {
         id: 'app_oidc',
-        slug: 'witsauth-portal',
-        name: 'WitsAuth Portal',
+        name: 'witsauth-portal',
+        displayName: 'WitsAuth Portal',
+        environment: 'production',
         isDefault: false,
         authMode: 'external_oidc',
         authConfig: { oidc: { issuer: 'https://auth.example.com/p1', audience: 'urn:app:p1' } },
       },
       {
         id: 'app_hybrid',
-        slug: 'hybrid-app',
-        name: 'Hybrid App',
+        name: 'hybrid-app',
+        displayName: 'Hybrid App',
+        environment: 'development',
         isDefault: false,
         authMode: 'hybrid',
         authConfig: { oidc: { issuer: 'https://auth.example.com/p2', audience: 'urn:app:p2' } },
@@ -1754,10 +1756,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     win.updateAppSwitcherUI();
 
-    const pill = doc.getElementById('app-switcher-auth-badge');
-    expect(pill?.textContent).toBe('OIDC');
-    expect(pill?.style.display).toBe('inline-flex');
-    expect(pill?.classList.contains('is-oidc')).toBe(true);
+    expect(doc.getElementById('app-switcher-auth-badge')).toBeNull();
 
     const sidebarBadge = doc.getElementById('sidebar-auth-badge');
     expect(sidebarBadge?.textContent).toBe('OIDC');
@@ -1781,19 +1780,21 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     win.state.token = 'test-token';
     const existingApp = {
       id: 'app_crm',
-      slug: 'crm-launchpad',
-      name: 'CRM Launchpad',
+      name: 'crm-launchpad',
+      displayName: 'CRM Launchpad',
+      environment: 'development',
       description: 'CRM workspace',
       isDefault: false,
       authMode: 'external_oidc',
     };
     win.state.apps = [
-      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true, authMode: 'local' },
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true, authMode: 'local' },
       existingApp,
     ];
     win.state.activeApp = existingApp;
 
     win.openCreateAppModal();
+    expect(doc.getElementById('new-app-display-name')).not.toBeNull();
     expect(doc.getElementById('new-app-name')).not.toBeNull();
     expect(doc.getElementById('new-app-oidc-panel')).toBeNull();
     win.closeCreateAppModal();
@@ -1823,14 +1824,15 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     });
 
     win.openEditAppModal('crm-launchpad');
-    expect((doc.getElementById('edit-app-name') as HTMLInputElement).value).toBe('CRM Launchpad');
+    expect((doc.getElementById('edit-app-display-name') as HTMLInputElement).value).toBe('CRM Launchpad');
     expect(doc.getElementById('edit-app-oidc-panel')).toBeNull();
 
-    (doc.getElementById('edit-app-name') as HTMLInputElement).value = 'CRM Launchpad Pro';
+    (doc.getElementById('edit-app-display-name') as HTMLInputElement).value = 'CRM Launchpad Pro';
     await win.handleEditAppSubmit({ preventDefault: () => {} }, 'crm-launchpad');
     expect(patchedBody).toEqual({
-      name: 'CRM Launchpad Pro',
+      displayName: 'CRM Launchpad Pro',
       description: 'CRM workspace',
+      environment: 'development',
     });
   });
 
@@ -1846,8 +1848,9 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     win.state.token = 'test-token';
     const existingApp = {
       id: 'app_oidc',
-      slug: 'my-oidc-app',
-      name: 'My OIDC App',
+      name: 'my-oidc-app',
+      displayName: 'My OIDC App',
+      environment: 'development',
       description: 'Tenant backend',
       isDefault: false,
       authMode: 'external_oidc',
@@ -1874,7 +1877,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
       },
     };
     win.state.apps = [
-      { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true, authMode: 'local' },
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true, authMode: 'local' },
       existingApp,
     ];
     win.state.activeApp = existingApp;
@@ -2125,7 +2128,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
 
     win.toast = vi.fn();
     win.confirm = vi.fn().mockReturnValue(true);
-    win.state.activeApp = { id: 'app_1', slug: 'default', name: 'Default', authMode, authConfig: {} };
+    win.state.activeApp = { id: 'app_1', name: 'default', displayName: 'Default', environment: 'development', authMode, authConfig: {} };
     win.state.collections = [
       {
         name: 'orders',
@@ -2174,6 +2177,18 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     expect(extraInput.value).toContain('app:admin');
     expect(extraInput.value).toContain('collection:orders:*:own');
 
+    // Verify dropdown-based scope picker renders and preserves selections across Resource Type switches
+    const typeSelect = doc.getElementById('apikey-perm-type') as HTMLSelectElement;
+    const resSelect = doc.getElementById('apikey-perm-resource') as HTMLSelectElement;
+    expect(typeSelect).not.toBeNull();
+    expect(resSelect).not.toBeNull();
+    expect(resSelect.value).toBe('orders');
+
+    // Switch to Function type and back to Collection — previously selected scope stays preserved
+    win.onApiKeyPermTypeChange('function');
+    win.onApiKeyPermTypeChange('collection');
+    expect(win.apiKeysState.scopePicker.selectedScopes.has('collection:orders:list')).toBe(true);
+
     // Save without changing anything else and verify scopes are preserved in PATCH body
     await win.handleSaveApiKey({ preventDefault: () => {} });
     const patchCall = apiCalls.find((c) => c.opts?.method === 'PATCH');
@@ -2182,6 +2197,104 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     expect(sentBody.scopes).toEqual(
       expect.arrayContaining(['app:admin', 'collection:orders:*:own', 'collection:orders:list'])
     );
+  });
+
+  it('supports dropdown-based API key scope picker across Collections, Functions, Flows, Queues, and Crons with wildcard exclusion', async () => {
+    const { win, doc } = createAuthzUIDOM('local');
+    const apiCalls: Array<{ url: string; opts?: any }> = [];
+    win.api = vi.fn().mockImplementation(async (url: string, opts?: any) => {
+      apiCalls.push({ url, opts });
+      if (url.includes('/api/functions')) return [{ id: 'fnc_1', name: 'send-email', displayName: 'Send Email' }];
+      if (url.includes('/api/flows')) return [{ id: 'flw_1', name: 'checkout-flow', displayName: 'Checkout Flow', triggerType: 'http' }];
+      if (url.includes('/api/queues')) return [{ id: 'que_1', name: 'email-jobs', displayName: 'Email Jobs', isSystem: false }];
+      if (url.includes('/api/cron/schedules')) return [{ id: 'crn_1', name: 'daily-sync', displayName: 'Daily Sync' }];
+      if (url.includes('/api/api-keys') && opts?.method === 'POST') {
+        return { apiKey: { id: 'key_new', name: 'Worker' }, secretKey: 'nsk_live_test' };
+      }
+      return [];
+    });
+
+    await win.openApiKeyDrawer();
+
+    // 1. Select collection:orders:list then switch to wildcard collection:orders:* -> specific scope cleared & disabled
+    win.toggleApiKeyPickerScope('collection:orders:list', true, false);
+    expect(win.apiKeysState.scopePicker.selectedScopes.has('collection:orders:list')).toBe(true);
+    win.toggleApiKeyPickerScope('collection:orders:*', true, true);
+    expect(win.apiKeysState.scopePicker.selectedScopes.has('collection:orders:list')).toBe(false);
+    expect(win.apiKeysState.scopePicker.selectedScopes.has('collection:orders:*')).toBe(true);
+    const listCb = doc.querySelector('input.apikey-scope-cb[value="collection:orders:list"]') as HTMLInputElement;
+    expect(listCb?.disabled).toBe(true);
+
+    // 2. Switch to Function, Flow, Queue, Cron dropdowns and pick scopes across each
+    win.onApiKeyPermTypeChange('function');
+    win.toggleApiKeyPickerScope('function:send-email:invoke', true, false);
+    win.onApiKeyPermTypeChange('flow');
+    win.toggleApiKeyPickerScope('flow:checkout-flow:execute', true, false);
+    win.onApiKeyPermTypeChange('queue');
+    win.toggleApiKeyPickerScope('queue:email-jobs:send', true, false);
+    win.onApiKeyPermTypeChange('cron');
+    win.toggleApiKeyPickerScope('cron:daily-sync:trigger', true, false);
+
+    // 3. Submit create form and verify all 5 scopes across all 5 subsystems are sent
+    (doc.getElementById('apikey-name-input') as HTMLInputElement).value = 'Multi-Subsystem Worker';
+    await win.handleSaveApiKey({ preventDefault: () => {} });
+    const postCall = apiCalls.find((c) => c.opts?.method === 'POST' && c.url.includes('/api-keys'));
+    expect(postCall).toBeDefined();
+    const sentBody = JSON.parse(postCall!.opts.body);
+    expect(sentBody.scopes.sort()).toEqual([
+      'collection:orders:*',
+      'cron:daily-sync:trigger',
+      'flow:checkout-flow:execute',
+      'function:send-email:invoke',
+      'queue:email-jobs:send',
+    ]);
+
+    // 4. Deleting an API key from the table opens a confirmation modal instead of deleting immediately
+    win.apiKeysState.keys = [
+      { id: 'key_del_1', name: 'Staging Worker', redactedKey: 'nsk_live_abcd...', role: 'service', scopes: ['collection:orders:list'], status: 'active' },
+    ];
+    let keysMount = doc.getElementById('page-view-api-keys');
+    if (!keysMount) {
+      keysMount = doc.createElement('div');
+      keysMount.id = 'page-view-api-keys';
+      doc.body.appendChild(keysMount);
+    }
+    win.renderApiKeysView();
+    const deleteBtn = keysMount.querySelector('button[data-action="delete"][data-key-id="key_del_1"]') as HTMLButtonElement;
+    expect(deleteBtn).not.toBeNull();
+    deleteBtn.click();
+
+    expect(apiCalls.some((c) => c.opts?.method === 'DELETE')).toBe(false);
+    const confirmDeleteBtn = doc.getElementById('btn-confirm-delete-apikey') as HTMLButtonElement;
+    expect(confirmDeleteBtn).not.toBeNull();
+    expect(doc.getElementById('modal-root')?.textContent).toContain('Staging Worker');
+
+    await win.handleDeleteApiKey('key_del_1', 'Staging Worker');
+    expect(apiCalls.some((c) => c.opts?.method === 'DELETE' && c.url.includes('/api-keys/key_del_1'))).toBe(true);
+    expect(doc.getElementById('modal-root')?.innerHTML).toBe('');
+
+    // 5. Rotating and Revoking an API key require confirmation (cancelling aborts the request; Restore does not prompt)
+    win.confirm = vi.fn().mockReturnValue(false);
+    await win.handleRotateApiKey('key_del_1', 'Staging Worker');
+    expect(win.confirm).toHaveBeenCalledTimes(1);
+    expect(apiCalls.some((c) => c.opts?.method === 'POST' && c.url.includes('/api-keys/key_del_1/rotate'))).toBe(false);
+
+    await win.handleToggleApiKeyStatus('key_del_1', 'revoked');
+    expect(win.confirm).toHaveBeenCalledTimes(2);
+    expect(apiCalls.some((c) => c.opts?.method === 'PATCH' && c.url.includes('/api-keys/key_del_1'))).toBe(false);
+
+    // Restoring an already-revoked key does not prompt
+    await win.handleToggleApiKeyStatus('key_del_1', 'active');
+    expect(win.confirm).toHaveBeenCalledTimes(2);
+    expect(apiCalls.some((c) => c.opts?.method === 'PATCH' && c.url.includes('/api-keys/key_del_1') && c.opts?.body === JSON.stringify({ status: 'active' }))).toBe(true);
+
+    // Accepting confirmation executes Rotate and Revoke
+    win.confirm = vi.fn().mockReturnValue(true);
+    await win.handleRotateApiKey('key_del_1', 'Staging Worker');
+    expect(apiCalls.some((c) => c.opts?.method === 'POST' && c.url.includes('/api-keys/key_del_1/rotate'))).toBe(true);
+
+    await win.handleToggleApiKeyStatus('key_del_1', 'revoked');
+    expect(apiCalls.some((c) => c.opts?.method === 'PATCH' && c.url.includes('/api-keys/key_del_1') && c.opts?.body === JSON.stringify({ status: 'revoked' }))).toBe(true);
   });
 
   it('prevents Stored XSS and SyntaxError on flow names with quotes in Access Control table and keeps search focus (B2, B3)', () => {
@@ -2483,7 +2596,7 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
     dom.window.eval(code);
   }
 
-  it('omits unedited Flow slug on submit (even for digit-leading names) and sends slug only when edited', async () => {
+  it('omits unedited Flow canonical name on submit (even for digit-leading displayNames) and sends name only when edited', async () => {
     const dom = new JSDOM('<!DOCTYPE html><html><body><div id="modal-root"></div></body></html>', {
       runScripts: 'dangerously',
       url: 'http://localhost:8090/_/',
@@ -2493,7 +2606,7 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
 
     win.escapeHtml = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     win.toast = vi.fn();
-    win.getActiveAppSlug = () => 'default';
+    win.getActiveAppName = () => 'default';
     win.loadFlows = vi.fn().mockResolvedValue(undefined);
     win.openFlowBuilder = vi.fn();
     win.openFlowDesigner = vi.fn();
@@ -2501,46 +2614,48 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
     const apiCalls: Array<{ url: string; opts: any }> = [];
     win.api = vi.fn().mockImplementation(async (url: string, opts: any) => {
       apiCalls.push({ url, opts });
-      return { id: 'flw_01test', slug: 'flow-2026-daily-report', name: opts?.body?.name || 'Test' };
+      return { id: 'flw_01test', name: 'flow-2026-daily-report', displayName: opts?.body?.displayName || 'Test' };
     });
 
     loadScriptIntoDom(dom, 'flows.js');
     win.openCreateFlowModal();
 
+    const displayInput = doc.getElementById('new-flow-display-name') as HTMLInputElement;
     const nameInput = doc.getElementById('new-flow-name') as HTMLInputElement;
-    const slugInput = doc.getElementById('new-flow-slug') as HTMLInputElement;
 
-    // 1. Type digit-leading name without editing slug
-    nameInput.value = '2026 Daily Report';
-    nameInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+    // 1. Type digit-leading displayName without editing canonical name
+    displayInput.value = '2026 Daily Report';
+    displayInput.dispatchEvent(new win.Event('input', { bubbles: true }));
 
-    expect(slugInput.value).toBe('');
-    expect(slugInput.placeholder).toBe('Auto: flow-2026-daily-report');
+    expect(nameInput.value).toBe('');
+    expect(nameInput.placeholder).toBe('Auto: flow-2026-daily-report');
 
     await win.handleCreateFlowSubmit({ preventDefault: () => {} });
     const flowPosts1 = apiCalls.filter((c) => c.opts?.method === 'POST' && c.url.includes('/flows'));
     expect(flowPosts1.length).toBe(1);
     const body1 = typeof flowPosts1[0].opts.body === 'string' ? JSON.parse(flowPosts1[0].opts.body) : flowPosts1[0].opts.body;
-    expect(body1.name).toBe('2026 Daily Report');
+    expect(body1.displayName).toBe('2026 Daily Report');
+    expect('name' in body1).toBe(false);
     expect('slug' in body1).toBe(false);
 
-    // 2. Re-open modal and manually edit slug -> included in payload
+    // 2. Re-open modal and manually edit canonical name -> included in payload
     win.openCreateFlowModal();
+    const displayInput2 = doc.getElementById('new-flow-display-name') as HTMLInputElement;
     const nameInput2 = doc.getElementById('new-flow-name') as HTMLInputElement;
-    const slugInput2 = doc.getElementById('new-flow-slug') as HTMLInputElement;
-    nameInput2.value = '2026 Daily Report';
-    slugInput2.value = 'custom-report';
-    slugInput2.dispatchEvent(new win.Event('input', { bubbles: true }));
-    expect(slugInput2.dataset.edited).toBe('1');
+    displayInput2.value = '2026 Daily Report';
+    nameInput2.value = 'custom-report';
+    nameInput2.dispatchEvent(new win.Event('input', { bubbles: true }));
+    expect(nameInput2.dataset.edited).toBe('1');
 
     await win.handleCreateFlowSubmit({ preventDefault: () => {} });
     const flowPosts2 = apiCalls.filter((c) => c.opts?.method === 'POST' && c.url.includes('/flows'));
     expect(flowPosts2.length).toBe(2);
     const body2 = typeof flowPosts2[1].opts.body === 'string' ? JSON.parse(flowPosts2[1].opts.body) : flowPosts2[1].opts.body;
-    expect(body2.slug).toBe('custom-report');
+    expect(body2.name).toBe('custom-report');
+    expect(body2.displayName).toBe('2026 Daily Report');
   });
 
-  it('omits unedited Cron slug on create/edit and sends slug only when explicitly modified', async () => {
+  it('omits unedited Cron canonical name on create/edit, sends name only when modified, and locks name in Production', async () => {
     const dom = new JSDOM('<!DOCTYPE html><html><body><div id="drawer-root"></div></body></html>', {
       runScripts: 'dangerously',
       url: 'http://localhost:8090/_/',
@@ -2550,31 +2665,32 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
 
     win.escapeHtml = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     win.toast = vi.fn();
-    win.getActiveAppSlug = () => 'default';
+    win.getActiveAppName = () => 'default';
+    win.isActiveAppProduction = () => false;
     win.state = { demo: { supported: true } };
     win.loadSchedulesData = vi.fn().mockResolvedValue(undefined);
     const apiCalls: Array<{ url: string; opts: any }> = [];
     win.api = vi.fn().mockImplementation(async (url: string, opts: any) => {
       apiCalls.push({ url, opts });
-      return { id: 'crn_01test', slug: 'cron-2026-daily-report' };
+      return { id: 'crn_01test', name: 'cron-2026-daily-report', displayName: '2026 Daily Report' };
     });
 
     loadScriptIntoDom(dom, 'cron.js');
     win.cronState.functionsList = [{ id: 'fn_1', name: 'sync-fn' }];
     win.cronState.flowsList = [];
 
-    // 1. Create schedule with digit-leading name & untouched slug
+    // 1. Create schedule with digit-leading displayName & untouched canonical name
     win.cronState.activeScheduleForEdit = null;
     win.renderScheduleDrawer();
+    const displayInput = doc.getElementById('sched-input-display-name') as HTMLInputElement;
     const nameInput = doc.getElementById('sched-input-name') as HTMLInputElement;
-    const slugInput = doc.getElementById('sched-input-slug') as HTMLInputElement;
     const targetInput = doc.getElementById('sched-input-target-id') as HTMLSelectElement;
     const exprInput = doc.getElementById('sched-input-expr') as HTMLInputElement;
 
-    nameInput.value = '2026 Daily Report';
-    nameInput.dispatchEvent(new win.Event('input', { bubbles: true }));
-    expect(slugInput.value).toBe('');
-    expect(slugInput.placeholder).toBe('Auto: cron-2026-daily-report');
+    displayInput.value = '2026 Daily Report';
+    displayInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+    expect(nameInput.value).toBe('');
+    expect(nameInput.placeholder).toBe('Auto: cron-2026-daily-report');
 
     targetInput.value = 'fn_1';
     exprInput.value = '0 * * * *';
@@ -2583,13 +2699,15 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
     const saveCalls1 = apiCalls.filter((c) => c.url.includes('/schedules') && (c.opts?.method === 'POST' || c.opts?.method === 'PATCH'));
     expect(saveCalls1.length).toBe(1);
     expect(saveCalls1[0].opts.method).toBe('POST');
+    expect(saveCalls1[0].opts.body.displayName).toBe('2026 Daily Report');
+    expect('name' in saveCalls1[0].opts.body).toBe(false);
     expect('slug' in saveCalls1[0].opts.body).toBe(false);
 
-    // 2. Edit existing schedule without changing slug -> slug omitted from PATCH
+    // 2. Edit existing schedule without changing canonical name -> name omitted from PATCH
     win.cronState.activeScheduleForEdit = {
       id: 'crn_01existing',
-      name: 'Daily Sync',
-      slug: 'daily-sync',
+      name: 'daily-sync',
+      displayName: 'Daily Sync',
       targetType: 'function',
       targetId: 'fn_1',
       cronExpression: '0 * * * *',
@@ -2598,21 +2716,116 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
       enabled: true,
     };
     win.renderScheduleDrawer();
-    const editSlugInput = doc.getElementById('sched-input-slug') as HTMLInputElement;
-    expect(editSlugInput.value).toBe('daily-sync');
+    const editNameInput = doc.getElementById('sched-input-name') as HTMLInputElement;
+    expect(editNameInput.value).toBe('daily-sync');
+    expect(editNameInput.disabled).toBe(false);
 
     await win.handleSaveSchedule({ preventDefault: () => {} });
     const saveCalls2 = apiCalls.filter((c) => c.url.includes('/schedules') && (c.opts?.method === 'POST' || c.opts?.method === 'PATCH'));
     expect(saveCalls2.length).toBe(2);
     expect(saveCalls2[1].opts.method).toBe('PATCH');
-    expect('slug' in saveCalls2[1].opts.body).toBe(false);
+    expect('name' in saveCalls2[1].opts.body).toBe(false);
 
-    // 3. Edit existing schedule and modify slug -> new slug included in PATCH
-    editSlugInput.value = 'daily-sync-v2';
-    editSlugInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+    // 3. Edit existing schedule in Development and modify canonical name -> new name included in PATCH
+    editNameInput.value = 'daily-sync-v2';
+    editNameInput.dispatchEvent(new win.Event('input', { bubbles: true }));
     await win.handleSaveSchedule({ preventDefault: () => {} });
     const saveCalls3 = apiCalls.filter((c) => c.url.includes('/schedules') && (c.opts?.method === 'POST' || c.opts?.method === 'PATCH'));
     expect(saveCalls3.length).toBe(3);
-    expect(saveCalls3[2].opts.body.slug).toBe('daily-sync-v2');
+    expect(saveCalls3[2].opts.body.name).toBe('daily-sync-v2');
+
+    // 4. In Production mode, canonical name input is disabled while displayName stays editable
+    win.isActiveAppProduction = () => true;
+    win.cronState.activeScheduleForEdit = {
+      id: 'crn_01existing',
+      name: 'daily-sync-v2',
+      displayName: 'Daily Sync',
+      targetType: 'function',
+      targetId: 'fn_1',
+      cronExpression: '0 * * * *',
+      timezone: 'UTC',
+      missedRunPolicy: 'skip',
+      enabled: true,
+    };
+    win.renderScheduleDrawer();
+    const prodNameInput = doc.getElementById('sched-input-name') as HTMLInputElement;
+    const prodDisplayInput = doc.getElementById('sched-input-display-name') as HTMLInputElement;
+    expect(prodNameInput.disabled).toBe(true);
+    expect(prodDisplayInput.disabled).toBe(false);
+  });
+
+  it('enforces Production mode UI guards (PROD/DEV badge, downgrade confirmation, locked collection name, hidden Generate Mock Data)', async () => {
+    const uiDirPath = path.join(__dirname, '..', 'src', 'admin', 'ui');
+    const bundled = AdminUIBundler.bundle(uiDirPath);
+    const dom = new JSDOM(bundled, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1:8090/_/',
+    });
+    const win = dom.window as any;
+    const doc = win.document;
+
+    win.state.token = 'test-token';
+    win.toast = vi.fn();
+    const prodApp = {
+      id: 'app_prod',
+      name: 'prod-shop',
+      displayName: 'Prod Shop',
+      environment: 'production',
+      description: 'Live store',
+      isDefault: false,
+      authMode: 'local',
+    };
+    win.state.apps = [
+      { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true, authMode: 'local' },
+      prodApp,
+    ];
+    win.state.activeApp = prodApp;
+    win.updateAppSwitcherUI();
+
+    // 1. PROD badge visible in switcher header
+    const envBadge = doc.getElementById('app-switcher-env-badge');
+    expect(envBadge?.textContent).toBe('PROD');
+    expect(envBadge?.classList.contains('is-prod')).toBe(true);
+
+    // 2. Downgrading Production -> Development requires explicit confirmation checkbox
+    let patchCalls = 0;
+    win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
+      if (url === '/api/apps/prod-shop' && opts?.method === 'PATCH') {
+        patchCalls++;
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ...prodApp, environment: 'development' }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ items: win.state.apps }) });
+    });
+
+    win.openEditAppModal('prod-shop');
+    const envSelect = doc.getElementById('edit-app-environment') as HTMLSelectElement;
+    envSelect.value = 'development';
+    envSelect.dispatchEvent(new win.Event('change', { bubbles: true }));
+    const downgradeBox = doc.getElementById('edit-app-downgrade-confirm') as HTMLInputElement;
+    expect(downgradeBox).not.toBeNull();
+    expect(downgradeBox.checked).toBe(false);
+
+    // Submit without checking confirmation -> blocked
+    await win.handleEditAppSubmit({ preventDefault: () => {} }, 'prod-shop');
+    expect(patchCalls).toBe(0);
+
+    // Check confirmation and submit -> succeeds
+    downgradeBox.checked = true;
+    await win.handleEditAppSubmit({ preventDefault: () => {} }, 'prod-shop');
+    expect(patchCalls).toBe(1);
+
+    // 3. Generate Mock Data modal is blocked in Production
+    win.state.activeApp = prodApp;
+    win.state.activeCollection = { id: 'col_1', name: 'orders', displayName: 'Orders', type: 'base', system: false, schema: [] };
+    win.openMockDataModal();
+    expect(doc.getElementById('modal-root')?.innerHTML).not.toContain('Generate Mock Data');
+    expect(win.toast).toHaveBeenCalledWith(expect.stringMatching(/production/i), 'warning');
+
+    // 4. Schema editor locks Collection canonical name in Production while displayName stays editable
+    win.renderSchemaView();
+    const colNameInput = doc.getElementById('schema-col-name') as HTMLInputElement;
+    const colDisplayInput = doc.getElementById('schema-col-display-name') as HTMLInputElement;
+    expect(colNameInput?.disabled).toBe(true);
+    expect(colDisplayInput?.disabled).toBe(false);
   });
 });

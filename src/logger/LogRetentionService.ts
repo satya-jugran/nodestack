@@ -16,7 +16,7 @@ const VALID_LEVELS = new Set<LogLevel>(['debug', 'info', 'warn', 'error', 'fatal
 
 export interface LogRetentionServiceOptions {
   config?: ConfigService;
-  appSlug?: string;
+  appName?: string;
   logsArchiveDir?: string;
   sweepIntervalMs?: number;
   batchSize?: number;
@@ -50,11 +50,11 @@ export class LogRetentionService {
     if (options.logsArchiveDir) {
       this.logsArchiveDir = options.logsArchiveDir;
     } else if (options.config) {
-      const slug = options.appSlug || 'default';
+      const appName = options.appName || 'default';
       this.logsArchiveDir =
-        slug === 'default'
+        appName === 'default'
           ? path.join(options.config.dataDir, 'logs_archive')
-          : options.config.getAppLogsArchiveDir(slug);
+          : options.config.getAppLogsArchiveDir(appName);
     }
 
     if (options.autoStart !== false) {
@@ -522,11 +522,11 @@ export class LogRetentionService {
     await this.db.transaction(async (tx) => {
       await tx.prepare(`
         INSERT INTO _logs_archive (
-          id, category, stream, level, message, traceId, requestId, appSlug,
+          id, category, stream, level, message, traceId, requestId, appName,
           method, url, status, duration, ip, authId, authCollection, userAgent, data, created, archivedAt
         )
         SELECT
-          id, category, stream, level, message, traceId, requestId, appSlug,
+          id, category, stream, level, message, traceId, requestId, appName,
           method, url, status, duration, ip, authId, authCollection, userAgent, data, created, ?
         FROM _logs
         WHERE id IN (${placeholders})

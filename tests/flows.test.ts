@@ -1191,12 +1191,12 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       });
 
       expect(created.id).toBeDefined();
-      expect(created.name).toBe('OrderFlow');
+      expect(created.name).toBe('orderflow');
       flowId = created.id;
 
       const retrieved = await app.flows.getFlowById(flowId);
       expect(retrieved).not.toBeNull();
-      expect(retrieved?.name).toBe('OrderFlow');
+      expect(retrieved?.name).toBe('orderflow');
     });
 
     it('should execute flow and store execution history in SQLite', async () => {
@@ -1432,14 +1432,14 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
           name: '   ',
           definition: dummyDef,
         })
-      ).rejects.toThrow(/Flow name is required/);
+      ).rejects.toThrow(/Flow name or displayName is required/);
 
       await expect(
         app.flows.createFlow({
           name: '',
           definition: dummyDef,
         })
-      ).rejects.toThrow(/Flow name is required/);
+      ).rejects.toThrow(/Flow name or displayName is required/);
 
       // 11. Reject blank names on update
       await expect(
@@ -1465,7 +1465,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
 
       // 13. Verify valid trimmed update succeeds
       const trimmedUpdate = await app.flows.updateFlow(validFlow.id, { name: '  CleanRenamedFlow  ' });
-      expect(trimmedUpdate.name).toBe('CleanRenamedFlow');
+      expect(trimmedUpdate.name).toBe('cleanrenamedflow');
     });
   });
 
@@ -1711,7 +1711,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       expect(win.designerState.activeFlow.id).toBe('flow_designer_test');
 
       const pageContainer = doc.getElementById('page-view-flows');
-      expect(pageContainer?.innerHTML).toContain('OrderPipeline');
+      expect(pageContainer?.innerHTML).toContain('orderpipeline');
       expect(pageContainer?.innerHTML).toContain('START AT:');
 
       // Verify Step Cards
@@ -2154,11 +2154,11 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     it('should update URL and breadcrumbs when opening a flow, closing designer, switching tabs, and deep-linking', async () => {
       // 1. Open designer
       await win.openFlowDesigner('flow_designer_test');
-      expect(win.location.pathname).toBe('/_/flows/OrderPipeline');
+      expect(win.location.pathname).toBe('/_/flows/orderpipeline');
 
       // Verify breadcrumbs
       const breadcrumbTrail = doc.getElementById('breadcrumb-trail');
-      expect(breadcrumbTrail?.innerHTML).toContain('OrderPipeline');
+      expect(breadcrumbTrail?.innerHTML).toContain('orderpipeline');
       expect(breadcrumbTrail?.innerHTML).toContain('Flows');
 
       // 2. Close designer
@@ -2176,12 +2176,12 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       expect(win.flowsState.subTab).toBe('flows');
       expect(win.location.pathname).toBe('/_/flows');
 
-      // 5. Deep-link parseUrlAndNavigate to /_/flows/OrderPipeline
-      win.history.pushState({}, '', 'http://localhost:8197/_/flows/OrderPipeline');
+      // 5. Deep-link parseUrlAndNavigate to /_/flows/orderpipeline
+      win.history.pushState({}, '', 'http://localhost:8197/_/flows/orderpipeline');
       await win.parseUrlAndNavigate();
       expect(win.flowsState.currentView).toBe('designer');
-      expect(win.designerState.activeFlow.name).toBe('OrderPipeline');
-      expect(win.location.pathname).toBe('/_/flows/OrderPipeline');
+      expect(win.designerState.activeFlow.name).toBe('orderpipeline');
+      expect(win.location.pathname).toBe('/_/flows/orderpipeline');
 
       // Clean up
       win.closeFlowDesigner();
@@ -2438,7 +2438,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       // 3. Attempt to delete function without force - should throw ConflictError (409)
       await expect(
         app.functions.deleteFunction(fn.id)
-      ).rejects.toThrow(/Cannot delete function 'flow-guarded-fn': referenced by 1 flow\(s\) \('GuardedTaskFlow'\)/);
+      ).rejects.toThrow(/Cannot delete function 'flow-guarded-fn': referenced by 1 flow\(s\) \('guardedtaskflow'\)/);
 
       // Verify function was NOT deleted
       expect(await app.functions.getFunctionById(fn.id)).not.toBeNull();
@@ -2450,7 +2450,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
         headers: { Authorization: `Bearer ${adminToken}` },
       });
       expect(delRes.statusCode).toBe(409);
-      expect(delRes.json().message).toContain("Cannot delete function 'flow-guarded-fn': referenced by 1 flow(s) ('GuardedTaskFlow')");
+      expect(delRes.json().message).toContain("Cannot delete function 'flow-guarded-fn': referenced by 1 flow(s) ('guardedtaskflow')");
 
       // 5. Delete flow, then delete function without force - should now succeed
       await app.flows.deleteFlow(flow.id);
@@ -2609,7 +2609,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
 
       await expect(
         app.functions.deleteFunction(fnById.id)
-      ).rejects.toThrow("Cannot delete function 'id-referenced-fn': referenced by 1 flow(s) ('FlowReferencingId')");
+      ).rejects.toThrow("Cannot delete function 'id-referenced-fn': referenced by 1 flow(s) ('flowreferencingid')");
 
       await app.flows.deleteFlow(flowWithId.id);
       expect(await app.functions.deleteFunction(fnById.id)).toBe(true);
@@ -2644,11 +2644,11 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       try {
         const dependent = await app.functions.getDependentFlows('isolated-check-fn', isolatedFn.id);
         expect(dependent.length).toBe(1);
-        expect(dependent[0].name).toBe('IsolatedFlowTest');
+        expect(dependent[0].name).toBe('isolatedflowtest');
 
         await expect(
           app.functions.deleteFunction(isolatedFn.id)
-        ).rejects.toThrow("Cannot delete function 'isolated-check-fn': referenced by 1 flow(s) ('IsolatedFlowTest')");
+        ).rejects.toThrow("Cannot delete function 'isolated-check-fn': referenced by 1 flow(s) ('isolatedflowtest')");
       } finally {
         (app.functions as any).flowService = originalFlowService;
         await app.flows.deleteFlow(flow.id);
@@ -2725,8 +2725,8 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
 
     it('should enforce referential integrity per app scope and allow force delete in tenant app', async () => {
       const tenantScope = await app.apps.create({
-        name: 'Tenant CRM',
-        slug: 'tenant-crm',
+        name: 'tenant-crm',
+        displayName: 'Tenant CRM',
       });
 
       const tenantFn = await tenantScope.functions.createFunction({
@@ -2736,7 +2736,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       });
 
       const tenantFlow = await tenantScope.flows.createFlow({
-        name: 'TenantWorkflow',
+        displayName: 'TenantWorkflow',
         triggerType: 'http',
         definition: {
           startAt: 'SendMail',
@@ -2757,7 +2757,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
         headers: { Authorization: `Bearer ${adminToken}` },
       });
       expect(delRes.statusCode).toBe(409);
-      expect(delRes.json().message).toContain("Cannot delete function 'tenant-mailer': referenced by 1 flow(s) ('TenantWorkflow')");
+      expect(delRes.json().message).toContain("Cannot delete function 'tenant-mailer': referenced by 1 flow(s) ('tenantworkflow')");
 
       // Now force delete via tenant app REST endpoint with ?force=true -> 200
       const forceRes = await app.server.inject({

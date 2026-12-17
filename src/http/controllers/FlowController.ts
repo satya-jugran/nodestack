@@ -57,8 +57,7 @@ export class FlowController extends BaseController {
       this.ok(reply, created, 201);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to create flow', 400);
     }
@@ -74,8 +73,7 @@ export class FlowController extends BaseController {
       this.ok(reply, updated);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to update flow', 400);
     }
@@ -91,8 +89,7 @@ export class FlowController extends BaseController {
       this.ok(reply, { success: true, message: 'Flow deleted successfully' });
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to delete flow', 400);
     }
@@ -184,8 +181,7 @@ export class FlowController extends BaseController {
       }
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to execute flow', 500);
     }
@@ -291,8 +287,7 @@ export class FlowController extends BaseController {
       this.ok(reply, execution);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to resume execution', 400);
     }
@@ -309,8 +304,7 @@ export class FlowController extends BaseController {
       this.ok(reply, execution);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to abort execution', 400);
     }
@@ -331,8 +325,7 @@ export class FlowController extends BaseController {
       this.ok(reply, { recovered, count: recovered.length });
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to recover executions', 500);
     }

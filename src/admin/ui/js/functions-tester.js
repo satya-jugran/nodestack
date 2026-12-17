@@ -241,7 +241,7 @@ async function executeFunctionEditorTest() {
       }
     }
 
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const endpoint = slug && slug !== 'default'
       ? `/api/apps/${slug}/functions/${fn.id}/test`
       : `/api/functions/${fn.id}/test`;
@@ -384,7 +384,7 @@ async function loadFunctionEditorLogs() {
   `;
 
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const baseUrl = slug && slug !== 'default' ? `/api/apps/${slug}/functions/logs` : '/api/functions/logs';
     const params = new URLSearchParams({
       functionId: fn.id,

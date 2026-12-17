@@ -26,14 +26,14 @@ export class DocsService {
     const sendOpenApiJson = async (req: FastifyRequest, reply: FastifyReply) => {
       const scope = (req as any).appScope;
       const generator = scope?.openapi || this.openApiGenerator;
-      const appName = scope?.app?.slug === 'default'
+      const appTitle = scope?.app?.name === 'default'
         ? (this.config?.appName || 'NodeStack')
-        : (scope?.app?.name || this.config?.appName || 'NodeStack');
-      const appSlug = scope?.app?.slug || 'default';
+        : (scope?.app?.displayName || scope?.app?.name || this.config?.appName || 'NodeStack');
+      const appName = scope?.app?.name || 'default';
       const spec = await generator.generate({
-        title: `${appName} API`,
-        appSlug,
+        title: `${appTitle} API`,
         appName,
+        appDisplayName: appTitle,
       });
       reply.header('Content-Type', 'application/json; charset=utf-8');
       return reply.send(spec);
@@ -53,9 +53,14 @@ export class DocsService {
       const uiMode = req.query.ui === 'swagger' ? 'swagger' : 'scalar';
       const scope = (req as any).appScope;
       const currentApp: AppModel = scope?.app || {
-        id: 'default',
-        name: this.config?.appName || 'NodeStack',
-        slug: 'default',
+        id: 'app_default',
+        name: 'default',
+        displayName: this.config?.appName || 'NodeStack',
+        environment: 'development',
+        description: '',
+        icon: 'zap',
+        isDefault: true,
+        authMode: 'local',
         created: new Date().toISOString(),
         updated: new Date().toISOString(),
       };
@@ -242,25 +247,25 @@ export class DocsService {
     currentApp?: Partial<AppModel>,
     allApps: AppModel[] = []
   ): string {
-    const rawAppName = currentApp?.name || this.config?.appName || 'NodeStack';
-    const rawAppSlug = currentApp?.slug || 'default';
-    const isDefault = rawAppSlug === 'default';
+    const rawAppDisplay = currentApp?.displayName || currentApp?.name || this.config?.appName || 'NodeStack';
+    const rawAppName = currentApp?.name || 'default';
+    const isDefault = rawAppName === 'default';
     const isSwagger = uiMode === 'swagger';
 
-    const specQuery = isDefault ? '' : `?app=${encodeURIComponent(rawAppSlug)}`;
+    const specQuery = isDefault ? '' : `?app=${encodeURIComponent(rawAppName)}`;
     const specUrl = `/api/openapi.json${specQuery}`;
     const typesUrl = `/api/types.d.ts${specQuery}`;
     const swaggerParam = isSwagger ? '&ui=swagger' : '';
 
+    const appDisplayName = escapeHtml(rawAppDisplay);
     const appName = escapeHtml(rawAppName);
-    const appSlug = escapeHtml(rawAppSlug);
 
     return `<!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${appName} — Interactive API Reference</title>
+  <title>${appDisplayName} — Interactive API Reference</title>
   <link rel="icon" type="image/svg+xml" href="/_/icon.svg">
   <link rel="alternate icon" href="/icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -419,9 +424,9 @@ export class DocsService {
     <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
       <a href="/_/" class="brand-section" title="Back to Admin Dashboard">
         <div class="brand-icon">
-          <img src="/_/icon.svg" alt="${appName}">
+          <img src="/_/icon.svg" alt="${appDisplayName}">
         </div>
-        <span class="brand-name">${appName}</span>
+        <span class="brand-name">${appDisplayName}</span>
         <span class="badge">OpenAPI 3.0</span>
       </a>
 
@@ -429,14 +434,14 @@ export class DocsService {
         <div style="display: inline-flex; align-items: center; gap: 6px; background: #131720; border: 1px solid var(--border-subtle); border-radius: 8px; padding: 2px 8px;">
           <label for="docs-app-select" style="font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">App:</label>
           <select id="docs-app-select" onchange="window.location.href='/_/docs?app=' + encodeURIComponent(this.value) + '${swaggerParam}'" style="background: transparent; color: #f3f4f6; border: none; font-size: 12px; font-weight: 600; outline: none; cursor: pointer;">
-            ${allApps.map(a => `<option value="${escapeHtml(a.slug)}" ${a.slug === rawAppSlug ? 'selected' : ''} style="background: #181b21; color: #fff;">${escapeHtml(a.name)} (${escapeHtml(a.slug)})</option>`).join('')}
+            ${allApps.map(a => `<option value="${escapeHtml(a.name)}" ${a.name === rawAppName ? 'selected' : ''} style="background: #181b21; color: #fff;">${escapeHtml(a.displayName || a.name)} (${escapeHtml(a.name)})</option>`).join('')}
           </select>
         </div>
       ` : ''}
 
       <div class="view-toggle">
-        <a href="/_/docs${isDefault ? '' : `?app=${encodeURIComponent(rawAppSlug)}`}" class="${!isSwagger ? 'active' : ''}">Scalar</a>
-        <a href="/_/docs?${isDefault ? '' : `app=${encodeURIComponent(rawAppSlug)}&`}ui=swagger" class="${isSwagger ? 'active' : ''}">Swagger UI</a>
+        <a href="/_/docs${isDefault ? '' : `?app=${encodeURIComponent(rawAppName)}`}" class="${!isSwagger ? 'active' : ''}">Scalar</a>
+        <a href="/_/docs?${isDefault ? '' : `app=${encodeURIComponent(rawAppName)}&`}ui=swagger" class="${isSwagger ? 'active' : ''}">Swagger UI</a>
       </div>
 
       <div id="docs-auth-badge" style="display: none; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 9999px; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);" title="Your Admin token from the dashboard is automatically applied to interactive requests">
@@ -484,7 +489,7 @@ export class DocsService {
                  showSidebar: true,
                  searchHotKey: 'k',
                  metaData: {
-                   title: ${JSON.stringify(rawAppName + ' API Reference').replace(/</g, '\\u003c')}
+                   title: ${JSON.stringify(rawAppDisplay + ' API Reference').replace(/</g, '\\u003c')}
                  }
                };
                var token = localStorage.getItem('nodestack_token') || localStorage.getItem('nb_token');

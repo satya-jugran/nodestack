@@ -115,12 +115,12 @@ function getAllCommandPaletteItems() {
   },
   {
     id: 'nav-auth',
-    title: 'Authentication',
-    description: 'Configure External OIDC / JWKS, Hybrid, or Local authentication modes',
+    title: 'IAM',
+    description: 'Configure Identity, Access Control, Local Roles, and API Keys',
     category: 'Navigation',
     badge: 'PAGE',
     icon: '🛡️',
-    keywords: ['auth', 'authentication', 'oidc', 'jwks', 'witsauth', 'sso', 'jwt', 'dpop', 'identity'],
+    keywords: ['iam', 'auth', 'authentication', 'oidc', 'jwks', 'witsauth', 'sso', 'jwt', 'dpop', 'identity', 'access', 'roles'],
     action: () => selectNav('auth')
   },
   {
@@ -201,32 +201,33 @@ function getAllCommandPaletteItems() {
   // 2.8 Application Switcher & Actions
   if (Array.isArray(state.apps) && state.apps.length > 0) {
     for (const app of state.apps) {
+      const appTitle = app.displayName || app.name;
       items.push({
-        id: `app-switch-${app.slug}`,
-        title: `Switch App: ${app.name}`,
-        description: `Switch active application context to ${app.name} (${app.slug})`,
+        id: `app-switch-${app.name}`,
+        title: `Switch App: ${appTitle}`,
+        description: `Switch active application context to ${appTitle} (${app.name})`,
         category: 'Applications',
-        badge: app.isDefault ? 'DEFAULT' : 'APP',
+        badge: app.isDefault ? 'DEFAULT' : (app.environment === 'production' ? 'PROD' : 'APP'),
         icon: app.isDefault ? '⚡' : '🚀',
-        keywords: ['app', 'application', 'switch', app.name.toLowerCase(), app.slug.toLowerCase()],
+        keywords: ['app', 'application', 'switch', appTitle.toLowerCase(), app.name.toLowerCase()],
         action: () => {
           if (typeof selectApp === 'function') {
-            selectApp(app.slug);
+            selectApp(app.name);
           }
         }
       });
-      if (!app.isDefault && app.slug !== 'default') {
+      if (!app.isDefault && app.name !== 'default') {
         items.push({
-          id: `app-delete-${app.slug}`,
-          title: `Delete App: ${app.name}`,
-          description: `Permanently delete application ${app.name} (${app.slug}) and its database`,
+          id: `app-delete-${app.name}`,
+          title: `Delete App: ${appTitle}`,
+          description: `Permanently delete application ${appTitle} (${app.name}) and its database`,
           category: 'Applications',
           badge: 'DANGER',
           icon: '🗑️',
-          keywords: ['delete app', 'remove app', 'delete application', 'drop app', app.slug.toLowerCase(), app.name.toLowerCase()],
+          keywords: ['delete app', 'remove app', 'delete application', 'drop app', app.name.toLowerCase(), appTitle.toLowerCase()],
           action: () => {
             if (typeof promptDeleteApp === 'function') {
-              promptDeleteApp(app.slug, app.name);
+              promptDeleteApp(app.name, appTitle);
             }
           }
         });
@@ -389,9 +390,9 @@ function getAllCommandPaletteItems() {
       if (typeof openDocsWithApp === 'function') {
         openDocsWithApp();
       } else {
-        const slug = (typeof getActiveAppSlug === 'function')
-          ? getActiveAppSlug()
-          : (state?.activeApp?.slug || (typeof state?.activeApp === 'string' ? state.activeApp : 'default'));
+        const slug = (typeof getActiveAppName === 'function')
+          ? getActiveAppName()
+          : (state?.activeApp?.name || (typeof state?.activeApp === 'string' ? state.activeApp : 'default'));
         const app = slug && slug !== 'default' ? `?app=${encodeURIComponent(slug)}` : '';
         window.open(`/_/docs${app}`, '_blank');
       }

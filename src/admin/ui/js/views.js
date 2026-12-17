@@ -377,13 +377,13 @@
         if (sizeSubEl && metrics.database?.provider) {
           if (metrics.database.provider === 'postgres') {
             if (sizeLabelEl) sizeLabelEl.textContent = 'Schema Storage Size';
-            const schema = metrics.database.schemaName || (typeof state !== 'undefined' && state.activeApp?.slug ? `app_${state.activeApp.slug}` : 'public');
+            const schema = metrics.database.schemaName || (typeof state !== 'undefined' && state.activeApp?.name ? `app_${state.activeApp.name}` : 'public');
             const totalText = metrics.database.totalDatabaseSizeFormatted ? ` • DB: ${metrics.database.totalDatabaseSizeFormatted}` : '';
             sizeSubEl.textContent = `Schema: ${schema}${totalText}`;
             sizeSubEl.title = `Application-isolated storage in PostgreSQL schema '${schema}'${totalText}`;
           } else if (metrics.database.provider === 'mssql') {
             if (sizeLabelEl) sizeLabelEl.textContent = 'Schema Storage Size';
-            const schema = metrics.database.schemaName || (typeof state !== 'undefined' && state.activeApp?.slug ? `app_${state.activeApp.slug}` : 'dbo');
+            const schema = metrics.database.schemaName || (typeof state !== 'undefined' && state.activeApp?.name ? `app_${state.activeApp.name}` : 'dbo');
             const totalText = metrics.database.totalDatabaseSizeFormatted ? ` • DB: ${metrics.database.totalDatabaseSizeFormatted}` : '';
             sizeSubEl.textContent = `Schema: [${schema}]${totalText}`;
             sizeSubEl.title = `Application-isolated storage in SQL Server schema '[${schema}]'${totalText}`;
@@ -456,7 +456,7 @@
       }).catch(() => {});
 
       // Asynchronously load function vitals
-      const fnSlug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const fnSlug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const fnEndpoint = fnSlug && fnSlug !== 'default' ? `/api/apps/${fnSlug}/functions/stats` : '/api/functions/stats';
       api(fnEndpoint).then((stats) => {
         if (!stats) return;
@@ -476,7 +476,7 @@
       }).catch(() => {});
 
       // Asynchronously load flow vitals
-      const flowSlug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const flowSlug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const flowEndpoint = flowSlug && flowSlug !== 'default' ? `/api/apps/${flowSlug}/flows` : '/api/flows';
       api(flowEndpoint).then(async (flowsData) => {
         if (!flowsData) return;
@@ -503,7 +503,7 @@
       }).catch(() => {});
 
       // Asynchronously load queue vitals
-      const qSlug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const qSlug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const qEndpoint = qSlug && qSlug !== 'default' ? `/api/apps/${qSlug}/queues/stats` : '/api/queues/stats';
       api(qEndpoint).then((stats) => {
         if (!stats) return;
@@ -524,7 +524,7 @@
       }).catch(() => {});
 
       // Asynchronously load schedules vitals
-      const cronSlug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const cronSlug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const cronEndpoint = cronSlug && cronSlug !== 'default' ? `/api/apps/${cronSlug}/cron/stats` : '/api/cron/stats';
       api(cronEndpoint).then((stats) => {
         if (!stats) return;
@@ -544,7 +544,7 @@
       }).catch(() => {});
 
       // Asynchronously load API keys vitals
-      const apiKeySlug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const apiKeySlug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const apiKeyEndpoint = apiKeySlug && apiKeySlug !== 'default' ? `/api/apps/${apiKeySlug}/api-keys` : '/api/api-keys';
       api(apiKeyEndpoint).then((keysData) => {
         if (!keysData) return;

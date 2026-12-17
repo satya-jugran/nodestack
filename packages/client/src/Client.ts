@@ -48,7 +48,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   public readonly flows: FlowService;
   public readonly cron: CronService;
   public readonly logs: CallableLogService;
-  public readonly appSlug?: string;
+  public readonly appName?: string;
 
   private customFetch?: typeof fetch;
   private defaultHeaders: Record<string, string>;
@@ -65,7 +65,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.defaultHeaders = options.headers || {};
     this.defaultTimeout = options.timeout || 120000; // 2 minutes default
     this.chaosOptions = options.chaos ? { ...options.chaos } : null;
-    this.appSlug = options.app;
+    this.appName = options.app;
 
     this.files = new FileService(this);
     this.realtime = new RealtimeService(this, options.EventSource);
@@ -199,8 +199,8 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
       headers['Authorization'] = `Bearer ${this.authStore.token}`;
     }
 
-    if (this.appSlug && !headers['x-nodestack-app'] && !headers['X-NodeStack-App']) {
-      headers['x-nodestack-app'] = this.appSlug;
+    if (this.appName && !headers['x-nodestack-app'] && !headers['X-NodeStack-App']) {
+      headers['x-nodestack-app'] = this.appName;
     }
 
     // 2b. Inject Latency & Chaos simulation headers
@@ -358,7 +358,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
    * Inherits baseUrl, authStore, customFetch, defaultHeaders, and defaultTimeout.
    */
   public app<TAppCollections extends Record<string, any> = Record<string, RecordModel>>(
-    slug: string,
+    name: string,
     options: Partial<ClientOptions> = {}
   ): NodeStackClient<TAppCollections> {
     return new NodeStackClient<TAppCollections>(this.baseUrl, {
@@ -367,7 +367,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
       headers: { ...this.defaultHeaders, ...(options.headers || {}) },
       timeout: options.timeout !== undefined ? options.timeout : this.defaultTimeout,
       chaos: options.chaos !== undefined ? (options.chaos ? { ...options.chaos } : undefined) : (this.chaosOptions ? { ...this.chaosOptions } : undefined),
-      app: slug,
+      app: name,
       EventSource: options.EventSource || (this.realtime as any).customEventSource,
       logs: options.logs,
     });

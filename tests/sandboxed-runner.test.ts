@@ -10,7 +10,7 @@ describe('SandboxedRunner — Timeout and CPU Exhaustion Mitigation', () => {
     network: { fetch: {} as any },
     observability: { log: vi.fn(), metric: vi.fn() },
     context: {
-      app: { id: 'default', slug: 'default' },
+      app: { id: 'default', name: 'default' },
       env: {},
     },
   };

@@ -41,12 +41,12 @@ if (typeof window !== 'undefined') {
 }
 
 function getQueuesApiPrefix() {
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
   return slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/queues` : '/api/queues';
 }
 
 function getFunctionsApiPrefix() {
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
   return slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/functions` : '/api/functions';
 }
 
@@ -649,6 +649,7 @@ async function openCreateQueueDrawer(queueToEdit = null) {
 
   const isEdit = Boolean(queueToEdit && queueToEdit.name);
   const nameVal = isEdit ? queueToEdit.name : '';
+  const displayNameVal = isEdit ? (queueToEdit.displayName || queueToEdit.name || '') : '';
   const concurrencyVal = isEdit && queueToEdit.concurrency !== null && queueToEdit.concurrency !== undefined && queueToEdit.concurrency > 0 ? queueToEdit.concurrency : '';
   const strictOrderVal = isEdit ? Boolean(queueToEdit.strictOrder) : false;
   const defaultMaxAttempts = strictOrderVal ? 0 : 3;
@@ -693,7 +694,7 @@ async function openCreateQueueDrawer(queueToEdit = null) {
           <div class="drawer-section-title">1. Queue Identity & Worker Binding</div>
           <div class="drawer-card">
             <div class="form-group">
-              <label class="form-label" for="queue-input-name">Queue Name <span style="color:var(--accent-danger);">*</span></label>
+              <label class="form-label" for="queue-input-name">Queue Name (Canonical Key) <span style="color:var(--accent-danger);">*</span></label>
               <input
                 type="text"
                 id="queue-input-name"
@@ -703,8 +704,19 @@ async function openCreateQueueDrawer(queueToEdit = null) {
                 ${isEdit ? 'readonly style="opacity:0.7; cursor:not-allowed;"' : ''}
               />
               <div style="font-size: 11px; color: var(--text-muted);">
-                Alphanumeric, dashes, underscores, or colons (cannot start with <code>_system:</code>).
+                Lowercase letters, numbers, dashes, or underscores (no spaces or colons; immutable after creation).
               </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="queue-input-display-name">Display Name <span style="font-weight: 400; color: var(--text-muted);">(optional)</span></label>
+              <input
+                type="text"
+                id="queue-input-display-name"
+                class="form-input"
+                placeholder="e.g. Emails Outbox"
+                value="${escapeHtml(displayNameVal)}"
+              />
             </div>
 
             <div class="form-group">
@@ -851,6 +863,7 @@ function handleStrictOrderToggle(checked) {
 
 async function submitQueueForm() {
   const nameEl = document.getElementById('queue-input-name');
+  const displayNameEl = document.getElementById('queue-input-display-name');
   const targetFnEl = document.getElementById('queue-input-target-fn');
   const concEl = document.getElementById('queue-input-concurrency');
   const attemptsEl = document.getElementById('queue-input-max-attempts');
@@ -887,11 +900,13 @@ async function submitQueueForm() {
   }
 
   try {
+    const displayName = (displayNameEl?.value || '').trim();
     const prefix = getQueuesApiPrefix();
     await api(prefix, {
       method: 'POST',
       body: JSON.stringify({
         name,
+        ...(displayName ? { displayName } : {}),
         concurrency,
         maxAttempts,
         visibilityTimeoutSeconds,

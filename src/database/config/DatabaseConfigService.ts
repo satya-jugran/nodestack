@@ -21,7 +21,7 @@ export interface ConnectionTestResult {
 }
 
 export interface DatabaseStatus {
-  appSlug?: string;
+  appName?: string;
   provider: string;
   connected: boolean;
   latencyMs: number;
@@ -371,7 +371,7 @@ export class DatabaseConfigService {
     const provider = liveDialect || activeConfig.provider;
 
     return {
-      appSlug: cleanSlug,
+      appName: cleanSlug,
       provider,
       connected,
       latencyMs,

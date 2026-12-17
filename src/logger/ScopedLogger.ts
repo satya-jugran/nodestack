@@ -38,7 +38,7 @@ export class ScopedLogger {
         requestId: overrides.requestId || ctx?.requestId,
         authId: overrides.authId || ctx?.actorId,
         authCollection: overrides.authCollection || ctx?.actorCollection,
-        appSlug: overrides.appSlug || ctx?.appSlug,
+        appName: overrides.appName || ctx?.appName,
         data: meta !== undefined ? meta : overrides.data,
         ...overrides,
       },

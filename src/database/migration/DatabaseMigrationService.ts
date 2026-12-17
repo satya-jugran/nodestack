@@ -355,7 +355,7 @@ export class DatabaseMigrationService {
           sourceAppDriver,
           targetAppDriver,
           onProgress,
-          { appIndex: i, totalApps: appSlugs.length, appSlug: slug }
+          { appIndex: i, totalApps: appSlugs.length, appName: slug }
         );
         totalCollections += res.collectionsCount;
         totalRecords += res.recordsCount;
@@ -405,7 +405,7 @@ export class DatabaseMigrationService {
     sourceDriver: IDatabaseDriver,
     targetDriver: IDatabaseDriver,
     onProgress?: MigrationProgressCallback,
-    scopeContext?: { appIndex: number; totalApps: number; appSlug: string }
+    scopeContext?: { appIndex: number; totalApps: number; appName: string }
   ): Promise<{ collectionsCount: number; recordsCount: number }> {
     if (DatabaseMigrationService.isSameDriver(sourceDriver, targetDriver)) {
       throw new Error('Cannot migrate database to itself: source and target point to the same database.');
@@ -414,7 +414,7 @@ export class DatabaseMigrationService {
     onProgress?.({
       phase: 'system_migrations',
       percent: 3,
-      message: `Running system migrations on target schema (${scopeContext?.appSlug || 'default'})...`,
+      message: `Running system migrations on target schema (${scopeContext?.appName || 'default'})...`,
     });
 
     // 1. Ensure system tables exist on target

@@ -41,7 +41,7 @@ const STARTER_RECIPES = {
   starter: `// Serverless Function Starter
 export default async function(core, context) {
   const logger = core.observability.logger;
-  logger.log("Invoked function in app:", context.app.slug);
+  logger.log("Invoked function in app:", context.app.name);
   const name = context.request?.body?.name || "World";
   return {
     status: 200,
@@ -238,7 +238,7 @@ async function refreshFunctionsView() {
 
 async function loadFunctionStats() {
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const endpoint = slug && slug !== 'default' ? `/api/apps/${slug}/functions/stats` : '/api/functions/stats';
     const res = await api(endpoint);
     if (res) {
@@ -289,7 +289,7 @@ async function loadFunctionsList() {
   `;
 
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const endpoint = slug && slug !== 'default' ? `/api/apps/${slug}/functions` : '/api/functions';
     const list = await api(endpoint);
     functionsState.functions = Array.isArray(list) ? list : [];
@@ -338,7 +338,7 @@ function renderFunctionsTable(functions) {
     return;
   }
 
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
   const invokePrefix = slug && slug !== 'default' ? `/api/apps/${slug}/functions` : '/api/functions';
 
   const rows = functions.map(fn => {
@@ -425,7 +425,7 @@ function renderFunctionsTable(functions) {
 
 async function toggleFunctionEnabled(id, enabled) {
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const endpoint = slug && slug !== 'default' ? `/api/apps/${slug}/functions/${id}` : `/api/functions/${id}`;
     await api(endpoint, {
       method: 'PATCH',
@@ -502,7 +502,7 @@ async function confirmDeleteFunction(id, name, force = false) {
     btn.textContent = force ? 'Force Deleting...' : 'Deleting...';
   }
 
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
   const basePath = slug && slug !== 'default' ? `/api/apps/${slug}/functions/${id}` : `/api/functions/${id}`;
   const endpoint = force ? `${basePath}?force=true` : basePath;
 
@@ -618,7 +618,7 @@ async function loadFunctionLogs(page = 1) {
   `;
 
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const baseUrl = slug && slug !== 'default' ? `/api/apps/${slug}/functions/logs` : '/api/functions/logs';
     const params = new URLSearchParams({
       page: String(page),
@@ -764,7 +764,7 @@ async function viewLogPayload(logId) {
 
   if (!log) {
     try {
-      const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const baseUrl = slug && slug !== 'default' ? `/api/apps/${slug}/functions/logs` : '/api/functions/logs';
       const res = await api(`${baseUrl}?perPage=100`);
       if (res && res.items) {
@@ -899,7 +899,7 @@ async function confirmClearAllLogs() {
     btn.textContent = 'Clearing...';
   }
   try {
-    const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+    const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
     const endpoint = slug && slug !== 'default' ? `/api/apps/${slug}/functions/logs` : '/api/functions/logs';
     await api(endpoint, { method: 'DELETE' });
     closeClearLogsModal();

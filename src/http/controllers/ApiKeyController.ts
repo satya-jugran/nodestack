@@ -107,11 +107,11 @@ export class ApiKeyController extends BaseController {
     const body = (req.body as any) || {};
     const keyId = (req.params as any)?.id || body.keyId;
     const appScope = (req as any)?.appScope;
-    const appSlug = (req.params as any)?.appId || appScope?.app?.slug || appScope?.app?.id;
+    const appName = (req.params as any)?.appId || appScope?.app?.name || appScope?.app?.id;
     const result = await service.simulate({
       ...body,
       keyId,
-      appSlug: appSlug && appSlug !== 'default' ? appSlug : body.appSlug,
+      appName: appName && appName !== 'default' ? appName : body.appName,
     });
     this.ok(reply, result);
   }

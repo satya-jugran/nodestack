@@ -1644,8 +1644,8 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
 
     it('should start queue lifecycle for non-default apps and expose job error and claimToken', async () => {
       const subAppScope = await app.apps.create({
-        slug: 'sub-tenant-queue-app',
-        name: 'Sub Tenant Queue App',
+        name: 'sub-tenant-queue-app',
+        displayName: 'Sub Tenant Queue App',
       });
 
       expect(subAppScope.queue).toBeDefined();

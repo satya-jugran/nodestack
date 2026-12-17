@@ -511,8 +511,9 @@ function renderAuthView() {
 
   const activeApp = (typeof state !== 'undefined' && state.activeApp) || {
     id: 'app_default',
-    slug: 'default',
-    name: 'Default App',
+    name: 'default',
+    displayName: 'Default App',
+    environment: 'development',
     isDefault: true,
     authMode: 'local',
   };
@@ -545,7 +546,7 @@ function renderAuthView() {
       ? rolesState.roles.length
       : 0;
 
-  const appSlug = activeApp.slug || activeApp.id || 'default';
+  const appName = activeApp.name || activeApp.id || 'default';
   const modePillHtml =
     activeMode === 'external_oidc'
       ? '<span class="badge app-switcher-auth-pill is-oidc">External OIDC</span>'
@@ -563,7 +564,7 @@ function renderAuthView() {
   container.innerHTML = `
     <div class="auth-page-shell">
       <div class="audit-subtabs-bar" style="flex-wrap: wrap; justify-content: space-between; margin-bottom: 1.25rem;">
-        <div style="display: flex; align-items: center; gap: 8px;" role="tablist" aria-label="Authentication sections">
+        <div style="display: flex; align-items: center; gap: 8px;" role="tablist" aria-label="IAM sections">
           <button
             type="button"
             role="tab"
@@ -616,7 +617,7 @@ function renderAuthView() {
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <span style="font-size: 12px; color: var(--text-muted);">App:</span>
-          <strong style="font-size: 12.5px; color: var(--text-heading); font-family: var(--font-mono);">${escapeHtml(appSlug)}</strong>
+          <strong style="font-size: 12.5px; color: var(--text-heading); font-family: var(--font-mono);">${escapeHtml(appName)}</strong>
           ${modePillHtml}
         </div>
       </div>
@@ -636,7 +637,7 @@ function renderAuthView() {
                 Identity &amp; OIDC Provider
               </h2>
               <p>
-                Configure how <strong style="color: var(--accent-primary); font-family: var(--font-mono);">${escapeHtml(activeApp.name || appSlug)}</strong> authenticates incoming user and machine tokens.
+                Configure how <strong style="color: var(--accent-primary); font-family: var(--font-mono);">${escapeHtml(activeApp.displayName || appName)}</strong> authenticates incoming user and machine tokens.
               </p>
             </div>
           </div>
@@ -670,7 +671,7 @@ function renderAuthView() {
 
                 <div>
                   <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px;">Discovery Endpoint</div>
-                  <code class="auth-ref-code">GET /api/auth/config<br>x-nodestack-app: ${escapeHtml(appSlug)}</code>
+                  <code class="auth-ref-code">GET /api/auth/config<br>x-nodestack-app: ${escapeHtml(appName)}</code>
                 </div>
 
                 <div>
@@ -707,11 +708,12 @@ async function handleAuthPageSave(event) {
 
   const activeApp = (typeof state !== 'undefined' && state.activeApp) || {
     id: 'app_default',
-    slug: 'default',
-    name: 'Default App',
+    name: 'default',
+    displayName: 'Default App',
+    environment: 'development',
     isDefault: true,
   };
-  const targetSlug = activeApp.slug || activeApp.id || 'default';
+  const targetSlug = activeApp.name || activeApp.id || 'default';
 
   const authPayload = collectAppAuthPayload('auth-page', activeApp);
   if (!authPayload.ok) {

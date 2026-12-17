@@ -26,8 +26,8 @@
         path === '/api/health' ||
         path === '/api/settings';
 
-      if (!isGlobalEndpoint && !options.skipAppHeader && !headers['x-nodestack-app'] && state.activeApp && state.activeApp.slug) {
-        headers['x-nodestack-app'] = state.activeApp.slug;
+      if (!isGlobalEndpoint && !options.skipAppHeader && !headers['x-nodestack-app'] && state.activeApp && state.activeApp.name) {
+        headers['x-nodestack-app'] = state.activeApp.name;
       }
 
       const res = await fetch(path, { ...options, headers });
@@ -69,9 +69,9 @@
           (errorMsg.includes('Application ') || errorMsg.includes('application ')) &&
           errorMsg.includes('not found');
 
-        if (isAppNotFoundError && state.activeApp && state.activeApp.slug !== 'default') {
-          console.warn(`[NodeStack] Active app '${state.activeApp.slug}' not found on server. Resetting to default app.`);
-          state.activeApp = { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
+        if (isAppNotFoundError && state.activeApp && state.activeApp.name !== 'default') {
+          console.warn(`[NodeStack] Active app '${state.activeApp.name}' not found on server. Resetting to default app.`);
+          state.activeApp = { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
           try {
             localStorage.setItem('nodestack_active_app', JSON.stringify(state.activeApp));
           } catch {}

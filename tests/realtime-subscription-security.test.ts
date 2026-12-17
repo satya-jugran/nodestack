@@ -79,8 +79,8 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
 
     // Create a second app for cross-app isolation testing
     await app.apps.registry.createApp({
-      name: 'Tenant App A',
-      slug: 'tenant-a',
+      name: 'tenant-a',
+      displayName: 'Tenant App A',
     });
   });
 

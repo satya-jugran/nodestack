@@ -307,8 +307,8 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
           Authorization: `Bearer ${superToken}`,
         },
         body: JSON.stringify({
-          name: 'Tenant Alpha App',
-          slug: 'tenant-alpha',
+          name: 'tenant-alpha',
+          displayName: 'Tenant Alpha App',
         }),
       });
       expect(createAppRes.status).toBe(201);

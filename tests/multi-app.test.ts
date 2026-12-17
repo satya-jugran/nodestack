@@ -82,7 +82,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       const apps = await client.apps.getList();
       expect(apps.length).toBeGreaterThanOrEqual(1);
 
-      const defaultApp = apps.find((a) => a.slug === 'default');
+      const defaultApp = apps.find((a) => a.name === 'default');
       expect(defaultApp).toBeDefined();
       expect(defaultApp?.isDefault).toBe(true);
 
@@ -95,52 +95,53 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
 
     it('should create new applications with isolated databases and storage', async () => {
       const shopApp = await client.apps.create({
-        name: 'E-Commerce MVP',
-        slug: 'ecommerce',
+        name: 'ecommerce',
+        displayName: 'E-Commerce MVP',
         description: 'Online store application',
       });
 
       expect(shopApp.id).toBeDefined();
-      expect(shopApp.slug).toBe('ecommerce');
-      expect(shopApp.name).toBe('E-Commerce MVP');
+      expect(shopApp.name).toBe('ecommerce');
+      expect(shopApp.displayName).toBe('E-Commerce MVP');
+      expect(shopApp.environment).toBe('development');
       expect(shopApp.isDefault).toBe(false);
 
       const blogApp = await client.apps.create({
-        name: 'Company Blog',
-        slug: 'blog',
+        name: 'blog',
+        displayName: 'Company Blog',
         description: 'Publishing platform',
       });
 
-      expect(blogApp.slug).toBe('blog');
+      expect(blogApp.name).toBe('blog');
 
       // Verify directories created
       expect(fs.existsSync(path.join(testDir, 'apps', 'ecommerce', 'data.db'))).toBe(true);
       expect(fs.existsSync(path.join(testDir, 'apps', 'blog', 'data.db'))).toBe(true);
 
       const allApps = await client.apps.getList();
-      expect(allApps.map((a) => a.slug)).toContain('default');
-      expect(allApps.map((a) => a.slug)).toContain('ecommerce');
-      expect(allApps.map((a) => a.slug)).toContain('blog');
+      expect(allApps.map((a) => a.name)).toContain('default');
+      expect(allApps.map((a) => a.name)).toContain('ecommerce');
+      expect(allApps.map((a) => a.name)).toContain('blog');
     });
 
     it('should update application metadata', async () => {
       const updated = await client.apps.update('ecommerce', {
-        name: 'Super E-Commerce MVP',
+        displayName: 'Super E-Commerce MVP',
         description: 'Updated store description',
       });
 
-      expect(updated.name).toBe('Super E-Commerce MVP');
+      expect(updated.displayName).toBe('Super E-Commerce MVP');
       expect(updated.description).toBe('Updated store description');
 
       const fetched = await client.apps.getOne('ecommerce');
-      expect(fetched.name).toBe('Super E-Commerce MVP');
+      expect(fetched.displayName).toBe('Super E-Commerce MVP');
     });
 
-    it('should prevent creating an app with duplicate slug', async () => {
+    it('should prevent creating an app with duplicate name', async () => {
       await expect(
         client.apps.create({
-          name: 'Another E-Commerce',
-          slug: 'ecommerce',
+          name: 'ecommerce',
+          displayName: 'Another E-Commerce',
         })
       ).rejects.toThrow();
     });
@@ -417,8 +418,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     it('should delete an application and clean up its resources', async () => {
       // Create a temporary app to delete
       await client.apps.create({
-        name: 'Temporary Sandbox',
-        slug: 'sandbox',
+        name: 'sandbox',
+        displayName: 'Temporary Sandbox',
       });
 
       expect(fs.existsSync(path.join(testDir, 'apps', 'sandbox'))).toBe(true);
@@ -428,7 +429,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
 
       // Verify removed from list
       const apps = await client.apps.getList();
-      expect(apps.find((a) => a.slug === 'sandbox')).toBeUndefined();
+      expect(apps.find((a) => a.name === 'sandbox')).toBeUndefined();
 
       // Subsequent access to sandbox should 404
       await expect(client.app('sandbox').collections.getList()).rejects.toThrow();
@@ -437,8 +438,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     it('should dispose realtime service and disconnect active SSE clients when an app is deleted', async () => {
       // Create an app
       await client.apps.create({
-        name: 'Realtime Disposal Test',
-        slug: 'realtime-dispose-app',
+        name: 'realtime-dispose-app',
+        displayName: 'Realtime Disposal Test',
       });
       const scope = server.apps.get('realtime-dispose-app');
       expect(scope).toBeDefined();
@@ -891,8 +892,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
 
       // 2. Create a new app 'store'
       const storeScope = await stack.apps.create({
-        name: 'Store App',
-        slug: 'store',
+        name: 'store',
+        displayName: 'Store App',
       });
 
       // 3. Verify 'store' DOES NOT share the customDefaultDriver
@@ -936,9 +937,9 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
         dataDir: customTestDir,
         appName: 'Driver Factory Stack',
         driverFactory: (app, defaultDbPath) => {
-          const appDbFile = path.join(customTestDir, `factory_${app.slug}.db`);
+          const appDbFile = path.join(customTestDir, `factory_${app.name}.db`);
           const driver = new NodeSqliteDriver(appDbFile);
-          factoryDrivers[app.slug] = driver;
+          factoryDrivers[app.name] = driver;
           return driver;
         },
       });
@@ -948,8 +949,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
 
       // Create app 'micro'
       const microScope = await stack.apps.create({
-        name: 'Micro App',
-        slug: 'micro',
+        name: 'micro',
+        displayName: 'Micro App',
       });
 
       expect(factoryDrivers['micro']).toBeDefined();
@@ -1269,8 +1270,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     it('should separate isSuperAdmin from app-scoped isAdmin and deny tenant API keys access to host-level endpoints', async () => {
       // 1. Create a tenant app 'tenant-corp'
       await client.apps.create({
-        name: 'Tenant Corporation',
-        slug: 'tenant-corp',
+        name: 'tenant-corp',
+        displayName: 'Tenant Corporation',
       });
 
       const tenantScope = server.apps.get('tenant-corp');
@@ -1328,8 +1329,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           'x-nodestack-app': 'tenant-corp',
         },
         body: JSON.stringify({
-          name: 'Attacker Rogue App',
-          slug: 'attacker-app',
+          name: 'attacker-app',
+          displayName: 'Attacker Rogue App',
         }),
       });
       expect(createAppRes.status).toBe(403);
@@ -1389,7 +1390,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       });
       expect(superListAppsRes.status).toBe(200);
       const superListJson = await superListAppsRes.json();
-      expect(superListJson.items.some((a: any) => a.slug === 'tenant-corp')).toBe(true);
+      expect(superListJson.items.some((a: any) => a.name === 'tenant-corp')).toBe(true);
 
       const superDbStatusRes = await fetch(`http://127.0.0.1:${port}/api/system/database/status`, {
         headers: {
@@ -1449,8 +1450,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           'x-nodestack-app': 'tenant-corp',
         },
         body: JSON.stringify({
-          name: 'JWT Rogue App',
-          slug: 'jwt-rogue-app',
+          name: 'jwt-rogue-app',
+          displayName: 'JWT Rogue App',
         }),
       });
       expect(jwtCreateApp.status).toBe(401);

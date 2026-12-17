@@ -24,7 +24,7 @@ export class AppService extends BaseService {
   }
 
   /**
-   * Retrieves a single application by ID or slug.
+   * Retrieves a single application by ID or canonical name.
    */
   public async getOne(appId: string): Promise<AppModel> {
     return this.send<AppModel>(`/api/apps/${encodeURIComponent(appId)}`, {
@@ -53,7 +53,7 @@ export class AppService extends BaseService {
   }
 
   /**
-   * Deletes an application by ID or slug.
+   * Deletes an application by ID or canonical name.
    */
   public async delete(appId: string): Promise<boolean> {
     await this.send<void>(`/api/apps/${encodeURIComponent(appId)}`, {

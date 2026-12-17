@@ -22,13 +22,13 @@ if (typeof window !== 'undefined') {
 
 function getDesignerFlowsApiBase() {
   if (typeof getFlowsApiBase === 'function') return getFlowsApiBase();
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : (typeof state !== 'undefined' && state?.activeApp?.slug ? state.activeApp.slug : 'default');
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : (typeof state !== 'undefined' && state?.activeApp?.name ? state.activeApp.name : 'default');
   return slug && slug !== 'default' ? `/api/apps/${slug}/flows` : '/api/flows';
 }
 
 function getDesignerFunctionsApiBase() {
   if (typeof getFunctionsApiBase === 'function') return getFunctionsApiBase();
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : (typeof state !== 'undefined' && state?.activeApp?.slug ? state.activeApp.slug : 'default');
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : (typeof state !== 'undefined' && state?.activeApp?.name ? state.activeApp.name : 'default');
   return slug && slug !== 'default' ? `/api/apps/${slug}/functions` : '/api/functions';
 }
 
@@ -133,7 +133,7 @@ function renderTriggerConfigHtml(flow) {
 
   if (triggerType === 'http') {
     const base = getDesignerFlowsApiBase();
-    const endpointPath = `${base}/${flow.id}/execute`;
+    const endpointPath = `${base}/${flow.name || flow.id}/execute`;
     return `
       <span style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; color: var(--text-muted);">
         Endpoint:
@@ -218,7 +218,7 @@ function updateFlowCronPreview() {
       return;
     }
     try {
-      const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
+      const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : 'default';
       const url = slug && slug !== 'default' ? `/api/apps/${slug}/cron/preview` : '/api/cron/preview';
       const res = await api(url, {
         method: 'POST',
@@ -242,6 +242,7 @@ function updateFlowCronPreview() {
 function renderFlowDesignerWorkbench(flow) {
   const container = document.getElementById('page-view-flows') || document.getElementById('main-body');
   if (!container || !flow) return;
+  const isProd = typeof isActiveAppProduction === 'function' && isActiveAppProduction();
 
   container.innerHTML = `
     <div class="flows-container">
@@ -254,10 +255,23 @@ function renderFlowDesignerWorkbench(flow) {
           <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
             <input
               type="text"
+              id="flow-edit-display-name"
+              class="flow-field-input"
+              value="${escapeHtml(flow.displayName || flow.name || '')}"
+              placeholder="Flow Display Name"
+              title="Display Name (always editable)"
+              style="font-weight: 700; font-size: 1rem; width: 200px;"
+              onchange="updateFlowMeta('displayName', this.value)"
+            />
+            <input
+              type="text"
               id="flow-edit-name"
               class="flow-field-input"
-              value="${escapeHtml(flow.name)}"
-              style="font-weight: 700; font-size: 1rem; width: 210px;"
+              value="${escapeHtml(flow.name || '')}"
+              placeholder="canonical-name"
+              title="${isProd ? 'Canonical Name (Locked in Production)' : 'Canonical Name (URL/scope identifier)'}"
+              ${isProd ? 'disabled' : ''}
+              style="font-family: var(--font-mono, monospace); font-size: 0.78rem; width: 165px; ${isProd ? 'opacity: 0.65; cursor: not-allowed;' : ''}"
               onchange="updateFlowMeta('name', this.value)"
             />
             ${flow.id ? `<code style="font-size: 11px; color: var(--text-muted); background: var(--bg-card); border: 1px solid var(--border-subtle); padding: 3px 6px; border-radius: 4px;" title="Unique Flow ID">id: ${escapeHtml(flow.id)}</code>` : ''}
@@ -1108,18 +1122,22 @@ async function saveFlowChanges(options = {}) {
 
   try {
     const base = getDesignerFlowsApiBase();
+    const isProd = typeof isActiveAppProduction === 'function' && isActiveAppProduction();
+    const origName = flowsState.activeFlowForEdit?.name || '';
+    const patchBody = {
+      displayName: flow.displayName || flow.name,
+      ...(!isProd && flow.name && flow.name !== origName ? { name: flow.name } : {}),
+      description: flow.description,
+      triggerType: flow.triggerType,
+      eventTrigger: flow.triggerType === 'event' ? (flow.eventTrigger || null) : null,
+      cronSchedule: flow.triggerType === 'cron' ? (flow.cronSchedule || null) : null,
+      cronTimezone: flow.triggerType === 'cron' ? (flow.cronTimezone || 'UTC') : 'UTC',
+      maxConcurrentExecutions: flow.maxConcurrentExecutions ?? null,
+      definition: flow.definition,
+    };
     const updated = await api(`${base}/${flow.id}`, {
       method: 'PATCH',
-      body: JSON.stringify({
-        name: flow.name,
-        description: flow.description,
-        triggerType: flow.triggerType,
-        eventTrigger: flow.triggerType === 'event' ? (flow.eventTrigger || null) : null,
-        cronSchedule: flow.triggerType === 'cron' ? (flow.cronSchedule || null) : null,
-        cronTimezone: flow.triggerType === 'cron' ? (flow.cronTimezone || 'UTC') : 'UTC',
-        maxConcurrentExecutions: flow.maxConcurrentExecutions ?? null,
-        definition: flow.definition,
-      }),
+      body: JSON.stringify(patchBody),
     });
     flowsState.activeFlowForEdit = updated;
     designerState.activeFlow = JSON.parse(JSON.stringify(updated));

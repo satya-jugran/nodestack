@@ -8,7 +8,7 @@ import { RealtimeService } from '../realtime/RealtimeService';
 import { CollectionModel } from '../schema/models/Collection';
 import { SchemaField } from '../schema/models/Field';
 import { FakerEngine, FakerContext, GeneratedFilePayload } from './FakerEngine';
-import { ValidationError, NotFoundError, AppError } from '../core/errors/AppError';
+import { ValidationError, NotFoundError, AppError, ForbiddenError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
 import { RecordValidator } from './RecordValidator';
 
@@ -26,13 +26,18 @@ export interface MockGenerateResult {
 }
 
 export class MockDataService {
+  private isProduction?: () => boolean;
+
   constructor(
     private db: DatabaseService,
     private schemaService: SchemaService,
     private fileStorageService: FileStorageService,
     private eventBus: EventBus,
-    private realtimeService: RealtimeService
-  ) {}
+    private realtimeService: RealtimeService,
+    options?: { isProduction?: () => boolean }
+  ) {
+    this.isProduction = options?.isProduction;
+  }
 
   /**
    * Generates mock records for a given collection.
@@ -44,6 +49,12 @@ export class MockDataService {
     httpContext?: any,
     visitedCollections: Set<string> = new Set()
   ): Promise<MockGenerateResult> {
+    if (this.isProduction?.()) {
+      throw new ForbiddenError(
+        'Mock data generation is disabled while the application is in production mode.',
+        { code: 'PRODUCTION_MOCK_DISABLED' }
+      );
+    }
     const col = await this.schemaService.getCollectionOrThrow(collectionName);
     if (col.system || col.name.startsWith('_')) {
       throw new Error(`Mock data generation is not allowed for system collection '${col.name}'`);

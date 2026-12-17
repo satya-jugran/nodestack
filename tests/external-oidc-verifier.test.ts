@@ -14,8 +14,9 @@ function makeApp(overrides: Partial<AppModel> = {}): AppModel {
   const now = new Date().toISOString();
   return {
     id: 'app_test_1',
-    name: 'Test App',
-    slug: 'test-app',
+    name: 'test-app',
+    displayName: 'Test App',
+    environment: 'development',
     description: '',
     icon: 'cube',
     isDefault: false,

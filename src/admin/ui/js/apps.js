@@ -14,21 +14,21 @@ async function fetchApps() {
       ? new URLSearchParams(window.location.search || '').get('app')
       : null;
 
-    if (urlAppParam && state.apps.some(a => a.slug === urlAppParam || a.id === urlAppParam || (urlAppParam === 'default' && a.isDefault))) {
-      const matched = state.apps.find(a => a.slug === urlAppParam || a.id === urlAppParam || (urlAppParam === 'default' && a.isDefault));
+    if (urlAppParam && state.apps.some(a => a.name === urlAppParam || a.id === urlAppParam || (urlAppParam === 'default' && a.isDefault))) {
+      const matched = state.apps.find(a => a.name === urlAppParam || a.id === urlAppParam || (urlAppParam === 'default' && a.isDefault));
       state.activeApp = matched;
       try {
         localStorage.setItem('nodestack_active_app', JSON.stringify(matched));
       } catch {}
-    } else if (!state.activeApp || !state.apps.some(a => a.slug === state.activeApp.slug || a.id === state.activeApp.id)) {
-      const defaultApp = state.apps.find(a => a.isDefault) || state.apps[0] || { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
+    } else if (!state.activeApp || !state.apps.some(a => a.name === state.activeApp.name || a.id === state.activeApp.id)) {
+      const defaultApp = state.apps.find(a => a.isDefault) || state.apps[0] || { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
       state.activeApp = defaultApp;
       try {
         localStorage.setItem('nodestack_active_app', JSON.stringify(defaultApp));
       } catch {}
     } else {
-      // Sync latest properties (name, stats)
-      const fresh = state.apps.find(a => a.slug === state.activeApp.slug || a.id === state.activeApp.id);
+      // Sync latest properties (name, displayName, environment, stats)
+      const fresh = state.apps.find(a => a.name === state.activeApp.name || a.id === state.activeApp.id);
       if (fresh) {
         state.activeApp = fresh;
       }
@@ -39,7 +39,7 @@ async function fetchApps() {
     console.warn('[NodeStack] fetchApps error:', err);
     // If apps endpoint fails or active app was not found, fallback to default
     if (!state.activeApp || (err && (err.status === 404 || err.message?.includes('Application ')))) {
-      state.activeApp = { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
+      state.activeApp = { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
       try {
         localStorage.setItem('nodestack_active_app', JSON.stringify(state.activeApp));
       } catch {}
@@ -48,33 +48,36 @@ async function fetchApps() {
   }
 }
 
+function renderEnvBadgeHtml(env) {
+  const isProd = env === 'production';
+  if (isProd) {
+    return `<span class="badge app-env-pill is-prod" style="font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(239, 68, 68, 0.14); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35);">PROD</span>`;
+  }
+  return `<span class="badge app-env-pill is-dev" style="font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--bg-subtle, rgba(100,116,139,0.12)); color: var(--text-muted); border: 1px solid var(--border-subtle);">DEV</span>`;
+}
+
 function updateAppSwitcherUI() {
   const labelEl = document.getElementById('app-switcher-label');
   const iconEl = document.getElementById('app-switcher-icon');
-  const authPillEl = document.getElementById('app-switcher-auth-badge');
+  const envPillEl = document.getElementById('app-switcher-env-badge');
   const itemsContainer = document.getElementById('app-switcher-items');
 
   if (labelEl && state.activeApp) {
-    labelEl.textContent = state.activeApp.name || 'Default App';
+    labelEl.textContent = state.activeApp.displayName || state.activeApp.name || 'Default App';
   }
   if (iconEl && state.activeApp) {
     iconEl.textContent = state.activeApp.isDefault ? '⚡' : '🚀';
   }
-  if (authPillEl) {
-    const activeMode = state.activeApp?.authMode || 'local';
-    if (activeMode === 'external_oidc') {
-      authPillEl.textContent = 'OIDC';
-      authPillEl.className = 'badge app-switcher-auth-pill is-oidc';
-      authPillEl.style.display = 'inline-flex';
-    } else if (activeMode === 'hybrid') {
-      authPillEl.textContent = 'Hybrid';
-      authPillEl.className = 'badge app-switcher-auth-pill is-hybrid';
-      authPillEl.style.display = 'inline-flex';
-    } else {
-      authPillEl.textContent = '';
-      authPillEl.className = 'badge app-switcher-auth-pill';
-      authPillEl.style.display = 'none';
-    }
+  if (envPillEl) {
+    const isProd = state.activeApp?.environment === 'production';
+    envPillEl.textContent = isProd ? 'PROD' : 'DEV';
+    envPillEl.className = `badge app-switcher-env-pill ${isProd ? 'is-prod' : 'is-dev'}`;
+    envPillEl.style.background = isProd ? 'rgba(239, 68, 68, 0.14)' : 'var(--bg-subtle, rgba(100,116,139,0.12))';
+    envPillEl.style.color = isProd ? '#ef4444' : 'var(--text-muted)';
+    envPillEl.style.border = isProd ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid var(--border-subtle)';
+    envPillEl.title = isProd
+      ? 'Production mode: resource names are immutable and mock data generation is disabled'
+      : 'Development mode: resource names can be renamed and mock data generation is enabled';
   }
 
   updateDocsLinks();
@@ -86,20 +89,23 @@ function updateAppSwitcherUI() {
 
   const apps = Array.isArray(state.apps) && state.apps.length > 0
     ? state.apps
-    : (state.activeApp ? [state.activeApp] : [{ id: 'app_default', slug: 'default', name: 'Default App', isDefault: true }]);
+    : (state.activeApp ? [state.activeApp] : [{ id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true }]);
 
   itemsContainer.innerHTML = apps.map(app => {
-    const isActive = state.activeApp && (state.activeApp.slug === app.slug || state.activeApp.id === app.id);
-    const isDefault = Boolean(app.isDefault || app.slug === 'default');
+    const appKey = app.name || app.id;
+    const appTitle = app.displayName || app.name || 'Default App';
+    const isActive = state.activeApp && (state.activeApp.name === app.name || state.activeApp.id === app.id);
+    const isDefault = Boolean(app.isDefault || app.name === 'default');
 
     return `
       <div 
         class="app-switcher-item ${isActive ? 'active' : ''}" 
-        onclick="selectApp('${escapeHtml(app.slug)}')"
+        onclick="selectApp('${escapeHtml(appKey)}')"
       >
         <div class="app-switcher-item-left">
           <span>${isDefault ? '⚡' : '🚀'}</span>
-          <span class="app-switcher-item-name">${escapeHtml(app.name)}</span>
+          <span class="app-switcher-item-name">${escapeHtml(appTitle)}</span>
+          ${renderEnvBadgeHtml(app.environment || 'development')}
           ${isDefault ? '<span class="badge app-switcher-default-badge">default</span>' : ''}
         </div>
         <div class="app-switcher-item-right">
@@ -107,10 +113,10 @@ function updateAppSwitcherUI() {
           <button 
             type="button" 
             class="btn-edit-app" 
-            title="Configure '${escapeHtml(app.name)}' settings" 
-            aria-label="Configure ${escapeHtml(app.name)} settings"
-            data-app-slug="${escapeHtml(app.slug)}" 
-            onclick="event.stopPropagation(); openEditAppModal(this.getAttribute('data-app-slug'))"
+            title="Configure '${escapeHtml(appTitle)}' settings" 
+            aria-label="Configure ${escapeHtml(appTitle)} settings"
+            data-app-name="${escapeHtml(appKey)}" 
+            onclick="event.stopPropagation(); openEditAppModal(this.getAttribute('data-app-name'))"
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3"></circle>
@@ -121,9 +127,9 @@ function updateAppSwitcherUI() {
             <button 
               type="button" 
               class="btn-delete-app" 
-              title="Delete application '${escapeHtml(app.name)}'" 
-              aria-label="Delete application ${escapeHtml(app.name)}"
-              data-app-slug="${escapeHtml(app.slug)}" data-app-name="${escapeHtml(app.name)}" onclick="event.stopPropagation(); promptDeleteApp(this.getAttribute('data-app-slug'), this.getAttribute('data-app-name'))"
+              title="Delete application '${escapeHtml(appTitle)}'" 
+              aria-label="Delete application ${escapeHtml(appTitle)}"
+              data-app-name="${escapeHtml(appKey)}" data-app-display-name="${escapeHtml(appTitle)}" onclick="event.stopPropagation(); promptDeleteApp(this.getAttribute('data-app-name'), this.getAttribute('data-app-display-name'))"
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="3 6 5 6 21 6"></polyline>
@@ -167,19 +173,19 @@ function closeAppSwitcher() {
   if (menu) menu.style.display = 'none';
 }
 
-async function selectApp(slugOrId) {
-  const app = (state.apps || []).find(a => a.slug === slugOrId || a.id === slugOrId);
+async function selectApp(nameOrId) {
+  const app = (state.apps || []).find(a => a.name === nameOrId || a.id === nameOrId);
   if (!app) return;
 
   if (
-    state.activeApp?.slug !== app.slug &&
+    state.activeApp?.name !== app.name &&
     state.activeNav === 'view-designer' &&
     typeof isViewDesignerDirty === 'function' &&
     isViewDesignerDirty()
   ) {
     closeAppSwitcher();
     if (typeof confirmLeaveViewDesigner === 'function') {
-      confirmLeaveViewDesigner(() => selectApp(slugOrId));
+      confirmLeaveViewDesigner(() => selectApp(nameOrId));
       return;
     }
   }
@@ -190,7 +196,7 @@ async function selectApp(slugOrId) {
   closeAppSwitcher();
 
   if (typeof toast === 'function') {
-    toast(`Active App: ${app.name}`, 'info');
+    toast(`Active App: ${app.displayName || app.name}`, 'info');
   }
 
   // Refresh active context
@@ -360,7 +366,7 @@ async function selectApp(slugOrId) {
         renderPluginView(pluginItem);
       }
     }
-    updateDocsLinks(app.slug);
+    updateDocsLinks(app.name);
     if (typeof window !== 'undefined' && window.location) {
       updateUrl(window.location.pathname, true);
     }
@@ -371,18 +377,41 @@ async function selectApp(slugOrId) {
   }
 }
 
-function getActiveAppSlug() {
+function getActiveAppName() {
   if (typeof state === 'undefined' || !state.activeApp) return 'default';
   if (typeof state.activeApp === 'string') return state.activeApp;
-  return state.activeApp.slug || state.activeApp.id || 'default';
+  return state.activeApp.name || state.activeApp.id || 'default';
 }
-window.getActiveAppSlug = getActiveAppSlug;
+window.getActiveAppName = getActiveAppName;
 
-function updateDocsLinks(appSlug) {
-  const slug = (typeof appSlug === 'string' && appSlug)
-    ? appSlug
-    : getActiveAppSlug();
-  const docsUrl = slug && slug !== 'default' ? `/_/docs?app=${encodeURIComponent(slug)}` : '/_/docs';
+function isActiveAppProduction() {
+  return Boolean(typeof state !== 'undefined' && state?.activeApp?.environment === 'production');
+}
+window.isActiveAppProduction = isActiveAppProduction;
+
+function previewAppName(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return '';
+  const normalized = input
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '');
+  let key = normalized;
+  if (!key) {
+    key = 'app';
+  } else if (!/^[a-z]/.test(key)) {
+    key = `app-${key}`;
+  }
+  return key.slice(0, 63).replace(/[-_]+$/g, '') || 'app';
+}
+
+function updateDocsLinks(appName) {
+  const name = (typeof appName === 'string' && appName)
+    ? appName
+    : getActiveAppName();
+  const docsUrl = name && name !== 'default' ? `/_/docs?app=${encodeURIComponent(name)}` : '/_/docs';
   const navDocs = document.getElementById('nav-docs');
   if (navDocs) navDocs.href = docsUrl;
   const pluginDocs = document.getElementById('plugin-docs-link');
@@ -392,8 +421,8 @@ window.updateDocsLinks = updateDocsLinks;
 
 function openDocsWithApp(e) {
   if (e && typeof e.preventDefault === 'function') e.preventDefault();
-  const slug = getActiveAppSlug();
-  const url = slug && slug !== 'default' ? `/_/docs?app=${encodeURIComponent(slug)}` : '/_/docs';
+  const name = getActiveAppName();
+  const url = name && name !== 'default' ? `/_/docs?app=${encodeURIComponent(name)}` : '/_/docs';
   window.open(url, '_blank');
 }
 window.openDocsWithApp = openDocsWithApp;
@@ -413,31 +442,40 @@ function openCreateAppModal() {
         <form onsubmit="handleCreateAppSubmit(event)" style="display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0;">
           <div class="modal-body">
             <div class="form-group">
-              <label class="form-label" for="new-app-name">Application Name *</label>
+              <label class="form-label" for="new-app-display-name">Display Name *</label>
               <input 
                 type="text" 
-                id="new-app-name" 
+                id="new-app-display-name" 
                 class="form-input" 
                 placeholder="e.g. SaaS CRM Launchpad" 
                 required 
-                oninput="handleAppNameInput(this.value)"
+                oninput="handleAppDisplayNameInput(this.value)"
               />
             </div>
 
             <div class="form-group">
-              <label class="form-label" for="new-app-slug">Application Slug (URL identifier) *</label>
+              <label class="form-label" for="new-app-name">Name <span style="font-weight: 400; color: var(--text-muted);">(URL &amp; API identifier, optional)</span></label>
               <input 
                 type="text" 
-                id="new-app-slug" 
+                id="new-app-name" 
                 class="form-input" 
                 placeholder="e.g. saas-crm" 
-                required 
+                data-edited=""
                 autocorrect="off"
                 autocapitalize="none"
                 spellcheck="false"
-                oninput="this.dataset.manuallyEdited='true'"
+                oninput="this.dataset.edited = this.value.trim() ? '1' : '';"
                 style="font-family: var(--font-mono, monospace);"
               />
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Immutable once created. Leave blank to auto-derive from Display Name.</div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="new-app-environment">Environment</label>
+              <select id="new-app-environment" class="form-select">
+                <option value="development" selected>Development</option>
+                <option value="production">Production</option>
+              </select>
             </div>
 
             <div class="form-group">
@@ -465,7 +503,7 @@ function openCreateAppModal() {
             </div>
 
             <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 0.25rem;">
-              New apps default to Local authentication. You can enable External OIDC or Hybrid mode anytime under <strong>Authentication</strong>.
+              New apps default to Local authentication. You can enable External OIDC or Hybrid mode anytime under <strong>IAM</strong>.
             </div>
           </div>
 
@@ -479,14 +517,15 @@ function openCreateAppModal() {
   `;
 
   setTimeout(() => {
-    document.getElementById('new-app-name')?.focus();
+    document.getElementById('new-app-display-name')?.focus();
   }, 50);
 }
 
-function handleAppNameInput(val) {
-  const slugInput = document.getElementById('new-app-slug');
-  if (slugInput && !slugInput.dataset.manuallyEdited) {
-    slugInput.value = val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+function handleAppDisplayNameInput(val) {
+  const nameInput = document.getElementById('new-app-name');
+  if (nameInput && !nameInput.dataset.edited) {
+    const preview = previewAppName(val);
+    nameInput.placeholder = preview ? `Auto: ${preview}` : 'e.g. saas-crm';
   }
 }
 
@@ -497,13 +536,17 @@ function closeCreateAppModal() {
 
 async function handleCreateAppSubmit(event) {
   event.preventDefault();
-  const name = document.getElementById('new-app-name')?.value?.trim();
-  const slug = document.getElementById('new-app-slug')?.value?.trim();
+  const displayName = document.getElementById('new-app-display-name')?.value?.trim();
+  const nameInput = document.getElementById('new-app-name');
+  const name = nameInput && nameInput.dataset.edited === '1' && nameInput.value.trim()
+    ? nameInput.value.trim()
+    : undefined;
+  const environment = document.getElementById('new-app-environment')?.value || 'development';
   const description = document.getElementById('new-app-desc')?.value?.trim();
   const template = document.getElementById('new-app-template')?.value?.trim();
   const submitBtn = document.getElementById('btn-submit-create-app');
 
-  if (!name || !slug) return;
+  if (!displayName && !name) return;
 
   if (submitBtn) {
     submitBtn.disabled = true;
@@ -513,16 +556,22 @@ async function handleCreateAppSubmit(event) {
   try {
     const created = await api('/api/apps', {
       method: 'POST',
-      body: JSON.stringify({ name, slug, description, template }),
+      body: JSON.stringify({
+        displayName,
+        ...(name ? { name } : {}),
+        environment,
+        description,
+        template,
+      }),
     });
 
     closeCreateAppModal();
     if (typeof toast === 'function') {
-      toast(`Application '${created.name}' created!`, 'success');
+      toast(`Application '${created.displayName || created.name}' created!`, 'success');
     }
 
     await fetchApps();
-    await selectApp(created.slug || created.id);
+    await selectApp(created.name || created.id);
   } catch (err) {
     if (typeof toast === 'function') {
       toast('Failed to create application: ' + err.message, 'error');
@@ -535,10 +584,10 @@ async function handleCreateAppSubmit(event) {
   }
 }
 
-async function openAppAuthenticationFromModal(slugOrId) {
+async function openAppAuthenticationFromModal(nameOrId) {
   closeEditAppModal();
-  if (slugOrId && (!state.activeApp || (state.activeApp.slug !== slugOrId && state.activeApp.id !== slugOrId))) {
-    await selectApp(slugOrId);
+  if (nameOrId && (!state.activeApp || (state.activeApp.name !== nameOrId && state.activeApp.id !== nameOrId))) {
+    await selectApp(nameOrId);
   }
   if (typeof authState !== 'undefined') {
     authState.subTab = 'identity';
@@ -548,46 +597,96 @@ async function openAppAuthenticationFromModal(slugOrId) {
   }
 }
 
-function openEditAppModal(slugOrId) {
+function handleEditAppEnvironmentChange(originalEnv, nextEnv) {
+  const warnBox = document.getElementById('edit-app-downgrade-confirm-box');
+  const confirmCheck = document.getElementById('edit-app-downgrade-confirm');
+  if (!warnBox) return;
+  const isDowngrade = originalEnv === 'production' && nextEnv === 'development';
+  warnBox.style.display = isDowngrade ? 'block' : 'none';
+  if (confirmCheck) {
+    confirmCheck.required = isDowngrade;
+    if (!isDowngrade) confirmCheck.checked = false;
+  }
+}
+window.handleEditAppEnvironmentChange = handleEditAppEnvironmentChange;
+
+function openEditAppModal(nameOrId) {
   closeAppSwitcher();
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
 
-  const targetSlug = slugOrId || getActiveAppSlug();
+  const targetName = nameOrId || getActiveAppName();
   const app =
-    (Array.isArray(state.apps) ? state.apps.find((a) => a.slug === targetSlug || a.id === targetSlug) : null) ||
-    (state.activeApp && (state.activeApp.slug === targetSlug || state.activeApp.id === targetSlug) ? state.activeApp : null);
+    (Array.isArray(state.apps) ? state.apps.find((a) => a.name === targetName || a.id === targetName) : null) ||
+    (state.activeApp && (state.activeApp.name === targetName || state.activeApp.id === targetName) ? state.activeApp : null);
 
   if (!app) {
     if (typeof toast === 'function') {
-      toast(`Application '${targetSlug}' not found`, 'error');
+      toast(`Application '${targetName}' not found`, 'error');
     }
     return;
   }
 
-  const targetKey = app.slug || app.id || targetSlug;
+  const targetKey = app.name || app.id || targetName;
+  const currentEnv = app.environment === 'production' ? 'production' : 'development';
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeEditAppModal()">
-      <div class="modal" style="max-width: 500px;">
+      <div class="modal" style="max-width: 520px;">
         <div class="modal-header">
           <div style="display: flex; align-items: center; gap: 8px;">
             <h2 class="modal-title">App Settings</h2>
-            <span class="badge" style="font-family: var(--font-mono, monospace); font-size: 11px;">${escapeHtml(app.slug)}</span>
+            <span class="badge" style="font-family: var(--font-mono, monospace); font-size: 11px;">${escapeHtml(app.name)}</span>
+            ${renderEnvBadgeHtml(currentEnv)}
           </div>
           <button type="button" class="btn btn-secondary btn-sm" onclick="closeEditAppModal()">✕</button>
         </div>
         <form id="edit-app-form" style="display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0;">
           <div class="modal-body">
             <div class="form-group">
-              <label class="form-label" for="edit-app-name">Application Name *</label>
+              <label class="form-label" for="edit-app-display-name">Display Name *</label>
               <input
                 type="text"
-                id="edit-app-name"
+                id="edit-app-display-name"
                 class="form-input"
-                value="${escapeHtml(app.name || '')}"
+                value="${escapeHtml(app.displayName || app.name || '')}"
                 required
               />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="edit-app-name-readonly">Name <span style="font-weight: 400; color: var(--text-muted);">(immutable URL &amp; API identifier)</span></label>
+              <input
+                type="text"
+                id="edit-app-name-readonly"
+                class="form-input"
+                value="${escapeHtml(app.name || '')}"
+                disabled
+                style="font-family: var(--font-mono, monospace); opacity: 0.72;"
+              />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="edit-app-environment">Environment <span style="font-weight: 400; color: var(--text-muted);">(Super-Admin only)</span></label>
+              <select
+                id="edit-app-environment"
+                class="form-select"
+                data-original-env="${escapeHtml(currentEnv)}"
+                onchange="handleEditAppEnvironmentChange(this.dataset.originalEnv, this.value)"
+              >
+                <option value="development" ${currentEnv === 'development' ? 'selected' : ''}>Development</option>
+                <option value="production" ${currentEnv === 'production' ? 'selected' : ''}>Production</option>
+              </select>
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                Production mode locks canonical resource <code>name</code> renames (Collections, Functions, Flows, Crons) to prevent breaking API URLs and external OIDC scopes, and disables mock data generation.
+              </div>
+              <div id="edit-app-downgrade-confirm-box" style="display: none; margin-top: 8px; padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); font-size: 12px;">
+                <div style="font-weight: 600; color: #ef4444; margin-bottom: 6px;">Confirm switch from Production to Development</div>
+                <label style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 11.5px; color: var(--text-main);">
+                  <input type="checkbox" id="edit-app-downgrade-confirm" style="margin-top: 2px;" />
+                  <span>I understand this unlocks resource identifier renames and mock data generation for <strong>${escapeHtml(app.name)}</strong>.</span>
+                </label>
+              </div>
             </div>
 
             <div class="form-group">
@@ -606,8 +705,8 @@ function openEditAppModal(slugOrId) {
                 <div style="font-weight: 600; color: var(--text-heading);">Authentication &amp; OIDC</div>
                 <div style="font-size: 11px; color: var(--text-muted);">Current mode: <strong>${escapeHtml(app.authMode || 'local')}</strong></div>
               </div>
-              <button type="button" class="btn btn-secondary btn-sm" data-app-slug="${escapeHtml(targetKey)}" onclick="openAppAuthenticationFromModal(this.getAttribute('data-app-slug'))">
-                Open Authentication →
+              <button type="button" class="btn btn-secondary btn-sm" data-app-name="${escapeHtml(targetKey)}" onclick="openAppAuthenticationFromModal(this.getAttribute('data-app-name'))">
+                Open IAM →
               </button>
             </div>
           </div>
@@ -627,7 +726,7 @@ function openEditAppModal(slugOrId) {
   }
 
   setTimeout(() => {
-    document.getElementById('edit-app-name')?.focus();
+    document.getElementById('edit-app-display-name')?.focus();
   }, 50);
 }
 
@@ -636,17 +735,28 @@ function closeEditAppModal() {
   if (modalRoot) modalRoot.innerHTML = '';
 }
 
-async function handleEditAppSubmit(event, slugOrId) {
+async function handleEditAppSubmit(event, nameOrId) {
   event.preventDefault();
-  const nameInput = document.getElementById('edit-app-name');
+  const displayNameInput = document.getElementById('edit-app-display-name');
+  const envSelect = document.getElementById('edit-app-environment');
+  const downgradeConfirm = document.getElementById('edit-app-downgrade-confirm');
   const descInput = document.getElementById('edit-app-desc');
   const submitBtn = document.getElementById('btn-submit-edit-app');
 
-  const name = nameInput?.value?.trim();
+  const displayName = displayNameInput?.value?.trim();
+  const environment = envSelect?.value || 'development';
+  const originalEnv = envSelect?.dataset?.originalEnv || 'development';
   const description = descInput?.value?.trim() || '';
 
-  if (!name) {
-    nameInput?.focus();
+  if (!displayName) {
+    displayNameInput?.focus();
+    return;
+  }
+
+  if (originalEnv === 'production' && environment === 'development' && downgradeConfirm && !downgradeConfirm.checked) {
+    if (typeof toast === 'function') {
+      toast('Please confirm switching from Production to Development.', 'warning');
+    }
     return;
   }
 
@@ -656,17 +766,17 @@ async function handleEditAppSubmit(event, slugOrId) {
   }
 
   try {
-    const updated = await api('/api/apps/' + encodeURIComponent(slugOrId), {
+    const updated = await api('/api/apps/' + encodeURIComponent(nameOrId), {
       method: 'PATCH',
-      body: JSON.stringify({ name, description }),
+      body: JSON.stringify({ displayName, environment, description }),
     });
 
     closeEditAppModal();
     if (typeof toast === 'function') {
-      toast(`Saved settings for '${updated?.name || name}'`, 'success');
+      toast(`Saved settings for '${updated?.displayName || displayName}'`, 'success');
     }
 
-    if (state.activeApp && (state.activeApp.slug === slugOrId || state.activeApp.id === slugOrId) && updated) {
+    if (state.activeApp && (state.activeApp.name === nameOrId || state.activeApp.id === nameOrId) && updated) {
       state.activeApp = updated;
       try {
         localStorage.setItem('nodestack_active_app', JSON.stringify(updated));
@@ -675,6 +785,21 @@ async function handleEditAppSubmit(event, slugOrId) {
 
     await fetchApps();
     updateAppSwitcherUI();
+    if (state.activeNav === 'collection') {
+      if (state.collectionTab === 'schema' && typeof renderSchemaView === 'function') {
+        renderSchemaView();
+      } else if (typeof renderRecordsView === 'function') {
+        renderRecordsView();
+      }
+    } else if (state.activeNav === 'view-designer' && typeof renderViewDesigner === 'function') {
+      renderViewDesigner();
+    } else if (state.activeNav === 'functions' && typeof functionsState !== 'undefined' && functionsState?.currentView === 'editor' && functionsState?.activeFunctionForEdit && typeof renderFunctionEditorView === 'function') {
+      renderFunctionEditorView(functionsState.activeFunctionForEdit);
+    } else if (state.activeNav === 'flows' && typeof flowsState !== 'undefined' && flowsState?.currentView === 'designer' && typeof designerState !== 'undefined' && designerState?.activeFlow && typeof renderFlowDesignerWorkbench === 'function') {
+      renderFlowDesignerWorkbench(designerState.activeFlow);
+    } else if (state.activeNav === 'schedules' && typeof cronState !== 'undefined' && cronState?.activeScheduleForEdit && typeof renderScheduleDrawer === 'function') {
+      renderScheduleDrawer();
+    }
   } catch (err) {
     if (typeof toast === 'function') {
       toast('Failed to update application: ' + (err.message || String(err)), 'error');
@@ -687,10 +812,11 @@ async function handleEditAppSubmit(event, slugOrId) {
   }
 }
 
-function promptDeleteApp(slug, name) {
+function promptDeleteApp(name, displayName) {
   closeAppSwitcher();
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
+  const label = displayName || name;
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeDeleteAppModal()">
@@ -704,7 +830,7 @@ function promptDeleteApp(slug, name) {
         </div>
         <div class="modal-body" style="padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem;">
           <p style="font-size: 13px; color: var(--text-main); line-height: 1.5; margin: 0;">
-            Are you sure you want to permanently delete application <strong style="color: var(--text-heading); font-family: var(--font-mono);">${escapeHtml(name)}</strong> (<code style="font-size: 12px; color: var(--accent-primary);">${escapeHtml(slug)}</code>)?
+            Are you sure you want to permanently delete application <strong style="color: var(--text-heading); font-family: var(--font-mono);">${escapeHtml(label)}</strong> (<code style="font-size: 12px; color: var(--accent-primary);">${escapeHtml(name)}</code>)?
           </p>
           <div style="background: var(--accent-danger-subtle); border: 1px solid var(--accent-danger); border-radius: 6px; padding: 0.75rem; font-size: 12px; color: var(--text-main); line-height: 1.45;">
             <strong style="color: var(--accent-danger);">Warning:</strong> This will permanently delete its SQLite database, files in storage, and schema collections. This action cannot be undone.
@@ -722,7 +848,7 @@ function promptDeleteApp(slug, name) {
 
   const confirmBtn = document.getElementById('btn-confirm-delete-app');
   if (confirmBtn) {
-    confirmBtn.addEventListener('click', () => submitDeleteApp(slug, name));
+    confirmBtn.addEventListener('click', () => submitDeleteApp(name, label));
   }
 
   setTimeout(() => {
@@ -735,7 +861,7 @@ function closeDeleteAppModal() {
   if (modalRoot) modalRoot.innerHTML = '';
 }
 
-async function submitDeleteApp(slug, name) {
+async function submitDeleteApp(name, displayName) {
   const btn = document.getElementById('btn-confirm-delete-app');
   if (btn) {
     btn.disabled = true;
@@ -746,26 +872,26 @@ async function submitDeleteApp(slug, name) {
   }
 
   try {
-    await api('/api/apps/' + encodeURIComponent(slug), {
+    await api('/api/apps/' + encodeURIComponent(name), {
       method: 'DELETE',
     });
 
     closeDeleteAppModal();
     if (typeof toast === 'function') {
-      toast(`Application '${name}' deleted successfully`, 'success');
+      toast(`Application '${displayName || name}' deleted successfully`, 'success');
     }
 
-    const isActiveDeleted = state.activeApp && (state.activeApp.slug === slug || state.activeApp.id === slug);
+    const isActiveDeleted = state.activeApp && (state.activeApp.name === name || state.activeApp.id === name);
 
     await fetchApps();
 
     if (isActiveDeleted) {
-      const defaultApp = (state.apps && state.apps.find(a => a.isDefault || a.slug === 'default')) || { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true };
+      const defaultApp = (state.apps && state.apps.find(a => a.isDefault || a.name === 'default')) || { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true };
       state.activeApp = defaultApp;
       try {
         localStorage.setItem('nodestack_active_app', JSON.stringify(defaultApp));
       } catch {}
-      await selectApp(defaultApp.slug || defaultApp.id);
+      await selectApp(defaultApp.name || defaultApp.id);
     }
   } catch (err) {
     if (typeof toast === 'function') {

@@ -47,13 +47,13 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       const apps = await server.apps.list();
       expect(apps.length).toBeGreaterThanOrEqual(2);
 
-      const defaultApp = apps.find((a) => a.slug === 'default');
+      const defaultApp = apps.find((a) => a.name === 'default');
       expect(defaultApp).toBeDefined();
       expect(defaultApp?.isDefault).toBe(true);
 
-      const demoApp = apps.find((a) => a.slug === 'ecommerce-demo');
+      const demoApp = apps.find((a) => a.name === 'ecommerce-demo');
       expect(demoApp).toBeDefined();
-      expect(demoApp?.name).toBe('E-Commerce Demo');
+      expect(demoApp?.displayName).toBe('E-Commerce Demo');
       expect(demoApp?.isDefault).toBe(false);
 
       const demoDir = path.join(testDir, 'apps', 'ecommerce-demo');
@@ -75,7 +75,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       await server.apps.delete('ecommerce-demo');
       expect(server.apps.has('ecommerce-demo')).toBe(false);
       const appsAfterDelete = await server.apps.list();
-      expect(appsAfterDelete.some((a) => a.slug === 'ecommerce-demo')).toBe(false);
+      expect(appsAfterDelete.some((a) => a.name === 'ecommerce-demo')).toBe(false);
 
       // 3. Re-running demo initialization idempotently restores the deleted application
       const restoredScope = await server.apps.ensureDemoAppInitialized(true);
@@ -83,9 +83,9 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       expect(server.apps.has('ecommerce-demo')).toBe(true);
 
       const appsAfterRestore = await server.apps.list();
-      const restoredApp = appsAfterRestore.find((a) => a.slug === 'ecommerce-demo');
+      const restoredApp = appsAfterRestore.find((a) => a.name === 'ecommerce-demo');
       expect(restoredApp).toBeDefined();
-      expect(restoredApp?.name).toBe('E-Commerce Demo');
+      expect(restoredApp?.displayName).toBe('E-Commerce Demo');
 
       // Verify restored scope has collections, catalog products, and baseline snapshot
       const restoredCollections = restoredScope!.schema.getAllCollections();
@@ -157,10 +157,10 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
       // Simulate an older or partially initialized demo scope that already has products
       // but where a flow, function, or baseline snapshot is missing
-      const flow = await scope.flows.getFlowByName('OrderFulfillmentFlow');
+      const flow = await scope.flows.getFlowByName('order-fulfillment-flow');
       expect(flow).toBeDefined();
       await scope.flows.deleteFlow(flow!.id);
-      expect(await scope.flows.getFlowByName('OrderFulfillmentFlow')).toBeNull();
+      expect(await scope.flows.getFlowByName('order-fulfillment-flow')).toBeNull();
 
       const fn = await scope.functions.getFunctionByName('validate-order');
       expect(fn).toBeDefined();
@@ -174,7 +174,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       await server.apps.ensureDemoAppInitialized(true);
 
       // Verify that missing flow, function, and baseline snapshot were repaired
-      expect(await scope.flows.getFlowByName('OrderFulfillmentFlow')).not.toBeNull();
+      expect(await scope.flows.getFlowByName('order-fulfillment-flow')).not.toBeNull();
       expect(await scope.functions.getFunctionByName('validate-order')).not.toBeNull();
       expect(scope.snapshots.hasSnapshot()).toBe(true);
       const repairedSnapshots = await scope.snapshots.listSnapshots();
@@ -333,22 +333,22 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       const flows = await scope.flows.getAllFlows();
       const flowNames = flows.map((f) => f.name);
 
-      expect(flowNames).toContain('OrderFulfillmentFlow');
-      expect(flowNames).toContain('CheckoutPromotionFlow');
+      expect(flowNames).toContain('order-fulfillment-flow');
+      expect(flowNames).toContain('checkout-promotion-flow');
 
-      const fulfillment = await scope.flows.getFlowByName('OrderFulfillmentFlow');
+      const fulfillment = await scope.flows.getFlowByName('order-fulfillment-flow');
       expect(fulfillment).toBeDefined();
       expect(fulfillment?.triggerType).toBe('event');
       expect(fulfillment?.eventTrigger).toBe('orders:create');
 
-      const promo = await scope.flows.getFlowByName('CheckoutPromotionFlow');
+      const promo = await scope.flows.getFlowByName('checkout-promotion-flow');
       expect(promo).toBeDefined();
       expect(promo?.triggerType).toBe('http');
     });
 
     it('should execute CheckoutPromotionFlow state machine and unlock gift tier for high-value carts', async () => {
       const scope = server.apps.get('ecommerce-demo');
-      const execution = await scope.flows.executeFlow('CheckoutPromotionFlow', {
+      const execution = await scope.flows.executeFlow('checkout-promotion-flow', {
         cartTotal: 175,
         couponCode: 'SAVE20',
       }, undefined, { wait: true });
@@ -399,7 +399,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
       // 3. Wait for background async flow execution to complete
       let executionFinished = false;
-      const flow = await scope.flows.getFlowByName('OrderFulfillmentFlow');
+      const flow = await scope.flows.getFlowByName('order-fulfillment-flow');
       expect(flow).toBeDefined();
 
       for (let attempt = 0; attempt < 25; attempt++) {
@@ -453,7 +453,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       // Authenticate initial admin
       await client.admins.createInitial('admin@nodestack.dev', 'AdminDemoPass123!');
 
-      const res = await client.flows.execute('CheckoutPromotionFlow', {
+      const res = await client.flows.execute('checkout-promotion-flow', {
         cartTotal: 220,
         couponCode: 'WELCOME10',
       }, { wait: true });
@@ -468,7 +468,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       // Clear any admin auth token to simulate unauthenticated / customer client
       client.authStore.clear();
 
-      const res = await client.flows.execute('CheckoutPromotionFlow', {
+      const res = await client.flows.execute('checkout-promotion-flow', {
         cartTotal: 180,
         couponCode: 'SAVE20',
       }, { wait: true });
@@ -483,7 +483,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       client.authStore.clear();
 
       await expect(
-        client.flows.execute('OrderFulfillmentFlow', {}, { wait: true })
+        client.flows.execute('order-fulfillment-flow', {}, { wait: true })
       ).rejects.toThrow(/requires admin credentials/);
     });
 
@@ -775,7 +775,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
       expect(order.id).toBeDefined();
 
-      const flow = await scope.flows.getFlowByName('OrderFulfillmentFlow');
+      const flow = await scope.flows.getFlowByName('order-fulfillment-flow');
       let finished = false;
       for (let attempt = 0; attempt < 25; attempt++) {
         await new Promise((r) => setTimeout(r, 200));

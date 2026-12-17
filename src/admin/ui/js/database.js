@@ -17,10 +17,10 @@ let databaseState = {
 
 async function fetchDatabaseStatus(forceResetProvider = false) {
   try {
-    const slug = (typeof state !== 'undefined' && state?.activeApp?.slug) ? state.activeApp.slug : 'default';
-    const res = await api(`/api/system/database/status?app=${encodeURIComponent(slug)}`);
+    const appName = (typeof state !== 'undefined' && state?.activeApp?.name) ? state.activeApp.name : 'default';
+    const res = await api(`/api/system/database/status?app=${encodeURIComponent(appName)}`);
     if (res && res.provider) {
-      const isDifferentApp = databaseState.status?.appSlug && databaseState.status.appSlug !== res.appSlug;
+      const isDifferentApp = databaseState.status?.appName && databaseState.status.appName !== res.appName;
       databaseState.status = res;
       if (forceResetProvider || isDifferentApp || !databaseState.selectedProvider) {
         databaseState.selectedProvider = (res.provider || 'sqlite').toLowerCase();
@@ -145,10 +145,10 @@ function renderDatabaseView() {
   const container = document.getElementById('page-view-database') || document.getElementById('main-body');
   if (!container) return;
 
-  const currentAppSlug = (typeof state !== 'undefined' && state?.activeApp?.slug) ? state.activeApp.slug : 'default';
+  const currentAppName = (typeof state !== 'undefined' && state?.activeApp?.name) ? state.activeApp.name : 'default';
 
   // If status is not yet loaded or belongs to a different application, trigger a refresh
-  if (!databaseState.status || (databaseState.status.appSlug && databaseState.status.appSlug !== currentAppSlug)) {
+  if (!databaseState.status || (databaseState.status.appName && databaseState.status.appName !== currentAppName)) {
     if (!databaseState.isLoadingStatus) {
       databaseState.isLoadingStatus = true;
       fetchDatabaseStatus(true).then(() => {
@@ -167,7 +167,7 @@ function renderDatabaseView() {
     connected: true,
     latencyMs: 1,
     availableProviders: ['sqlite', 'postgres', 'mssql'],
-    appSlug: currentAppSlug,
+    appName: currentAppName,
   };
 
   const activeProvider = (status.provider || 'sqlite').toLowerCase();
@@ -206,7 +206,7 @@ function renderDatabaseView() {
             <p style="font-size: 11.5px; color: var(--text-muted); margin: 2px 0 0 0; line-height: 1.4;">
               Active: <strong style="color: var(--text-heading);">${labelMap[activeProvider] || activeProvider}</strong>
               <span style="opacity: 0.4; margin: 0 4px;">•</span>
-              Application: <strong style="color: var(--accent-primary); font-family: var(--font-mono);">${state.activeApp?.name || 'Default App'} (${state.activeApp?.slug || 'default'})</strong>
+              Application: <strong style="color: var(--accent-primary); font-family: var(--font-mono);">${state.activeApp?.displayName || state.activeApp?.name || 'Default App'} (${state.activeApp?.name || 'default'})</strong>
             </p>
           </div>
         </div>
@@ -845,8 +845,8 @@ function renderConfirmSwitchStep(activeProvider, targetProvider) {
   };
   const fromLabel = labelMap[activeProvider] || activeProvider;
   const toLabel = labelMap[targetProvider] || targetProvider;
-  const activeAppSlug = state.activeApp?.slug || 'default';
-  const activeAppName = state.activeApp?.name || 'Default App';
+  const activeAppSlug = state.activeApp?.name || 'default';
+  const activeAppName = state.activeApp?.displayName || state.activeApp?.name || 'Default App';
   const isTargetSqlite = targetProvider === 'sqlite';
   const isMigrate = Boolean(databaseState.migrateData);
   const isConsentValid = !isMigrate || (databaseState.confirmText || '').trim().toLowerCase() === 'migrate';
@@ -1061,7 +1061,7 @@ async function executeDatabaseSwitch() {
         config,
         migrateData,
         confirmText: databaseState.confirmText || '',
-        appSlug: state.activeApp?.slug || 'default',
+        appName: state.activeApp?.name || 'default',
       }),
     });
 

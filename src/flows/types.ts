@@ -129,8 +129,10 @@ export interface FlowDefinition {
 
 export interface FlowConfig {
   id: string;
+  /** Canonical URL, scope, and resourceId identifier */
   name: string;
-  slug: string;
+  /** Human-readable display label (always editable) */
+  displayName: string;
   resourceId?: string;
   description?: string;
   enabled: boolean;
@@ -146,9 +148,10 @@ export interface FlowConfig {
   updated: string;
 }
 
-export type CreateFlowDto = Omit<FlowConfig, 'id' | 'slug' | 'resourceId' | 'created' | 'updated'> & {
+export type CreateFlowDto = Omit<FlowConfig, 'id' | 'name' | 'displayName' | 'resourceId' | 'created' | 'updated'> & {
   id?: string;
-  slug?: string;
+  name?: string;
+  displayName?: string;
 };
 
 export type UpdateFlowDto = Partial<Omit<FlowConfig, 'id' | 'resourceId' | 'created' | 'updated'>>;

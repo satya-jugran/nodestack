@@ -573,7 +573,21 @@
     }
 
     async function deleteRecord(id) {
-      if (!confirm(`Are you sure you want to delete record '${id}'?`)) return;
+      const safeId = typeof escapeHtml === 'function' ? escapeHtml(id) : id;
+      const confirmed = typeof showConfirmDialog === 'function'
+        ? await showConfirmDialog({
+            title: 'Delete Record',
+            message: `Are you sure you want to delete record <code>${safeId}</code>?`,
+            messageText: `Are you sure you want to delete record '${id}'?`,
+            warning: 'This action cannot be undone. The record and any attached files will be permanently removed.',
+            warningType: 'danger',
+            confirmText: 'Delete Record',
+            cancelText: 'Cancel',
+            variant: 'danger',
+            icon: '⚠️',
+          })
+        : confirm(`Are you sure you want to delete record '${id}'?`);
+      if (!confirmed) return;
       try {
         await api(`/api/collections/${state.activeCollection.name}/records/${id}`, {
           method: 'DELETE',
@@ -1856,6 +1870,10 @@
     }
 
     function openMockDataModal() {
+      if (typeof isActiveAppProduction === 'function' && isActiveAppProduction()) {
+        toast('Mock data generation is disabled while the application is in Production mode.', 'warning');
+        return;
+      }
       const col = state.activeCollection;
       if (!col) return;
       if (col.system) {

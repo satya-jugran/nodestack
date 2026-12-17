@@ -203,7 +203,7 @@ export function registerApiKeysCommands(program: Command): void {
           resource: options.resource,
           action: options.action,
           clientIp: options.ip,
-          appSlug: effectiveAppSlug,
+          appName: effectiveAppSlug,
         });
         if (options.json) {
           console.log(JSON.stringify(result, null, 2));

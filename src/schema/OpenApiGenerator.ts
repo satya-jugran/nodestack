@@ -7,8 +7,8 @@ export interface OpenApiGeneratorOptions {
   version?: string;
   description?: string;
   serverUrl?: string;
-  appSlug?: string;
   appName?: string;
+  appDisplayName?: string;
 }
 
 export class OpenApiGenerator {
@@ -56,8 +56,8 @@ export class OpenApiGenerator {
       options.description ||
       'Interactive OpenAPI 3.0 specification for NodeStack backend. Dynamically generated from collection schemas.';
     const serverUrl = options.serverUrl || '/';
-    const isScoped = Boolean(options.appSlug && options.appSlug !== 'default');
-    const apiPrefix = isScoped ? `/api/apps/${options.appSlug}` : '/api';
+    const isScoped = Boolean(options.appName && options.appName !== 'default');
+    const apiPrefix = isScoped ? `/api/apps/${options.appName}` : '/api';
 
     // Filter out internal system tables (prefixed with '_' or system: true, excluding public auth 'users')
     const publicCollections = collections.filter(
@@ -228,7 +228,7 @@ export class OpenApiGenerator {
         message: { type: 'string', nullable: true },
         traceId: { type: 'string', nullable: true },
         requestId: { type: 'string', nullable: true },
-        appSlug: { type: 'string', nullable: true },
+        appName: { type: 'string', nullable: true },
         method: { type: 'string', example: 'GET' },
         url: { type: 'string', example: '/api/health' },
         status: { type: 'integer', example: 200 },
@@ -2139,8 +2139,8 @@ export class OpenApiGenerator {
       servers: [
         {
           url: serverUrl,
-          description: options.appSlug && options.appSlug !== 'default'
-            ? `${options.appName || options.appSlug} Server`
+          description: options.appName && options.appName !== 'default'
+            ? `${options.appDisplayName || options.appName} Server`
             : 'NodeStack Server',
         },
       ],

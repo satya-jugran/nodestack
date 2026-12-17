@@ -2,9 +2,11 @@ import { QueueConfig, QueueMessage } from '../types';
 
 export function mapRowToQueue(row: any): QueueConfig {
   const isSystem = Boolean(row.isSystem) || Boolean(row.name && row.name.startsWith('_system:'));
+  const displayName = String(row.displayName || '').trim() || row.name;
   return {
     id: row.id ? String(row.id) : '',
     name: row.name,
+    displayName,
     concurrency: Number(row.concurrency ?? 0),
     visibilityTimeoutSeconds: Number(row.visibilityTimeoutSeconds ?? 30),
     maxAttempts: Number(row.maxAttempts ?? 3),

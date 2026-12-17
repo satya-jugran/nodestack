@@ -19,12 +19,12 @@ import type {
 /**
  * Service for managing Unified Access Control (PoLP Resource Access Switchboard),
  * Canonical Scope Catalog, Access Simulation, Local Auth Roles, and Local User Permissions (Admin only).
- * Automatically respects the client's configured `app` slug.
+ * Automatically respects the client's configured `app` name.
  */
 export class AccessService extends BaseService {
   private get authPrefix(): string {
-    return this.client.appSlug
-      ? `/api/apps/${encodeURIComponent(this.client.appSlug)}/auth`
+    return this.client.appName
+      ? `/api/apps/${encodeURIComponent(this.client.appName)}/auth`
       : '/api/auth';
   }
 

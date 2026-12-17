@@ -277,7 +277,7 @@ function updateAnalyticsUI(data) {
   const kpiDbModeBadge = document.getElementById('kpi-db-mode-badge');
   if (kpiDbWal) {
     if (provider === 'postgres') {
-      const schema = data.database?.schemaName || (typeof state !== 'undefined' && state.activeApp?.slug ? `app_${state.activeApp.slug}` : 'public');
+      const schema = data.database?.schemaName || (typeof state !== 'undefined' && state.activeApp?.name ? `app_${state.activeApp.name}` : 'public');
       const totalText = data.database?.totalDatabaseSizeFormatted ? ` • DB: ${data.database.totalDatabaseSizeFormatted}` : '';
       kpiDbWal.textContent = `Schema: ${schema}${totalText}`;
       if (kpiDbModeBadge) {
@@ -285,7 +285,7 @@ function updateAnalyticsUI(data) {
         kpiDbModeBadge.className = 'badge badge-success';
       }
     } else if (provider === 'mssql') {
-      const schema = data.database?.schemaName || (typeof state !== 'undefined' && state.activeApp?.slug ? `app_${state.activeApp.slug}` : 'dbo');
+      const schema = data.database?.schemaName || (typeof state !== 'undefined' && state.activeApp?.name ? `app_${state.activeApp.name}` : 'dbo');
       const totalText = data.database?.totalDatabaseSizeFormatted ? ` • DB: ${data.database.totalDatabaseSizeFormatted}` : '';
       kpiDbWal.textContent = `Schema: [${schema}]${totalText}`;
       if (kpiDbModeBadge) {
@@ -294,8 +294,8 @@ function updateAnalyticsUI(data) {
       }
     } else {
       const walBytes = data.database?.walSizeBytes || 0;
-      const appSlug = (typeof state !== 'undefined' && state.activeApp?.slug) ? state.activeApp.slug : 'default';
-      const dbFileName = appSlug === 'default' ? 'data.db' : `apps/${appSlug}/data.db`;
+      const appName = (typeof state !== 'undefined' && state.activeApp?.name) ? state.activeApp.name : 'default';
+      const dbFileName = appName === 'default' ? 'data.db' : `apps/${appName}/data.db`;
       if (walBytes > 0) {
         kpiDbWal.textContent = `${dbFileName} • WAL: ${formatBytesInClient(walBytes)}`;
       } else {

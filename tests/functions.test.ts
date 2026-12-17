@@ -506,7 +506,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       });
 
       expect(fn.code).toContain('export default async function(core, context)');
-      expect(fn.code).toContain('context.app.slug');
+      expect(fn.code).toContain('context.app.name');
 
       const res = await app.server.inject({
         method: 'POST',
@@ -526,7 +526,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
             return {
               status: 200,
               body: {
-                appSlug: ctx.app.slug,
+                appName: ctx.app.name,
                 fromBody: ctx.request.body.name,
               }
             };
@@ -545,7 +545,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
 
       expect(res.statusCode).toBe(200);
       const body = res.json();
-      expect(body.appSlug).toBe('default');
+      expect(body.appName).toBe('default');
       expect(body.fromBody).toBe('LegacyUser');
     });
 
@@ -1242,7 +1242,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         network: { fetch: {} as any },
         observability: { log: () => {}, metric: () => {} },
         context: {
-          app: { id: 'default', slug: 'default' },
+          app: { id: 'default', name: 'default' },
           env: {},
         },
       });

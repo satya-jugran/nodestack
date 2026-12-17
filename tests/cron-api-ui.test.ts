@@ -115,7 +115,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
           Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({
-          name: 'Nightly Sync',
+          displayName: 'Nightly Sync',
           targetType: 'function',
           targetId: targetFunctionId,
           cronExpression: '0 2 * * *',
@@ -128,7 +128,8 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       expect(res.status).toBe(201);
       const created = await res.json();
       expect(created.id).toBeDefined();
-      expect(created.name).toBe('Nightly Sync');
+      expect(created.name).toBe('nightly-sync');
+      expect(created.displayName).toBe('Nightly Sync');
       expect(created.targetType).toBe('function');
       expect(created.cronExpression).toBe('0 2 * * *');
       expect(created.nextRunAt).toBeDefined();
@@ -145,7 +146,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       expect(Array.isArray(schedules)).toBe(true);
       const found = schedules.find((s: any) => s.id === createdScheduleId);
       expect(found).toBeDefined();
-      expect(found.name).toBe('Nightly Sync');
+      expect(found.displayName).toBe('Nightly Sync');
     });
 
     it('GET /api/cron/schedules/:id should retrieve schedule details', async () => {
@@ -156,7 +157,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       expect(res.status).toBe(200);
       const schedule = await res.json();
       expect(schedule.id).toBe(createdScheduleId);
-      expect(schedule.name).toBe('Nightly Sync');
+      expect(schedule.displayName).toBe('Nightly Sync');
     });
 
     it('PATCH /api/cron/schedules/:id should update schedule properties', async () => {
@@ -260,8 +261,8 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     beforeAll(async () => {
       const appRecord = await client.apps.create({
-        name: 'Tenant Alpha',
-        slug: 'tenant-alpha',
+        name: 'tenant-alpha',
+        displayName: 'Tenant Alpha',
       });
       tenantAppId = appRecord.id;
     });
@@ -274,7 +275,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
           Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({
-          name: 'Tenant Alpha Cron',
+          displayName: 'Tenant Alpha Cron',
           targetType: 'flow',
           targetId: 'dummy-flow-id',
           cronExpression: '0 12 * * *',
@@ -287,7 +288,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       expect(tenantRes.status).toBe(201);
       const tenantSchedule = await tenantRes.json();
       tenantScheduleId = tenantSchedule.id;
-      expect(tenantSchedule.name).toBe('Tenant Alpha Cron');
+      expect(tenantSchedule.displayName).toBe('Tenant Alpha Cron');
 
       // Verify default app schedules do NOT contain tenant-alpha's schedule
       const defaultRes = await fetch(`${baseUrl}/api/cron/schedules`, {
@@ -304,7 +305,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       const tenantSchedules = await tenantCheck.json();
       const foundInTenant = tenantSchedules.find((s: any) => s.id === tenantScheduleId);
       expect(foundInTenant).toBeDefined();
-      expect(foundInTenant.name).toBe('Tenant Alpha Cron');
+      expect(foundInTenant.displayName).toBe('Tenant Alpha Cron');
     });
   });
 
@@ -323,7 +324,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('client.cron.createSchedule, listSchedules, and triggerSchedule', async () => {
       const schedule = await client.cron.createSchedule({
-        name: 'SDK Hourly Job',
+        displayName: 'SDK Hourly Job',
         targetType: 'snapshot',
         targetId: 'snapshot_auto',
         cronExpression: '0 * * * *',
@@ -333,7 +334,8 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       });
 
       expect(schedule.id).toBeDefined();
-      expect(schedule.name).toBe('SDK Hourly Job');
+      expect(schedule.name).toBe('sdk-hourly-job');
+      expect(schedule.displayName).toBe('SDK Hourly Job');
 
       const list = await client.cron.listSchedules({ targetType: 'snapshot' });
       expect(list.some((s) => s.id === schedule.id)).toBe(true);
@@ -464,8 +466,8 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
       // Mock apps state
       win.state.apps = [
-        { id: 'app_default', slug: 'default', name: 'Default App', isDefault: true },
-        { id: 'app_tenant_b', slug: 'tenant-b', name: 'Tenant B', isDefault: false },
+        { id: 'app_default', name: 'default', displayName: 'Default App', environment: 'development', isDefault: true },
+        { id: 'app_tenant_b', name: 'tenant-b', displayName: 'Tenant B', environment: 'development', isDefault: false },
       ];
       win.state.activeApp = win.state.apps[0];
 
@@ -857,6 +859,38 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       await win.saveSnapshotScheduleModal({ preventDefault: () => {} });
       expect(savedBody).not.toBeNull();
       expect(savedBody.missedRunPolicy).toBe('skip');
+
+      // Verify saveSnapshotScheduleModal POST creation path sends valid canonical name + displayName and succeeds against live Cron API (B2)
+      win.state.snapshotSchedule = null;
+      win.openSnapshotScheduleModal();
+      let postBody: any = null;
+      let createdSnapSchedule: any = null;
+      win.api = async (url: string, opts: any) => {
+        if (opts?.method === 'POST' && url.includes('/cron/schedules')) {
+          postBody = JSON.parse(opts.body);
+          const liveRes = await fetch(`${baseUrl}${url}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+            },
+            body: opts.body,
+          });
+          expect(liveRes.status).toBe(201);
+          createdSnapSchedule = await liveRes.json();
+          return createdSnapSchedule;
+        }
+        return {};
+      };
+      await win.saveSnapshotScheduleModal({ preventDefault: () => {} });
+      expect(postBody).not.toBeNull();
+      expect(postBody.name).toBe('automated-snapshot-backup');
+      expect(postBody.displayName).toBe('Automated Snapshot Backup');
+      expect(createdSnapSchedule?.name).toBe('automated-snapshot-backup');
+      expect(createdSnapSchedule?.displayName).toBe('Automated Snapshot Backup');
+      if (createdSnapSchedule?.id) {
+        await client.cron.deleteSchedule(createdSnapSchedule.id);
+      }
 
       // Verify updateSnapshotScheduleModalPreview correctly renders zonedFormatted and isoUtc
       win.openSnapshotScheduleModal();

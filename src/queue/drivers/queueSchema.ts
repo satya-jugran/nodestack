@@ -9,6 +9,7 @@ export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
       CREATE TABLE IF NOT EXISTS _queues (
         id TEXT UNIQUE,
         name TEXT PRIMARY KEY,
+        displayName TEXT DEFAULT NULL,
         concurrency INTEGER NOT NULL DEFAULT 0,
         visibilityTimeoutSeconds INTEGER NOT NULL DEFAULT 30,
         maxAttempts INTEGER NOT NULL DEFAULT 3,
@@ -67,6 +68,7 @@ export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
     } catch {}
 
     try { await db.exec(`ALTER TABLE _queues ADD COLUMN id TEXT;`); } catch {}
+    try { await db.exec(`ALTER TABLE _queues ADD COLUMN displayName TEXT DEFAULT NULL;`); } catch {}
     try {
       const missingIds = (await db.all<any>("SELECT name FROM _queues WHERE id IS NULL OR id = ''")) || [];
       for (const q of missingIds) {
@@ -93,6 +95,7 @@ export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
     await db.exec(dialect.createTableIfNotExists('_queues', `
       id ${idx},
       name ${pk} PRIMARY KEY,
+      displayName ${txt},
       concurrency ${num} NOT NULL DEFAULT 0,
       visibilityTimeoutSeconds ${num} NOT NULL DEFAULT 30,
       maxAttempts ${num} NOT NULL DEFAULT 3,
@@ -131,8 +134,10 @@ export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
     try {
       if (dialect.name === 'postgres') {
         await db.exec(`ALTER TABLE "_queues" ADD COLUMN IF NOT EXISTS "id" ${idx}`);
+        await db.exec(`ALTER TABLE "_queues" ADD COLUMN IF NOT EXISTS "displayName" ${txt}`);
       } else {
         await db.exec(dialect.addColumnSql('_queues', `id ${idx}`));
+        await db.exec(dialect.addColumnSql('_queues', `displayName ${txt}`));
       }
     } catch {}
     try {

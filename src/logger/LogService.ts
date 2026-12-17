@@ -52,7 +52,7 @@ interface BufferedLogItem {
   message: string | null;
   traceId: string | null;
   requestId: string | null;
-  appSlug: string | null;
+  appName: string | null;
   method: string;
   url: string;
   status: number;
@@ -165,7 +165,7 @@ const MAX_DATA_LENGTH = 16384;
 
 export interface LogServiceOptions {
   config?: ConfigService;
-  appSlug?: string;
+  appName?: string;
   retentionService?: LogRetentionService;
   hardBufferLimit?: number;
   enableAutoRetention?: boolean;
@@ -182,18 +182,18 @@ export class LogService {
   private droppedCount = 0;
   private sampledOutCount = 0;
   private truncatedCount = 0;
-  private appSlug?: string;
+  private appName?: string;
 
   constructor(private db: DatabaseService, options: LogServiceOptions = {}) {
     this.hardBufferLimit = Math.max(100, options.hardBufferLimit ?? 5000);
-    this.appSlug = options.appSlug;
+    this.appName = options.appName;
 
     if (options.retentionService) {
       this.retentionService = options.retentionService;
     } else if (options.config || options.enableAutoRetention) {
       this.retentionService = new LogRetentionService(db, {
         config: options.config,
-        appSlug: options.appSlug,
+        appName: options.appName,
         autoStart: options.enableAutoRetention !== false,
         onBeforeSweep: () => this.flush(),
       });
@@ -249,7 +249,7 @@ export class LogService {
         message: entry.message || `${entry.method} ${safeUrl} -> ${entry.status} (${Number(entry.duration || 0).toFixed(1)}ms)`,
         traceId: entry.traceId,
         requestId: entry.requestId,
-        appSlug: entry.appSlug,
+        appName: entry.appName,
         method: entry.method,
         url: safeUrl,
         status: entry.status,
@@ -324,7 +324,7 @@ export class LogService {
         message,
         traceId: entry.traceId || ctx?.traceId || null,
         requestId: entry.requestId || ctx?.requestId || null,
-        appSlug: entry.appSlug || ctx?.appSlug || this.appSlug || null,
+        appName: entry.appName || ctx?.appName || this.appName || null,
         method: entry.method ?? '',
         url: safeUrl,
         status: Number.isFinite(entry.status) ? Number(entry.status) : 0,
@@ -349,7 +349,7 @@ export class LogService {
           message: item.message,
           traceId: item.traceId,
           requestId: item.requestId,
-          appSlug: item.appSlug,
+          appName: item.appName,
           method: item.method,
           url: item.url,
           status: item.status,
@@ -403,7 +403,7 @@ export class LogService {
         await this.db.transaction(async (tx) => {
           const stmt = tx.prepare(`
             INSERT INTO _logs (
-              id, category, stream, level, message, traceId, requestId, appSlug,
+              id, category, stream, level, message, traceId, requestId, appName,
               method, url, status, duration, ip, authId, authCollection, userAgent, data, created
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -417,7 +417,7 @@ export class LogService {
               item.message,
               item.traceId,
               item.requestId,
-              item.appSlug,
+              item.appName,
               item.method,
               item.url,
               item.status,
@@ -476,12 +476,12 @@ export class LogService {
 
     if (source === 'both') {
       const unionSql = `
-        SELECT id, category, stream, level, message, traceId, requestId, appSlug,
+        SELECT id, category, stream, level, message, traceId, requestId, appName,
                method, url, status, duration, ip, authId, authCollection, userAgent, data, created,
                NULL as archivedAt, 'hot' as logSource
         FROM _logs ${whereSql}
         UNION ALL
-        SELECT id, category, stream, level, message, traceId, requestId, appSlug,
+        SELECT id, category, stream, level, message, traceId, requestId, appName,
                method, url, status, duration, ip, authId, authCollection, userAgent, data, created,
                archivedAt, 'archive' as logSource
         FROM _logs_archive ${whereSql}
@@ -731,7 +731,7 @@ export class LogService {
   public async getPolicies(): Promise<LogRetentionPolicy[]> {
     if (!this.retentionService) {
       this.retentionService = new LogRetentionService(this.db, {
-        appSlug: this.appSlug,
+        appName: this.appName,
         autoStart: false,
         onBeforeSweep: () => this.flush(),
       });
@@ -742,7 +742,7 @@ export class LogService {
   public async upsertPolicy(dto: UpdateLogRetentionPolicyDto): Promise<LogRetentionPolicy> {
     if (!this.retentionService) {
       this.retentionService = new LogRetentionService(this.db, {
-        appSlug: this.appSlug,
+        appName: this.appName,
         autoStart: false,
         onBeforeSweep: () => this.flush(),
       });
@@ -753,7 +753,7 @@ export class LogService {
   public async runRetentionSweep(): Promise<LogRetentionRunResult> {
     if (!this.retentionService) {
       this.retentionService = new LogRetentionService(this.db, {
-        appSlug: this.appSlug,
+        appName: this.appName,
         autoStart: false,
         onBeforeSweep: () => this.flush(),
       });
@@ -934,7 +934,7 @@ export class LogService {
       message: row.message ?? null,
       traceId: row.traceId ?? null,
       requestId: row.requestId ?? null,
-      appSlug: row.appSlug ?? null,
+      appName: row.appName ?? null,
       method: row.method ?? '',
       url: row.url ?? '',
       status: Number(row.status ?? 0),

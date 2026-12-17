@@ -212,7 +212,7 @@ export interface SimulateApiKeyOptions {
   resource: string;
   action: string;
   clientIp?: string;
-  appSlug?: string;
+  appName?: string;
 }
 
 export interface SimulateApiKeyResult {
@@ -287,9 +287,12 @@ export interface ExternalIdentityModel extends BaseSystemFields {
   lastSeenAt?: string;
 }
 
+export type AppEnvironment = 'development' | 'production';
+
 export interface AppModel extends BaseSystemFields {
   name: string;
-  slug: string;
+  displayName: string;
+  environment: AppEnvironment;
   resourceId?: string;
   description: string;
   icon: string;
@@ -305,8 +308,9 @@ export interface AppModel extends BaseSystemFields {
 }
 
 export interface AppCreateOptions {
-  name: string;
-  slug?: string;
+  name?: string;
+  displayName?: string;
+  environment?: AppEnvironment;
   description?: string;
   icon?: string;
   template?: string;
@@ -315,7 +319,8 @@ export interface AppCreateOptions {
 }
 
 export interface AppUpdateOptions {
-  name?: string;
+  displayName?: string;
+  environment?: AppEnvironment;
   description?: string;
   icon?: string;
   authMode?: AppAuthMode;

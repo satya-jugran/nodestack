@@ -46,7 +46,7 @@ export class TemplateService {
       aliases: t.aliases,
       collections: t.collections.map((c) => c.name),
       functions: t.functions?.map((f) => f.name),
-      flows: t.flows?.map((f) => f.name),
+      flows: t.flows?.map((f) => f.name || f.displayName || '').filter(Boolean),
       stats: t.stats,
     }));
   }
@@ -113,7 +113,8 @@ export class TemplateService {
         if (this.flowService && template.flows) {
           for (const flow of template.flows) {
             try {
-              if (!(await this.flowService.getFlowByName(flow.name))) {
+              const flowLookup = flow.name || flow.displayName || '';
+              if (!flowLookup || !(await this.flowService.getFlowByName(flowLookup))) {
                 await this.flowService.createFlow(flow);
               }
             } catch {}
@@ -390,7 +391,8 @@ export class TemplateService {
       if (this.flowService && template.flows && template.flows.length > 0) {
         for (const flowDto of template.flows) {
           try {
-            const existing = await this.flowService.getFlowByName(flowDto.name);
+            const flowLookup = flowDto.name || flowDto.displayName || '';
+            const existing = flowLookup ? await this.flowService.getFlowByName(flowLookup) : null;
             if (!existing) {
               await this.flowService.createFlow(flowDto);
               totalFlows++;
@@ -399,7 +401,7 @@ export class TemplateService {
               totalFlows++;
             }
           } catch (err: any) {
-            console.warn(`[TemplateService] Could not register flow '${flowDto.name}':`, err?.message);
+            console.warn(`[TemplateService] Could not register flow '${flowDto.name || flowDto.displayName}':`, err?.message);
           }
         }
       }

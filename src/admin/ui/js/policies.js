@@ -1358,7 +1358,7 @@ function renderUserAccessDrawer() {
             </div>
             ${drawerUserPermState.availableRoles.length === 0 ? `
               <div style="font-size: 12px; color: var(--text-muted);">
-                No local roles created yet. Create reusable permission bundles under <strong>Authentication → Roles</strong>.
+                No local roles created yet. Create reusable permission bundles under <strong>IAM → Roles</strong>.
               </div>
             ` : `
               <div style="display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 2px;">
@@ -1467,7 +1467,7 @@ function renderUserAccessDrawer() {
               </div>
             ` : `
               <div style="padding: 0.9rem; text-align: center; font-size: 12px; color: var(--text-muted); border: 1px dashed var(--border-subtle); border-radius: 7px;">
-                No permissioned ${escapeHtml((ACCESS_RESOURCE_LABELS[currentType] || currentType).toLowerCase())} resources are enabled yet. Enable one under <strong>Authentication → Access</strong>.
+                No permissioned ${escapeHtml((ACCESS_RESOURCE_LABELS[currentType] || currentType).toLowerCase())} resources are enabled yet. Enable one under <strong>IAM → Access</strong>.
               </div>
             `}
           </div>
@@ -2059,7 +2059,7 @@ function renderRoleDrawer() {
                 </div>
               ` : `
                 <div style="padding: 0.9rem; text-align: center; font-size: 12px; color: var(--text-muted); border: 1px dashed var(--border-subtle); border-radius: 7px;">
-                  No permissioned ${escapeHtml((ACCESS_RESOURCE_LABELS[currentType] || currentType).toLowerCase())} resources enabled yet. Enable one under <strong>Authentication → Access</strong>.
+                  No permissioned ${escapeHtml((ACCESS_RESOURCE_LABELS[currentType] || currentType).toLowerCase())} resources enabled yet. Enable one under <strong>IAM → Access</strong>.
                 </div>
               `}
             </div>
@@ -2230,10 +2230,24 @@ async function saveRoleDrawer(e) {
 }
 
 async function deleteRoleItem(roleId, roleName) {
-  if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-    if (!window.confirm(`Delete role "${roleName}"? Users assigned this role will immediately lose its permissions.`)) {
-      return;
-    }
+  const safeName = typeof escapeHtml === 'function' ? escapeHtml(roleName || '') : (roleName || '');
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'Delete Local Role',
+        message: `Are you sure you want to delete role <strong>${safeName}</strong>?`,
+        messageText: `Delete role "${roleName}"? Users assigned this role will immediately lose its permissions.`,
+        warning: 'Users assigned this role will immediately lose all permissions granted by it. This action cannot be undone.',
+        warningType: 'danger',
+        confirmText: 'Delete Role',
+        cancelText: 'Cancel',
+        variant: 'danger',
+        icon: '⚠️',
+      })
+    : (typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm(`Delete role "${roleName}"? Users assigned this role will immediately lose its permissions.`)
+        : true);
+  if (!confirmed) {
+    return;
   }
   try {
     await api(`${getPoliciesApiPrefix()}/roles/${encodeURIComponent(roleId)}`, { method: 'DELETE' });

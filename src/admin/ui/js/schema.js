@@ -94,12 +94,15 @@
       const actions = document.getElementById('collection-actions');
       if (actions) actions.innerHTML = '';
 
+      const isProd = typeof isActiveAppProduction === 'function' && isActiveAppProduction();
+      const nameLocked = Boolean(col.system || isProd);
+
       const main = document.getElementById('collections-detail-pane') || document.getElementById('main-body');
       main.innerHTML = `
         <div class="collection-view-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1.25rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border-subtle);">
           <div>
             <h2 style="font-size: 16px; font-weight: 800; color: var(--text-heading); margin: 0; display: flex; align-items: center; gap: 8px;">
-              <span>${escapeHtml(col.name)} Schema & Rules</span>
+              <span>${escapeHtml(col.displayName || col.name)} Schema &amp; Rules</span>
               <span class="badge ${col.type === 'auth' ? 'badge-post' : 'badge-get'}" style="font-size: 10px; font-weight: 700;">${col.type.toUpperCase()}</span>
               ${col.system ? `<span class="badge" style="font-size: 10px; background: rgba(148, 163, 184, 0.2); color: var(--text-muted);">SYSTEM</span>` : ''}
             </h2>
@@ -118,9 +121,15 @@
         </div>
 
         <div style="max-width: 860px; display:flex; flex-direction:column; gap: 1.5rem;">
-          <div class="form-group">
-            <label class="form-label">Collection Name</label>
-            <input type="text" class="form-input" id="schema-col-name" value="${col.name}" ${col.system ? 'disabled' : ''}>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+            <div class="form-group" style="margin-bottom: 0;">
+              <label class="form-label" for="schema-col-display-name">Display Name</label>
+              <input type="text" class="form-input" id="schema-col-display-name" value="${escapeHtml(col.displayName || col.name)}" placeholder="e.g. Customer Orders">
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label class="form-label" for="schema-col-name">Collection Name <span style="font-weight: 400; color: var(--text-muted);">${isProd && !col.system ? '(Locked in Production)' : '(URL &amp; scope key)'}</span></label>
+              <input type="text" class="form-input" id="schema-col-name" value="${escapeHtml(col.name)}" style="font-family: var(--font-mono);" ${nameLocked ? 'disabled' : ''} title="${isProd && !col.system ? 'Locked in Production mode. Switch to Development to rename.' : ''}">
+            </div>
           </div>
 
           ${col.type === 'view' ? `
@@ -343,8 +352,12 @@
       const cascade = Boolean(opts && typeof opts === 'object' && opts.cascade === true);
       try {
         const rlsCheckbox = document.getElementById('schema-rls-enabled');
+        const nameEl = document.getElementById('schema-col-name');
+        const displayNameEl = document.getElementById('schema-col-display-name');
+        const nextName = nameEl ? nameEl.value.trim() : col.name;
         const body = {
-          name: document.getElementById('schema-col-name').value.trim(),
+          ...(nextName && nextName !== col.name ? { name: nextName } : {}),
+          ...(displayNameEl ? { displayName: displayNameEl.value.trim() || nextName || col.name } : {}),
           schema: col.schema,
           rlsEnabled: rlsCheckbox ? Boolean(rlsCheckbox.checked) : Boolean(col.rlsEnabled),
         };

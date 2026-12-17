@@ -16,6 +16,7 @@ export interface FunctionCronContext {
 export interface FunctionConfig {
   id: string;
   name: string;
+  displayName?: string;
   resourceId?: string;
   description?: string;
   code: string;
@@ -146,8 +147,8 @@ export interface FunctionObservabilityBridge {
 export interface FunctionContextData {
   app: {
     id: string;
-    slug: string;
-    name?: string;
+    name: string;
+    displayName?: string;
   };
   request?: FunctionRequestContext;
   event?: FunctionEventContext;

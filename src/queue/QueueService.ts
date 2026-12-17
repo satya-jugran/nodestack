@@ -24,7 +24,7 @@ export interface QueueServiceOptions {
   cleanupIntervalMs?: number;
   workerId?: string;
   eventBus?: EventBus;
-  appSlug?: string;
+  appName?: string;
 }
 
 /**
@@ -64,7 +64,7 @@ export class QueueService {
   private cleanupIntervalMs: number;
   private eventBus?: EventBus;
   private logService?: any;
-  private appSlug: string;
+  private appName: string;
 
   public get inFlightJobCount(): number {
     return this.inFlightJobs.size;
@@ -81,7 +81,7 @@ export class QueueService {
     this.reclaimIntervalMs = options.reclaimIntervalMs ?? 15000;
     this.cleanupIntervalMs = options.cleanupIntervalMs ?? 24 * 60 * 60 * 1000;
     this.eventBus = options.eventBus;
-    this.appSlug = options.appSlug || 'default';
+    this.appName = options.appName || 'default';
     this.initSync();
   }
 
@@ -89,7 +89,7 @@ export class QueueService {
     if (!q || q.isSystem || q.name.startsWith('_system:')) return q;
     return {
       ...q,
-      resourceId: formatResourceId(this.appSlug, 'queue', q.name),
+      resourceId: formatResourceId(this.appName, 'queue', q.name),
     };
   }
 

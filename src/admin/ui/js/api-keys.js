@@ -7,9 +7,24 @@ const apiKeysState = {
   functions: [],
   flows: [],
   queues: [],
+  crons: [],
   isLoading: false,
   editingKeyId: null,
   lastFocusedElement: null,
+  scopePicker: {
+    selectedType: 'collection',
+    selectedResource: '',
+    selectedScopes: new Set(),
+    resourcesByType: { collection: [], function: [], flow: [], queue: [], cron: [] },
+  },
+};
+
+const API_KEY_RESOURCE_LABELS = {
+  collection: 'Collection',
+  function: 'Function',
+  flow: 'Flow',
+  queue: 'Queue',
+  cron: 'Cron Schedule',
 };
 
 function setAppShellInert(isInert) {
@@ -54,7 +69,7 @@ function updateSidebarApiKeysBadge(keysList) {
 }
 
 function getApiKeysApiPrefix() {
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : (typeof state !== 'undefined' && state?.activeApp?.slug) || 'default';
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : (typeof state !== 'undefined' && state?.activeApp?.name) || 'default';
   return slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/api-keys` : '/api/api-keys';
 }
 
@@ -120,7 +135,7 @@ function renderApiKeysView() {
   const totalRequests = keys.reduce((sum, k) => sum + Number(k.totalRequests || 0), 0);
 
   const activeAppLabel = (typeof state !== 'undefined' && state.activeApp)
-    ? `${state.activeApp.name || 'Default App'} (${state.activeApp.slug || 'default'})`
+    ? `${state.activeApp.displayName || state.activeApp.name || 'Default App'} (${state.activeApp.name || 'default'})`
     : 'Default App (default)';
 
   container.innerHTML = `
@@ -269,7 +284,7 @@ function renderApiKeysView() {
         const nextStatus = btn.getAttribute('data-next-status') || 'revoked';
         handleToggleApiKeyStatus(keyId, nextStatus);
       } else if (action === 'delete') {
-        handleDeleteApiKey(keyId);
+        promptDeleteApiKey(keyId);
       }
     });
   }
@@ -288,55 +303,110 @@ async function openApiKeyDrawer(keyId = null) {
   apiKeysState.editingKeyId = keyId;
   apiKeysState.lastFocusedElement = typeof document !== 'undefined' ? document.activeElement : null;
 
-  // Fetch subsystem resources for active app so scope checkboxes stay up-to-date
-  const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : (typeof state !== 'undefined' && state?.activeApp?.slug) || 'default';
+  // Fetch subsystem resources for active app so scope picker stays up-to-date
+  const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : (typeof state !== 'undefined' && state?.activeApp?.name) || 'default';
   const fnEndpoint = slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/functions` : '/api/functions';
   const flowEndpoint = slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/flows` : '/api/flows';
   const queueEndpoint = slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/queues` : '/api/queues';
+  const cronEndpoint = slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/cron/schedules` : '/api/cron/schedules';
 
-  const [fnRes, flowRes, queueRes] = await Promise.allSettled([
+  const [fnRes, flowRes, queueRes, cronRes] = await Promise.allSettled([
     api(fnEndpoint),
     api(flowEndpoint),
     api(queueEndpoint),
+    api(cronEndpoint),
   ]);
   apiKeysState.functions = fnRes.status === 'fulfilled' && Array.isArray(fnRes.value) ? fnRes.value : (fnRes.status === 'fulfilled' && fnRes.value?.items ? fnRes.value.items : []);
   apiKeysState.flows = flowRes.status === 'fulfilled' && Array.isArray(flowRes.value) ? flowRes.value : (flowRes.status === 'fulfilled' && flowRes.value?.items ? flowRes.value.items : []);
   const rawQueues = queueRes.status === 'fulfilled' && Array.isArray(queueRes.value) ? queueRes.value : (queueRes.status === 'fulfilled' && queueRes.value?.items ? queueRes.value.items : []);
   apiKeysState.queues = rawQueues.filter(q => q && q.name && !String(q.name).startsWith('_system:') && !q.isSystem);
+  apiKeysState.crons = cronRes.status === 'fulfilled' && Array.isArray(cronRes.value) ? cronRes.value : (cronRes.status === 'fulfilled' && cronRes.value?.items ? cronRes.value.items : []);
 
   const existing = keyId ? (apiKeysState.keys || []).find(k => k.id === keyId) : null;
   const isEdit = Boolean(existing);
-  const existingScopes = new Set(Array.isArray(existing?.scopes) ? existing.scopes.map(s => String(s).trim()) : []);
+  const existingScopes = new Set(Array.isArray(existing?.scopes) ? existing.scopes.map(s => String(s).trim()).filter(Boolean) : []);
   const isAdminTier = Boolean(existing && (existing.role === 'admin' || existingScopes.has('*') || existingScopes.has('admin:*')));
 
   const collections = (typeof state !== 'undefined' && Array.isArray(state.collections) ? state.collections : [])
-    .filter(c => c && c.name && !c.system && !String(c.name).startsWith('_'));
-  const httpFlows = (apiKeysState.flows || []).filter(f => !f.triggerType || f.triggerType === 'http');
+    .filter(c => c && c.name && !c.system && !String(c.name).startsWith('_'))
+    .sort((a, b) => String(a.displayName || a.name).localeCompare(String(b.displayName || b.name)));
+  const httpFlows = (apiKeysState.flows || [])
+    .filter(f => f && f.name && (!f.triggerType || f.triggerType === 'http'))
+    .sort((a, b) => String(a.displayName || a.name).localeCompare(String(b.displayName || b.name)));
+  const sortedFunctions = [...(apiKeysState.functions || [])]
+    .filter(f => f && f.name)
+    .sort((a, b) => String(a.displayName || a.name).localeCompare(String(b.displayName || b.name)));
+  const sortedQueues = [...(apiKeysState.queues || [])]
+    .sort((a, b) => String(a.displayName || a.name).localeCompare(String(b.displayName || b.name)));
+  const sortedCrons = [...(apiKeysState.crons || [])]
+    .filter(c => c && c.name)
+    .sort((a, b) => String(a.displayName || a.name).localeCompare(String(b.displayName || b.name)));
 
-  // Identify known matrix scopes so unknown manual scopes stay preserved in Raw Extras
+  // Build dropdown resource catalog & known matrix scopes so unknown manual scopes (e.g. app:admin, *:own, logs:ingest) stay preserved in Extra Scopes
   const knownMatrixScopes = new Set();
-  for (const col of collections) {
-    knownMatrixScopes.add(`collection:${col.name}:list`);
-    knownMatrixScopes.add(`collection:${col.name}:view`);
-    knownMatrixScopes.add(`collection:${col.name}:create`);
-    knownMatrixScopes.add(`collection:${col.name}:update`);
-    knownMatrixScopes.add(`collection:${col.name}:delete`);
-    knownMatrixScopes.add(`collection:${col.name}:*`);
-  }
-  for (const fn of apiKeysState.functions) {
-    knownMatrixScopes.add(`function:${fn.name}:invoke`);
-  }
-  for (const fl of httpFlows) {
-    const flowKey = String(fl.slug || fl.name || '').trim().toLowerCase();
-    knownMatrixScopes.add(`flow:${flowKey}:execute`);
-  }
-  for (const q of apiKeysState.queues) {
-    knownMatrixScopes.add(`queue:${q.name}:send`);
-    knownMatrixScopes.add(`queue:${q.name}:read`);
-    knownMatrixScopes.add(`queue:${q.name}:delete`);
-  }
+  const resourcesByType = {
+    collection: collections.map((col) => {
+      const colName = String(col.name).trim();
+      const scopes = [
+        { scope: `collection:${colName}:list`, label: 'list', isWildcard: false },
+        { scope: `collection:${colName}:view`, label: 'view', isWildcard: false },
+        { scope: `collection:${colName}:create`, label: 'create', isWildcard: false },
+        { scope: `collection:${colName}:update`, label: 'update', isWildcard: false },
+        { scope: `collection:${colName}:delete`, label: 'delete', isWildcard: false },
+        { scope: `collection:${colName}:export`, label: 'export', isWildcard: false },
+        { scope: `collection:${colName}:import`, label: 'import', isWildcard: false },
+        { scope: `collection:${colName}:*`, label: '* (all)', isWildcard: true },
+      ];
+      scopes.forEach(s => knownMatrixScopes.add(s.scope));
+      return { resourceName: colName, displayName: col.displayName || colName, scopes };
+    }),
+    function: sortedFunctions.map((fn) => {
+      const fnName = String(fn.name).trim();
+      const scopes = [{ scope: `function:${fnName}:invoke`, label: 'invoke', isWildcard: false }];
+      scopes.forEach(s => knownMatrixScopes.add(s.scope));
+      return { resourceName: fnName, displayName: fn.displayName || fnName, scopes };
+    }),
+    flow: httpFlows.map((fl) => {
+      const flowKey = String(fl.name || '').trim().toLowerCase();
+      const scopes = [{ scope: `flow:${flowKey}:execute`, label: 'execute', isWildcard: false }];
+      scopes.forEach(s => knownMatrixScopes.add(s.scope));
+      return { resourceName: flowKey, displayName: fl.displayName || flowKey, scopes };
+    }),
+    queue: sortedQueues.map((q) => {
+      const qName = String(q.name).trim();
+      const scopes = [
+        { scope: `queue:${qName}:send`, label: 'send', isWildcard: false },
+        { scope: `queue:${qName}:read`, label: 'read', isWildcard: false },
+        { scope: `queue:${qName}:delete`, label: 'delete', isWildcard: false },
+      ];
+      scopes.forEach(s => knownMatrixScopes.add(s.scope));
+      return { resourceName: qName, displayName: q.displayName || qName, scopes };
+    }),
+    cron: sortedCrons.map((c) => {
+      const cName = String(c.name).trim();
+      const scopes = [
+        { scope: `cron:${cName}:read`, label: 'read', isWildcard: false },
+        { scope: `cron:${cName}:trigger`, label: 'trigger', isWildcard: false },
+      ];
+      scopes.forEach(s => knownMatrixScopes.add(s.scope));
+      return { resourceName: cName, displayName: c.displayName || cName, scopes };
+    }),
+  };
 
+  const selectedKnownScopes = new Set(Array.from(existingScopes).filter(s => knownMatrixScopes.has(s)));
   const extraScopes = Array.from(existingScopes).filter(s => !knownMatrixScopes.has(s));
+
+  // Choose initial active Resource Type (first non-empty, defaulting to 'collection')
+  const resourceTypeOrder = ['collection', 'function', 'flow', 'queue', 'cron'];
+  const initialType = resourceTypeOrder.find(rt => resourcesByType[rt].length > 0) || 'collection';
+  const initialResource = resourcesByType[initialType][0]?.resourceName || '';
+
+  apiKeysState.scopePicker = {
+    selectedType: initialType,
+    selectedResource: initialResource,
+    selectedScopes: selectedKnownScopes,
+    resourcesByType,
+  };
 
   let root = document.getElementById('drawer-root');
   if (!root) {
@@ -459,100 +529,9 @@ async function openApiKeyDrawer(keyId = null) {
             <strong>Caution:</strong> A Full Admin Key grants total administrative authority over schemas, queues, snapshots, and all records in this application.
           </div>
 
-          <!-- 4-Subsystem Scope Matrix -->
+          <!-- Dropdown-Driven Canonical Scope Picker (matches User Access pattern) -->
           <div id="apikey-scope-matrix" style="display: ${isAdminTier ? 'none' : 'flex'}; flex-direction: column; gap: 1rem;">
-            <!-- 1. Collections -->
-            <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0;">
-              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Collections Scopes (Canonical)</legend>
-              ${collections.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No user collections available.</div>' : `
-                <div style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;">
-                  ${collections.map((c, idx) => `
-                    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 12px; padding: 3px 0; gap: 8px; flex-wrap: wrap;">
-                      <code style="color: var(--text-heading); font-weight: 600;">${escapeHtml(c.name)}</code>
-                      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                        <label for="scope-col-r-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-r-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:list" ${existingScopes.has(`collection:${c.name}:list`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> list
-                        </label>
-                        <label for="scope-col-v-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-v-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:view" ${existingScopes.has(`collection:${c.name}:view`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> view
-                        </label>
-                        <label for="scope-col-c-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-c-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:create" ${existingScopes.has(`collection:${c.name}:create`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> create
-                        </label>
-                        <label for="scope-col-w-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-w-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:update" ${existingScopes.has(`collection:${c.name}:update`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> update
-                        </label>
-                        <label for="scope-col-d-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-d-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:delete" ${existingScopes.has(`collection:${c.name}:delete`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> delete
-                        </label>
-                        <label for="scope-col-all-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;" title="All actions on this collection">
-                          <input type="checkbox" id="scope-col-all-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="all" value="collection:${escapeHtml(c.name)}:*" ${existingScopes.has(`collection:${c.name}:*`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> *
-                        </label>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              `}
-            </fieldset>
-
-            <!-- 2. Functions -->
-            <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0;">
-              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Serverless Functions Scopes (Canonical)</legend>
-              ${apiKeysState.functions.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No serverless functions created yet.</div>' : `
-                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto;">
-                  ${apiKeysState.functions.map((fn, idx) => `
-                    <label for="scope-fn-${idx}" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                      <input type="checkbox" id="scope-fn-${idx}" class="apikey-scope-cb" value="function:${escapeHtml(fn.name)}:invoke" ${existingScopes.has(`function:${fn.name}:invoke`) ? 'checked' : ''}>
-                      <code style="font-size: 11.5px;">function:${escapeHtml(fn.name)}:invoke</code>
-                    </label>
-                  `).join('')}
-                </div>
-              `}
-            </fieldset>
-
-            <!-- 3. Flows -->
-            <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0;">
-              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">HTTP Flows Scopes (Canonical)</legend>
-              ${httpFlows.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No HTTP-triggered flows created yet.</div>' : `
-                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto;">
-                  ${httpFlows.map((fl, idx) => {
-                    const flowKey = String(fl.slug || fl.name || '').trim().toLowerCase();
-                    const flowScope = `flow:${flowKey}:execute`;
-                    return `
-                    <label for="scope-flow-${idx}" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                      <input type="checkbox" id="scope-flow-${idx}" class="apikey-scope-cb" value="${escapeHtml(flowScope)}" ${existingScopes.has(flowScope) ? 'checked' : ''}>
-                      <code style="font-size: 11.5px;">${escapeHtml(flowScope)}</code>
-                    </label>
-                  `;
-                  }).join('')}
-                </div>
-              `}
-            </fieldset>
-
-            <!-- 4. Queues -->
-            <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0;">
-              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Message Queues Scopes (Canonical)</legend>
-              ${apiKeysState.queues.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No user queues configured yet.</div>' : `
-                <div style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;">
-                  ${apiKeysState.queues.map((q, idx) => `
-                    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 12px; padding: 3px 0;">
-                      <code style="color: var(--text-heading); font-weight: 600;">${escapeHtml(q.name)}</code>
-                      <div style="display: flex; gap: 10px;">
-                        <label for="scope-q-s-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-s-${idx}" class="apikey-scope-cb" value="queue:${escapeHtml(q.name)}:send" ${existingScopes.has(`queue:${q.name}:send`) ? 'checked' : ''}> Send
-                        </label>
-                        <label for="scope-q-r-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-r-${idx}" class="apikey-scope-cb" value="queue:${escapeHtml(q.name)}:read" ${existingScopes.has(`queue:${q.name}:read`) ? 'checked' : ''}> Read
-                        </label>
-                        <label for="scope-q-d-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-d-${idx}" class="apikey-scope-cb" value="queue:${escapeHtml(q.name)}:delete" ${existingScopes.has(`queue:${q.name}:delete`) ? 'checked' : ''}> Delete
-                        </label>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              `}
-            </fieldset>
+            <div id="apikey-scope-picker-mount"></div>
 
             <!-- Custom Extra Scopes -->
             <div class="form-group" style="margin: 0;">
@@ -563,13 +542,13 @@ async function openApiKeyDrawer(keyId = null) {
                 name="extraScopes"
                 class="form-input"
                 value="${escapeHtml(extraScopes.join(', '))}"
-                placeholder="e.g. collection:orders:list:own, app:admin"
+                placeholder="e.g. collection:orders:*:own, app:admin, logs:ingest"
                 aria-describedby="apikey-extra-help"
                 autocorrect="off"
                 autocapitalize="none"
                 spellcheck="false"
               />
-              <span id="apikey-extra-help" style="font-size: 10.5px; color: var(--text-muted);">Comma-separated custom scope strings preserved alongside checked permissions.</span>
+              <span id="apikey-extra-help" style="font-size: 10.5px; color: var(--text-muted);">Comma-separated custom scope strings preserved alongside selected resource scopes.</span>
             </div>
           </div>
         </div>
@@ -584,7 +563,7 @@ async function openApiKeyDrawer(keyId = null) {
     </aside>
   `;
 
-  syncApiKeyScopeExclusions();
+  renderApiKeyScopePicker();
   setAppShellInert(true);
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', handleApiKeyDrawerKeyDown);
@@ -614,44 +593,253 @@ function closeApiKeyDrawer() {
   apiKeysState.lastFocusedElement = null;
 }
 
-function setScopeCheckboxDisabled(cb, disabled) {
-  if (!cb) return;
-  cb.disabled = Boolean(disabled);
-  if (disabled) {
-    cb.checked = false;
-  }
-  const lbl = cb.closest('label') || (cb.id ? document.querySelector(`label[for="${cb.id}"]`) : null);
-  if (lbl) {
-    lbl.style.opacity = disabled ? '0.45' : '1';
-    lbl.style.cursor = disabled ? 'not-allowed' : 'pointer';
-  }
-}
+function renderApiKeyScopePicker() {
+  const mount = document.getElementById('apikey-scope-picker-mount');
+  if (!mount) return;
+  const sp = apiKeysState.scopePicker;
+  const resourceTypes = ['collection', 'function', 'flow', 'queue', 'cron'];
+  const currentType = resourceTypes.includes(sp.selectedType) ? sp.selectedType : 'collection';
+  const resourcesForType = sp.resourcesByType[currentType] || [];
 
-function syncApiKeyScopeExclusions(targetGroup) {
-  const groups = targetGroup
-    ? [targetGroup]
-    : Array.from(new Set(
-        Array.from(document.querySelectorAll('.apikey-scope-cb[data-scope-group]'))
-          .map(el => el.getAttribute('data-scope-group'))
-          .filter(Boolean)
-      ));
-  for (const group of groups) {
-    const allCb = document.querySelector(`.apikey-scope-cb[data-scope-group="${group}"][data-scope-role="all"]`);
-    const specificCbs = Array.from(
-      document.querySelectorAll(`.apikey-scope-cb[data-scope-group="${group}"][data-scope-role="specific"]`)
-    );
+  let currentRes = resourcesForType.find(r => r.resourceName === sp.selectedResource) || null;
+  if (!currentRes && resourcesForType.length > 0) {
+    currentRes = resourcesForType[0];
+    sp.selectedResource = currentRes.resourceName;
+  } else if (!currentRes) {
+    sp.selectedResource = '';
+  }
 
-    if (allCb && allCb.checked) {
-      setScopeCheckboxDisabled(allCb, false);
-      specificCbs.forEach(cb => setScopeCheckboxDisabled(cb, true));
-    } else if (specificCbs.some(cb => cb.checked)) {
-      if (allCb) setScopeCheckboxDisabled(allCb, true);
-      specificCbs.forEach(cb => setScopeCheckboxDisabled(cb, false));
-    } else {
-      if (allCb) setScopeCheckboxDisabled(allCb, false);
-      specificCbs.forEach(cb => setScopeCheckboxDisabled(cb, false));
+  const wildcardEntry = currentRes ? currentRes.scopes.find(s => s.isWildcard) : null;
+  const specificEntries = currentRes ? currentRes.scopes.filter(s => !s.isWildcard) : [];
+  const hasWildcard = Boolean(wildcardEntry && sp.selectedScopes.has(wildcardEntry.scope));
+  const hasAnySpecific = specificEntries.some(s => sp.selectedScopes.has(s.scope));
+  const allSpecificChecked = specificEntries.length > 0 && specificEntries.every(s => sp.selectedScopes.has(s.scope));
+
+  // Build grouped summary of assigned scopes
+  const assignedGroups = [];
+  for (const rt of resourceTypes) {
+    for (const res of sp.resourcesByType[rt] || []) {
+      const picked = res.scopes.filter(s => sp.selectedScopes.has(s.scope));
+      if (picked.length > 0) {
+        assignedGroups.push({
+          resourceType: rt,
+          typeLabel: API_KEY_RESOURCE_LABELS[rt] || rt,
+          resourceName: res.resourceName,
+          displayName: res.displayName,
+          picked,
+        });
+      }
     }
   }
+  const totalSelected = sp.selectedScopes.size;
+
+  mount.innerHTML = `
+    <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0; display: flex; flex-direction: column; gap: 0.9rem;">
+      <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Scoped Permissions (Canonical)</legend>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+        <div style="display: flex; flex-direction: column; gap: 5px;">
+          <label class="form-label" for="apikey-perm-type" style="display: block; margin: 0; font-size: 12px; font-weight: 600; color: var(--text-heading);">Resource Type</label>
+          <select
+            id="apikey-perm-type"
+            class="form-select"
+            style="width: 100%; font-size: 13px; font-weight: 500; color: var(--text-heading); background: var(--bg-card); border: 1.5px solid var(--border-strong, #cbd5e1); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);"
+            onchange="onApiKeyPermTypeChange(this.value)"
+          >
+            ${resourceTypes.map((rt) => {
+              const list = sp.resourcesByType[rt] || [];
+              const label = API_KEY_RESOURCE_LABELS[rt] || rt;
+              return `<option value="${rt}" ${rt === currentType ? 'selected' : ''}>${escapeHtml(label)} (${list.length})</option>`;
+            }).join('')}
+          </select>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 5px;">
+          <label class="form-label" for="apikey-perm-resource" style="display: block; margin: 0; font-size: 12px; font-weight: 600; color: var(--text-heading);">Resource</label>
+          <select
+            id="apikey-perm-resource"
+            class="form-select"
+            style="width: 100%; font-size: 13px; font-weight: 500; color: var(--text-heading); background: var(--bg-card); border: 1.5px solid var(--border-strong, #cbd5e1); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);"
+            ${resourcesForType.length === 0 ? 'disabled' : ''}
+            onchange="onApiKeyPermResourceChange(this.value)"
+          >
+            ${resourcesForType.length === 0
+              ? `<option value="">No ${escapeHtml((API_KEY_RESOURCE_LABELS[currentType] || currentType).toLowerCase())}s configured</option>`
+              : resourcesForType.map((res) => {
+                  const selCount = res.scopes.filter(s => sp.selectedScopes.has(s.scope)).length;
+                  const tag = selCount > 0 ? ` (${selCount})` : '';
+                  const labelText = res.displayName && res.displayName !== res.resourceName
+                    ? `${res.displayName} (${res.resourceName})${tag}`
+                    : `${res.resourceName}${tag}`;
+                  return `<option value="${escapeHtml(res.resourceName)}" ${res.resourceName === sp.selectedResource ? 'selected' : ''}>${escapeHtml(labelText)}</option>`;
+                }).join('')}
+          </select>
+        </div>
+      </div>
+
+      ${currentRes ? `
+        <div style="display: flex; flex-direction: column; gap: 10px; padding: 0.75rem 0.9rem; border-radius: 8px; background: var(--bg-subtle, rgba(148, 163, 184, 0.06)); border: 1px solid var(--border-subtle);">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+            <span style="font-size: 12px; font-weight: 600; color: var(--text-heading);">
+              Actions for <code style="font-size: 12px; font-weight: 700;">${escapeHtml(currentRes.resourceName)}</code>
+            </span>
+            ${specificEntries.length > 1 ? `
+              <button
+                type="button"
+                onclick="toggleAllApiKeyScopesForCurrentResource()"
+                style="border: none; background: transparent; color: var(--accent-primary); font-size: 12px; font-weight: 600; cursor: pointer; padding: 2px 4px;"
+              >${hasWildcard || allSpecificChecked ? 'Deselect All' : 'Select All'}</button>
+            ` : ''}
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px 16px;">
+            ${currentRes.scopes.map((item) => {
+              const checked = sp.selectedScopes.has(item.scope);
+              const disabled = item.isWildcard ? hasAnySpecific : hasWildcard;
+              return `
+                <label
+                  style="display: inline-flex; align-items: center; gap: 6px; cursor: ${disabled ? 'not-allowed' : 'pointer'}; font-size: 13px; color: ${checked ? 'var(--text-heading)' : 'var(--text-muted)'}; font-weight: ${checked ? '600' : '400'}; opacity: ${disabled ? '0.45' : '1'}; user-select: none;"
+                  title="${escapeHtml(item.scope)}"
+                >
+                  <input
+                    type="checkbox"
+                    class="apikey-scope-cb"
+                    value="${escapeHtml(item.scope)}"
+                    ${checked ? 'checked' : ''}
+                    ${disabled ? 'disabled' : ''}
+                    onchange="toggleApiKeyPickerScope(${escapeHtml(JSON.stringify(item.scope))}, this.checked, ${item.isWildcard ? 'true' : 'false'})"
+                    style="width: 15px; height: 15px; margin: 0; accent-color: var(--accent-primary); cursor: ${disabled ? 'not-allowed' : 'pointer'};"
+                  />
+                  <span style="font-family: var(--font-mono, monospace); font-size: 12.5px;">${escapeHtml(item.label)}</span>
+                </label>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : `
+        <div style="padding: 0.75rem; text-align: center; font-size: 12px; color: var(--text-muted); border: 1px dashed var(--border-subtle); border-radius: 7px;">
+          No ${escapeHtml((API_KEY_RESOURCE_LABELS[currentType] || currentType).toLowerCase())} resources available yet.
+        </div>
+      `}
+
+      <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border-subtle);">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">
+            Selected Resource Scopes (${totalSelected})
+          </span>
+          ${totalSelected > 0 ? `
+            <button
+              type="button"
+              onclick="clearAllApiKeyPickerScopes()"
+              style="border: none; background: transparent; color: #dc2626; font-size: 12px; font-weight: 600; cursor: pointer; padding: 2px 4px;"
+            >Clear All</button>
+          ` : ''}
+        </div>
+        ${assignedGroups.length === 0 ? `
+          <div style="font-size: 12px; color: var(--text-muted);">No resource scopes selected yet. Pick a Resource Type and Resource above to grant access.</div>
+        ` : `
+          <div style="display: flex; flex-direction: column; gap: 8px; max-height: 150px; overflow-y: auto;">
+            ${assignedGroups.map((grp) => `
+              <div style="display: flex; flex-direction: column; gap: 4px;">
+                <div style="display: flex; align-items: center; gap: 6px; font-size: 12px;">
+                  <button
+                    type="button"
+                    onclick="focusApiKeyPickerResource(${escapeHtml(JSON.stringify(grp.resourceType))}, ${escapeHtml(JSON.stringify(grp.resourceName))})"
+                    style="border: none; background: transparent; padding: 0; font-family: var(--font-mono, monospace); font-size: 12px; font-weight: 700; color: var(--text-heading); cursor: pointer;"
+                    title="Jump to this resource"
+                  >${escapeHtml(grp.resourceName)}</button>
+                  <span style="font-size: 11px; color: var(--text-muted);">(${escapeHtml(grp.typeLabel)})</span>
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 5px;">
+                  ${grp.picked.map((item) => `
+                    <span style="display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 5px; background: var(--bg-subtle, rgba(148,163,184,0.12)); border: 1px solid var(--border-subtle); font-family: var(--font-mono, monospace); font-size: 11.5px; color: var(--text-heading);">
+                      ${escapeHtml(item.label)}
+                      <button
+                        type="button"
+                        onclick="toggleApiKeyPickerScope(${escapeHtml(JSON.stringify(item.scope))}, false, ${item.isWildcard ? 'true' : 'false'})"
+                        aria-label="Remove ${escapeHtml(item.scope)}"
+                        style="border: none; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1;"
+                      >&times;</button>
+                    </span>
+                  `).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      </div>
+    </fieldset>
+  `;
+}
+
+function onApiKeyPermTypeChange(type) {
+  apiKeysState.scopePicker.selectedType = type;
+  const list = apiKeysState.scopePicker.resourcesByType[type] || [];
+  apiKeysState.scopePicker.selectedResource = list.length > 0 ? list[0].resourceName : '';
+  renderApiKeyScopePicker();
+}
+
+function onApiKeyPermResourceChange(resourceName) {
+  apiKeysState.scopePicker.selectedResource = resourceName;
+  renderApiKeyScopePicker();
+}
+
+function focusApiKeyPickerResource(resourceType, resourceName) {
+  apiKeysState.scopePicker.selectedType = resourceType;
+  apiKeysState.scopePicker.selectedResource = resourceName;
+  renderApiKeyScopePicker();
+}
+
+function toggleApiKeyPickerScope(scope, checked, isWildcard) {
+  const sp = apiKeysState.scopePicker;
+  if (checked) {
+    if (isWildcard) {
+      // Remove specific scopes for the same resource when wildcard '*' is selected
+      const prefix = scope.slice(0, -1); // e.g. 'collection:orders:'
+      for (const s of Array.from(sp.selectedScopes)) {
+        if (s.startsWith(prefix) && s !== scope) {
+          sp.selectedScopes.delete(s);
+        }
+      }
+    } else {
+      // Remove wildcard '*' for the same resource when a specific action is selected
+      const parts = String(scope).split(':');
+      if (parts.length >= 3) {
+        sp.selectedScopes.delete(`${parts[0]}:${parts[1]}:*`);
+      }
+    }
+    sp.selectedScopes.add(scope);
+  } else {
+    sp.selectedScopes.delete(scope);
+  }
+  renderApiKeyScopePicker();
+}
+
+function toggleAllApiKeyScopesForCurrentResource() {
+  const sp = apiKeysState.scopePicker;
+  const list = sp.resourcesByType[sp.selectedType] || [];
+  const res = list.find(r => r.resourceName === sp.selectedResource);
+  if (!res) return;
+  const wildcardEntry = res.scopes.find(s => s.isWildcard);
+  const specificEntries = res.scopes.filter(s => !s.isWildcard);
+  const hasWildcard = Boolean(wildcardEntry && sp.selectedScopes.has(wildcardEntry.scope));
+  const allSpecificChecked = specificEntries.length > 0 && specificEntries.every(s => sp.selectedScopes.has(s.scope));
+
+  if (hasWildcard || allSpecificChecked) {
+    for (const s of res.scopes) sp.selectedScopes.delete(s.scope);
+  } else {
+    if (wildcardEntry) sp.selectedScopes.delete(wildcardEntry.scope);
+    for (const s of specificEntries) sp.selectedScopes.add(s.scope);
+  }
+  renderApiKeyScopePicker();
+}
+
+function clearAllApiKeyPickerScopes() {
+  apiKeysState.scopePicker.selectedScopes.clear();
+  renderApiKeyScopePicker();
+}
+
+function syncApiKeyScopeExclusions() {
+  renderApiKeyScopePicker();
 }
 
 function toggleApiKeyTier(tier) {
@@ -682,10 +870,10 @@ async function handleSaveApiKey(e) {
   if (isAdminTier) {
     scopes = ['*'];
   } else {
-    const checked = Array.from(document.querySelectorAll('.apikey-scope-cb:checked:not(:disabled)')).map(cb => cb.value);
+    const selectedFromPicker = Array.from(apiKeysState.scopePicker?.selectedScopes || []);
     const extraRaw = document.getElementById('apikey-extra-scopes')?.value || '';
     const extra = extraRaw.split(',').map(s => s.trim()).filter(Boolean);
-    scopes = Array.from(new Set([...checked, ...extra]));
+    scopes = Array.from(new Set([...selectedFromPicker, ...extra]));
   }
 
   const role = isAdminTier ? 'admin' : 'service';
@@ -838,7 +1026,7 @@ async function openApiKeyTesterModal(keyId) {
   // Ensure functions, flows, queues are loaded
   if (!apiKeysState.functions.length || !apiKeysState.flows.length || !apiKeysState.queues.length) {
     try {
-      const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : (typeof state !== 'undefined' && state?.activeApp?.slug) || 'default';
+      const slug = typeof getActiveAppName === 'function' ? getActiveAppName() : (typeof state !== 'undefined' && state?.activeApp?.name) || 'default';
       const fnEndpoint = slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/functions` : '/api/functions';
       const flowEndpoint = slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/flows` : '/api/flows';
       const queueEndpoint = slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/queues` : '/api/queues';
@@ -1063,7 +1251,7 @@ function handleTesterSubsystemChange(subsystem, keyId) {
     `;
   } else if (subsystem === 'flow') {
     const optionsHtml = flows.length > 0
-      ? flows.map(fl => `<option value="${escapeHtml(fl.slug || fl.name)}">${escapeHtml(fl.name)}</option>`).join('')
+      ? flows.map(fl => `<option value="${escapeHtml(fl.name)}">${escapeHtml(fl.displayName || fl.name)}</option>`).join('')
       : '<option value="approval-flow">approval-flow</option>';
     resContainer.innerHTML = `
       <select id="tester-resource-select" class="form-select">
@@ -1209,7 +1397,7 @@ async function runApiKeyFullAudit(keyId) {
     targets.push({ subsystem: 'function', resource: fn.name, action: 'invoke', label: `function:${fn.name}:invoke` });
   }
   for (const fl of flows) {
-    const fSlug = fl.slug || fl.name;
+    const fSlug = fl.name;
     targets.push({ subsystem: 'flow', resource: fSlug, action: 'execute', label: `flow:${fSlug}:execute` });
   }
   for (const q of queues) {
@@ -1309,9 +1497,25 @@ function copyTesterCurl() {
 }
 
 async function handleRotateApiKey(id, name) {
+  const keyObj = (apiKeysState.keys || []).find(k => k.id === id);
+  const displayName = name || keyObj?.name || id;
+  const safeName = typeof escapeHtml === 'function' ? escapeHtml(displayName) : displayName;
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'Rotate API Key Secret',
+        message: `Are you sure you want to rotate the secret for API key <strong>${safeName}</strong>?`,
+        messageText: `Are you sure you want to rotate the secret for API key "${displayName}"?`,
+        warning: 'The current secret will be invalidated immediately and any services using it will receive 401 Unauthorized until updated with the new secret.',
+        warningType: 'warning',
+        confirmText: 'Rotate Secret',
+        cancelText: 'Cancel',
+        variant: 'warning',
+        icon: '⚠️',
+      })
+    : confirm(`Rotate secret for API key "${displayName}"? The existing secret will immediately stop working.`);
+  if (!confirmed) return;
+
   try {
-    const keyObj = (apiKeysState.keys || []).find(k => k.id === id);
-    const displayName = name || keyObj?.name || id;
     const prefix = getApiKeysApiPrefix();
     const rotated = await api(`${prefix}/${encodeURIComponent(id)}/rotate`, {
       method: 'POST',
@@ -1326,6 +1530,26 @@ async function handleRotateApiKey(id, name) {
 }
 
 async function handleToggleApiKeyStatus(id, nextStatus) {
+  if (nextStatus === 'revoked') {
+    const keyObj = (apiKeysState.keys || []).find(k => k.id === id);
+    const displayName = keyObj?.name || id;
+    const safeName = typeof escapeHtml === 'function' ? escapeHtml(displayName) : displayName;
+    const confirmed = typeof showConfirmDialog === 'function'
+      ? await showConfirmDialog({
+          title: 'Revoke API Key',
+          message: `Are you sure you want to revoke API key <strong>${safeName}</strong>?`,
+          messageText: `Are you sure you want to revoke API key "${displayName}"?`,
+          warning: 'Any services currently authenticating with this key will immediately receive 401 Unauthorized. You can restore it later if needed.',
+          warningType: 'danger',
+          confirmText: 'Revoke Key',
+          cancelText: 'Cancel',
+          variant: 'danger',
+          icon: '⚠️',
+        })
+      : confirm(`Revoke API key "${displayName}"? Active callers will immediately receive 401 Unauthorized.`);
+    if (!confirmed) return;
+  }
+
   try {
     const prefix = getApiKeysApiPrefix();
     await api(`${prefix}/${encodeURIComponent(id)}`, {
@@ -1339,15 +1563,72 @@ async function handleToggleApiKeyStatus(id, nextStatus) {
   }
 }
 
+function closeDeleteApiKeyModal() {
+  const modalRoot = document.getElementById('modal-root');
+  if (modalRoot) modalRoot.innerHTML = '';
+  setAppShellInert(false);
+}
+
+function promptDeleteApiKey(id, name) {
+  const keyObj = (apiKeysState.keys || []).find(k => k.id === id);
+  const displayName = name || keyObj?.name || id;
+  const redactedKey = keyObj?.redactedKey || (keyObj?.keyPrefix ? `${keyObj.keyPrefix}...` : '');
+  let modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) {
+    modalRoot = document.createElement('div');
+    modalRoot.id = 'modal-root';
+    document.body.appendChild(modalRoot);
+  }
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeDeleteApiKeyModal()">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-apikey-modal-title" style="max-width: 440px;">
+        <div class="modal-header">
+          <h3 id="delete-apikey-modal-title" style="margin: 0; color: var(--accent-danger, #dc2626);">Delete API Key</h3>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeDeleteApiKeyModal()" aria-label="Close modal">✕</button>
+        </div>
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.75rem; font-size: 13px; color: var(--text-main);">
+          <p style="margin: 0; line-height: 1.5;">
+            Are you sure you want to permanently delete API key <strong>${escapeHtml(displayName)}</strong>${redactedKey ? ` (<code>${escapeHtml(redactedKey)}</code>)` : ''}?
+          </p>
+          <p style="margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.45;">
+            Any service or automation currently authenticating with this key will immediately receive <code>401 Unauthorized</code>. This action cannot be undone.
+          </p>
+        </div>
+        <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeDeleteApiKeyModal()">Cancel</button>
+          <button
+            type="button"
+            id="btn-confirm-delete-apikey"
+            class="btn btn-danger btn-sm"
+            style="font-weight: 600;"
+            onclick="handleDeleteApiKey(${escapeHtml(JSON.stringify(id))}, ${escapeHtml(JSON.stringify(displayName))})"
+          >Delete API Key</button>
+        </div>
+      </div>
+    </div>
+  `;
+  setAppShellInert(true);
+}
+
 async function handleDeleteApiKey(id, name) {
+  const btn = document.getElementById('btn-confirm-delete-apikey');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Deleting...';
+  }
   try {
     const keyObj = (apiKeysState.keys || []).find(k => k.id === id);
     const displayName = name || keyObj?.name || id;
     const prefix = getApiKeysApiPrefix();
     await api(`${prefix}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    closeDeleteApiKeyModal();
     if (typeof toast === 'function') toast(`Deleted API key '${displayName}'`, 'success');
     await loadApiKeys();
   } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Delete API Key';
+    }
     if (typeof toast === 'function') toast('Failed to delete API key: ' + (err.message || err), 'error');
   }
 }
@@ -1361,6 +1642,13 @@ if (typeof window !== 'undefined') {
   window.openApiKeyDrawer = openApiKeyDrawer;
   window.closeApiKeyDrawer = closeApiKeyDrawer;
   window.toggleApiKeyTier = toggleApiKeyTier;
+  window.renderApiKeyScopePicker = renderApiKeyScopePicker;
+  window.onApiKeyPermTypeChange = onApiKeyPermTypeChange;
+  window.onApiKeyPermResourceChange = onApiKeyPermResourceChange;
+  window.focusApiKeyPickerResource = focusApiKeyPickerResource;
+  window.toggleApiKeyPickerScope = toggleApiKeyPickerScope;
+  window.toggleAllApiKeyScopesForCurrentResource = toggleAllApiKeyScopesForCurrentResource;
+  window.clearAllApiKeyPickerScopes = clearAllApiKeyPickerScopes;
   window.syncApiKeyScopeExclusions = syncApiKeyScopeExclusions;
   window.handleSaveApiKey = handleSaveApiKey;
   window.showApiKeySecretModal = showApiKeySecretModal;
@@ -1368,6 +1656,8 @@ if (typeof window !== 'undefined') {
   window.closeApiKeySecretModal = closeApiKeySecretModal;
   window.handleRotateApiKey = handleRotateApiKey;
   window.handleToggleApiKeyStatus = handleToggleApiKeyStatus;
+  window.promptDeleteApiKey = promptDeleteApiKey;
+  window.closeDeleteApiKeyModal = closeDeleteApiKeyModal;
   window.handleDeleteApiKey = handleDeleteApiKey;
   window.openApiKeyTesterModal = openApiKeyTesterModal;
   window.closeApiKeyTesterModal = closeApiKeyTesterModal;

@@ -3,6 +3,7 @@ export type QueueMessageStatus = 'queued' | 'processing' | 'completed' | 'failed
 export interface QueueConfig {
   id: string;
   name: string;
+  displayName?: string;
   resourceId?: string;
   concurrency: number;
   visibilityTimeoutSeconds: number;
@@ -19,6 +20,7 @@ export interface QueueConfig {
 
 export interface CreateQueueDto {
   name: string;
+  displayName?: string;
   concurrency?: number;
   visibilityTimeoutSeconds?: number;
   /** Max retry attempts before moving to DLQ. 0 means infinite retries (never auto-DLQ). */

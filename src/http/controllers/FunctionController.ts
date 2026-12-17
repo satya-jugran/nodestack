@@ -68,8 +68,7 @@ export class FunctionController extends BaseController {
       this.ok(reply, created, 201);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to create function', 400);
     }
@@ -85,8 +84,7 @@ export class FunctionController extends BaseController {
       this.ok(reply, updated);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to update function', 400);
     }
@@ -104,8 +102,7 @@ export class FunctionController extends BaseController {
       this.ok(reply, { success: true, message: 'Function deleted' });
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to delete function', 400);
     }
@@ -130,8 +127,7 @@ export class FunctionController extends BaseController {
       this.ok(reply, result);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Failed to test function', 500);
     }
@@ -198,8 +194,7 @@ export class FunctionController extends BaseController {
       await service.authorizeInvoke(fn, auth);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Authorization failed', 403);
       return;
@@ -260,8 +255,7 @@ export class FunctionController extends BaseController {
       reply.status(result.statusCode || 200).send(result.body ?? null);
     } catch (err: any) {
       if (err instanceof AppError) {
-        this.error(reply, err.message, err.statusCode);
-        return;
+        throw err;
       }
       this.error(reply, err.message || 'Execution error', 500);
     }

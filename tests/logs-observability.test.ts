@@ -903,7 +903,7 @@ describe('Observability Logs Subsystem', () => {
       // Let initial DOMContentLoaded init() finish cleanly before configuring state for the test
       await new Promise((r) => setTimeout(r, 20));
       win.state.token = 'admin-jwt-secret-xyz';
-      win.state.activeApp = { id: 'app_ecommerce_demo', slug: 'ecommerce-demo', name: 'E-Commerce Demo' };
+      win.state.activeApp = { id: 'app_ecommerce_demo', name: 'ecommerce-demo', displayName: 'E-Commerce Demo', environment: 'development' };
       await win.selectNav('logs');
       await win.switchLogsSubTab('traffic');
       await win.loadLogs();

@@ -316,7 +316,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     await app.start();
 
     // Create a tenant app scope
-    const tenantScope = await app.apps.create({ name: 'Tenant A', slug: 'tenant-a' });
+    const tenantScope = await app.apps.create({ name: 'tenant-a', displayName: 'Tenant A' });
 
     let scopedCtx: PluginContext | null = null;
     const scopedPlugin: INodeStackPlugin = {
@@ -468,7 +468,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     );
 
     // 2. Create tenant app scope and save tenant-specific setting
-    const tenantScope = await app.apps.create({ name: 'Tenant B', slug: 'tenant-b' });
+    const tenantScope = await app.apps.create({ name: 'tenant-b', displayName: 'Tenant B' });
     await tenantScope.db.run(
       `INSERT INTO _plugin_settings (pluginName, settings, updatedAt) VALUES (?, ?, ?)`,
       'tenant-test-plugin',

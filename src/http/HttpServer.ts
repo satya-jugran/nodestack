@@ -508,8 +508,8 @@ export class HttpServer {
       // Resolve application scope
       if (this.appResolutionMiddleware) {
         const res = await this.appResolutionMiddleware.resolve()(req, reply);
-        if (logCtx && (req as any).appScope?.app?.slug) {
-          logCtx.appSlug = (req as any).appScope.app.slug;
+        if (logCtx && (req as any).appScope?.app?.name) {
+          logCtx.appName = (req as any).appScope.app.name;
         }
         if (reply.sent || res !== undefined) return res;
       }
@@ -661,7 +661,7 @@ export class HttpServer {
         stream: 'api',
         traceId: (req as any)._traceId,
         requestId: reqId,
-        appSlug: (req as any).appScope?.app?.slug || 'default',
+        appName: (req as any).appScope?.app?.name || 'default',
         method: req.method,
         url: req.url,
         status: reply.statusCode,
@@ -711,7 +711,7 @@ export class HttpServer {
           message: error?.message || 'Internal server error',
           traceId: (req as any)?._traceId,
           requestId: (req as any)?._reqId,
-          appSlug: (req as any)?.appScope?.app?.slug || 'default',
+          appName: (req as any)?.appScope?.app?.name || 'default',
           method: req?.method || '',
           url: req?.url || '',
           status,

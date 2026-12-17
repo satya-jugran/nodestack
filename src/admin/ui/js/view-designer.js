@@ -356,6 +356,7 @@
     if (!root) return;
 
     const currentSql = viewDesignerState.viewQueries[viewDesignerState.selectedTab] || '';
+    const isProdLocked = viewDesignerState.mode === 'edit' && typeof isActiveAppProduction === 'function' && isActiveAppProduction();
 
     root.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:1rem; height:100%;">
@@ -364,8 +365,8 @@
           <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="closeViewDesigner()">← Back to Collections</button>
             <div style="display:flex; align-items:center; gap:0.5rem;">
-              <label for="vd-view-name" style="font-size:12px; font-weight:700; color:var(--text-muted);">View Name *</label>
-              <input type="text" id="vd-view-name" class="form-input" style="width:220px; font-size:13px;" placeholder="e.g. order_summary" value="${escapeHtml(viewDesignerState.name)}" oninput="updateViewDesignerName(this.value)">
+              <label for="vd-view-name" style="font-size:12px; font-weight:700; color:var(--text-muted);">View Name *${isProdLocked ? ' <span style="font-weight:500; color:var(--accent-warning);">(Locked in Production)</span>' : ''}</label>
+              <input type="text" id="vd-view-name" class="form-input" style="width:220px; font-size:13px;${isProdLocked ? ' opacity:0.65; cursor:not-allowed;' : ''}" placeholder="e.g. order_summary" value="${escapeHtml(viewDesignerState.name)}" ${isProdLocked ? 'disabled title="View name cannot be changed while the application is in Production mode"' : ''} oninput="updateViewDesignerName(this.value)">
             </div>
           </div>
           <div style="display:flex; align-items:center; gap:0.5rem;">
@@ -807,10 +808,11 @@
           viewDesignerState.existingOptions && typeof viewDesignerState.existingOptions === 'object'
             ? viewDesignerState.existingOptions
             : (existingCol?.options && typeof existingCol.options === 'object' ? existingCol.options : {});
+        const isProd = typeof isActiveAppProduction === 'function' && isActiveAppProduction();
         saved = await api(`/api/collections/${encodeURIComponent(viewDesignerState.originalName)}${query}`, {
           method: 'PATCH',
           body: JSON.stringify({
-            name,
+            ...(!isProd && name !== viewDesignerState.originalName ? { name } : {}),
             options: { ...baseOptions, viewQueries: cleanedQueries },
           }),
         });

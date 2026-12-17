@@ -285,6 +285,12 @@ export class RecordController extends BaseController {
     if (!mockData) {
       return reply.status(500).send({ message: 'MockDataService is not initialized' });
     }
+    if ((req as any)?.appScope?.app?.environment === 'production') {
+      throw new ForbiddenError(
+        'Mock data generation is disabled while the application is in production mode.',
+        { code: 'PRODUCTION_MOCK_DISABLED' }
+      );
+    }
 
     const { collection } = req.params;
     const targetCol = await this.getSchema(req).getCollection(collection);

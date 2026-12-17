@@ -337,7 +337,7 @@ describe('Multi-Application & MVP SDK Support', () => {
       const client = new NodeStackClient('http://127.0.0.1:8090', { fetch: mockFetch as any });
       const storeClient = client.app('store-app');
 
-      expect(storeClient.appSlug).toBe('store-app');
+      expect(storeClient.appName).toBe('store-app');
 
       await storeClient.collection('products').getList();
       expect(requestedHeaders['x-nodestack-app']).toBe('store-app');
@@ -417,7 +417,7 @@ describe('Multi-Application & MVP SDK Support', () => {
           ok: true,
           status: 200,
           headers: { get: () => 'application/json' },
-          json: async () => ({ id: 'app_1', name: 'CRM App', slug: 'crm-app' }),
+          json: async () => ({ id: 'app_1', name: 'crm-app', displayName: 'CRM App', environment: 'development' }),
         };
       });
 
@@ -427,18 +427,22 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps');
       expect(lastMethod).toBe('GET');
 
-      await client.apps.create({ name: 'CRM App', slug: 'crm-app', template: 'crm' });
+      await client.apps.create({ name: 'crm-app', displayName: 'CRM App', template: 'crm' });
       expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps');
       expect(lastMethod).toBe('POST');
+      expect(lastBody.name).toBe('crm-app');
+      expect(lastBody.displayName).toBe('CRM App');
       expect(lastBody.template).toBe('crm');
 
       await client.apps.getOne('crm-app');
       expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps/crm-app');
       expect(lastMethod).toBe('GET');
 
-      await client.apps.update('crm-app', { name: 'CRM Updated' });
+      await client.apps.update('crm-app', { displayName: 'CRM Updated', environment: 'production' });
       expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps/crm-app');
       expect(lastMethod).toBe('PATCH');
+      expect(lastBody.displayName).toBe('CRM Updated');
+      expect(lastBody.environment).toBe('production');
 
       const deleted = await client.apps.delete('crm-app');
       expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps/crm-app');
@@ -721,7 +725,7 @@ describe('Multi-Application & MVP SDK Support', () => {
           message: 'GET /api/orders -> 200 (4.1ms)',
           traceId: 'tr_tail_1',
           requestId: null,
-          appSlug: 'shop-app',
+          appName: 'shop-app',
           method: 'GET',
           url: '/api/orders',
           status: 200,

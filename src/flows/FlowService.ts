@@ -35,6 +35,7 @@ export interface FlowServiceOptions {
   queueService?: QueueService;
   cronService?: any;
   logService?: LogService;
+  isProduction?: () => boolean;
 }
 
 interface ExecutionWaiter {
@@ -51,6 +52,7 @@ export class FlowService {
   private queueService?: QueueService;
   private cronService?: any;
   private logService?: LogService;
+  private isProduction?: () => boolean;
   private activeAbortControllers = new Map<string, AbortController>();
   private activeExecutionClaims = new Set<string>();
   private pendingExecutionAdmissions = new Set<string>();
@@ -69,7 +71,7 @@ export class FlowService {
     private db: DatabaseService,
     private functionService?: FunctionService,
     private eventBus?: EventBus,
-    private appScope: { id: string; slug: string; name?: string } = { id: 'default', slug: 'default' },
+    private appScope: { id: string; name: string; displayName?: string } = { id: 'default', name: 'default' },
     options: FlowServiceOptions = {}
   ) {
     this.engine = options.engine || new FlowEngine();
@@ -79,6 +81,7 @@ export class FlowService {
     this.queueService = options.queueService;
     this.cronService = options.cronService;
     this.logService = options.logService;
+    this.isProduction = options.isProduction;
     this.initTables();
     this.bindEvents();
     this.syncAllFlowQueues();
@@ -133,7 +136,7 @@ export class FlowService {
       const ddlFlows = this.db.dialect.createTableIfNotExists('_flows', `
         id VARCHAR(255) PRIMARY KEY,
         name VARCHAR(255) UNIQUE NOT NULL,
-        slug VARCHAR(255) UNIQUE,
+        displayName VARCHAR(255),
         description ${textType} DEFAULT '',
         enabled INTEGER NOT NULL DEFAULT 1,
         triggerType VARCHAR(50) NOT NULL DEFAULT 'http',
@@ -147,8 +150,8 @@ export class FlowService {
       const ensureFlowColumns = () => {
         const columnsToEnsure = [
           {
-            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "slug" VARCHAR(255)`,
-            generic: this.db.dialect.addColumnSql('_flows', `slug ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`),
+            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "displayName" VARCHAR(255)`,
+            generic: this.db.dialect.addColumnSql('_flows', `displayName ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`),
           },
           {
             pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronSchedule" ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`,
@@ -544,22 +547,42 @@ export class FlowService {
     return row ? this.mapRowToConfig(row) : null;
   }
 
-  public async getFlowBySlug(slug: string): Promise<FlowConfig | null> {
-    const row = await this.db.get<any>('SELECT * FROM _flows WHERE LOWER(slug) = LOWER(?)', slug);
-    return row ? this.mapRowToConfig(row) : null;
-  }
-
   public async getFlowByName(name: string): Promise<FlowConfig | null> {
-    const row = await this.db.get<any>('SELECT * FROM _flows WHERE name = ?', name);
+    const row = await this.db.get<any>('SELECT * FROM _flows WHERE LOWER(name) = LOWER(?)', name);
     return row ? this.mapRowToConfig(row) : null;
   }
 
-  public async getFlow(idOrSlug: string): Promise<FlowConfig | null> {
+  public async getFlow(idOrName: string): Promise<FlowConfig | null> {
     return (
-      (await this.getFlowById(idOrSlug)) ||
-      (await this.getFlowBySlug(idOrSlug)) ||
-      (await this.getFlowByName(idOrSlug))
+      (await this.getFlowById(idOrName)) ||
+      (await this.getFlowByName(idOrName))
     );
+  }
+
+  private async resolveUniqueName(
+    explicitName: string | undefined,
+    fallbackDisplayName: string,
+    excludeId?: string
+  ): Promise<string> {
+    if (explicitName !== undefined && explicitName !== null && String(explicitName).trim() !== '') {
+      const validated = validateResourceKey(explicitName, 'Flow name');
+      const existing = await this.getFlowByName(validated);
+      if (existing && existing.id !== excludeId) {
+        throw new ConflictError(`Flow with name '${validated}' already exists`);
+      }
+      return validated;
+    }
+
+    const base = slugifyResourceName(fallbackDisplayName, 'flow');
+    let candidate = base;
+    let suffix = 2;
+    while (true) {
+      const existing = await this.getFlowByName(candidate);
+      if (!existing || existing.id === excludeId) {
+        return candidate;
+      }
+      candidate = `${base.slice(0, 58)}-${suffix++}`;
+    }
   }
 
   /**
@@ -601,8 +624,10 @@ export class FlowService {
   }
 
   public async createFlow(dto: CreateFlowDto, actor?: any): Promise<FlowConfig> {
-    if (!dto.name || typeof dto.name !== 'string' || !dto.name.trim()) {
-      throw new AppError('Flow name is required', 400);
+    const rawName = dto.name !== undefined && dto.name !== null ? String(dto.name).trim() : '';
+    const rawDisplay = dto.displayName !== undefined && dto.displayName !== null ? String(dto.displayName).trim() : '';
+    if (!rawName && !rawDisplay) {
+      throw new AppError('Flow name or displayName is required', 400);
     }
 
     if (!dto.definition) {
@@ -617,28 +642,15 @@ export class FlowService {
     const cronTimezone = triggerType === 'cron' ? (dto.cronTimezone ? dto.cronTimezone.trim() : 'UTC') : 'UTC';
     FlowValidator.validateTrigger(triggerType, eventTrigger, cronSchedule, cronTimezone);
 
-    const trimmedName = dto.name.trim();
-    const existing = await this.getFlowByName(trimmedName);
-    if (existing) {
-      throw new ConflictError(`Flow with name '${trimmedName}' already exists`);
-    }
+    const name = await this.resolveUniqueName(rawName || undefined, rawDisplay || rawName);
+    const displayName = rawDisplay || name;
 
-    const rawSlug =
-      dto.slug !== undefined && dto.slug !== null && String(dto.slug).trim() !== ''
-        ? String(dto.slug).trim()
-        : slugifyResourceName(trimmedName, 'flow');
-    const slug = validateResourceKey(rawSlug, 'Flow slug');
-    const existingSlug = await this.getFlowBySlug(slug);
-    if (existingSlug) {
-      throw new ConflictError(`Flow with slug '${slug}' already exists`);
-    }
-
-    return await this.finishCreateFlow(trimmedName, slug, triggerType, eventTrigger, dto, actor);
+    return await this.finishCreateFlow(name, displayName, triggerType, eventTrigger, dto, actor);
   }
 
   private async finishCreateFlow(
-    trimmedName: string,
-    slug: string,
+    name: string,
+    displayName: string,
     triggerType: any,
     eventTrigger: any,
     dto: CreateFlowDto,
@@ -664,11 +676,11 @@ export class FlowService {
 
     await this.db.run(`
       INSERT INTO _flows (
-        id, name, slug, description, enabled, triggerType, eventTrigger,
+        id, name, displayName, description, enabled, triggerType, eventTrigger,
         cronSchedule, cronTimezone, cronMissedPolicy, cronInput,
         maxConcurrentExecutions, definition, created, updated
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, id, trimmedName, slug, description, enabled, triggerType, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, now);
+    `, id, name, displayName, description, enabled, triggerType, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, now);
 
     const created = await this.getFlowById(id);
     this.syncFlowQueue(created!);
@@ -678,7 +690,7 @@ export class FlowService {
     return created!;
   }
 
-  public async updateFlow(idOrSlug: string, dto: UpdateFlowDto, actor?: any): Promise<FlowConfig> {
+  public async updateFlow(idOrName: string, dto: UpdateFlowDto, actor?: any): Promise<FlowConfig> {
     if (dto.definition !== undefined) {
       FlowValidator.validate(dto.definition);
     }
@@ -687,9 +699,9 @@ export class FlowService {
       FlowValidator.validateConcurrency(dto.maxConcurrentExecutions);
     }
 
-    const current = await this.getFlow(idOrSlug);
+    const current = await this.getFlow(idOrName);
     if (!current) {
-      throw new NotFoundError(`Flow '${idOrSlug}' not found`);
+      throw new NotFoundError(`Flow '${idOrName}' not found`);
     }
     return await this.finishUpdateFlow(current.id, current, dto, actor);
   }
@@ -700,32 +712,29 @@ export class FlowService {
       if (typeof dto.name !== 'string' || !dto.name.trim()) {
         throw new AppError('Flow name cannot be blank', 400);
       }
-      const trimmedName = dto.name.trim();
-      if (trimmedName !== current.name) {
-        const existing = await this.getFlowByName(trimmedName);
-        if (existing && existing.id !== id) {
-          throw new ConflictError(`Flow with name '${trimmedName}' already exists`);
+      const nextName = dto.name.trim();
+      if (nextName !== current.name) {
+        if (this.isProduction?.()) {
+          throw new ForbiddenError(
+            `Cannot rename flow '${current.name}' while the application is in production mode. Update displayName or switch the application to development mode.`,
+            { code: 'PRODUCTION_IMMUTABLE' }
+          );
         }
-        name = trimmedName;
+        name = await this.resolveUniqueName(nextName, current.displayName, id);
       }
     }
 
-    let slug = current.slug;
-    if (dto.slug !== undefined) {
-      const nextSlug = validateResourceKey(dto.slug, 'Flow slug');
-      if (nextSlug !== current.slug) {
-        const conflict = await this.getFlowBySlug(nextSlug);
-        if (conflict && conflict.id !== id) {
-          throw new ConflictError(`Flow with slug '${nextSlug}' already exists`);
-        }
-        slug = nextSlug;
-      }
-    }
+    const displayName =
+      dto.displayName !== undefined
+        ? (String(dto.displayName || '').trim() || name)
+        : (current.displayName === current.name && name !== current.name
+            ? name
+            : current.displayName);
 
-    return await this.applyUpdateFlow(id, current, name, slug, dto, actor);
+    return await this.applyUpdateFlow(id, current, name, displayName, dto, actor);
   }
 
-  private async applyUpdateFlow(id: string, current: FlowConfig, name: string, slug: string, dto: UpdateFlowDto, actor?: any): Promise<FlowConfig> {
+  private async applyUpdateFlow(id: string, current: FlowConfig, name: string, displayName: string, dto: UpdateFlowDto, actor?: any): Promise<FlowConfig> {
     const triggerType = dto.triggerType !== undefined ? dto.triggerType : current.triggerType;
     let eventTrigger = dto.eventTrigger !== undefined ? dto.eventTrigger : current.eventTrigger;
     if (triggerType !== 'event') {
@@ -757,14 +766,14 @@ export class FlowService {
 
     await this.db.run(`
       UPDATE _flows SET
-        name = ?, slug = ?, description = ?, enabled = ?, triggerType = ?,
+        name = ?, displayName = ?, description = ?, enabled = ?, triggerType = ?,
         eventTrigger = ?, cronSchedule = ?, cronTimezone = ?, cronMissedPolicy = ?, cronInput = ?,
         maxConcurrentExecutions = ?, definition = ?, updated = ?
       WHERE id = ?
-    `, name, slug, description, enabled, triggerType, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, id);
+    `, name, displayName, description, enabled, triggerType, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, id);
 
-    if (slug !== current.slug && this.authzService) {
-      await this.authzService.renameResourceAccess('flow', current.slug, slug);
+    if (name !== current.name && this.authzService) {
+      await this.authzService.renameResourceAccess('flow', current.name, name);
     }
 
     const updated = await this.getFlowById(id);
@@ -775,14 +784,14 @@ export class FlowService {
     return updated!;
   }
 
-  public async deleteFlow(idOrSlug: string, actor?: any): Promise<boolean> {
-    const current = await this.getFlow(idOrSlug);
+  public async deleteFlow(idOrName: string, actor?: any): Promise<boolean> {
+    const current = await this.getFlow(idOrName);
     if (!current) {
-      throw new NotFoundError(`Flow '${idOrSlug}' not found`);
+      throw new NotFoundError(`Flow '${idOrName}' not found`);
     }
     const deleted = await this.finishDeleteFlow(current.id);
     if (this.authzService) {
-      await this.authzService.deleteResourceAccess('flow', current.slug);
+      await this.authzService.deleteResourceAccess('flow', current.name);
     }
     return deleted;
   }
@@ -837,7 +846,7 @@ export class FlowService {
       }
       throw new ForbiddenError(`Access denied to execute flow '${flow.name}'`);
     }
-    const decision = await this.authzService.authorizeEntity(auth, 'flow', flow.slug, 'execute');
+    const decision = await this.authzService.authorizeEntity(auth, 'flow', flow.name, 'execute');
     if (!decision.allowed) {
       if (!auth || !auth.id) {
         throw new UnauthorizedError(decision.reason || `Authentication required to execute flow '${flow.name}'`);
@@ -2158,12 +2167,13 @@ export class FlowService {
       }
     }
 
-    const slug = row.slug ? String(row.slug) : slugifyResourceName(row.name || row.id, 'flow');
+    const canonicalName = String(row.name || '');
+    const displayName = String(row.displayName || '').trim() || canonicalName;
     return {
       id: row.id,
-      name: row.name,
-      slug,
-      resourceId: formatResourceId(this.appScope?.slug || 'default', 'flow', slug),
+      name: canonicalName,
+      displayName,
+      resourceId: formatResourceId(this.appScope?.name || 'default', 'flow', canonicalName),
       description: row.description || '',
       enabled: row.enabled === 1,
       triggerType: row.triggerType,

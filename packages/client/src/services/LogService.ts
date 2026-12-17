@@ -22,7 +22,7 @@ export interface LogEntryModel {
   message: string | null;
   traceId: string | null;
   requestId: string | null;
-  appSlug: string | null;
+  appName: string | null;
   method: string;
   url: string;
   status: number;
@@ -191,7 +191,7 @@ export class LogService extends BaseService {
   }
 
   private get appPrefix(): string {
-    return this.client.appSlug ? `/api/apps/${encodeURIComponent(this.client.appSlug)}` : '/api';
+    return this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
   }
 
   private startTimer(): void {
@@ -461,8 +461,8 @@ export class LogService extends BaseService {
       } else if (this.client.authStore?.token) {
         headers['Authorization'] = `Bearer ${this.client.authStore.token}`;
       }
-      if (this.client.appSlug) {
-        headers['x-nodestack-app'] = this.client.appSlug;
+      if (this.client.appName) {
+        headers['x-nodestack-app'] = this.client.appName;
       }
 
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;

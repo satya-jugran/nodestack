@@ -76,7 +76,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const schedule = await app.cron.createSchedule({
-        name: 'Worker Schedule 1',
+        displayName: 'Worker Schedule 1',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '*/15 * * * *',
@@ -87,7 +87,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       expect(schedule.id).toBeDefined();
-      expect(schedule.name).toBe('Worker Schedule 1');
+      expect(schedule.displayName).toBe('Worker Schedule 1');
       expect(schedule.targetType).toBe('function');
       expect(schedule.targetId).toBe(fn.id);
       expect(schedule.nextRunAt).not.toBeNull();
@@ -98,7 +98,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
     it('should get schedule by id and list schedules with filters', async () => {
       const schedule = await app.cron.getSchedule(createdScheduleId);
       expect(schedule).not.toBeNull();
-      expect(schedule?.name).toBe('Worker Schedule 1');
+      expect(schedule?.displayName).toBe('Worker Schedule 1');
 
       const all = await app.cron.getAllSchedules({ targetType: 'function' });
       expect(all.some((s) => s.id === createdScheduleId)).toBe(true);
@@ -106,13 +106,13 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
 
     it('should update schedule properties and recompute nextRunAt', async () => {
       const updated = await app.cron.updateSchedule(createdScheduleId, {
-        name: 'Worker Schedule Updated',
+        displayName: 'Worker Schedule Updated',
         cronExpression: '0 0 * * *',
         timezone: 'America/New_York',
         missedRunPolicy: 'catch_up_once',
       });
 
-      expect(updated.name).toBe('Worker Schedule Updated');
+      expect(updated.displayName).toBe('Worker Schedule Updated');
       expect(updated.cronExpression).toBe('0 0 * * *');
       expect(updated.timezone).toBe('America/New_York');
       expect(updated.missedRunPolicy).toBe('catch_up_once');
@@ -179,7 +179,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const schedule = await app.cron.createSchedule({
-        name: 'Context Verification Schedule',
+        displayName: 'Context Verification Schedule',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '0 12 * * *',
@@ -196,7 +196,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       const parsedOutput = JSON.parse(runLog.output!);
       expect(parsedOutput.hasCronCtx).toBe(true);
       expect(parsedOutput.scheduleId).toBe(schedule.id);
-      expect(parsedOutput.scheduleName).toBe('Context Verification Schedule');
+      expect(parsedOutput.scheduleName).toBe('context-verification-schedule');
       expect(parsedOutput.timezone).toBe('America/Chicago');
       expect(parsedOutput.isCatchUp).toBe(false);
       expect(parsedOutput.receivedPayload).toEqual({ sampleKey: 'sampleVal' });
@@ -296,7 +296,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
   describe('4. Scheduled Snapshots Target & Eviction on SQLite', () => {
     it('should create a scheduled backup snapshot on SQLite', async () => {
       const schedule = await app.cron.createSchedule({
-        name: 'Daily SQLite Backup',
+        displayName: 'Daily SQLite Backup',
         targetType: 'snapshot',
         targetId: 'data.db',
         cronExpression: '0 2 * * *',
@@ -337,7 +337,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       // Create schedule with nextRunAt set to 10 minutes in the past
       const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
       const schedule = await app.cron.createSchedule({
-        name: 'Skip Policy Test',
+        displayName: 'Skip Policy Test',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '*/5 * * * *',
@@ -385,7 +385,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
 
       const twoHoursAgo = new Date(Date.now() - 120 * 60_000).toISOString();
       const schedule = await app.cron.createSchedule({
-        name: 'Catch Up Once Test',
+        displayName: 'Catch Up Once Test',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '0 * * * *',
@@ -424,7 +424,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const schedule = await app.cron.createSchedule({
-        name: 'Race Contention Schedule',
+        displayName: 'Race Contention Schedule',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '* * * * *',
@@ -496,7 +496,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const schedSlow = await app.cron.createSchedule({
-        name: 'Concurrent Slow Schedule',
+        displayName: 'Concurrent Slow Schedule',
         targetType: 'function',
         targetId: fnSlow.id,
         cronExpression: '* * * * *',
@@ -504,7 +504,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const schedFast = await app.cron.createSchedule({
-        name: 'Concurrent Fast Schedule',
+        displayName: 'Concurrent Fast Schedule',
         targetType: 'function',
         targetId: fnFast.id,
         cronExpression: '* * * * *',
@@ -716,7 +716,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
     it('should permit updating paused snapshot schedules while keeping enabled: false, but reject enabled: true', async () => {
       // Create a snapshot schedule on SQLite
       const sched = await app.cron.createSchedule({
-        name: 'Snapshot Engine Safety Test',
+        displayName: 'Snapshot Engine Safety Test',
         targetType: 'snapshot',
         targetId: 'data.db',
         cronExpression: '0 3 * * *',
@@ -730,11 +730,11 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       try {
         // Updating name or cron while enabled: false should SUCCEED
         const updated = await app.cron.updateSchedule(sched.id, {
-          name: 'Snapshot Renamed While Paused',
+          displayName: 'Snapshot Renamed While Paused',
           cronExpression: '0 4 * * *',
           enabled: false,
         });
-        expect(updated.name).toBe('Snapshot Renamed While Paused');
+        expect(updated.displayName).toBe('Snapshot Renamed While Paused');
         expect(updated.cronExpression).toBe('0 4 * * *');
         expect(updated.enabled).toBe(false);
 
@@ -760,14 +760,14 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const schedA = await app.cron.createSchedule({
-        name: 'Schedule A History',
+        displayName: 'Schedule A History',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '* * * * *',
       });
 
       const schedB = await app.cron.createSchedule({
-        name: 'Schedule B History',
+        displayName: 'Schedule B History',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '* * * * *',
@@ -805,7 +805,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const sched = await app.cron.createSchedule({
-        name: 'Retry Schedule Test',
+        displayName: 'Retry Schedule Test',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '0 0 1 1 *',
@@ -845,7 +845,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const sched = await app.cron.createSchedule({
-        name: 'Circuit Breaker Schedule',
+        displayName: 'Circuit Breaker Schedule',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '* * * * *',
@@ -905,7 +905,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       // Reject past date on creation
       await expect(
         app.cron.createSchedule({
-          name: 'Past Expire Test',
+          displayName: 'Past Expire Test',
           targetType: 'function',
           targetId: fn.id,
           cronExpression: '* * * * *',
@@ -916,7 +916,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       // Create schedule expiring in 2 seconds
       const expiresAt = new Date(Date.now() + 2000).toISOString();
       const sched = await app.cron.createSchedule({
-        name: 'Future Expire Test',
+        displayName: 'Future Expire Test',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '* * * * *',
@@ -950,7 +950,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       const expDate = new Date(Date.now() + 200);
       const expiresAt = expDate.toISOString();
       const sched = await app.cron.createSchedule({
-        name: 'Late Occurrence Schedule',
+        displayName: 'Late Occurrence Schedule',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '0 0 1 1 *',
@@ -980,7 +980,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
 
     it('should maintain per-schedule rolling snapshot retention (keepLast)', async () => {
       const sched = await app.cron.createSchedule({
-        name: 'Rolling Backup Test',
+        displayName: 'Rolling Backup Test',
         targetType: 'snapshot',
         targetId: 'data.db',
         cronExpression: '0 0 * * *',
@@ -1008,7 +1008,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
 
     it('should isolate keepLast retention between multiple schedules sharing identical names', async () => {
       const schedA = await app.cron.createSchedule({
-        name: 'Shared Name Backup',
+        displayName: 'Shared Name Backup',
         targetType: 'snapshot',
         targetId: 'data.db',
         cronExpression: '0 0 1 1 *',
@@ -1016,7 +1016,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const schedB = await app.cron.createSchedule({
-        name: 'Shared Name Backup',
+        displayName: 'Shared Name Backup',
         targetType: 'snapshot',
         targetId: 'data.db',
         cronExpression: '0 0 1 1 *',
@@ -1085,7 +1085,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
 
       // 4. Verify power feature columns exist and schedule creation succeeds
       const sched = await cron.createSchedule({
-        name: 'Resilient Power Schedule',
+        displayName: 'Resilient Power Schedule',
         targetType: 'function',
         targetId: 'fn-test',
         cronExpression: '0 0 * * *',
@@ -1100,7 +1100,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       expect(sched.expiresAt).toBeDefined();
 
       const retrieved = await cron.getSchedule(sched.id);
-      expect(retrieved?.name).toBe('Resilient Power Schedule');
+      expect(retrieved?.displayName).toBe('Resilient Power Schedule');
       expect(retrieved?.maxRetries).toBe(3);
 
       await cron.dispose();
@@ -1109,14 +1109,14 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
 
     it('should start cron and queue on new app scope after scope.ensureInitialized() completes', async () => {
       const newApp = await app.apps.create({
-        name: 'Lifecycle App Test',
+        displayName: 'Lifecycle App Test',
       });
 
-      const scope = await app.apps.getAsync(newApp.slug);
+      const scope = await app.apps.getAsync(newApp.app.name);
       expect(scope.cron.isRunning()).toBe(true);
 
       const sched = await scope.cron.createSchedule({
-        name: 'Tenant Sched',
+        displayName: 'Tenant Sched',
         targetType: 'function',
         targetId: 'fn-tenant',
         cronExpression: '*/10 * * * *',
@@ -1139,7 +1139,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const sched = await app.cron.createSchedule({
-        name: 'In-Flight Pause Test',
+        displayName: 'In-Flight Pause Test',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '*/1 * * * *',
@@ -1189,7 +1189,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const sched = await app.cron.createSchedule({
-        name: 'Unhandled Error Timer Leak Test',
+        displayName: 'Unhandled Error Timer Leak Test',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '*/1 * * * *',
@@ -1225,7 +1225,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       });
 
       const sched = await app.cron.createSchedule({
-        name: 'Spy ClearInterval Leak Test',
+        displayName: 'Spy ClearInterval Leak Test',
         targetType: 'function',
         targetId: fn.id,
         cronExpression: '*/1 * * * *',

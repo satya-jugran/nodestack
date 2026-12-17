@@ -173,7 +173,7 @@ export function registerDbCommand(program: Command): void {
               targetScope.db.getRootDriver(),
               targetAppDriver,
               onCliProgress,
-              { appIndex: 0, totalApps: 1, appSlug: targetAppSlug }
+              { appIndex: 0, totalApps: 1, appName: targetAppSlug }
             );
             const elapsedMs = Date.now() - startMs;
             if (process.stdout.isTTY) {

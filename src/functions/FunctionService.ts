@@ -49,6 +49,7 @@ export interface FunctionServiceOptions {
   authorizationService?: AuthorizationService;
   cronService?: any;
   logService?: LogService;
+  isProduction?: () => boolean;
 }
 
 export class FunctionService {
@@ -64,6 +65,7 @@ export class FunctionService {
   private authzService?: AuthorizationService;
   private cronService?: any;
   private logService?: LogService;
+  private isProduction?: () => boolean;
 
   constructor(
     private db: DatabaseService,
@@ -71,7 +73,7 @@ export class FunctionService {
     private recordService?: RecordService,
     private ruleEngine?: RuleEngine,
     private eventBus?: EventBus,
-    private appScope: { id: string; slug: string; name?: string } = { id: 'default', slug: 'default' },
+    private appScope: { id: string; name: string; displayName?: string } = { id: 'default', name: 'default' },
     options: FunctionServiceOptions = {}
   ) {
     this.runner = options.runner || new SandboxedRunner();
@@ -84,6 +86,7 @@ export class FunctionService {
     this.authzService = options.authorizationService;
     this.cronService = options.cronService;
     this.logService = options.logService;
+    this.isProduction = options.isProduction;
     this.initTables();
   }
 
@@ -270,18 +273,24 @@ export class FunctionService {
       cronPayloadStr = typeof dto.cronPayload === 'string' ? dto.cronPayload : JSON.stringify(dto.cronPayload);
     }
 
+    const displayName =
+      dto.displayName !== undefined && dto.displayName !== null && String(dto.displayName).trim() !== ''
+        ? String(dto.displayName).trim()
+        : cleanName;
+
     await this.db.run(`
       INSERT INTO _functions (
-        id, name, description, code, enabled, methods,
+        id, name, displayName, description, code, enabled, methods,
         eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronPayload,
         timeoutMs, memoryLimitMb, allowedDomains,
         elevated, env, created, updated
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       id,
       cleanName,
+      displayName,
       dto.description || '',
-      dto.code || 'export default async function(core, context) {\n  return { status: 200, body: { message: "Hello from " + context.app.slug } };\n}',
+      dto.code || 'export default async function(core, context) {\n  return { status: 200, body: { message: "Hello from " + context.app.name } };\n}',
       dto.enabled === false ? 0 : 1,
       methods,
       dto.eventTrigger || null,
@@ -326,18 +335,35 @@ export class FunctionService {
 
   private async finishUpdateFunction(id: string, current: FunctionConfig, dto: UpdateFunctionDto, actor?: any): Promise<FunctionConfig> {
     let name = current.name;
-    if (dto.name && dto.name.trim() !== current.name) {
-      const cleanName = validateResourceKey(dto.name, 'Function name');
-      const conflict = await this.getFunctionByName(cleanName);
-      if (conflict && conflict.id !== id) {
-        throw new ConflictError(`Function with name '${cleanName}' already exists`);
+    if (dto.name !== undefined) {
+      if (typeof dto.name !== 'string') {
+        throw new AppError('Function name must be a non-empty string', 400);
       }
-      name = cleanName;
+      if (dto.name.trim() !== current.name) {
+        if (this.isProduction?.()) {
+          throw new ForbiddenError(
+            `Cannot rename function '${current.name}' while the application is in production mode. Update displayName or switch the application to development mode.`,
+            { code: 'PRODUCTION_IMMUTABLE' }
+          );
+        }
+        const cleanName = validateResourceKey(dto.name, 'Function name');
+        const conflict = await this.getFunctionByName(cleanName);
+        if (conflict && conflict.id !== id) {
+          throw new ConflictError(`Function with name '${cleanName}' already exists`);
+        }
+        name = cleanName;
+      }
     }
     return await this.applyUpdateFunction(id, current, name, dto, actor);
   }
 
   private async applyUpdateFunction(id: string, current: FunctionConfig, name: string, dto: UpdateFunctionDto, actor?: any): Promise<FunctionConfig> {
+    const displayName =
+      dto.displayName !== undefined
+        ? (String(dto.displayName || '').trim() || name)
+        : (current.displayName === current.name && name !== current.name
+            ? name
+            : (current.displayName || name));
     const description = dto.description !== undefined ? dto.description : current.description;
     const code = dto.code !== undefined ? dto.code : current.code;
     const enabled = dto.enabled !== undefined ? (dto.enabled ? 1 : 0) : (current.enabled ? 1 : 0);
@@ -372,12 +398,13 @@ export class FunctionService {
 
     await this.db.run(`
       UPDATE _functions SET
-        name = ?, description = ?, code = ?, enabled = ?,
+        name = ?, displayName = ?, description = ?, code = ?, enabled = ?,
         methods = ?, eventTrigger = ?, cronSchedule = ?, cronTimezone = ?, cronMissedPolicy = ?, cronPayload = ?,
         timeoutMs = ?, memoryLimitMb = ?, allowedDomains = ?, elevated = ?, env = ?, updated = ?
       WHERE id = ?
     `,
       name,
+      displayName,
       description,
       code,
       enabled,
@@ -1565,10 +1592,12 @@ export class FunctionService {
       }
     }
 
+    const displayName = String(row.displayName || '').trim() || row.name;
     return {
       id: row.id,
       name: row.name,
-      resourceId: formatResourceId(this.appScope?.slug || 'default', 'function', row.name),
+      displayName,
+      resourceId: formatResourceId(this.appScope?.name || 'default', 'function', row.name),
       description: row.description || '',
       code: row.code,
       enabled: Boolean(row.enabled),

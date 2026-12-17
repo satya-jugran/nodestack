@@ -43,24 +43,24 @@ export class AppManager {
     return Array.from(new Set(this.appCache.values()));
   }
 
-  public async switchAppDriver(appSlug: string, newDriver?: IDatabaseDriver): Promise<void> {
-    const targetSlug = (appSlug || 'default').trim();
-    const scope = await this.getAsync(targetSlug);
+  public async switchAppDriver(appName: string, newDriver?: IDatabaseDriver): Promise<void> {
+    const targetName = (appName || 'default').trim();
+    const scope = await this.getAsync(targetName);
     let appDriver: IDatabaseDriver;
 
     if (newDriver) {
       if (newDriver.dialect.name === 'sqlite' && (newDriver as any).getPath?.() !== ':memory:') {
-        const appDbPath = this.config.getAppDbPath(targetSlug);
-        if (targetSlug === 'default' && (newDriver as any).getPath?.() === appDbPath) {
+        const appDbPath = this.config.getAppDbPath(targetName);
+        if (targetName === 'default' && (newDriver as any).getPath?.() === appDbPath) {
           appDriver = newDriver;
         } else {
-          appDriver = await newDriver.withSchema(targetSlug);
+          appDriver = await newDriver.withSchema(targetName);
         }
       } else {
-        appDriver = await newDriver.withSchema(targetSlug);
+        appDriver = await newDriver.withSchema(targetName);
       }
     } else {
-      const appDbPath = this.config.getAppDbPath(targetSlug);
+      const appDbPath = this.config.getAppDbPath(targetName);
       appDriver = new NodeSqliteDriver(appDbPath, {
         baseDir: this.config.appsDir,
       });
@@ -70,9 +70,9 @@ export class AppManager {
     await scope.init(true);
   }
 
-  public async switchDriver(newDriver?: IDatabaseDriver, appSlug?: string): Promise<void> {
-    if (appSlug) {
-      return this.switchAppDriver(appSlug, newDriver);
+  public async switchDriver(newDriver?: IDatabaseDriver, appName?: string): Promise<void> {
+    if (appName) {
+      return this.switchAppDriver(appName, newDriver);
     }
     const oldRootDriver = this.customDriver;
     try {
@@ -81,18 +81,18 @@ export class AppManager {
         if (newDriver) {
           let appDriver: IDatabaseDriver;
           if (newDriver.dialect.name === 'sqlite' && (newDriver as any).getPath?.() !== ':memory:') {
-            const appDbPath = this.config.getAppDbPath(scope.app.slug);
-            if (scope.app.slug === 'default' && (newDriver as any).getPath?.() === appDbPath) {
+            const appDbPath = this.config.getAppDbPath(scope.app.name);
+            if (scope.app.name === 'default' && (newDriver as any).getPath?.() === appDbPath) {
               appDriver = newDriver;
             } else {
-              appDriver = await newDriver.withSchema(scope.app.slug);
+              appDriver = await newDriver.withSchema(scope.app.name);
             }
           } else {
-            appDriver = await newDriver.withSchema(scope.app.slug);
+            appDriver = await newDriver.withSchema(scope.app.name);
           }
           await scope.db.switchDriver(appDriver);
         } else {
-          const appDbPath = this.config.getAppDbPath(scope.app.slug);
+          const appDbPath = this.config.getAppDbPath(scope.app.name);
           const sqliteDriver = new NodeSqliteDriver(appDbPath, {
             baseDir: this.config.appsDir,
           });
@@ -121,7 +121,7 @@ export class AppManager {
     }
     for (const app of this.registry.getAllAppsSync()) {
       try {
-        const scope = this.get(app.slug);
+        const scope = this.get(app.name);
         if (scope.db === db || (scope.db as any)?.driver === (db as any)?.driver) {
           return scope;
         }
@@ -152,8 +152,8 @@ export class AppManager {
       let demoApp = await this.registry.getApp('ecommerce-demo');
       if (!demoApp) {
         demoApp = await this.registry.createApp({
-          slug: 'ecommerce-demo',
-          name: 'E-Commerce Demo',
+          name: 'ecommerce-demo',
+          displayName: 'E-Commerce Demo',
           description: 'Retail storefront showcase pre-seeded with catalog, serverless lambdas, and event-driven flows',
           icon: 'shopping-bag',
         });
@@ -470,7 +470,7 @@ export class AppManager {
     const result: AppModel[] = [];
 
     for (const app of apps) {
-      const scope = this.appCache.get(app.slug) || this.appCache.get(app.id);
+      const scope = this.appCache.get(app.name) || this.appCache.get(app.id);
       if (scope) {
         try {
           const collections = await scope.schema.getAllCollections();
@@ -487,7 +487,7 @@ export class AppManager {
           if (scope.db.dialect?.name === 'postgres') {
             try {
               const targetSchema = (scope.db as any).getSchemaName?.() || 
-                (typeof (scope.db.getDriver?.() as any)?.getSchemaName === 'function' ? (scope.db.getDriver() as any).getSchemaName() : (app.slug === 'default' ? 'public' : `app_${app.slug}`));
+                (typeof (scope.db.getDriver?.() as any)?.getSchemaName === 'function' ? (scope.db.getDriver() as any).getSchemaName() : (app.name === 'default' ? 'public' : `app_${app.name}`));
               const sizeRow = await scope.db.get<{ size: number | string }>(
                 `SELECT COALESCE(SUM(pg_total_relation_size(quote_ident(schemaname) || '.' || quote_ident(tablename))), 0) as size ` +
                 `FROM pg_tables WHERE schemaname = current_schema() OR schemaname = '${targetSchema.replace(/'/g, "''")}'`
@@ -499,7 +499,7 @@ export class AppManager {
           } else if (scope.db.dialect?.name === 'mssql') {
             try {
               const targetSchema = (scope.db as any).getSchemaName?.() || 
-                (typeof (scope.db.getDriver?.() as any)?.getSchemaName === 'function' ? (scope.db.getDriver() as any).getSchemaName() : (app.slug === 'default' ? 'dbo' : `app_${app.slug}`));
+                (typeof (scope.db.getDriver?.() as any)?.getSchemaName === 'function' ? (scope.db.getDriver() as any).getSchemaName() : (app.name === 'default' ? 'dbo' : `app_${app.name}`));
               const sizeRow = await scope.db.get<{ size: number | string }>(
                 `SELECT COALESCE(SUM(a.total_pages) * 8 * 1024, 0) as size ` +
                 `FROM sys.tables t ` +
@@ -514,7 +514,7 @@ export class AppManager {
               }
             } catch {}
           } else {
-            const appDbPath = this.config.getAppDbPath(app.slug);
+            const appDbPath = this.config.getAppDbPath(app.name);
             dbSizeBytes = fs.existsSync(appDbPath) ? fs.statSync(appDbPath).size : 0;
           }
           result.push({
@@ -547,8 +547,8 @@ export class AppManager {
     return Boolean(app);
   }
 
-  public get(slugOrId?: string): AppScope {
-    const target = (slugOrId || 'default').trim();
+  public get(nameOrId?: string): AppScope {
+    const target = (nameOrId || 'default').trim();
 
     if (this.appCache.has(target)) {
       return this.appCache.get(target)!;
@@ -566,8 +566,8 @@ export class AppManager {
     return this.createAndCacheScope(appModel);
   }
 
-  public async getAsync(slugOrId?: string): Promise<AppScope> {
-    const target = (slugOrId || 'default').trim();
+  public async getAsync(nameOrId?: string): Promise<AppScope> {
+    const target = (nameOrId || 'default').trim();
 
     let scope = this.appCache.get(target);
     if (!scope) {
@@ -590,16 +590,16 @@ export class AppManager {
   }
 
   private createAndCacheScope(appModel: AppModel): AppScope {
-    // Check if cached under other key (id vs slug)
-    if (this.appCache.has(appModel.slug)) {
-      return this.appCache.get(appModel.slug)!;
+    // Check if cached under other key (id vs name)
+    if (this.appCache.has(appModel.name)) {
+      return this.appCache.get(appModel.name)!;
     }
     if (this.appCache.has(appModel.id)) {
       return this.appCache.get(appModel.id)!;
     }
 
     // Non-default applications start on SQLite by default unless driverFactory explicitly overrides
-    const driverToUse = (appModel.slug === 'default' || appModel.isDefault) ? this.customDriver : undefined;
+    const driverToUse = (appModel.name === 'default' || appModel.isDefault) ? this.customDriver : undefined;
     const scope = AppScope.create(
       appModel,
       this.config,
@@ -607,7 +607,7 @@ export class AppManager {
       driverToUse,
       this.driverFactory
     );
-    this.appCache.set(appModel.slug, scope);
+    this.appCache.set(appModel.name, scope);
     this.appCache.set(appModel.id, scope);
 
     // Start queue and cron only after scope initialization (database open, schema, migrations) completes
@@ -615,10 +615,10 @@ export class AppManager {
       await scope.queue.start();
       await scope.cron.start();
     }).catch((err: any) => {
-      console.warn(`[AppManager] Failed to start background services for app '${appModel.slug}': ${err?.message || err}`);
+      console.warn(`[AppManager] Failed to start background services for app '${appModel.name}': ${err?.message || err}`);
     });
 
-    if (appModel.slug === 'default' || appModel.isDefault) {
+    if (appModel.name === 'default' || appModel.isDefault) {
       const propagateToTenants = (filter: any) => {
         for (const otherScope of this.getCachedScopes()) {
           if (otherScope !== scope) {
@@ -646,7 +646,7 @@ export class AppManager {
 
   public async create(dto: CreateAppDto): Promise<AppScope> {
     const appModel = await this.registry.createApp(dto);
-    const scope = await this.getAsync(appModel.slug);
+    const scope = await this.getAsync(appModel.name);
     await scope.queue.start();
     await scope.cron.start();
 
@@ -662,35 +662,35 @@ export class AppManager {
     return scope;
   }
 
-  public async update(slugOrId: string, dto: UpdateAppDto): Promise<AppModel> {
-    const updated = await this.registry.updateApp(slugOrId, dto);
-    const cached = this.appCache.get(updated.slug) || this.appCache.get(updated.id);
+  public async update(nameOrId: string, dto: UpdateAppDto): Promise<AppModel> {
+    const updated = await this.registry.updateApp(nameOrId, dto);
+    const cached = this.appCache.get(updated.name) || this.appCache.get(updated.id);
     if (cached) {
       await cached.reloadAuthConfig(updated);
     }
     return updated;
   }
 
-  public async delete(slugOrId: string): Promise<void> {
-    const target = await this.registry.getAppOrThrow(slugOrId);
-    if (target.isDefault || target.slug === 'default') {
+  public async delete(nameOrId: string): Promise<void> {
+    const target = await this.registry.getAppOrThrow(nameOrId);
+    if (target.isDefault || target.name === 'default') {
       throw new AppError('Cannot delete the default application', 400);
     }
 
-    if (target.slug === 'ecommerce-demo') {
+    if (target.name === 'ecommerce-demo') {
       this.demoInitPromise = undefined;
     }
 
-    const cached = this.appCache.get(target.slug) || this.appCache.get(target.id);
+    const cached = this.appCache.get(target.name) || this.appCache.get(target.id);
     if (cached) {
       await cached.closeAsync();
-      this.appCache.delete(target.slug);
+      this.appCache.delete(target.name);
       this.appCache.delete(target.id);
     }
 
     await this.registry.deleteApp(target.id);
 
-    const appDir = this.config.getAppDir(target.slug);
+    const appDir = this.config.getAppDir(target.name);
     if (fs.existsSync(appDir)) {
       try {
         fs.rmSync(appDir, { recursive: true, force: true });

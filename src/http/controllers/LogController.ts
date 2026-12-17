@@ -320,7 +320,7 @@ export class LogController extends BaseController {
 
     let accepted = 0;
     let rejected = 0;
-    const appSlug = (req as any).appScope?.app?.slug || 'default';
+    const appName = (req as any).appScope?.app?.name || 'default';
     const reqIp = req.ip || null;
     const userAgent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined;
 
@@ -348,7 +348,7 @@ export class LogController extends BaseController {
           message,
           traceId: item.traceId ? String(item.traceId).slice(0, 128) : undefined,
           requestId: item.requestId ? String(item.requestId).slice(0, 128) : undefined,
-          appSlug,
+          appName,
           ip: reqIp || undefined,
           authId: auth?.id,
           authCollection: auth?.collection,

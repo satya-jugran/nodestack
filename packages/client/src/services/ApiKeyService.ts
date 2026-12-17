@@ -11,7 +11,7 @@ import type {
 
 /**
  * Service for managing scoped M2M API keys (Admin only).
- * Automatically respects the client's configured `app` slug via `x-nodestack-app`.
+ * Automatically respects the client's configured `app` name via `x-nodestack-app`.
  */
 export class ApiKeyService extends BaseService {
   public list = this.getList.bind(this);

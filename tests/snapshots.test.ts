@@ -467,8 +467,8 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
     it('should support snapshots per app scope without cross-tenant interference', async () => {
       // Create multi-app
       const scope = await app.apps.create({
-        name: 'Tenant Alpha',
-        slug: 'tenant-alpha',
+        displayName: 'Tenant Alpha',
+        name: 'tenant-alpha',
       });
       expect(scope).toBeDefined();
       expect(scope.snapshots).toBeDefined();
@@ -516,8 +516,8 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
 
       // 2. Create a new tenant app
       const tenantScope = await app.apps.create({
-        name: 'Isolated Tenant Beta',
-        slug: 'tenant-beta',
+        displayName: 'Isolated Tenant Beta',
+        name: 'tenant-beta',
       });
 
       // 3. Verify tenant does NOT have the legacy root snapshot in its list

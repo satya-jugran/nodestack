@@ -6,7 +6,7 @@ export interface LogTraceContext {
   requestId?: string;
   actorId?: string;
   actorCollection?: string;
-  appSlug?: string;
+  appName?: string;
 }
 
 const logStorage = new AsyncLocalStorage<LogTraceContext>();

@@ -30,7 +30,7 @@ export interface LogEntry {
   message?: string;
   traceId?: string;
   requestId?: string;
-  appSlug?: string;
+  appName?: string;
   method: string;
   url: string;
   status: number;
@@ -51,7 +51,7 @@ export interface LogEventInput {
   message: string;
   traceId?: string;
   requestId?: string;
-  appSlug?: string;
+  appName?: string;
   method?: string;
   url?: string;
   status?: number;
@@ -72,7 +72,7 @@ export interface StoredLogEntry {
   message: string | null;
   traceId: string | null;
   requestId: string | null;
-  appSlug: string | null;
+  appName: string | null;
   method: string;
   url: string;
   status: number;

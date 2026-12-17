@@ -497,7 +497,7 @@ export class NodeStack {
       for (const app of allApps) {
         let activeDbConfig: any;
         try {
-          activeDbConfig = await this.databaseConfig.getActiveConfig(app.slug);
+          activeDbConfig = await this.databaseConfig.getActiveConfig(app.name);
           if (activeDbConfig && activeDbConfig.provider !== 'sqlite') {
             const activeDriver = await DriverRegistry.createDriver(activeDbConfig);
             if (activeDriver.ping) {
@@ -506,19 +506,19 @@ export class NodeStack {
                 throw new Error(`Connection test to ${activeDbConfig.provider} failed.`);
               }
             }
-            await this.apps.switchAppDriver(app.slug, activeDriver);
+            await this.apps.switchAppDriver(app.name, activeDriver);
           }
         } catch (appErr: any) {
           const providerName = activeDbConfig?.provider || 'remote';
           console.error(
-            `[NodeStack] Could not restore configured ${providerName} database for app '${app.slug}' (${appErr.message}). Failing closed to prevent split-brain data corruption.`
+            `[NodeStack] Could not restore configured ${providerName} database for app '${app.name}' (${appErr.message}). Failing closed to prevent split-brain data corruption.`
           );
           try {
-            const scope = await this.apps.getAsync(app.slug);
+            const scope = await this.apps.getAsync(app.name);
             const reason = `Configured database '${providerName}' is unreachable: ${appErr.message}. Serving stale local data is blocked to prevent data corruption. Reconnect or switch database in the Admin UI.`;
             scope.db.lock(reason);
           } catch (scopeErr: any) {
-            console.error(`[NodeStack] Failed to lock scope for app '${app.slug}':`, scopeErr.message);
+            console.error(`[NodeStack] Failed to lock scope for app '${app.name}':`, scopeErr.message);
           }
         }
       }
@@ -550,15 +550,15 @@ export class NodeStack {
     const allApps = await this.apps.registry.getAllApps();
     for (const app of allApps) {
       try {
-        const scope = await this.apps.getAsync(app.slug);
+        const scope = await this.apps.getAsync(app.name);
         if (scope.db.isDatabaseLocked()) {
-          console.warn(`[NodeStack] Skipping background queue and cron startup for locked app '${app.slug}'.`);
+          console.warn(`[NodeStack] Skipping background queue and cron startup for locked app '${app.name}'.`);
           continue;
         }
         await scope.queue.start();
         await scope.cron.start();
       } catch (err: any) {
-        console.warn(`[NodeStack] Failed to start services for app '${app.slug}': ${err.message}`);
+        console.warn(`[NodeStack] Failed to start services for app '${app.name}': ${err.message}`);
       }
     }
 

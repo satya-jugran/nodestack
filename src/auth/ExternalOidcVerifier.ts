@@ -361,7 +361,7 @@ export class ExternalOidcVerifier {
       scopes,
       actor,
       appId: this.app.id,
-      appSlug: this.app.slug,
+      appName: this.app.name,
       exp: typeof payload.exp === 'number' ? payload.exp : undefined,
       iat: typeof payload.iat === 'number' ? payload.iat : undefined,
     };
