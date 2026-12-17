@@ -238,7 +238,6 @@ export interface ExternalOidcClaimsConfig {
   subject?: string;
   email?: string;
   scopes?: string;
-  roles?: string;
   actor?: string;
 }
 
@@ -259,8 +258,6 @@ export interface ExternalOidcConfig {
   acceptedTokenTypes?: string[];
   algorithms?: string[];
   claims?: ExternalOidcClaimsConfig;
-  adminRoles?: string[];
-  adminScopes?: string[];
   clockToleranceSec?: number;
   jwksCacheTtlSec?: number;
   requireDpop?: boolean;
@@ -279,8 +276,6 @@ export interface PublicAppAuthConfig {
     issuer: string;
     audience: string | string[];
     profileCollection?: string;
-    adminRoles?: string[];
-    adminScopes?: string[];
   };
 }
 
@@ -502,4 +497,190 @@ export interface WebhookPayload<T = any> {
 export interface WebhookClearDeliveriesResult {
   success: boolean;
   deletedCount: number;
+}
+
+// ==========================================
+// Unified Access Control, Canonical Scopes & Local Roles
+// ==========================================
+
+export type AccessSubjectMode = 'public' | 'authenticated' | 'permissioned';
+export type AccessRowScope = 'all' | 'filtered';
+
+export type PolicyResourceType =
+  | 'collection'
+  | 'function'
+  | 'flow'
+  | 'queue'
+  | 'cron'
+  | 'app';
+
+export type CollectionPolicyAction =
+  | 'list'
+  | 'view'
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'export'
+  | 'import';
+
+export type FunctionPolicyAction = 'invoke';
+export type FlowPolicyAction = 'execute';
+export type QueuePolicyAction = 'send' | 'read' | 'delete';
+export type CronPolicyAction = 'read' | 'trigger';
+export type AppPolicyAction = 'admin';
+
+export type PolicyAction =
+  | CollectionPolicyAction
+  | FunctionPolicyAction
+  | FlowPolicyAction
+  | QueuePolicyAction
+  | CronPolicyAction
+  | AppPolicyAction;
+
+export interface ResourceAccessRuleInput {
+  id?: string;
+  subject: AccessSubjectMode;
+  actions: PolicyAction[];
+  rowScope?: AccessRowScope;
+  condition?: string | null;
+}
+
+export interface ResourceAccessRule {
+  id: string;
+  subject: AccessSubjectMode;
+  actions: PolicyAction[];
+  rowScope: AccessRowScope;
+  condition: string | null;
+}
+
+export interface ResourceAccessModel {
+  id?: string;
+  resourceType: PolicyResourceType;
+  resourceName: string;
+  enabled: boolean;
+  rules: ResourceAccessRule[];
+  canonicalScopes: string[];
+  system: boolean;
+  created?: string;
+  updated?: string;
+}
+
+export interface SetResourceAccessDto {
+  enabled: boolean;
+  rules: ResourceAccessRuleInput[];
+}
+
+export interface SwitchboardFilter {
+  resourceType?: PolicyResourceType;
+  search?: string;
+  status?: 'all' | 'allowed' | 'denied';
+}
+
+export interface SwitchboardResourceEntry {
+  resourceType: PolicyResourceType;
+  resourceName: string;
+  displayName: string;
+  enabled: boolean;
+  rules: ResourceAccessRule[];
+  canonicalScopes: string[];
+  availableScopes: string[];
+  system: boolean;
+  meta?: Record<string, any>;
+}
+
+export interface PermissionCatalogResource {
+  resourceType: PolicyResourceType;
+  resourceName: string;
+  displayName: string;
+  enabled: boolean;
+  scopes: string[];
+}
+
+export interface PermissionCatalog {
+  scopes: string[];
+  resources: PermissionCatalogResource[];
+  summary: {
+    totalResources: number;
+    allowedResources: number;
+    deniedResources: number;
+    activeScopes: number;
+  };
+}
+
+export interface LocalRoleModel {
+  id: string;
+  name: string;
+  description: string | null;
+  permissions: string[];
+  memberCount?: number;
+  created: string;
+  updated: string;
+}
+
+export interface CreateLocalRoleDto {
+  name: string;
+  description?: string | null;
+  permissions: string[];
+}
+
+export interface UpdateLocalRoleDto {
+  name?: string;
+  description?: string | null;
+  permissions?: string[];
+}
+
+export interface UserRolesResult {
+  collection: string;
+  recordId: string;
+  roleIds: string[];
+  roles: LocalRoleModel[];
+}
+
+export interface UserAccessDetail {
+  collection: string;
+  recordId: string;
+  roleIds: string[];
+  roles: LocalRoleModel[];
+  permissions: string[];
+  effectivePermissions: string[];
+}
+
+export interface SetUserAccessDto {
+  permissions?: string[];
+  roleIds?: string[];
+}
+
+export interface SimulateAccessInput {
+  subjectType?: AccessSubjectMode | 'admin' | 'apiKey' | 'localUser';
+  scopes?: string[];
+  apiKeyId?: string;
+  userId?: string;
+  userCollection?: string;
+  identityId?: string;
+  email?: string;
+  resourceType: PolicyResourceType;
+  resourceName: string;
+  action: string;
+  record?: Record<string, any>;
+  data?: Record<string, any>;
+}
+
+export interface SimulateAccessResult {
+  allowed: boolean;
+  reason: string;
+  matchedRules: Array<{
+    id: string;
+    subject: AccessSubjectMode;
+    actions: PolicyAction[];
+    rowScope: AccessRowScope;
+    condition: string | null;
+    canonicalScopes: string[];
+  }>;
+  effectiveRowFilter?: string | null;
+  evaluatedAuth?: {
+    id: string | null;
+    isAdmin: boolean;
+    isSuperAdmin?: boolean;
+    scopes?: string[];
+  } | null;
 }

@@ -381,4 +381,117 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       expect(client.webhooks.verifySignature(payload, 'invalid_sig', secret)).toBe(false);
     });
   });
+
+  describe('Access Control, Canonical Scope Catalog & Local Roles (client.access)', () => {
+    it('manages resource access rules, scope catalog, simulation, local roles, and user access end-to-end', async () => {
+      // Create a test collection and a local user
+      await client.collections.create({
+        name: 'sdk_items',
+        schema: [{ id: 'f_name', name: 'name', type: 'text', required: true }],
+      });
+      const user = await client.collection('users').create({
+        email: 'sdk-rbac@example.com',
+        password: 'Password123!',
+      });
+
+      // 1. Default state is Deny (Admin-only)
+      const initial = await client.access.get('collection', 'sdk_items');
+      expect(initial.enabled).toBe(false);
+
+      // 2. Enable permissioned access via client.access.set
+      const saved = await client.access.set('collection', 'sdk_items', {
+        enabled: true,
+        rules: [
+          {
+            subject: 'permissioned',
+            actions: ['list', 'view', 'create'],
+            rowScope: 'all',
+          },
+        ],
+      });
+      expect(saved.enabled).toBe(true);
+      expect(saved.canonicalScopes).toEqual(
+        expect.arrayContaining([
+          'collections:sdk_items:list',
+          'collections:sdk_items:view',
+          'collections:sdk_items:create',
+        ])
+      );
+
+      // 3. Switchboard list & catalog reflect enabled resource
+      const switchboard = await client.access.list({ resourceType: 'collection', status: 'allowed' });
+      expect(switchboard.some((e) => e.resourceName === 'sdk_items' && e.enabled)).toBe(true);
+
+      const catalog = await client.access.catalog();
+      expect(catalog.scopes).toContain('collections:sdk_items:list');
+
+      // 4. Dry-run simulation
+      const allowSim = await client.access.simulate({
+        subjectType: 'permissioned',
+        scopes: ['collections:sdk_items:list'],
+        resourceType: 'collection',
+        resourceName: 'sdk_items',
+        action: 'list',
+      });
+      expect(allowSim.allowed).toBe(true);
+
+      const denySim = await client.access.simulate({
+        subjectType: 'permissioned',
+        scopes: ['collections:sdk_items:list'],
+        resourceType: 'collection',
+        resourceName: 'sdk_items',
+        action: 'delete',
+      });
+      expect(denySim.allowed).toBe(false);
+
+      // 5. Local Roles CRUD + User Access assignment
+      const role = await client.access.createRole({
+        name: 'SdkEditor',
+        description: 'SDK managed editor role',
+        permissions: ['collections:sdk_items:list', 'collections:sdk_items:view'],
+      });
+      expect(role.id).toBeTruthy();
+
+      const roles = await client.access.listRoles();
+      expect(roles.some((r) => r.id === role.id)).toBe(true);
+
+      const fetchedRole = await client.access.getRole(role.id);
+      expect(fetchedRole.name).toBe('SdkEditor');
+
+      const updatedRole = await client.access.updateRole(role.id, {
+        permissions: ['collections:sdk_items:list', 'collections:sdk_items:view', 'collections:sdk_items:create'],
+      });
+      expect(updatedRole.permissions).toContain('collections:sdk_items:create');
+
+      const userAccess = await client.access.setUserAccess('users', user.id, {
+        roleIds: [role.id],
+        permissions: ['collections:sdk_items:list'],
+      });
+      expect(userAccess.roleIds).toEqual([role.id]);
+      expect(userAccess.effectivePermissions).toEqual(
+        expect.arrayContaining([
+          'collections:sdk_items:list',
+          'collections:sdk_items:view',
+          'collections:sdk_items:create',
+        ])
+      );
+
+      const fetchedUserAccess = await client.access.getUserAccess('users', user.id);
+      expect(fetchedUserAccess.roleIds).toEqual([role.id]);
+
+      const userRoles = await client.access.getUserRoles('users', user.id);
+      expect(userRoles.roleIds).toEqual([role.id]);
+
+      const clearedRoles = await client.access.setUserRoles('users', user.id, []);
+      expect(clearedRoles.roleIds).toEqual([]);
+      expect(clearedRoles.permissions).toEqual(['collections:sdk_items:list']);
+
+      // 6. Delete role & reset resource back to Admin-only
+      expect(await client.access.deleteRole(role.id)).toBe(true);
+      expect(await client.access.reset('collection', 'sdk_items')).toBe(true);
+
+      const afterReset = await client.access.get('collection', 'sdk_items');
+      expect(afterReset.enabled).toBe(false);
+    });
+  });
 });

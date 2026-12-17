@@ -14,6 +14,7 @@ import { FlowService } from './services/FlowService';
 import { QueueService } from './services/QueueService';
 import { CronService } from './services/CronService';
 import { ApiKeyService } from './services/ApiKeyService';
+import { AccessService } from './services/AccessService';
 import { LogService, LogEntryModel } from './services/LogService';
 import type {
   ClientOptions,
@@ -38,6 +39,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   public readonly realtime: RealtimeService;
   public readonly admins: AdminService;
   public readonly apiKeys: ApiKeyService;
+  public readonly access: AccessService;
   public readonly collections: CollectionService;
   public readonly snapshots: SnapshotService;
   public readonly webhooks: WebhookService;
@@ -69,6 +71,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.realtime = new RealtimeService(this, options.EventSource);
     this.admins = new AdminService(this);
     this.apiKeys = new ApiKeyService(this);
+    this.access = new AccessService(this);
     this.collections = new CollectionService(this);
     this.snapshots = new SnapshotService(this);
     this.webhooks = new WebhookService(this);

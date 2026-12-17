@@ -97,11 +97,7 @@ export class CollectionService extends BaseService {
     options: {
       type?: 'base' | 'auth';
       schemaOverrides?: any[];
-      listRule?: string | null;
-      viewRule?: string | null;
-      createRule?: string | null;
-      updateRule?: string | null;
-      deleteRule?: string | null;
+      rlsEnabled?: boolean;
     } = {}
   ): Promise<{
     success: boolean;

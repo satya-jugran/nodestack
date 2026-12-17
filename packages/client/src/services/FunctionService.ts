@@ -5,11 +5,14 @@ export interface FunctionConfig {
   id: string;
   name: string;
   description?: string;
+  code?: string;
   enabled: boolean;
-  authPolicy: 'public' | 'auth' | 'apiKey' | 'admin' | 'custom' | string;
-  invokeRule?: string | null;
   methods: string[];
   eventTrigger?: string | null;
+  cronSchedule?: string | null;
+  cronTimezone?: string | null;
+  cronMissedPolicy?: string | null;
+  cronPayload?: any;
   timeoutMs: number;
   memoryLimitMb: number;
   allowedDomains: string[];

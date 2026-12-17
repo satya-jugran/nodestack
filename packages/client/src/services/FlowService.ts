@@ -7,9 +7,12 @@ export interface FlowConfig {
   description?: string;
   enabled: boolean;
   triggerType: string;
-  authPolicy?: 'public' | 'auth' | 'apiKey' | 'admin' | 'custom' | string;
-  invokeRule?: string | null;
   eventTrigger?: string | null;
+  cronSchedule?: string | null;
+  cronTimezone?: string | null;
+  cronMissedPolicy?: string | null;
+  cronInput?: any;
+  maxConcurrentExecutions?: number | null;
   definition: any;
   created: string;
   updated: string;
