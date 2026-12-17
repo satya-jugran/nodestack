@@ -660,6 +660,10 @@ export class RecordService {
       id
     );
 
+    if (col.type === 'auth') {
+      await this.authz.deleteUserPermissions(col.name, id);
+    }
+
     const deletedRecord = this.sanitizeRecord(current, col, auth);
     const hookRecord = (col.type === 'auth' && current.passwordHash)
       ? { ...deletedRecord, password: '[REDACTED]' }

@@ -7,6 +7,7 @@ import { AuthClaims } from './AuthService';
 import type { RealtimeService, RealtimeIdentityFilter } from '../realtime/RealtimeService';
 import type { AuthorizationService } from '../authz/AuthorizationService';
 import type { PolicyAction, PolicyResourceType } from '../authz/types';
+import { getCanonicalScope } from '../authz/canonicalScopes';
 
 export interface ApiKeyModel {
   id: string;
@@ -91,7 +92,7 @@ export interface SimulateKeyResult {
 /**
  * Deduplicates and trims API key scope strings.
  * Admin role keys normalize to ['*']; scoped keys keep their exact scope strings
- * so they match `_access_policies` (`subjectType: 'scope'`) cleanly without stripping custom names.
+ * so they match `_resource_access` (`subjectType: 'permissioned'`) canonical scopes cleanly.
  */
 export function normalizeApiKeyScopes(rawScopes: string[] | undefined, role?: string): string[] {
   if (role === 'admin') {
@@ -864,12 +865,12 @@ export class ApiKeyService {
 
     let allowed = false;
     let matchedScope: string | null = null;
-    const requiredScope = `${mappedResourceType}:${resource}:${mappedAction}`;
+    const requiredScope = getCanonicalScope(mappedResourceType, resource, mappedAction, 'all');
     let reason = '';
 
     if (this.authzService) {
       const simRes = await this.authzService.simulate({
-        subjectType: isAdmin ? 'admin' : 'scope',
+        subjectType: isAdmin ? 'admin' : 'permissioned',
         scopes: effectiveScopes,
         resourceType: mappedResourceType,
         resourceName: resource,
@@ -878,15 +879,15 @@ export class ApiKeyService {
       });
       allowed = simRes.allowed;
       reason = simRes.reason;
-      matchedScope = simRes.isAdmin
-        ? 'role:admin'
-        : simRes.matchedPolicies[0]?.subjectValue || simRes.matchedPolicies[0]?.name || null;
+      matchedScope = simRes.evaluatedAuth?.isAdmin
+        ? (isAdmin ? 'role:admin' : 'app:admin')
+        : simRes.matchedRules[0]?.canonicalScopes[0] || simRes.matchedRules[0]?.subject || null;
     } else {
       allowed = isAdmin;
       matchedScope = isAdmin ? 'role:admin' : null;
       reason = isAdmin
         ? 'Granted with full administrative access (role:admin)'
-        : 'AuthorizationService not attached; non-admin API keys require matching _access_policies';
+        : 'AuthorizationService not attached; non-admin API keys require enabled resource access';
     }
 
     const keyToken = key?.redactedKey ? `${key.keyPrefix}...` : 'YOUR_API_KEY';

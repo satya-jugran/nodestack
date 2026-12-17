@@ -45,14 +45,12 @@ describe('Analytics & Metrics Subsystem', () => {
       ],
     });
 
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Analytics Collections',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: '*',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
-    });
+    for (const colName of ['articles', 'comments']) {
+      await app.defaultApp.authz.setResourceAccess('collection', colName, {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
+      });
+    }
   });
 
   afterAll(async () => {

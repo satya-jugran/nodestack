@@ -397,7 +397,7 @@ export class FunctionService {
 
     await this.cascadeRenames(current.name, name, now);
     if (name !== current.name && this.authzService) {
-      await this.authzService.renameResourcePolicies('function', current.name, name);
+      await this.authzService.renameResourceAccess('function', current.name, name);
     }
 
     const updated = await this.getFunctionById(id);
@@ -549,7 +549,7 @@ export class FunctionService {
     await this.db.run('DELETE FROM _function_logs WHERE functionId = ?', current.id);
     await this.db.run('DELETE FROM _functions WHERE id = ?', current.id);
     if (this.authzService) {
-      await this.authzService.deletePoliciesForResource('function', current.name);
+      await this.authzService.deleteResourceAccess('function', current.name);
     }
     return true;
   }

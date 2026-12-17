@@ -490,7 +490,6 @@
               <span style="font-size:11px; color:var(--text-muted);">Insert tokens:</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '@request.auth.id')">@request.auth.id</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '@request.auth.email')">@request.auth.email</span>
-              <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '@request.auth.roles')">@request.auth.roles</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '@request.auth.scopes')">@request.auth.scopes</span>
               <span class="rule-chip" onclick="insertVariableIntoRaw('${key}', 'id')">id</span>
               ${schemaFieldNames.map(fn => `<span class="rule-chip" onclick="insertVariableIntoRaw('${key}', '${fn}')">${fn}</span>`).join('')}
@@ -514,8 +513,7 @@
         { val: '@request.auth.id', label: '@request.auth.id (User ID / OIDC sub)' },
         { val: '@request.auth.identityId', label: '@request.auth.identityId (Internal Identity ID)' },
         { val: '@request.auth.email', label: '@request.auth.email (User Email)' },
-        { val: '@request.auth.roles', label: '@request.auth.roles (Token Roles)' },
-        { val: '@request.auth.scopes', label: '@request.auth.scopes (Token Scopes)' },
+        { val: '@request.auth.scopes', label: '@request.auth.scopes (Canonical Scopes)' },
         { val: '@request.auth.actor.sub', label: '@request.auth.actor.sub (Delegated Actor ID)' },
         { val: '@request.auth.authProvider', label: '@request.auth.authProvider (Auth Provider)' },
         { val: '@request.auth.collection', label: '@request.auth.collection (Auth Table Name)' },

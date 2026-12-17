@@ -44,13 +44,9 @@ describe('CSV & JSON Import / Export Integration Tests', () => {
         { id: 'f_metadata', name: 'metadata', type: 'json' },
       ],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Products Import/Export',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'products',
-      actions: ['list', 'view', 'create', 'update', 'delete', 'import', 'export'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'products', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete', 'import', 'export'], rowScope: 'all' }],
     });
   });
 

@@ -1901,18 +1901,18 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
           json: () => Promise.resolve({ items: win.state.apps }),
         });
       }
-      if (url.includes('/api/auth/policies')) {
+      if (url.includes('/api/auth/access')) {
         return Promise.resolve({
           ok: true,
           status: 200,
-          json: () => Promise.resolve({ items: [], totalItems: 0 }),
+          json: () => Promise.resolve({ items: [{ resourceType: 'app', resourceName: '*', displayName: 'App Admin', enabled: false, rules: [], canonicalScopes: [] }], totalItems: 1 }),
         });
       }
       if (url.includes('/api/auth/permissions')) {
         return Promise.resolve({
           ok: true,
           status: 200,
-          json: () => Promise.resolve({ scopes: [], roles: [], summary: { totalPolicies: 0, enabledPolicies: 0, uniqueScopes: 0, uniqueRoles: 0 } }),
+          json: () => Promise.resolve({ scopes: [], resources: [], summary: { totalResources: 1, allowedResources: 0, deniedResources: 1, activeScopes: 0 } }),
         });
       }
       if (url.includes('/api-keys')) {
@@ -1934,7 +1934,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(doc.getElementById('auth-tab-identity')?.classList.contains('active')).toBe(true);
     expect(doc.getElementById('auth-tab-policies')).not.toBeNull();
     expect(doc.getElementById('page-view-auth')?.textContent).toContain('_identities');
-    expect(doc.getElementById('page-view-auth')?.textContent).toContain('Central Access Policies');
+    expect(doc.getElementById('page-view-auth')?.textContent).toContain('Access Control');
 
     expect((doc.getElementById('auth-page-auth-mode-external') as HTMLInputElement).checked).toBe(true);
     expect((doc.getElementById('auth-page-oidc-issuer') as HTMLInputElement).value).toBe('https://auth.example.com/p1');
@@ -1967,11 +1967,11 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(patchedBody.authConfig.oidc.clockToleranceSec).toBe(45);
     expect(patchedBody.authConfig.oidc.jwksCacheTtlSec).toBe(1200);
 
-    // Switch to Policies sub-tab inside Authentication
+    // Switch to Access sub-tab inside Authentication
     win.switchAuthSubTab('policies', false);
     expect(doc.getElementById('auth-tab-policies')?.classList.contains('active')).toBe(true);
     expect(doc.getElementById('auth-policies-mount')).not.toBeNull();
-    expect(doc.getElementById('btn-new-policy')).not.toBeNull();
+    expect(doc.getElementById('btn-toggle-simulator')).not.toBeNull();
 
     // Switch back to Identity and switch to Local -> sends authMode: 'local', authConfig: null
     win.switchAuthSubTab('identity', false);
@@ -2099,5 +2099,380 @@ describe('Admin Portal Appearance & Theming (System, Light, Dark)', () => {
     expect(win.localStorage.getItem('nodestack_theme')).toBe('system');
     const sysBtn = doc.getElementById('theme-btn-system');
     expect(sysBtn?.classList.contains('active')).toBe(true);
+  });
+});
+
+describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)', () => {
+  const uiDir = path.resolve(__dirname, '../src/admin/ui');
+
+  function createAuthzUIDOM(authMode: 'local' | 'hybrid' | 'external_oidc' = 'local') {
+    const bundledHtml = AdminUIBundler.bundle(uiDir);
+    const dom = new JSDOM(bundledHtml, {
+      url: 'http://localhost:8090/_/',
+      runScripts: 'dangerously',
+      beforeParse(window: any) {
+        window.fetch = vi.fn().mockImplementation(async (url: string) => {
+          if (url.includes('/api/admins/has-admins')) {
+            return { ok: true, json: async () => ({ hasAdmins: true }) };
+          }
+          return { ok: true, json: async () => ({ items: [], totalItems: 0 }) };
+        });
+      },
+    });
+
+    const win = dom.window as any;
+    const doc = win.document;
+
+    win.toast = vi.fn();
+    win.confirm = vi.fn().mockReturnValue(true);
+    win.state.activeApp = { id: 'app_1', slug: 'default', name: 'Default', authMode, authConfig: {} };
+    win.state.collections = [
+      {
+        name: 'orders',
+        type: 'base',
+        schema: [{ id: 'f_tot', name: 'total', type: 'number' }],
+      },
+      {
+        name: 'users',
+        type: 'auth',
+        schema: [{ id: 'f_email', name: 'email', type: 'email' }],
+      },
+    ];
+
+    return { dom, win, doc };
+  }
+
+  it('preserves app:admin and collections:<name>:*:own scopes when editing an existing service API key (B1)', async () => {
+    const { win, doc } = createAuthzUIDOM('local');
+    const apiCalls: Array<{ url: string; opts?: any }> = [];
+    win.api = vi.fn().mockImplementation(async (url: string, opts?: any) => {
+      apiCalls.push({ url, opts });
+      if (url.includes('/api/functions')) return [];
+      if (url.includes('/api/flows')) return [];
+      if (url.includes('/api/queues')) return [];
+      if (url.includes('/api/auth/api-keys') && (!opts || opts.method === 'GET')) {
+        return { items: win.apiKeysState.keys };
+      }
+      return { id: 'key_svc_1', ok: true };
+    });
+
+    win.apiKeysState.keys = [
+      {
+        id: 'key_svc_1',
+        name: 'CI Worker',
+        description: 'Automated worker',
+        role: 'service',
+        scopes: ['app:admin', 'collections:orders:*:own', 'collections:orders:list'],
+        allowedIps: [],
+      },
+    ];
+
+    await win.openApiKeyDrawer('key_svc_1');
+
+    const extraInput = doc.getElementById('apikey-extra-scopes') as HTMLInputElement;
+    expect(extraInput).not.toBeNull();
+    expect(extraInput.value).toContain('app:admin');
+    expect(extraInput.value).toContain('collections:orders:*:own');
+
+    // Save without changing anything else and verify scopes are preserved in PATCH body
+    await win.handleSaveApiKey({ preventDefault: () => {} });
+    const patchCall = apiCalls.find((c) => c.opts?.method === 'PATCH');
+    expect(patchCall).toBeDefined();
+    const sentBody = JSON.parse(patchCall!.opts.body);
+    expect(sentBody.scopes).toEqual(
+      expect.arrayContaining(['app:admin', 'collections:orders:*:own', 'collections:orders:list'])
+    );
+  });
+
+  it('prevents Stored XSS and SyntaxError on flow names with quotes in Access Control table and keeps search focus (B2, B3)', () => {
+    const { win, doc } = createAuthzUIDOM('local');
+    const authMount = doc.getElementById('auth-policies-mount') || (() => {
+      const el = doc.createElement('div');
+      el.id = 'auth-policies-mount';
+      doc.body.appendChild(el);
+      return el;
+    })();
+    expect(authMount).not.toBeNull();
+
+    win.policiesState.loading = false;
+    win.policiesState.search = '';
+    win.policiesState.filterResourceType = '';
+    win.policiesState.filterStatus = 'all';
+    win.policiesState.resources = [
+      {
+        resourceType: 'collection',
+        resourceName: 'orders',
+        displayName: 'orders',
+        enabled: true,
+        rules: [{ id: 'r1', subject: 'permissioned', actions: ['list'], rowScope: 'all' }],
+        canonicalScopes: ['collections:orders:list'],
+      },
+      {
+        resourceType: 'flow',
+        resourceName: "Customer's Checkout",
+        displayName: "Customer's Checkout",
+        enabled: false,
+        rules: [],
+        canonicalScopes: ['flows:Customer\'s_Checkout:execute'],
+      },
+      {
+        resourceType: 'flow',
+        resourceName: "x');window.__xss=1;//",
+        displayName: "x');window.__xss=1;//",
+        enabled: false,
+        rules: [],
+        canonicalScopes: [],
+      },
+    ];
+
+    win.renderPoliciesView();
+
+    // Verify XSS payload did not execute and clicking Configure opens drawer cleanly
+    const buttons = Array.from(doc.querySelectorAll('#access-control-table-mount button')) as HTMLButtonElement[];
+    const configureBtns = buttons.filter((b) => b.textContent?.trim() === 'Configure');
+    expect(configureBtns).toHaveLength(3);
+
+    // Click Configure for flow with single quote and flow with XSS payload
+    configureBtns[1].click();
+    expect(doc.getElementById('policy-drawer-panel')).not.toBeNull();
+    expect(win.policiesState.editingResource?.resourceName).toBe("Customer's Checkout");
+    win.closePolicyModal();
+
+    configureBtns[2].click();
+    expect(win.__xss).toBeUndefined();
+    expect(win.policiesState.editingResource?.resourceName).toBe("x');window.__xss=1;//");
+    win.closePolicyModal();
+
+    // Verify search input keeps the exact same DOM node & focus across multiple keystrokes
+    const searchInput = doc.getElementById('access-control-search') as HTMLInputElement;
+    expect(searchInput).not.toBeNull();
+    searchInput.focus();
+    expect(doc.activeElement).toBe(searchInput);
+
+    searchInput.value = 'o';
+    win.onPoliciesSearchInput('o');
+    expect(doc.getElementById('access-control-search')).toBe(searchInput);
+    expect(doc.activeElement).toBe(searchInput);
+
+    searchInput.value = 'orders';
+    win.onPoliciesSearchInput('orders');
+    expect(doc.getElementById('access-control-search')).toBe(searchInput);
+    expect(doc.activeElement).toBe(searchInput);
+    const filteredRows = doc.querySelectorAll('#access-control-table-mount tbody tr');
+    expect(filteredRows).toHaveLength(1);
+    expect(filteredRows[0].textContent).toContain('orders');
+  });
+
+  it('preserves existing valid RLS rules when toggling a resource OFF (Deny) in Resource Access drawer (NB2)', async () => {
+    const { win, doc } = createAuthzUIDOM('local');
+    const putCalls: Array<{ url: string; body: any }> = [];
+    win.api = vi.fn().mockImplementation(async (url: string, opts?: any) => {
+      if (opts?.method === 'PUT') {
+        putCalls.push({ url, body: JSON.parse(opts.body) });
+        return { ok: true };
+      }
+      return { items: [], scopes: [], resources: [] };
+    });
+
+    win.policiesState.resources = [
+      {
+        resourceType: 'collection',
+        resourceName: 'orders',
+        displayName: 'orders',
+        enabled: true,
+        rules: [
+          {
+            id: 'r_own',
+            subject: 'permissioned',
+            actions: ['list', 'view'],
+            rowScope: 'filtered',
+            condition: 'owner = @request.auth.identityId',
+          },
+        ],
+        canonicalScopes: ['collections:orders:list:own'],
+      },
+    ];
+
+    win.openResourceAccessDrawer('collection', 'orders');
+    expect(doc.getElementById('policy-drawer-panel')).not.toBeNull();
+
+    // Toggle resource OFF via the checkbox and save
+    const enabledToggle = doc.getElementById('access-drawer-enabled') as HTMLInputElement;
+    expect(enabledToggle).not.toBeNull();
+    enabledToggle.checked = false;
+    win.onAccessDrawerFieldChange();
+    await win.savePolicyModal({ preventDefault: () => {} });
+
+    expect(putCalls).toHaveLength(1);
+    expect(putCalls[0].body.enabled).toBe(false);
+    expect(putCalls[0].body.rules).toHaveLength(1);
+    expect(putCalls[0].body.rules[0].condition).toBe('owner = @request.auth.identityId');
+  });
+
+  it('opens Access Simulator drawer, runs simulation, and renders ALLOW verdict (B7)', async () => {
+    const { win, doc } = createAuthzUIDOM('local');
+    win.policiesState.resources = [
+      {
+        resourceType: 'collection',
+        resourceName: 'orders',
+        displayName: 'orders',
+        enabled: true,
+        rules: [{ id: 'r1', subject: 'permissioned', actions: ['list'], rowScope: 'all' }],
+        canonicalScopes: ['collections:orders:list'],
+      },
+    ];
+    win.api = vi.fn().mockImplementation(async (url: string, opts?: any) => {
+      if (url.endsWith('/simulate') && opts?.method === 'POST') {
+        return {
+          allowed: true,
+          statusCode: 200,
+          reason: 'Allowed (All Rows)',
+          matchedRules: [{ subject: 'permissioned', actions: ['list'] }],
+          effectiveRowFilter: null,
+        };
+      }
+      return { items: [] };
+    });
+
+    win.openAccessSimulatorDrawer();
+    expect(doc.getElementById('sim-drawer-panel')).not.toBeNull();
+
+    win.onSimFieldChange('scopes', 'collections:orders:list');
+    await win.runPolicySimulation();
+
+    const panel = doc.getElementById('sim-drawer-panel') as HTMLElement;
+    expect(panel.textContent).toContain('ALLOW (200)');
+    expect(panel.textContent).toContain('Allowed (All Rows)');
+  });
+
+  it('supports Local Roles tab + Role Editor drawer and guards User Access drawer against stale async responses (B7, NB3)', async () => {
+    const { win, doc } = createAuthzUIDOM('local');
+    const rolesMount = doc.getElementById('auth-roles-mount') || (() => {
+      const el = doc.createElement('div');
+      el.id = 'auth-roles-mount';
+      doc.body.appendChild(el);
+      return el;
+    })();
+    expect(rolesMount).not.toBeNull();
+
+    // 1. Roles tab + Role Editor create & delete
+    const apiLog: Array<{ url: string; method: string; body?: any }> = [];
+    win.api = vi.fn().mockImplementation(async (url: string, opts?: any) => {
+      const method = opts?.method || 'GET';
+      apiLog.push({ url, method, body: opts?.body ? JSON.parse(opts.body) : undefined });
+      if (url.endsWith('/roles') && method === 'GET') {
+        return {
+          items: [
+            {
+              id: 'role_ed',
+              name: 'Editor',
+              description: 'Can manage orders',
+              permissions: ['collections:orders:list'],
+              userCount: 1,
+            },
+          ],
+        };
+      }
+      if (url.endsWith('/permissions') && method === 'GET') {
+        return {
+          scopes: ['collections:orders:list', 'collections:orders:create'],
+          resources: [
+            {
+              resourceType: 'collection',
+              resourceName: 'orders',
+              displayName: 'orders',
+              scopes: ['collections:orders:list', 'collections:orders:create'],
+            },
+          ],
+        };
+      }
+      if (url.endsWith('/roles') && method === 'POST') {
+        return { id: 'role_new', name: 'Auditor', permissions: ['collections:orders:list'] };
+      }
+      if (url.includes('/roles/role_ed') && method === 'DELETE') {
+        return {};
+      }
+      return {};
+    });
+
+    await win.loadRoles();
+    expect(rolesMount.textContent).toContain('Editor');
+
+    await win.openRoleDrawer(null);
+    expect(doc.getElementById('role-drawer-panel')).not.toBeNull();
+    (doc.getElementById('role-drawer-name') as HTMLInputElement).value = 'Auditor';
+    win.toggleRolePermScope('collections:orders:list', true);
+    await win.saveRoleDrawer({ preventDefault: () => {} });
+    expect(apiLog.some((c) => c.method === 'POST' && c.url.endsWith('/roles') && c.body.name === 'Auditor')).toBe(true);
+
+    await win.deleteRoleItem('role_ed', 'Editor');
+    expect(apiLog.some((c) => c.method === 'DELETE' && c.url.includes('/roles/role_ed'))).toBe(true);
+
+    // 2. User Access drawer stale async race guard (NB3)
+    let resolveUserA!: (val: any) => void;
+    let resolveUserB!: (val: any) => void;
+    win.api = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/users/users/u_a/permissions')) {
+        return new Promise((res) => {
+          resolveUserA = res;
+        });
+      }
+      if (url.includes('/users/users/u_b/permissions')) {
+        return new Promise((res) => {
+          resolveUserB = res;
+        });
+      }
+      if (url.endsWith('/roles')) return Promise.resolve({ items: [] });
+      if (url.endsWith('/permissions')) return Promise.resolve({ scopes: [], resources: [] });
+      return Promise.resolve({});
+    });
+
+    // Open for User A, then immediately switch to User B before User A resolves
+    win.openUserAccessDrawer('users', { id: 'u_a', email: 'alice@example.com' });
+    win.openUserAccessDrawer('users', { id: 'u_b', email: 'bob@example.com' });
+
+    // Resolve User B first, then stale User A later
+    resolveUserB({ permissions: ['collections:orders:create'], roleIds: [] });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(doc.getElementById('user-access-drawer-title')?.textContent?.trim()).toBe('bob@example.com');
+
+    resolveUserA({ permissions: ['collections:orders:delete'], roleIds: [] });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Drawer must still show Bob (not overwritten by stale Alice response)
+    const userDrawer = doc.getElementById('user-access-drawer-panel') as HTMLElement;
+    expect(doc.getElementById('user-access-drawer-title')?.textContent?.trim()).toBe('bob@example.com');
+    expect(userDrawer.textContent).toContain('create');
+    expect(userDrawer.textContent).not.toContain('delete');
+  });
+
+  it('hides Roles tab and user row Access button in external_oidc mode (B7)', () => {
+    const { win, doc } = createAuthzUIDOM('external_oidc');
+    win.api = vi.fn().mockResolvedValue({ items: [], scopes: [], resources: [] });
+
+    win.renderAuthView();
+    // In external_oidc mode, Roles tab button is omitted completely
+    expect(doc.getElementById('auth-tab-roles')).toBeNull();
+
+    // Switching to local mode renders the Roles tab button
+    win.state.activeApp.authMode = 'local';
+    win.renderAuthView();
+    expect(doc.getElementById('auth-tab-roles')).not.toBeNull();
+
+    // Back to external_oidc: render auth collection records table and verify 'Access' row button is omitted
+    win.state.activeApp.authMode = 'external_oidc';
+    win.state.activeCollection = {
+      name: 'users',
+      type: 'auth',
+      schema: [{ id: 'f_email', name: 'email', type: 'email' }],
+    };
+    win.state.records = [{ id: 'u_1', email: 'oidc@example.com', created: '2026-01-01T00:00:00Z' }];
+    win.renderRecordsView();
+    win.renderRecordsTable();
+
+    const rowButtons = Array.from(doc.querySelectorAll('#records-tbody button')).map((b) =>
+      (b as HTMLElement).textContent?.trim()
+    );
+    expect(rowButtons).not.toContain('Access');
   });
 });

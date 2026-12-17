@@ -116,6 +116,7 @@ export {
   AuthorizationService,
 } from './authz/AuthorizationService';
 export * from './authz/types';
+export * from './authz/canonicalScopes';
 export {
   ApiKeyService,
   ApiKeyModel,

@@ -89,10 +89,12 @@ export class AppScope {
     this.ruleEngine = new RuleEngine();
     this.authz = new AuthorizationService(this.db, this.schema, this.ruleEngine);
     this.schema.setPolicyLifecycleHooks({
-      onCollectionDeletedSync: (name) => this.authz.deletePoliciesForResourceSync('collection', name),
-      onCollectionDeleted: (name) => this.authz.deletePoliciesForResource('collection', name),
-      onCollectionRenamedSync: (oldName, newName) => this.authz.renameResourcePoliciesSync('collection', oldName, newName),
-      onCollectionRenamed: (oldName, newName) => this.authz.renameResourcePolicies('collection', oldName, newName),
+      onCollectionDeletedSync: (name) => this.authz.deleteResourceAccessSync('collection', name),
+      onCollectionDeleted: (name) => this.authz.deleteResourceAccess('collection', name),
+      onCollectionRenamedSync: (oldName, newName) => this.authz.renameResourceAccessSync('collection', oldName, newName),
+      onCollectionRenamed: (oldName, newName) => this.authz.renameResourceAccess('collection', oldName, newName),
+      onCollectionRlsChangedSync: (name, rlsEnabled) => this.authz.syncCollectionRlsStateSync(name, rlsEnabled),
+      onCollectionRlsChanged: (name, rlsEnabled) => this.authz.syncCollectionRlsState(name, rlsEnabled),
     });
     this.identities = new ExternalIdentityService(this.db, this.schema, this.authz);
     this.initPromise = this.doInit();
@@ -150,9 +152,16 @@ export class AppScope {
         valid = await this.auth.verifyClaims(auth);
       }
       if (!valid) return false;
-      if (auth.elevatedByPolicy) {
+      // Refresh local user canonical permissions on open SSE streams so revocations take effect immediately
+      let effectiveAuth = auth;
+      if (!auth.isApiKey && auth.authProvider !== 'external_oidc' && auth.collection && auth.collection !== '_admins' && auth.id) {
+        const freshScopes = await this.authz.getUserPermissions(auth.collection, auth.id);
+        auth.scopes = freshScopes;
+        effectiveAuth = auth;
+      }
+      if (effectiveAuth.elevatedByPolicy) {
         const stillAdmin = await this.authz.isAppAdmin({
-          ...auth,
+          ...effectiveAuth,
           isAdmin: false,
           elevatedByPolicy: false,
         });
@@ -168,6 +177,7 @@ export class AppScope {
     });
     this.auth.setLogService(this.logs);
     this.auth.setAuthorizationService(this.authz);
+    this.authz.setOnChangeCallback(() => this.auth.invalidateTokenCache());
 
     this.records = new RecordService(
       this.db,

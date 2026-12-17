@@ -54,38 +54,20 @@ describe('Multi-Select & Single-Select Relation Expansion', () => {
       ],
     });
 
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Authors Access',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'authors',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'authors', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Articles Access',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'articles',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'articles', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Tags Write & List',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'tags',
-      actions: ['list', 'create', 'update', 'delete'],
-      rowScope: 'all',
-    });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Tags View Filtered',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'tags',
-      actions: ['view'],
-      rowScope: 'filtered',
-      condition: 'isPublic = true',
+    await app.defaultApp.authz.setResourceAccess('collection', 'tags', {
+      enabled: true,
+      rules: [
+        { subject: 'public', actions: ['list', 'create', 'update', 'delete'], rowScope: 'all' },
+        { subject: 'public', actions: ['view'], rowScope: 'filtered', condition: 'isPublic = true' },
+      ],
     });
   });
 

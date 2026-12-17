@@ -101,13 +101,17 @@ describe('Starter Templates / Recipes Tests', () => {
       try {
         process.env.STORE_MANAGER_EMAIL = 'custom.admin@mystore.io';
         const ecom = app.templates.get('ecommerce')!;
-        const catPol = ecom.policies?.find((p) => p.id === 'pol_ecom_categories_manager');
-        const prodPol = ecom.policies?.find((p) => p.id === 'pol_ecom_products_manager');
+        const catRule = ecom.access
+          ?.find((a) => a.resourceType === 'collection' && a.resourceName === 'categories')
+          ?.rules.find((r) => r.subject === 'authenticated');
+        const prodRule = ecom.access
+          ?.find((a) => a.resourceType === 'collection' && a.resourceName === 'products')
+          ?.rules.find((r) => r.subject === 'authenticated');
 
-        expect(catPol?.condition).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(catPol?.actions).toEqual(['create', 'update', 'delete']);
-        expect(prodPol?.condition).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(prodPol?.actions).toEqual(['create', 'update', 'delete']);
+        expect(catRule?.condition).toBe('@request.auth.email = "custom.admin@mystore.io"');
+        expect(catRule?.actions).toEqual(['create', 'update', 'delete']);
+        expect(prodRule?.condition).toBe('@request.auth.email = "custom.admin@mystore.io"');
+        expect(prodRule?.actions).toEqual(['create', 'update', 'delete']);
       } finally {
         if (originalEnv === undefined) {
           delete process.env.STORE_MANAGER_EMAIL;

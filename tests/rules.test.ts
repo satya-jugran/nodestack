@@ -516,14 +516,9 @@ describe('RuleEngine', () => {
           { id: 'f_pn_body', name: 'body', type: 'text', required: false },
         ],
       });
-      await app.authz.createPolicy({
-        name: 'Private Notes Owner',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'private_notes',
-        actions: ['list', 'view', 'create', 'update', 'delete'],
-        rowScope: 'filtered',
-        condition: 'user = @request.auth.id',
+      await app.authz.setResourceAccess('collection', 'private_notes', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'filtered', condition: 'user = @request.auth.id' }],
       });
 
       const adminAuth = { id: 'admin_root', isAdmin: true };
@@ -541,14 +536,9 @@ describe('RuleEngine', () => {
       await expect(app.records.delete('private_notes', emptyUserNote.id)).rejects.toThrow(ForbiddenError);
 
       // With an OR public fallback policy, anonymous users only see published rows, never empty/null-owner drafts
-      await app.authz.createPolicy({
-        name: 'Private Notes Published Read',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'private_notes',
-        actions: ['list', 'view'],
-        rowScope: 'filtered',
-        condition: 'status = "published"',
+      await app.authz.setResourceAccess('collection', 'private_notes', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view'], rowScope: 'filtered', condition: 'status = "published"' }],
       });
 
       const guestList = await app.records.getList('private_notes');

@@ -666,9 +666,9 @@ export class CronService {
     }
     const deleted = await this.finishDeleteSchedule(id, row);
     if (deleted && this.authzService) {
-      await this.authzService.deletePoliciesForResource('cron', id);
+      await this.authzService.deleteResourceAccess('cron', id);
       if (row.name && row.name !== id) {
-        await this.authzService.deletePoliciesForResource('cron', row.name);
+        await this.authzService.deleteResourceAccess('cron', row.name);
       }
     }
     return deleted;

@@ -432,7 +432,15 @@ function updateBreadcrumbs() {
         else selectNav('auth');
       }
     });
-    crumbs.push({ label: subTab === 'api-keys' ? 'API Keys' : 'Identity', active: true });
+    const authSubLabel =
+      subTab === 'api-keys'
+        ? 'API Keys'
+        : subTab === 'policies'
+          ? 'Access Control'
+          : subTab === 'roles'
+            ? 'Roles'
+            : 'Identity';
+    crumbs.push({ label: authSubLabel, active: true });
   } else if (state.activeNav === 'home') {
     crumbs.push({ label: 'Overview', active: true });
   } else if (state.activeNav === 'snapshots') {

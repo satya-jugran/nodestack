@@ -43,22 +43,12 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         { id: 'f_owner', name: 'owner', type: 'text', required: false },
       ],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Orders Owner Read/Write',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'orders',
-      actions: ['list', 'view', 'update', 'delete'],
-      rowScope: 'filtered',
-      condition: 'owner = @request.auth.id',
-    });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Orders Public Create',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'orders',
-      actions: ['create'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'orders', {
+      enabled: true,
+      rules: [
+        { subject: 'public', actions: ['list', 'view', 'update', 'delete'], rowScope: 'filtered', condition: 'owner = @request.auth.id' },
+        { subject: 'public', actions: ['create'], rowScope: 'all' },
+      ],
     });
 
     // Grant public invoke policies for the non-admin HTTP test functions in this suite
@@ -87,12 +77,9 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       'auth-echo-fn',
     ];
     for (const fnName of publicTestFunctions) {
-      await app.defaultApp.authz.createPolicy({
-        name: `Public Invoke ${fnName}`,
-        subjectType: 'public',
-        resourceType: 'function',
-        resourceName: fnName,
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', fnName, {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['invoke'] }],
       });
     }
 
@@ -1116,12 +1103,9 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       expect(userDenied.statusCode).toBe(403);
 
       // Grant authenticated invoke policy
-      const pol = await app.defaultApp.authz.createPolicy({
-        name: 'Allow Auth Invoke polp-default-fn',
-        subjectType: 'authenticated',
-        resourceType: 'function',
-        resourceName: 'polp-default-fn',
-        actions: ['invoke'],
+      const pol = await app.defaultApp.authz.setResourceAccess('function', 'polp-default-fn', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['invoke'] }],
       });
 
       const userAllowed = await app.server.inject({
@@ -1139,8 +1123,8 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       });
       expect([401, 403]).toContain(anonStillDenied.statusCode);
 
-      // Deleting policy revokes access immediately
-      await app.defaultApp.authz.deletePolicy(pol.id);
+      // Resetting resource access revokes access immediately
+      await app.defaultApp.authz.resetResourceAccess('function', 'polp-default-fn');
       const userRevoked = await app.server.inject({
         method: 'GET',
         url: '/api/functions/polp-default-fn/invoke',
@@ -2082,12 +2066,9 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
         code: `export default async function(core, ctx) { return { ok: true }; }`,
         enabled: true,
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Authenticated Protected Fn',
-        subjectType: 'authenticated',
-        resourceType: 'function',
-        resourceName: 'protected-auth-fn',
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', 'protected-auth-fn', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['invoke'] }],
       });
 
       const invalidPolicyRes = await app.functions.testFunction(
@@ -2116,20 +2097,16 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       const apiKeyResult = await app.apiKeys.createKey({
         name: 'Test Service Key',
         role: 'user',
-        scopes: ['functions:invoke'],
+        scopes: ['functions:apikey-protected-fn:invoke'],
       });
       const apiKeyProtectedFn = await app.functions.createFunction({
         name: 'apikey-protected-fn',
         code: `export default async function(core, ctx) { return { isApiKey: ctx.auth?.isApiKey, scopes: ctx.auth?.scopes }; }`,
         enabled: true,
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Scope Protected Fn',
-        subjectType: 'scope',
-        subjectValue: 'functions:invoke',
-        resourceType: 'function',
-        resourceName: 'apikey-protected-fn',
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', 'apikey-protected-fn', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['invoke'] }],
       });
 
       const apiKeyRes = await app.functions.testFunction(
@@ -2141,7 +2118,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       );
       expect(apiKeyRes.status).toBe('success');
       expect(apiKeyRes.body.isApiKey).toBe(true);
-      expect(apiKeyRes.body.scopes).toContain('functions:invoke');
+      expect(apiKeyRes.body.scopes).toContain('functions:apikey-protected-fn:invoke');
 
       // HTTP endpoint inject verification: POST /api/functions/:id/test
       const httpTestRes = await app.server.inject({

@@ -478,6 +478,9 @@
           <td style="color:var(--text-muted);font-size:12px;">${new Date(rec.created).toLocaleString()}</td>
           <td>
             <div style="display:flex; align-items:center; gap:4px;">
+              ${col.type === 'auth' && (state.activeApp?.authMode || 'local') !== 'external_oidc' ? `
+                <button class="btn btn-secondary btn-sm" data-id="${safeRecId}" onclick="handleTableUserAccess(event, this)" title="Manage user permissions">Access</button>
+              ` : ''}
               <button class="btn btn-secondary btn-sm" data-id="${safeRecId}" onclick="handleTableEditRecord(event, this)" title="Edit record">Edit</button>
               <button class="btn btn-danger btn-sm" data-id="${safeRecId}" onclick="handleTableDeleteRecord(event, this)" title="Delete record">Delete</button>
             </div>
@@ -709,7 +712,7 @@
 
       setTimeout(() => {
         const root = document.getElementById('drawer-root');
-        if (root && !state.selectedRecordId) {
+        if (root && !state.selectedRecordId && document.getElementById('record-drawer-panel')) {
           root.innerHTML = '';
         }
       }, 300);
@@ -936,6 +939,21 @@
 
     function drawerDeleteRecord(id) {
       deleteRecord(id);
+    }
+
+    function handleTableUserAccess(e, btnEl) {
+      if (e) e.stopPropagation();
+      if (!btnEl) return;
+      const id = btnEl.getAttribute('data-id');
+      const col = state.activeCollection;
+      if (!id || !col) return;
+      const rec = (state.records || []).find(r => r.id === id) || { id };
+      if (state.selectedRecordId && typeof closeRecordDrawer === 'function') {
+        closeRecordDrawer();
+      }
+      if (typeof openUserAccessDrawer === 'function') {
+        openUserAccessDrawer(col.name, rec);
+      }
     }
 
     function handleTableEditRecord(e, btnEl) {

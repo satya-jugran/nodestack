@@ -164,13 +164,9 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           { name: 'price', type: 'number', required: true },
         ],
       });
-      await server.apps.get('ecommerce').authz.createPolicy({
-        name: 'Public Products Access',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'products',
-        actions: ['list', 'view', 'create', 'update', 'delete'],
-        rowScope: 'all',
+      await server.apps.get('ecommerce').authz.setResourceAccess('collection', 'products', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
       });
       expect(shopCol.name).toBe('products');
 
@@ -198,13 +194,9 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           { name: 'stock', type: 'number' },
         ],
       });
-      await server.apps.get('blog').authz.createPolicy({
-        name: 'Public Blog Products Access',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'products',
-        actions: ['list', 'view', 'create', 'update', 'delete'],
-        rowScope: 'all',
+      await server.apps.get('blog').authz.setResourceAccess('collection', 'products', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
       });
       expect(blogProductsCol.name).toBe('products');
 
@@ -987,22 +979,12 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           { name: 'name', type: 'text' },
         ],
       });
-      await server.apps.get('ecommerce').authz.createPolicy({
-        name: 'Customers Public Signup',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'customers',
-        actions: ['create'],
-        rowScope: 'all',
-      });
-      await server.apps.get('ecommerce').authz.createPolicy({
-        name: 'Customers Auth Access',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'customers',
-        actions: ['list', 'view', 'update', 'delete'],
-        rowScope: 'filtered',
-        condition: '@request.auth.id = id',
+      await server.apps.get('ecommerce').authz.setResourceAccess('collection', 'customers', {
+        enabled: true,
+        rules: [
+          { subject: 'public', actions: ['create'], rowScope: 'all' },
+          { subject: 'authenticated', actions: ['list', 'view', 'update', 'delete'], rowScope: 'filtered', condition: '@request.auth.id = id' },
+        ],
       });
 
       // 2. Create protected base collection 'orders' in ecommerce app
@@ -1015,13 +997,9 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           { name: 'amount', type: 'number', required: true },
         ],
       });
-      await server.apps.get('ecommerce').authz.createPolicy({
-        name: 'Orders Auth Access',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'orders',
-        actions: ['list', 'view', 'create', 'update', 'delete'],
-        rowScope: 'all',
+      await server.apps.get('ecommerce').authz.setResourceAccess('collection', 'orders', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
       });
 
       // 3. Register user in ecommerce 'customers'
@@ -1529,7 +1507,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       const defaultNarrowKey = await server.defaultApp.apiKeys.createKey({
         name: 'Default Scoped Key',
         role: 'user',
-        scopes: ['tenant_projects:read', 'tenant_projects:write'],
+        scopes: ['collections:tenant_projects:list', 'collections:tenant_projects:view'],
       });
       expect(defaultNarrowKey.secretKey).toBeDefined();
 
@@ -1540,14 +1518,9 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
         rlsEnabled: true,
         schema: [{ name: 'title', type: 'text' }],
       });
-      await server.defaultApp.authz.createPolicy({
-        name: 'Default Tenant Projects Read Scope',
-        subjectType: 'scope',
-        subjectValue: 'tenant_projects:read',
-        resourceType: 'collection',
-        resourceName: 'tenant_projects',
-        actions: ['list', 'view'],
-        rowScope: 'all',
+      await server.defaultApp.authz.setResourceAccess('collection', 'tenant_projects', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
       });
       const now = new Date().toISOString();
       await server.defaultApp.db.run(
@@ -1565,14 +1538,9 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
         rlsEnabled: true,
         schema: [{ name: 'title', type: 'text' }],
       });
-      await tenantScope.authz.createPolicy({
-        name: 'Tenant Projects Read Scope',
-        subjectType: 'scope',
-        subjectValue: 'tenant_projects:read',
-        resourceType: 'collection',
-        resourceName: 'tenant_projects',
-        actions: ['list', 'view'],
-        rowScope: 'all',
+      await tenantScope.authz.setResourceAccess('collection', 'tenant_projects', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
       });
       await tenantScope.db.run(
         'INSERT INTO tenant_projects (id, title, created, updated) VALUES (?, ?, ?, ?)',

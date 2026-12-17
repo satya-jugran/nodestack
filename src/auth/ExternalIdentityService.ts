@@ -77,18 +77,19 @@ export class ExternalIdentityService {
           await Promise.resolve(this.schema.updateCollection(col.id, { rlsEnabled: true }));
         }
         if (this.authz) {
-          await this.authz.ensureSystemPolicy({
-            id: EXTERNAL_IDENTITIES_SELF_READ_POLICY_ID,
-            name: 'Identities Self Read',
-            description: 'Allows authenticated external OIDC users to read their own _identities mapping record.',
-            enabled: true,
-            subjectType: 'authenticated',
-            subjectValue: null,
+          await this.authz.ensureSystemResourceAccess({
             resourceType: 'collection',
             resourceName: EXTERNAL_IDENTITIES_COLLECTION,
-            actions: ['list', 'view'],
-            rowScope: 'filtered',
-            condition: 'id = @request.auth.identityId',
+            enabled: true,
+            rules: [
+              {
+                id: EXTERNAL_IDENTITIES_SELF_READ_POLICY_ID,
+                subject: 'authenticated',
+                actions: ['list', 'view'],
+                rowScope: 'filtered',
+                condition: 'id = @request.auth.identityId',
+              },
+            ],
           });
         }
         return col;

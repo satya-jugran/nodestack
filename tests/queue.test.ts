@@ -705,12 +705,9 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
     });
 
     it('should allow Serverless Functions inside QuickJS-Wasm to enqueue and inspect jobs via core.sdk.queue', async () => {
-      await app.defaultApp.authz.createPolicy({
-        name: 'Producer Target Queue Public Send & Read',
-        subjectType: 'public',
-        resourceType: 'queue',
-        resourceName: 'producer-target-queue',
-        actions: ['send', 'read'],
+      await app.defaultApp.authz.setResourceAccess('queue', 'producer-target-queue', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['send', 'read'] }],
       });
       await app.functions.createFunction({
         name: 'producer-fn',

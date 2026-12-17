@@ -38,9 +38,7 @@ export const COMMON_AUTH_FIELDS = [
   { value: '@request.auth.id', label: '@request.auth.id (User ID)' },
   { value: '@request.auth.identityId', label: '@request.auth.identityId (Internal Identity ID)' },
   { value: '@request.auth.email', label: '@request.auth.email (User Email)' },
-  { value: '@request.auth.role', label: '@request.auth.role (User Role)' },
-  { value: '@request.auth.roles', label: '@request.auth.roles (Roles Array)' },
-  { value: '@request.auth.scopes', label: '@request.auth.scopes (Scopes Array)' },
+  { value: '@request.auth.scopes', label: '@request.auth.scopes (Canonical Scopes Array)' },
   { value: '@request.auth.actor.sub', label: '@request.auth.actor.sub (Delegating Actor ID)' },
   { value: '@request.auth.isAdmin', label: '@request.auth.isAdmin (Admin Flag)' },
 ];

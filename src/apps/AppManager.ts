@@ -240,33 +240,31 @@ export class AppManager {
             await scope.db.run('UPDATE users SET passwordHash = ? WHERE email = ?', managerHash, managerEmail);
           }
 
-          // Ensure categories, products, and manager views use RLS + central manager policies
+          // Ensure categories, products, and manager views use RLS + switchboard access rules
           const managerRule = getStoreManagerRule();
           for (const colName of ['categories', 'products']) {
             const col = await scope.schema.getCollection(colName);
             if (col) {
-              if (!col.rlsEnabled) {
-                await scope.schema.updateCollection(col.id, { rlsEnabled: true });
-              }
-              await scope.authz.ensureSystemPolicy({
-                id: `pol_demo_${colName}_public_read`,
-                name: `Demo ${colName} Public Read`,
-                subjectType: 'public',
-                resourceType: 'collection',
-                resourceName: colName,
-                actions: ['list', 'view'],
-                rowScope: 'all',
-              });
-              await scope.authz.ensureSystemPolicy(
+              await scope.authz.ensureSystemResourceAccess(
                 {
-                  id: `pol_demo_${colName}_manager_write`,
-                  name: `Demo ${colName} Manager Write`,
-                  subjectType: 'authenticated',
                   resourceType: 'collection',
                   resourceName: colName,
-                  actions: ['create', 'update', 'delete'],
-                  rowScope: 'filtered',
-                  condition: managerRule,
+                  enabled: true,
+                  rules: [
+                    {
+                      id: `demo_${colName}_public_read`,
+                      subject: 'public',
+                      actions: ['list', 'view'],
+                      rowScope: 'all',
+                    },
+                    {
+                      id: `demo_${colName}_manager_write`,
+                      subject: 'authenticated',
+                      actions: ['create', 'update', 'delete'],
+                      rowScope: 'filtered',
+                      condition: managerRule,
+                    },
+                  ],
                 },
                 { syncIfChanged: true }
               );
@@ -275,19 +273,20 @@ export class AppManager {
           for (const viewName of ['manager_order_insights', 'manager_catalog_insights']) {
             const viewCol = await scope.schema.getCollection(viewName);
             if (viewCol) {
-              if (!viewCol.rlsEnabled) {
-                await scope.schema.updateCollection(viewCol.id, { rlsEnabled: true });
-              }
-              await scope.authz.ensureSystemPolicy(
+              await scope.authz.ensureSystemResourceAccess(
                 {
-                  id: `pol_demo_${viewName}_manager_read`,
-                  name: `Demo ${viewName} Manager Read`,
-                  subjectType: 'authenticated',
                   resourceType: 'collection',
                   resourceName: viewName,
-                  actions: ['list', 'view'],
-                  rowScope: 'filtered',
-                  condition: managerRule,
+                  enabled: true,
+                  rules: [
+                    {
+                      id: `demo_${viewName}_manager_read`,
+                      subject: 'authenticated',
+                      actions: ['list', 'view'],
+                      rowScope: 'filtered',
+                      condition: managerRule,
+                    },
+                  ],
                 },
                 { syncIfChanged: true }
               );

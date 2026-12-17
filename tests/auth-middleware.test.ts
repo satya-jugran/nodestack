@@ -30,13 +30,9 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
         { id: 'f_art_content', name: 'content', type: 'text' },
       ],
     });
-    await app.authz.createPolicy({
-      name: 'Articles Public Read',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'articles',
-      actions: ['list', 'view'],
-      rowScope: 'all',
+    await app.authz.setResourceAccess('collection', 'articles', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view'], rowScope: 'all' }],
     });
 
     // Populate a test record

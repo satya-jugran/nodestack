@@ -37,25 +37,15 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       rlsEnabled: true,
       schema: [{ name: 'title', type: 'text', required: true }],
     });
-    await app.defaultApp.authz.createPolicy({
-      id: 'pol_posts_public_read',
-      name: 'Public Posts Read',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'posts',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'posts', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
     });
 
     await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Users Self Update',
-      subjectType: 'authenticated',
-      resourceType: 'collection',
-      resourceName: 'users',
-      actions: ['update'],
-      rowScope: 'filtered',
-      condition: 'id = @request.auth.id',
+    await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+      enabled: true,
+      rules: [{ subject: 'authenticated', actions: ['update'], rowScope: 'filtered', condition: 'id = @request.auth.id' }],
     });
 
     // Create two users: Alice and Bob
@@ -76,14 +66,14 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       await app.defaultApp.apiKeys.createKey({
         name: 'Realtime Key 1',
         role: 'service',
-        scopes: ['posts:read'],
+        scopes: ['collections:posts:list', 'collections:posts:view'],
       })
     ).secretKey;
     apiKey2Secret = (
       await app.defaultApp.apiKeys.createKey({
         name: 'Realtime Key 2',
         role: 'service',
-        scopes: ['posts:read'],
+        scopes: ['collections:posts:list', 'collections:posts:view'],
       })
     ).secretKey;
 
@@ -583,13 +573,9 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       rlsEnabled: true,
       schema: [{ name: 'body', type: 'text', required: true }],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Authenticated Private Notes',
-      subjectType: 'authenticated',
-      resourceType: 'collection',
-      resourceName: 'private_notes',
-      actions: ['list', 'view'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'private_notes', {
+      enabled: true,
+      rules: [{ subject: 'authenticated', actions: ['list', 'view'], rowScope: 'all' }],
     });
 
     // 1. User session revocation stops further protected events
@@ -892,71 +878,44 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
   });
 
   it('should enforce API key read scopes on subscriptions and wildcard realtime delivery', async () => {
-    // Replace public posts policy with explicit scope-based policies for this test
-    await app.defaultApp.authz.deletePolicy('pol_posts_public_read');
+    // Replace public posts access with explicit canonical permissioned rules for this test
     await app.schema.createCollection({
       name: 'private_posts',
       type: 'base',
       rlsEnabled: true,
       schema: [{ name: 'title', type: 'text', required: true }],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Posts Read Scope',
-      subjectType: 'scope',
-      subjectValue: 'posts:read',
-      resourceType: 'collection',
-      resourceName: 'posts',
-      actions: ['list', 'view'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'posts', {
+      enabled: true,
+      rules: [
+        { subject: 'permissioned', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' },
+      ],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Posts Write Scope',
-      subjectType: 'scope',
-      subjectValue: 'posts:write',
-      resourceType: 'collection',
-      resourceName: 'posts',
-      actions: ['create', 'update', 'delete'],
-      rowScope: 'all',
-    });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Posts View Scope',
-      subjectType: 'scope',
-      subjectValue: 'posts:view',
-      resourceType: 'collection',
-      resourceName: 'posts',
-      actions: ['view'],
-      rowScope: 'all',
-    });
-    await app.defaultApp.authz.createPolicy({
-      name: 'All Collections Read Scope',
-      subjectType: 'scope',
-      subjectValue: '*:read',
-      resourceType: 'collection',
-      resourceName: '*',
-      actions: ['list', 'view'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'private_posts', {
+      enabled: true,
+      rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
     });
 
-    // apiKey1Secret is scoped ONLY to ['posts:read']
+    // apiKey1Secret is scoped ONLY to ['collections:posts:list', 'collections:posts:view']
     const postsKeySSE = await connectSSE({
       headers: { 'x-api-key': apiKey1Secret },
     });
 
-    // Dedicated keys for write-only, view-only, and global-read coverage
+    // Dedicated keys for write-only, view-only, and multi-collection read coverage
     const writeOnlyKey = await app.defaultApp.apiKeys.createKey({
       name: 'Posts Write Only Key',
       role: 'service',
-      scopes: ['posts:write'],
+      scopes: ['collections:posts:create', 'collections:posts:update', 'collections:posts:delete'],
     });
     const viewOnlyKey = await app.defaultApp.apiKeys.createKey({
       name: 'Posts View Only Key',
       role: 'service',
-      scopes: ['posts:view'],
+      scopes: ['collections:posts:view'],
     });
     const allReadKey = await app.defaultApp.apiKeys.createKey({
       name: 'All Collections Read Key',
       role: 'service',
-      scopes: ['*:read'],
+      scopes: ['collections:posts:list', 'collections:posts:view', 'collections:private_posts:list', 'collections:private_posts:view'],
     });
 
     const writeKeySSE = await connectSSE({ headers: { 'x-api-key': writeOnlyKey.secretKey } });

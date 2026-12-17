@@ -255,49 +255,39 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
         { id: 'f_proj_owner', name: 'owner_id', type: 'text', required: true },
       ],
     });
-    await scopeA.authz.createPolicy({
-      name: 'Projects Own Access',
-      subjectType: 'authenticated',
-      resourceType: 'collection',
-      resourceName: 'projects',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'filtered',
-      condition: 'owner_id = @request.auth.id',
+    await scopeA.authz.setResourceAccess('collection', 'projects', {
+      enabled: true,
+      rules: [
+        {
+          subject: 'authenticated',
+          actions: ['list', 'view', 'create', 'update', 'delete'],
+          rowScope: 'filtered',
+          condition: 'owner_id = @request.auth.id',
+        },
+        {
+          subject: 'permissioned',
+          actions: ['list', 'view', 'update'],
+          rowScope: 'all',
+        },
+      ],
     });
-    await scopeA.authz.createPolicy({
-      name: 'Projects Manager All Access',
-      subjectType: 'scope',
-      subjectValue: 'role:manager',
-      resourceType: 'collection',
-      resourceName: 'projects',
-      actions: ['list', 'view', 'update'],
-      rowScope: 'all',
+    await scopeA.authz.setResourceAccess('app', '*', {
+      enabled: true,
+      rules: [{ subject: 'permissioned', actions: ['admin'] }],
     });
-    await scopeA.authz.createPolicy({
-      name: 'Tenant A App Admin',
-      subjectType: 'scope',
-      subjectValue: 'app:admin',
-      resourceType: 'app',
-      resourceName: '*',
-      actions: ['admin'],
-    });
-    await scopeA.authz.createPolicy({
-      name: 'Queue Jobs Reader',
-      subjectType: 'scope',
-      subjectValue: 'queues:read',
-      resourceType: 'queue',
-      resourceName: 'jobs',
-      actions: ['read'],
+    await scopeA.authz.setResourceAccess('queue', 'jobs', {
+      enabled: true,
+      rules: [{ subject: 'permissioned', actions: ['read'] }],
     });
 
     const memberToken = await mintIdpToken(
-      { sub: 'sub_member_1', scope: 'projects:read', azp: 'spa_1' },
+      { sub: 'sub_member_1', scope: 'collections:projects:list:own', azp: 'spa_1' },
       { jti: 'jti_member_1' }
     );
     const managerToken = await mintIdpToken(
       {
         sub: 'sub_member_1',
-        scope: 'role:manager projects:write',
+        scope: 'collections:projects:*',
         azp: 'spa_1',
         act: { sub: 'agent_delegate_7' },
       },
@@ -466,7 +456,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
 
     activeIntrospectSet.add('jti_queue_1');
     const queueReaderToken = await mintIdpToken(
-      { sub: 'sub_q_1', scope: 'queues:read', azp: 'spa_1' },
+      { sub: 'sub_q_1', scope: 'queues:jobs:read', azp: 'spa_1' },
       { jti: 'jti_queue_1' }
     );
     const queueAllowed = await app.server.inject({
@@ -801,14 +791,16 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
         { id: 'f_acc_owner', name: 'owner', type: 'relation', required: true, options: { collectionId: identitiesCol!.id } },
       ],
     });
-    await scopeA.authz.createPolicy({
-      name: 'Accounts Owner RLS',
-      subjectType: 'authenticated',
-      resourceType: 'collection',
-      resourceName: 'accounts',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'filtered',
-      condition: 'owner = @request.auth.identityId',
+    await scopeA.authz.setResourceAccess('collection', 'accounts', {
+      enabled: true,
+      rules: [
+        {
+          subject: 'authenticated',
+          actions: ['list', 'view', 'create', 'update', 'delete'],
+          rowScope: 'filtered',
+          condition: 'owner = @request.auth.identityId',
+        },
+      ],
     });
 
     // Reject spoofed owner != @request.auth.identityId

@@ -111,10 +111,11 @@ describe('ExternalOidcVerifier (RFC 9068, ML-DSA-65, DPoP, Introspection)', () =
     expect(claims.clientId).toBe('spa_client_1');
     expect(claims.jti).toBe('jti_rs_1');
     expect(claims.scopes).toEqual(['orders:read', 'orders:write']);
-    expect(claims.roles).toEqual(['member', 'app_admin']);
+    // External JWT roles[] are strictly ignored (scope-only OAuth 2.0 authorization)
+    expect((claims as any).roles).toBeUndefined();
     expect(claims.amr).toEqual(['pwd', 'mfa']);
     expect(claims.actor).toEqual({ sub: 'admin_impersonator_1', ticket_ref: 'T-42' });
-    // App-level admin elevation is evaluated centrally via _access_policies (app:admin)
+    // App-level admin elevation is evaluated centrally via _resource_access (app:admin)
     expect(claims.isAdmin).toBe(false);
     expect(claims.isSuperAdmin).toBe(false);
     expect(claims.isTenantScoped).toBe(true);

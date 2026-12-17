@@ -62,14 +62,12 @@ describe('NodeStack End-to-End System Tests', () => {
       ],
     });
     await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public E2E Collections',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: '*',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
-    });
+    for (const colName of ['posts', 'users']) {
+      await app.defaultApp.authz.setResourceAccess('collection', colName, {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
+      });
+    }
 
     expect(col.name).toBe('posts');
     expect(col.schema.length).toBe(3);

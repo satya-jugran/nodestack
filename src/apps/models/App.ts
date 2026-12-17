@@ -4,7 +4,6 @@ export interface ExternalOidcClaimsConfig {
   subject?: string;
   email?: string;
   scopes?: string;
-  roles?: string;
   actor?: string;
 }
 

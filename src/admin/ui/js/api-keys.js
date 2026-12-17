@@ -314,21 +314,21 @@ async function openApiKeyDrawer(keyId = null) {
   const httpFlows = (apiKeysState.flows || []).filter(f => !f.triggerType || f.triggerType === 'http');
 
   // Identify known matrix scopes so unknown manual scopes stay preserved in Raw Extras
-  const knownMatrixScopes = new Set([
-    '*', 'admin:*', '*:read', '*:write',
-    'functions:invoke', 'functions:execute', 'functions:*',
-    'flows:execute', 'flows:invoke', 'flows:*',
-    'queues:send', 'queues:read', 'queues:delete', 'queues:*',
-  ]);
+  const knownMatrixScopes = new Set();
   for (const col of collections) {
-    knownMatrixScopes.add(`${col.name}:read`);
-    knownMatrixScopes.add(`${col.name}:write`);
+    knownMatrixScopes.add(`collections:${col.name}:list`);
+    knownMatrixScopes.add(`collections:${col.name}:view`);
+    knownMatrixScopes.add(`collections:${col.name}:create`);
+    knownMatrixScopes.add(`collections:${col.name}:update`);
+    knownMatrixScopes.add(`collections:${col.name}:delete`);
+    knownMatrixScopes.add(`collections:${col.name}:*`);
   }
   for (const fn of apiKeysState.functions) {
-    knownMatrixScopes.add(`functions:${fn.name}`);
+    knownMatrixScopes.add(`functions:${fn.name}:invoke`);
   }
   for (const fl of httpFlows) {
-    knownMatrixScopes.add(`flows:${fl.name}`);
+    const flowToken = String(fl.name || '').trim().replace(/\s+/g, '_');
+    knownMatrixScopes.add(`flows:${flowToken}:execute`);
   }
   for (const q of apiKeysState.queues) {
     knownMatrixScopes.add(`queues:${q.name}:send`);
@@ -463,28 +463,30 @@ async function openApiKeyDrawer(keyId = null) {
           <div id="apikey-scope-matrix" style="display: ${isAdminTier ? 'none' : 'flex'}; flex-direction: column; gap: 1rem;">
             <!-- 1. Collections -->
             <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0;">
-              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Collections Scopes</legend>
-              <div style="display: flex; gap: 1rem; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle);">
-                <label for="scope-col-all-read" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="scope-col-all-read" class="apikey-scope-cb" data-scope-group="col-read" data-scope-role="all" onchange="syncApiKeyScopeExclusions('col-read')" value="*:read" ${existingScopes.has('*:read') ? 'checked' : ''}>
-                  <span>All Collections Read (<code>*:read</code>)</span>
-                </label>
-                <label for="scope-col-all-write" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="scope-col-all-write" class="apikey-scope-cb" data-scope-group="col-write" data-scope-role="all" onchange="syncApiKeyScopeExclusions('col-write')" value="*:write" ${existingScopes.has('*:write') ? 'checked' : ''}>
-                  <span>All Collections Write (<code>*:write</code>)</span>
-                </label>
-              </div>
+              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Collections Scopes (Canonical)</legend>
               ${collections.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No user collections available.</div>' : `
                 <div style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;">
                   ${collections.map((c, idx) => `
-                    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 12px; padding: 3px 0;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 12px; padding: 3px 0; gap: 8px; flex-wrap: wrap;">
                       <code style="color: var(--text-heading); font-weight: 600;">${escapeHtml(c.name)}</code>
-                      <div style="display: flex; gap: 12px;">
+                      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                         <label for="scope-col-r-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-r-${idx}" class="apikey-scope-cb" data-scope-group="col-read" data-scope-role="specific" onchange="syncApiKeyScopeExclusions('col-read')" value="${escapeHtml(c.name)}:read" ${existingScopes.has(`${c.name}:read`) ? 'checked' : ''}> Read
+                          <input type="checkbox" id="scope-col-r-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:list" ${existingScopes.has(`collections:${c.name}:list`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> list
+                        </label>
+                        <label for="scope-col-v-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
+                          <input type="checkbox" id="scope-col-v-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:view" ${existingScopes.has(`collections:${c.name}:view`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> view
+                        </label>
+                        <label for="scope-col-c-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
+                          <input type="checkbox" id="scope-col-c-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:create" ${existingScopes.has(`collections:${c.name}:create`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> create
                         </label>
                         <label for="scope-col-w-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-w-${idx}" class="apikey-scope-cb" data-scope-group="col-write" data-scope-role="specific" onchange="syncApiKeyScopeExclusions('col-write')" value="${escapeHtml(c.name)}:write" ${existingScopes.has(`${c.name}:write`) ? 'checked' : ''}> Write
+                          <input type="checkbox" id="scope-col-w-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:update" ${existingScopes.has(`collections:${c.name}:update`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> update
+                        </label>
+                        <label for="scope-col-d-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
+                          <input type="checkbox" id="scope-col-d-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:delete" ${existingScopes.has(`collections:${c.name}:delete`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> delete
+                        </label>
+                        <label for="scope-col-all-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;" title="All actions on this collection">
+                          <input type="checkbox" id="scope-col-all-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="all" value="collections:${escapeHtml(c.name)}:*" ${existingScopes.has(`collections:${c.name}:*`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> *
                         </label>
                       </div>
                     </div>
@@ -495,19 +497,13 @@ async function openApiKeyDrawer(keyId = null) {
 
             <!-- 2. Functions -->
             <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0;">
-              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Serverless Functions Scopes</legend>
-              <div style="padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle);">
-                <label for="scope-fn-all" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="scope-fn-all" class="apikey-scope-cb" data-scope-group="fn-invoke" data-scope-role="all" onchange="syncApiKeyScopeExclusions('fn-invoke')" value="functions:invoke" ${existingScopes.has('functions:invoke') || existingScopes.has('functions:execute') || existingScopes.has('functions:*') ? 'checked' : ''}>
-                  <span>Invoke All Functions (<code>functions:invoke</code>)</span>
-                </label>
-              </div>
+              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Serverless Functions Scopes (Canonical)</legend>
               ${apiKeysState.functions.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No serverless functions created yet.</div>' : `
-                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto;">
                   ${apiKeysState.functions.map((fn, idx) => `
                     <label for="scope-fn-${idx}" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                      <input type="checkbox" id="scope-fn-${idx}" class="apikey-scope-cb" data-scope-group="fn-invoke" data-scope-role="specific" onchange="syncApiKeyScopeExclusions('fn-invoke')" value="functions:${escapeHtml(fn.name)}" ${existingScopes.has(`functions:${fn.name}`) ? 'checked' : ''}>
-                      <code style="font-size: 11.5px;">${escapeHtml(fn.name)}</code>
+                      <input type="checkbox" id="scope-fn-${idx}" class="apikey-scope-cb" value="functions:${escapeHtml(fn.name)}:invoke" ${existingScopes.has(`functions:${fn.name}:invoke`) ? 'checked' : ''}>
+                      <code style="font-size: 11.5px;">functions:${escapeHtml(fn.name)}:invoke</code>
                     </label>
                   `).join('')}
                 </div>
@@ -516,42 +512,26 @@ async function openApiKeyDrawer(keyId = null) {
 
             <!-- 3. Flows -->
             <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0;">
-              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">HTTP Flows Scopes</legend>
-              <div style="padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle);">
-                <label for="scope-flow-all" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="scope-flow-all" class="apikey-scope-cb" data-scope-group="flow-execute" data-scope-role="all" onchange="syncApiKeyScopeExclusions('flow-execute')" value="flows:execute" ${existingScopes.has('flows:execute') || existingScopes.has('flows:invoke') || existingScopes.has('flows:*') ? 'checked' : ''}>
-                  <span>Execute All HTTP Flows (<code>flows:execute</code>)</span>
-                </label>
-              </div>
+              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">HTTP Flows Scopes (Canonical)</legend>
               ${httpFlows.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No HTTP-triggered flows created yet.</div>' : `
-                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto;">
-                  ${httpFlows.map((fl, idx) => `
+                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto;">
+                  ${httpFlows.map((fl, idx) => {
+                    const flowToken = String(fl.name || '').trim().replace(/\s+/g, '_');
+                    const flowScope = `flows:${flowToken}:execute`;
+                    return `
                     <label for="scope-flow-${idx}" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                      <input type="checkbox" id="scope-flow-${idx}" class="apikey-scope-cb" data-scope-group="flow-execute" data-scope-role="specific" onchange="syncApiKeyScopeExclusions('flow-execute')" value="flows:${escapeHtml(fl.name)}" ${existingScopes.has(`flows:${fl.name}`) ? 'checked' : ''}>
-                      <code style="font-size: 11.5px;">${escapeHtml(fl.name)}</code>
+                      <input type="checkbox" id="scope-flow-${idx}" class="apikey-scope-cb" value="${escapeHtml(flowScope)}" ${existingScopes.has(flowScope) ? 'checked' : ''}>
+                      <code style="font-size: 11.5px;">${escapeHtml(flowScope)}</code>
                     </label>
-                  `).join('')}
+                  `;
+                  }).join('')}
                 </div>
               `}
             </fieldset>
 
             <!-- 4. Queues -->
             <fieldset class="drawer-card" style="border: 1px solid var(--border-subtle); margin: 0;">
-              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Message Queues Scopes</legend>
-              <div style="display: flex; gap: 1rem; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle);">
-                <label for="scope-q-all-send" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="scope-q-all-send" class="apikey-scope-cb" data-scope-group="queue-send" data-scope-role="all" onchange="syncApiKeyScopeExclusions('queue-send')" value="queues:send" ${existingScopes.has('queues:send') || existingScopes.has('queues:*') ? 'checked' : ''}>
-                  <span>Send All (<code>queues:send</code>)</span>
-                </label>
-                <label for="scope-q-all-read" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="scope-q-all-read" class="apikey-scope-cb" data-scope-group="queue-read" data-scope-role="all" onchange="syncApiKeyScopeExclusions('queue-read')" value="queues:read" ${existingScopes.has('queues:read') || existingScopes.has('queues:*') ? 'checked' : ''}>
-                  <span>Read All (<code>queues:read</code>)</span>
-                </label>
-                <label for="scope-q-all-delete" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="scope-q-all-delete" class="apikey-scope-cb" data-scope-group="queue-delete" data-scope-role="all" onchange="syncApiKeyScopeExclusions('queue-delete')" value="queues:delete" ${existingScopes.has('queues:delete') || existingScopes.has('queues:*') ? 'checked' : ''}>
-                  <span>Delete All (<code>queues:delete</code>)</span>
-                </label>
-              </div>
+              <legend style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 0 6px;">Message Queues Scopes (Canonical)</legend>
               ${apiKeysState.queues.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No user queues configured yet.</div>' : `
                 <div style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;">
                   ${apiKeysState.queues.map((q, idx) => `
@@ -559,13 +539,13 @@ async function openApiKeyDrawer(keyId = null) {
                       <code style="color: var(--text-heading); font-weight: 600;">${escapeHtml(q.name)}</code>
                       <div style="display: flex; gap: 10px;">
                         <label for="scope-q-s-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-s-${idx}" class="apikey-scope-cb" data-scope-group="queue-send" data-scope-role="specific" onchange="syncApiKeyScopeExclusions('queue-send')" value="queues:${escapeHtml(q.name)}:send" ${existingScopes.has(`queues:${q.name}:send`) ? 'checked' : ''}> Send
+                          <input type="checkbox" id="scope-q-s-${idx}" class="apikey-scope-cb" value="queues:${escapeHtml(q.name)}:send" ${existingScopes.has(`queues:${q.name}:send`) ? 'checked' : ''}> Send
                         </label>
                         <label for="scope-q-r-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-r-${idx}" class="apikey-scope-cb" data-scope-group="queue-read" data-scope-role="specific" onchange="syncApiKeyScopeExclusions('queue-read')" value="queues:${escapeHtml(q.name)}:read" ${existingScopes.has(`queues:${q.name}:read`) ? 'checked' : ''}> Read
+                          <input type="checkbox" id="scope-q-r-${idx}" class="apikey-scope-cb" value="queues:${escapeHtml(q.name)}:read" ${existingScopes.has(`queues:${q.name}:read`) ? 'checked' : ''}> Read
                         </label>
                         <label for="scope-q-d-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-d-${idx}" class="apikey-scope-cb" data-scope-group="queue-delete" data-scope-role="specific" onchange="syncApiKeyScopeExclusions('queue-delete')" value="queues:${escapeHtml(q.name)}:delete" ${existingScopes.has(`queues:${q.name}:delete`) ? 'checked' : ''}> Delete
+                          <input type="checkbox" id="scope-q-d-${idx}" class="apikey-scope-cb" value="queues:${escapeHtml(q.name)}:delete" ${existingScopes.has(`queues:${q.name}:delete`) ? 'checked' : ''}> Delete
                         </label>
                       </div>
                     </div>
@@ -583,7 +563,7 @@ async function openApiKeyDrawer(keyId = null) {
                 name="extraScopes"
                 class="form-input"
                 value="${escapeHtml(extraScopes.join(', '))}"
-                placeholder="e.g. orders:export, custom:billing"
+                placeholder="e.g. collections:orders:list:own, app:admin"
                 aria-describedby="apikey-extra-help"
                 autocorrect="off"
                 autocapitalize="none"
@@ -634,16 +614,6 @@ function closeApiKeyDrawer() {
   apiKeysState.lastFocusedElement = null;
 }
 
-const APIKEY_SCOPE_GROUPS = [
-  'col-read',
-  'col-write',
-  'fn-invoke',
-  'flow-execute',
-  'queue-send',
-  'queue-read',
-  'queue-delete',
-];
-
 function setScopeCheckboxDisabled(cb, disabled) {
   if (!cb) return;
   cb.disabled = Boolean(disabled);
@@ -658,7 +628,13 @@ function setScopeCheckboxDisabled(cb, disabled) {
 }
 
 function syncApiKeyScopeExclusions(targetGroup) {
-  const groups = targetGroup ? [targetGroup] : APIKEY_SCOPE_GROUPS;
+  const groups = targetGroup
+    ? [targetGroup]
+    : Array.from(new Set(
+        Array.from(document.querySelectorAll('.apikey-scope-cb[data-scope-group]'))
+          .map(el => el.getAttribute('data-scope-group'))
+          .filter(Boolean)
+      ));
   for (const group of groups) {
     const allCb = document.querySelector(`.apikey-scope-cb[data-scope-group="${group}"][data-scope-role="all"]`);
     const specificCbs = Array.from(

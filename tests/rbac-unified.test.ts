@@ -57,22 +57,12 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
           },
         ],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Public Users Registration',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'users',
-        actions: ['create'],
-        rowScope: 'all',
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Users Self Update',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'users',
-        actions: ['update'],
-        rowScope: 'filtered',
-        condition: 'id = @request.auth.id',
+      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+        enabled: true,
+        rules: [
+          { subject: 'public', actions: ['create'], rowScope: 'all' },
+          { subject: 'authenticated', actions: ['update'], rowScope: 'filtered', condition: 'id = @request.auth.id' },
+        ],
       });
 
       await app.schema.createCollection({
@@ -97,22 +87,12 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
           },
         ],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Public Vendors Registration',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'vendors',
-        actions: ['list', 'view', 'create'],
-        rowScope: 'all',
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Vendors Self Manage',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'vendors',
-        actions: ['update', 'delete'],
-        rowScope: 'filtered',
-        condition: 'id = @request.auth.id',
+      await app.defaultApp.authz.setResourceAccess('collection', 'vendors', {
+        enabled: true,
+        rules: [
+          { subject: 'public', actions: ['list', 'view', 'create'], rowScope: 'all' },
+          { subject: 'authenticated', actions: ['update', 'delete'], rowScope: 'filtered', condition: 'id = @request.auth.id' },
+        ],
       });
 
       await app.schema.createCollection({
@@ -121,22 +101,12 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         rlsEnabled: true,
         schema: [{ id: 'f_ep_title', name: 'title', type: 'text', required: true }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Editorial Posts Read',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'editorial_posts',
-        actions: ['list', 'view'],
-        rowScope: 'all',
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Editorial Posts Moderator Write',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'editorial_posts',
-        actions: ['create', 'update', 'delete'],
-        rowScope: 'filtered',
-        condition: '@request.auth.role = "moderator"',
+      await app.defaultApp.authz.setResourceAccess('collection', 'editorial_posts', {
+        enabled: true,
+        rules: [
+          { subject: 'authenticated', actions: ['list', 'view'], rowScope: 'all' },
+          { subject: 'authenticated', actions: ['create', 'update', 'delete'], rowScope: 'filtered', condition: '@request.auth.role = "moderator"' },
+        ],
       });
 
       await app.schema.createCollection({
@@ -145,22 +115,12 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         rlsEnabled: true,
         schema: [{ id: 'f_vl_sku', name: 'sku', type: 'text', required: true }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Vendor Listings Read',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'vendor_listings',
-        actions: ['list', 'view'],
-        rowScope: 'all',
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Vendor Listings Create',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'vendor_listings',
-        actions: ['create'],
-        rowScope: 'filtered',
-        condition: '@request.auth.collection = "vendors" && @request.auth.role = "verified_seller"',
+      await app.defaultApp.authz.setResourceAccess('collection', 'vendor_listings', {
+        enabled: true,
+        rules: [
+          { subject: 'authenticated', actions: ['list', 'view'], rowScope: 'all' },
+          { subject: 'authenticated', actions: ['create'], rowScope: 'filtered', condition: '@request.auth.collection = "vendors" && @request.auth.role = "verified_seller"' },
+        ],
       });
 
       // (a) Public signup omitting role -> assigns defaultValue 'user' and exposes it in response
@@ -322,13 +282,9 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
           },
         ],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Public Users Registration',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'users',
-        actions: ['create'],
-        rowScope: 'all',
+      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
       });
 
       // Create userA (promoted to moderator) and userB (stays user)
@@ -346,12 +302,16 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       });
       const userB = await uBRes.json();
 
-      // Promote userA to moderator
+      // Promote userA to moderator and assign canonical permissions via Admin-only _user_permissions
       await fetch(`${serverUrl}/api/collections/users/records/${userA.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
         body: JSON.stringify({ role: 'moderator' }),
       });
+      await app.defaultApp.authz.setUserPermissions('users', userA.id, [
+        'functions:mod-audit-fn:invoke',
+        'flows:mod-approval-flow:execute',
+      ]);
 
       const modLogin = await fetch(`${serverUrl}/api/collections/users/auth-with-password`, {
         method: 'POST',
@@ -379,32 +339,20 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         elevated: false,
         env: {},
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Moderator Audit Function Role',
-        subjectType: 'role',
-        subjectValue: 'moderator',
-        resourceType: 'function',
-        resourceName: 'mod-audit-fn',
-        actions: ['invoke'],
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Audit Function Scope',
-        subjectType: 'scope',
-        subjectValue: 'functions:mod-audit-fn',
-        resourceType: 'function',
-        resourceName: 'mod-audit-fn',
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', 'mod-audit-fn', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['invoke'] }],
       });
 
       const scopedFnKey = await app.apiKeys.createKey({
         name: 'Audit Fn Key',
         role: 'service',
-        scopes: ['functions:mod-audit-fn'],
+        scopes: ['functions:mod-audit-fn:invoke'],
       });
       const wrongKey = await app.apiKeys.createKey({
         name: 'Unrelated Key',
         role: 'service',
-        scopes: ['orders:read'],
+        scopes: ['collections:orders:list'],
       });
 
       // Function checks: anon (403), regular user (403), moderator (200), scoped key (200), wrong key (403)
@@ -459,33 +407,21 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
           },
         },
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Moderator Approval Flow Role',
-        subjectType: 'role',
-        subjectValue: 'moderator',
-        resourceType: 'flow',
-        resourceName: 'mod-approval-flow',
-        actions: ['execute'],
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Approval Flow Scope',
-        subjectType: 'scope',
-        subjectValue: 'flows:mod-approval-flow',
-        resourceType: 'flow',
-        resourceName: 'mod-approval-flow',
-        actions: ['execute'],
+      await app.defaultApp.authz.setResourceAccess('flow', 'mod-approval-flow', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['execute'] }],
       });
 
       const scopedFlowKey = await app.apiKeys.createKey({
         name: 'Flow Key',
         role: 'service',
-        scopes: ['flows:mod-approval-flow'],
+        scopes: ['flows:mod-approval-flow:execute'],
       });
 
       const anotherScopedFlowKey = await app.apiKeys.createKey({
         name: 'Another Flow Key',
         role: 'service',
-        scopes: ['flows:mod-approval-flow'],
+        scopes: ['flows:mod-approval-flow:execute'],
       });
 
       // Flow checks: anon (403), regular user (403), moderator (202 + poll 200), wrong user poll (403), scoped key (202 + poll 200), wrong key (403)
@@ -577,11 +513,11 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         app.flows.executeFlow('mod-approval-flow', { orderId: 4 }, { id: 'u_spoof', role: 'moderator' })
       ).rejects.toThrow(/Access denied|no policy grants/i);
 
-      // 3. Direct invocation with authorized moderator actor (verified role or trustedLocalRoles) succeeds
+      // 3. Direct invocation with authorized actor carrying canonical scope succeeds
       const directModExec = await app.flows.executeFlow(
         'mod-approval-flow',
         { orderId: 4 },
-        { id: 'u_mod', trustedLocalRoles: ['moderator'] },
+        { id: 'u_mod', scopes: ['flows:mod-approval-flow:execute'] },
         { wait: true }
       );
       expect(directModExec.status).toBe('succeeded');
@@ -619,27 +555,19 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         elevated: false,
         env: {},
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Queue Proxy Function Scope',
-        subjectType: 'scope',
-        subjectValue: 'functions:queue-proxy-fn',
-        resourceType: 'function',
-        resourceName: 'queue-proxy-fn',
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', 'queue-proxy-fn', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['invoke'] }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Email Jobs Send Scope',
-        subjectType: 'scope',
-        subjectValue: 'queues:email-jobs:send',
-        resourceType: 'queue',
-        resourceName: 'email-jobs',
-        actions: ['send'],
+      await app.defaultApp.authz.setResourceAccess('queue', 'email-jobs', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['send'] }],
       });
 
       const emailWorkerKey = await app.apiKeys.createKey({
         name: 'Email Queue Key',
         role: 'service',
-        scopes: ['queues:email-jobs:send', 'functions:queue-proxy-fn'],
+        scopes: ['queues:email-jobs:send', 'functions:queue-proxy-fn:invoke'],
       });
 
       // REST enqueue: email-jobs succeeds (201), payout-jobs is rejected (403)
@@ -695,33 +623,25 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         elevated: false,
         env: {},
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Queue Claim Function Scope',
-        subjectType: 'scope',
-        subjectValue: 'functions:queue-claim-fn',
-        resourceType: 'function',
-        resourceName: 'queue-claim-fn',
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', 'queue-claim-fn', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['invoke'] }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Email Jobs Read Scope',
-        subjectType: 'scope',
-        subjectValue: 'queues:email-jobs:read',
-        resourceType: 'queue',
-        resourceName: 'email-jobs',
-        actions: ['read'],
+      await app.defaultApp.authz.setResourceAccess('queue', 'email-jobs', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['read'] }],
       });
 
       const sendOnlyKey = await app.apiKeys.createKey({
         name: 'Send Only Key',
         role: 'service',
-        scopes: ['queues:email-jobs:send', 'functions:queue-claim-fn'],
+        scopes: ['queues:email-jobs:send', 'functions:queue-claim-fn:invoke'],
       });
 
       const readKey = await app.apiKeys.createKey({
         name: 'Read Key',
         role: 'service',
-        scopes: ['queues:email-jobs:read', 'functions:queue-claim-fn'],
+        scopes: ['queues:email-jobs:read', 'functions:queue-claim-fn:invoke'],
       });
 
       // send-only key attempting to claim should fail
@@ -795,93 +715,50 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         expect(drawerText).toContain('Message Queues Scopes');
         expect(drawerText).toContain('email-jobs');
 
-        // 2a. Mutual exclusion: All ("*") <-> Specific across all 4 subsystems
-        const colAllRead = doc.getElementById('scope-col-all-read') as HTMLInputElement;
-        const colAllWrite = doc.getElementById('scope-col-all-write') as HTMLInputElement;
+        // 2a. Canonical scope values & per-collection wildcard (*) mutual exclusion
+        const colAll0 = doc.getElementById('scope-col-all-0') as HTMLInputElement;
         const colR0 = doc.getElementById('scope-col-r-0') as HTMLInputElement;
-        const colR1 = doc.getElementById('scope-col-r-1') as HTMLInputElement;
         const colW0 = doc.getElementById('scope-col-w-0') as HTMLInputElement;
+        const colR1 = doc.getElementById('scope-col-r-1') as HTMLInputElement;
+        expect(colR0.value).toBe('collections:users:list');
+        expect(colAll0.value).toBe('collections:users:*');
 
-        // Checking All Collections Read disables specific Read checkboxes (but not Write)
-        colAllRead.checked = true;
-        colAllRead.dispatchEvent(new win.Event('change', { bubbles: true }));
+        // Checking collection '*' disables specific actions on that collection only
+        colAll0.checked = true;
+        colAll0.dispatchEvent(new win.Event('change', { bubbles: true }));
         expect(colR0.disabled).toBe(true);
-        expect(colR1.disabled).toBe(true);
+        expect(colW0.disabled).toBe(true);
+        expect(colR1.disabled).toBe(false);
+
+        colAll0.checked = false;
+        colAll0.dispatchEvent(new win.Event('change', { bubbles: true }));
+        expect(colR0.disabled).toBe(false);
         expect(colW0.disabled).toBe(false);
 
-        // Unchecking All Collections Read re-enables specific Read checkboxes
-        colAllRead.checked = false;
-        colAllRead.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(colR0.disabled).toBe(false);
-        expect(colR1.disabled).toBe(false);
-
-        // Checking specific Collection Read disables All Collections Read (but leaves other rows & All Write enabled)
+        // Checking specific action disables '*' for that collection
         colR0.checked = true;
         colR0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(colAllRead.disabled).toBe(true);
-        expect(colR1.disabled).toBe(false);
-        expect(colAllWrite.disabled).toBe(false);
-
-        // Unchecking specific Collection Read re-enables All Collections Read
+        expect(colAll0.disabled).toBe(true);
         colR0.checked = false;
         colR0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(colAllRead.disabled).toBe(false);
+        expect(colAll0.disabled).toBe(false);
 
-        // Functions mutual exclusion
-        const fnAll = doc.getElementById('scope-fn-all') as HTMLInputElement;
-        const fn0 = doc.getElementById('scope-fn-0') as HTMLInputElement;
-        fnAll.checked = true;
-        fnAll.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(fn0.disabled).toBe(true);
-        fnAll.checked = false;
-        fnAll.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(fn0.disabled).toBe(false);
-        fn0.checked = true;
-        fn0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(fnAll.disabled).toBe(true);
-        fn0.checked = false;
-        fn0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(fnAll.disabled).toBe(false);
-
-        // Flows mutual exclusion
-        const flowAll = doc.getElementById('scope-flow-all') as HTMLInputElement;
-        const flow0 = doc.getElementById('scope-flow-0') as HTMLInputElement;
-        flowAll.checked = true;
-        flowAll.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(flow0.disabled).toBe(true);
-        flowAll.checked = false;
-        flowAll.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(flow0.disabled).toBe(false);
-        flow0.checked = true;
-        flow0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(flowAll.disabled).toBe(true);
-        flow0.checked = false;
-        flow0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(flowAll.disabled).toBe(false);
-
-        // Queues mutual exclusion per action column
-        const qAllSend = doc.getElementById('scope-q-all-send') as HTMLInputElement;
-        const qS0 = doc.getElementById('scope-q-s-0') as HTMLInputElement;
-        const qR0 = doc.getElementById('scope-q-r-0') as HTMLInputElement;
-        qAllSend.checked = true;
-        qAllSend.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(qS0.disabled).toBe(true);
-        expect(qR0.disabled).toBe(false);
-        qAllSend.checked = false;
-        qAllSend.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(qS0.disabled).toBe(false);
-        qS0.checked = true;
-        qS0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(qAllSend.disabled).toBe(true);
+        // Canonical scopes on Functions, Flows, and Queues checkboxes
+        expect((doc.getElementById('scope-fn-0') as HTMLInputElement).value).toBe('functions:my-fn:invoke');
+        expect((doc.getElementById('scope-flow-0') as HTMLInputElement).value).toBe('flows:my-flow:execute');
+        expect((doc.getElementById('scope-q-s-0') as HTMLInputElement).value).toBe('queues:email-jobs:send');
+        expect((doc.getElementById('scope-q-r-0') as HTMLInputElement).value).toBe('queues:email-jobs:read');
+        expect((doc.getElementById('scope-q-d-0') as HTMLInputElement).value).toBe('queues:email-jobs:delete');
         win.closeApiKeyDrawer();
 
-        // 2b. Initial drawer sync when editing an existing key with specific scope
+        // 2b. Initial drawer sync when editing an existing key with canonical scopes
         win.apiKeysState.keys = [
-          { id: 'k_existing', name: 'Order Writer', role: 'service', scopes: ['orders:write'] },
+          { id: 'k_existing', name: 'Order Writer', role: 'service', scopes: ['collections:orders:update', 'functions:my-fn:invoke'] },
         ];
         await win.openApiKeyDrawer('k_existing');
-        expect((doc.getElementById('scope-col-all-write') as HTMLInputElement).disabled).toBe(true);
-        expect((doc.getElementById('scope-col-all-read') as HTMLInputElement).disabled).toBe(false);
+        expect((doc.getElementById('scope-col-w-1') as HTMLInputElement).checked).toBe(true);
+        expect((doc.getElementById('scope-col-all-1') as HTMLInputElement).disabled).toBe(true);
+        expect((doc.getElementById('scope-fn-0') as HTMLInputElement).checked).toBe(true);
         win.closeApiKeyDrawer();
 
         // 2c. API Key Permissions Tester Modal
@@ -952,14 +829,9 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         rlsEnabled: true,
         schema: [{ name: 'title', type: 'text', required: true }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Wildcard Read Scope',
-        subjectType: 'scope',
-        subjectValue: '*:read',
-        resourceType: 'collection',
-        resourceName: '*',
-        actions: ['list', 'view'],
-        rowScope: 'all',
+      await app.defaultApp.authz.setResourceAccess('collection', 'orders', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
       });
 
       const adminClient = new NodeStackClient(serverUrl, {
@@ -967,24 +839,24 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       });
       await adminClient.admins.authWithPassword('admin@nodestack.local', 'AdminSecretPass123!');
 
-      // Create key with scopes (trimmed & deduplicated)
+      // Create key with canonical scopes (trimmed & deduplicated)
       const created = await adminClient.apiKeys.create({
         name: 'SDK Worker',
         role: 'service',
         scopes: [
-          '*:read',
-          '*:read',
-          'functions:invoke',
-          'queues:send',
+          'collections:orders:list',
+          'collections:orders:list',
+          'functions:mod-audit-fn:invoke',
+          'queues:email-jobs:send',
           'queues:email-jobs:read',
         ],
       });
 
       expect(created.secretKey.startsWith('nsk_')).toBe(true);
       expect(created.apiKey.scopes).toEqual([
-        '*:read',
-        'functions:invoke',
-        'queues:send',
+        'collections:orders:list',
+        'functions:mod-audit-fn:invoke',
+        'queues:email-jobs:send',
         'queues:email-jobs:read',
       ]);
 
@@ -1127,48 +999,32 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         rlsEnabled: true,
         schema: [{ name: 'title', type: 'text', required: true }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Orders Read Scope',
-        subjectType: 'scope',
-        subjectValue: 'orders:read',
-        resourceType: 'collection',
-        resourceName: 'orders',
-        actions: ['list', 'view'],
-        rowScope: 'all',
+      await app.defaultApp.authz.setResourceAccess('collection', 'orders', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Queue Proxy Fn Scope',
-        subjectType: 'scope',
-        subjectValue: 'functions:queue-proxy-fn',
-        resourceType: 'function',
-        resourceName: 'queue-proxy-fn',
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', 'queue-proxy-fn', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['invoke'] }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Mod Approval Flow Scope',
-        subjectType: 'scope',
-        subjectValue: 'flows:mod-approval-flow',
-        resourceType: 'flow',
-        resourceName: 'mod-approval-flow',
-        actions: ['execute'],
+      await app.defaultApp.authz.setResourceAccess('flow', 'mod-approval-flow', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['execute'] }],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Email Jobs Send Scope',
-        subjectType: 'scope',
-        subjectValue: 'queues:email-jobs:send',
-        resourceType: 'queue',
-        resourceName: 'email-jobs',
-        actions: ['send'],
+      await app.defaultApp.authz.setResourceAccess('queue', 'email-jobs', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['send'] }],
       });
 
-      // 1. Create a scoped service key
+      // 1. Create a scoped service key with canonical scopes
       const createdKey = await app.apiKeys.createKey({
         name: 'Multi-Role Worker',
         role: 'service',
         scopes: [
-          'orders:read',
-          'functions:queue-proxy-fn',
-          'flows:mod-approval-flow',
+          'collections:orders:list',
+          'collections:orders:view',
+          'functions:queue-proxy-fn:invoke',
+          'flows:mod-approval-flow:execute',
           'queues:email-jobs:send',
         ],
         allowedIps: ['127.0.0.1', '10.0.0.0/24'],
@@ -1192,7 +1048,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       const colAllowed = await simulateCall({ subsystem: 'collections', resource: 'orders', action: 'list' });
       expect(colAllowed.status).toBe(200);
       expect(colAllowed.body.allowed).toBe(true);
-      expect(colAllowed.body.matchedScope).toBe('orders:read');
+      expect(colAllowed.body.matchedScope).toBe('collections:orders:list');
       expect(colAllowed.body.curlExample).toContain('GET "/api/collections/orders/records"');
 
       const colDenied = await simulateCall({ subsystem: 'collections', resource: 'orders', action: 'create' });
@@ -1204,7 +1060,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       // 3. Functions: queue-proxy-fn succeeds, unknown-fn is denied
       const fnAllowed = await simulateCall({ subsystem: 'functions', resource: 'queue-proxy-fn', action: 'invoke' });
       expect(fnAllowed.body.allowed).toBe(true);
-      expect(fnAllowed.body.matchedScope).toBe('functions:queue-proxy-fn');
+      expect(fnAllowed.body.matchedScope).toBe('functions:queue-proxy-fn:invoke');
 
       const fnDenied = await simulateCall({ subsystem: 'functions', resource: 'unknown-fn', action: 'invoke' });
       expect(fnDenied.body.allowed).toBe(false);
@@ -1212,7 +1068,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       // 4. Flows: mod-approval-flow succeeds, unknown-flow is denied
       const flowAllowed = await simulateCall({ subsystem: 'flows', resource: 'mod-approval-flow', action: 'execute' });
       expect(flowAllowed.body.allowed).toBe(true);
-      expect(flowAllowed.body.matchedScope).toBe('flows:mod-approval-flow');
+      expect(flowAllowed.body.matchedScope).toBe('flows:mod-approval-flow:execute');
 
       const flowDenied = await simulateCall({ subsystem: 'flows', resource: 'other-flow', action: 'execute' });
       expect(flowDenied.body.allowed).toBe(false);

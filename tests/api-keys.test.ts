@@ -50,32 +50,25 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       ],
     });
 
-    await app.defaultApp.authz.createPolicy({
-      name: 'Service All Collections Scope',
-      subjectType: 'scope',
-      subjectValue: '*',
-      resourceType: 'collection',
-      resourceName: '*',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'orders', {
+      enabled: true,
+      rules: [
+        {
+          subject: 'permissioned',
+          actions: ['list', 'view', 'create', 'update', 'delete'],
+          rowScope: 'all',
+        },
+      ],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Orders Read Scope',
-      subjectType: 'scope',
-      subjectValue: 'orders:read',
-      resourceType: 'collection',
-      resourceName: 'orders',
-      actions: ['list', 'view'],
-      rowScope: 'all',
-    });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Orders Full Scope',
-      subjectType: 'scope',
-      subjectValue: 'orders:*',
-      resourceType: 'collection',
-      resourceName: 'orders',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'products', {
+      enabled: true,
+      rules: [
+        {
+          subject: 'permissioned',
+          actions: ['list', 'view', 'create', 'update', 'delete'],
+          rowScope: 'all',
+        },
+      ],
     });
   });
 
@@ -364,7 +357,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const created = await app.apiKeys.createKey({
         name: 'CI Daemon',
         role: 'service',
-        scopes: ['*'],
+        scopes: ['collections:orders:*'],
       });
 
       const res = await fetch(`${serverUrl}/api/collections/orders/records`, {
@@ -382,7 +375,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const created = await app.apiKeys.createKey({
         name: 'Header Worker',
         role: 'service',
-        scopes: ['*'],
+        scopes: ['collections:orders:*'],
       });
 
       const res = await fetch(`${serverUrl}/api/collections/orders/records`, {
@@ -433,7 +426,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const readOnlyOrders = await app.apiKeys.createKey({
         name: 'Orders Reader',
         role: 'service',
-        scopes: ['orders:read'],
+        scopes: ['collections:orders:list', 'collections:orders:view'],
       });
 
       // 1. Can list orders
@@ -468,7 +461,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const ordersWildcard = await app.apiKeys.createKey({
         name: 'Orders Manager',
         role: 'service',
-        scopes: ['orders:*'],
+        scopes: ['collections:orders:*'],
       });
 
       // Can create order
@@ -518,7 +511,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const created = await app.apiKeys.createKey({
         name: 'Rotatable Key',
         role: 'service',
-        scopes: ['orders:read'],
+        scopes: ['collections:orders:list'],
       });
 
       // Old secret works
@@ -562,7 +555,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const created = await app.apiKeys.createKey({
         name: 'SDK Service Client',
         role: 'service',
-        scopes: ['orders:*'],
+        scopes: ['collections:orders:*'],
       });
 
       const client = new NodeStackClient(serverUrl, {
@@ -629,15 +622,16 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
           { name: 'status', type: 'text', required: true },
         ],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Reports Published Read Scope',
-        subjectType: 'scope',
-        subjectValue: 'reports:read',
-        resourceType: 'collection',
-        resourceName: 'reports',
-        actions: ['list', 'view'],
-        rowScope: 'filtered',
-        condition: 'status = "published"',
+      await app.defaultApp.authz.setResourceAccess('collection', 'reports', {
+        enabled: true,
+        rules: [
+          {
+            subject: 'permissioned',
+            actions: ['list', 'view'],
+            rowScope: 'filtered',
+            condition: 'status = "published"',
+          },
+        ],
       });
 
       const db = app.db;
@@ -648,11 +642,11 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
                ('rep_published', 'Public Report', 'published', ?, ?)
       `, now, now, now, now);
 
-      // Non-admin API key with reports:read scope
+      // Non-admin API key with canonical filtered scopes
       const reportsReader = await app.apiKeys.createKey({
         name: 'Reports Reader',
         role: 'service',
-        scopes: ['reports:read'],
+        scopes: ['collections:reports:list:own', 'collections:reports:view:own'],
       });
 
       // 1. Non-admin key must evaluate row-level filter and only receive published records
@@ -690,50 +684,39 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
           { name: 'can_delete', type: 'bool', defaultValue: false },
         ],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Tx Read Scope',
-        subjectType: 'scope',
-        subjectValue: 'transactions:*',
-        resourceType: 'collection',
-        resourceName: 'transactions',
-        actions: ['list', 'view'],
-        rowScope: 'all',
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Tx Create Scope',
-        subjectType: 'scope',
-        subjectValue: 'transactions:*',
-        resourceType: 'collection',
-        resourceName: 'transactions',
-        actions: ['create'],
-        rowScope: 'filtered',
-        condition: 'amount > 0',
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Tx Update Scope',
-        subjectType: 'scope',
-        subjectValue: 'transactions:*',
-        resourceType: 'collection',
-        resourceName: 'transactions',
-        actions: ['update'],
-        rowScope: 'filtered',
-        condition: 'status != "finalized"',
-      });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Tx Delete Scope',
-        subjectType: 'scope',
-        subjectValue: 'transactions:*',
-        resourceType: 'collection',
-        resourceName: 'transactions',
-        actions: ['delete'],
-        rowScope: 'filtered',
-        condition: 'can_delete = true',
+      await app.defaultApp.authz.setResourceAccess('collection', 'transactions', {
+        enabled: true,
+        rules: [
+          {
+            subject: 'permissioned',
+            actions: ['list', 'view'],
+            rowScope: 'all',
+          },
+          {
+            subject: 'permissioned',
+            actions: ['create'],
+            rowScope: 'filtered',
+            condition: 'amount > 0',
+          },
+          {
+            subject: 'permissioned',
+            actions: ['update'],
+            rowScope: 'filtered',
+            condition: 'status != "finalized"',
+          },
+          {
+            subject: 'permissioned',
+            actions: ['delete'],
+            rowScope: 'filtered',
+            condition: 'can_delete = true',
+          },
+        ],
       });
 
       const txManager = await app.apiKeys.createKey({
         name: 'Tx Manager',
         role: 'service',
-        scopes: ['transactions:*'],
+        scopes: ['collections:transactions:*', 'collections:transactions:*:own'],
       });
 
       // 1. Rejected on create when create policy condition fails (amount <= 0)
@@ -808,7 +791,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const vaultReader = await app.apiKeys.createKey({
         name: 'Vault Scoped Key',
         role: 'service',
-        scopes: ['secret_vault:read'],
+        scopes: ['collections:secret_vault:list'],
       });
 
       // Non-admin API key MUST be rejected when rlsEnabled is false
@@ -833,25 +816,21 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
 
     it('should permit API keys with queues:send scope policy to enqueue messages via REST API and reject unauthorized keys', async () => {
       await app.queue.upsertQueue({ name: 'api-key-test-queue' });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Queue Send Scope',
-        subjectType: 'scope',
-        subjectValue: 'queues:send',
-        resourceType: 'queue',
-        resourceName: 'api-key-test-queue',
-        actions: ['send'],
+      await app.defaultApp.authz.setResourceAccess('queue', 'api-key-test-queue', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['send'] }],
       });
 
       const queueSenderKey = await app.apiKeys.createKey({
         name: 'Queue Producer Key',
         role: 'service',
-        scopes: ['queues:send'],
+        scopes: ['queues:api-key-test-queue:send'],
       });
 
       const unauthorizedKey = await app.apiKeys.createKey({
         name: 'Read Only Key',
         role: 'service',
-        scopes: ['orders:read'],
+        scopes: ['collections:orders:list'],
       });
 
       // 1. Authorized API key with queues:send succeeds (201)
@@ -886,25 +865,21 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
         code: `export default async function(core, ctx) { return { reportId: 42 }; }`,
         enabled: true,
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Finance Report Invoke Scope',
-        subjectType: 'scope',
-        subjectValue: 'functions:invoke',
-        resourceType: 'function',
-        resourceName: 'finance-report-fn',
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', 'finance-report-fn', {
+        enabled: true,
+        rules: [{ subject: 'permissioned', actions: ['invoke'] }],
       });
 
       const fnScopedKey = await app.apiKeys.createKey({
         name: 'Function Invoker Key',
         role: 'service',
-        scopes: ['functions:invoke'],
+        scopes: ['functions:finance-report-fn:invoke'],
       });
 
       const unprivilegedKey = await app.apiKeys.createKey({
         name: 'Orders Reader Key',
         role: 'service',
-        scopes: ['orders:read'],
+        scopes: ['collections:orders:list'],
       });
 
       // 1. Key with functions:invoke succeeds (200)

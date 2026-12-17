@@ -211,7 +211,14 @@ async function parseUrlAndNavigate(initial = false) {
     updateUrl('/_/logs/metrics', true);
   } else if (root === 'auth') {
     if (typeof authState !== 'undefined') {
-      authState.subTab = parts[1] === 'api-keys' ? 'api-keys' : (parts[1] === 'policies' ? 'policies' : 'identity');
+      authState.subTab =
+        parts[1] === 'api-keys'
+          ? 'api-keys'
+          : parts[1] === 'policies'
+            ? 'policies'
+            : parts[1] === 'roles'
+              ? 'roles'
+              : 'identity';
     }
     await selectNav('auth', false);
   } else if (root === 'api-keys') {
@@ -508,6 +515,8 @@ async function selectNav(nav, pushState = true) {
       loadApiKeys();
     } else if (typeof authState !== 'undefined' && authState.subTab === 'policies' && typeof loadPolicies === 'function') {
       loadPolicies();
+    } else if (typeof authState !== 'undefined' && authState.subTab === 'roles' && typeof loadRoles === 'function') {
+      loadRoles();
     }
   } else if (nav === 'snapshots') {
     state.activeCollection = null;
@@ -596,7 +605,15 @@ async function selectNav(nav, pushState = true) {
       updateUrl('/_/schedules');
     } else if (nav === 'auth') {
       const subTab = typeof authState !== 'undefined' ? authState.subTab : 'identity';
-      updateUrl(subTab === 'api-keys' ? '/_/auth/api-keys' : (subTab === 'policies' ? '/_/auth/policies' : '/_/auth'));
+      updateUrl(
+        subTab === 'api-keys'
+          ? '/_/auth/api-keys'
+          : subTab === 'policies'
+            ? '/_/auth/policies'
+            : subTab === 'roles'
+              ? '/_/auth/roles'
+              : '/_/auth'
+      );
     } else if (nav === 'snapshots') {
       updateUrl('/_/snapshots');
     } else if (nav === 'database') {

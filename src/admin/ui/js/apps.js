@@ -204,6 +204,25 @@ async function selectApp(slugOrId) {
     apiKeysState.keys = [];
     if (typeof updateSidebarApiKeysBadge === 'function') updateSidebarApiKeysBadge([]);
   }
+  if (typeof policiesState !== 'undefined') {
+    policiesState.resources = [];
+    policiesState.catalog = null;
+    policiesState.simResult = null;
+    policiesState.editingResource = null;
+    if (typeof updatePoliciesTabBadge === 'function') updatePoliciesTabBadge();
+  }
+  if (typeof rolesState !== 'undefined') {
+    rolesState.roles = [];
+    rolesState.editing = null;
+    if (typeof updateRolesTabBadge === 'function') updateRolesTabBadge();
+  }
+  if (typeof closePolicyModal === 'function') closePolicyModal();
+  if (typeof closeAccessSimulatorDrawer === 'function') closeAccessSimulatorDrawer();
+  if (typeof closeRoleDrawer === 'function') closeRoleDrawer();
+  if (typeof closeUserAccessDrawer === 'function') closeUserAccessDrawer();
+  if (typeof authState !== 'undefined' && authState.subTab === 'roles' && (app.authMode || 'local') === 'external_oidc') {
+    authState.subTab = 'identity';
+  }
   if (typeof cronState !== 'undefined') {
     cronState.schedules = [];
     cronState.runs = [];
@@ -324,8 +343,15 @@ async function selectApp(slugOrId) {
       if (wasLiveTail && (!auditState || auditState.subTab === 'traffic') && typeof startLiveTail === 'function') {
         startLiveTail();
       }
-    } else if (state.activeNav === 'auth' && typeof renderAuthView === 'function') {
-      renderAuthView();
+    } else if (state.activeNav === 'auth') {
+      if (typeof renderAuthView === 'function') renderAuthView();
+      if (typeof updateBreadcrumbs === 'function') updateBreadcrumbs();
+      if (typeof loadPolicies === 'function') {
+        await loadPolicies();
+      }
+      if ((app.authMode || 'local') !== 'external_oidc' && typeof loadRoles === 'function') {
+        await loadRoles();
+      }
     } else if (state.activeNav === 'plugins' && typeof renderPluginsHubView === 'function') {
       renderPluginsHubView();
     } else if (state.pluginNavItems && state.pluginNavItems.some(i => i.id === state.activeNav)) {

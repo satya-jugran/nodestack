@@ -65,14 +65,9 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
     // Enable RLS and public registration on users for OAuth2 signup tests
     await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.createPolicy({
-      id: 'pol_users_oauth_public_create',
-      name: 'Public User Registration',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'users',
-      actions: ['create'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
     });
   });
 
@@ -489,14 +484,9 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
     it('should enforce collection access policy on OAuth2 provisioning (rejecting when public registration is disabled)', async () => {
       // Replace public registration policy with authenticated-only policy
-      await app.defaultApp.authz.deletePolicy('pol_users_oauth_public_create');
-      const authOnlyPol = await app.defaultApp.authz.createPolicy({
-        name: 'Authenticated Only User Create',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'users',
-        actions: ['create'],
-        rowScope: 'all',
+      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['create'], rowScope: 'all' }],
       });
 
       const mockMs = new MockOAuthProvider('microsoft', 'Microsoft', {
@@ -528,15 +518,9 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(data.message).toMatch(/Access denied|Public registration is disabled|not allowed/i);
 
       // Restore public registration policy
-      await app.defaultApp.authz.deletePolicy(authOnlyPol.id);
-      await app.defaultApp.authz.createPolicy({
-        id: 'pol_users_oauth_public_create',
-        name: 'Public User Registration',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'users',
-        actions: ['create'],
-        rowScope: 'all',
+      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
       });
     });
 

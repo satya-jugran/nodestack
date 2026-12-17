@@ -229,13 +229,9 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
       await app.schema.updateCollection('users', {
         rlsEnabled: true,
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Public Users Directory & Signup',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'users',
-        actions: ['list', 'view', 'create'],
-        rowScope: 'all',
+      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view', 'create'], rowScope: 'all' }],
       });
     });
 

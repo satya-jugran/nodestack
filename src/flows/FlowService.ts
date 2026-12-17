@@ -719,7 +719,7 @@ export class FlowService {
     `, name, description, enabled, triggerType, eventTrigger, cronSchedule, cronTimezone, cronMissedPolicy, cronInputStr, maxConcurrentExecutions, definition, now, id);
 
     if (name !== current.name && this.authzService) {
-      await this.authzService.renameResourcePolicies('flow', current.name, name);
+      await this.authzService.renameResourceAccess('flow', current.name, name);
     }
 
     const updated = await this.getFlowById(id);
@@ -737,7 +737,7 @@ export class FlowService {
     }
     const deleted = await this.finishDeleteFlow(id);
     if (this.authzService) {
-      await this.authzService.deletePoliciesForResource('flow', current.name);
+      await this.authzService.deleteResourceAccess('flow', current.name);
     }
     return deleted;
   }

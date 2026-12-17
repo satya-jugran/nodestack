@@ -51,14 +51,30 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
     ruleEngine = new RuleEngine();
     eventBus = new EventBus();
     authz = new AuthorizationService(db, schema, ruleEngine);
-    await authz.createPolicy({
-      id: 'pol_view_test_public_read',
-      name: 'Public Read RLS Collections',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: '*',
-      actions: ['list', 'view', 'export'],
-      rowScope: 'all',
+    const origCreate = schema.createCollection.bind(schema);
+    (schema as any).createCollection = (dto: any) => {
+      const col = origCreate(dto);
+      if (col && col.rlsEnabled) {
+        const now = new Date().toISOString();
+        db.runSync(
+          `INSERT OR REPLACE INTO _resource_access (id, resourceType, resourceName, enabled, rules, system, created, updated) VALUES (?, 'collection', ?, 1, ?, 0, ?, ?)`,
+          `ra_test_${col.name}`,
+          col.name,
+          JSON.stringify([{ subject: 'public', actions: ['list', 'view', 'export'], rowScope: 'all' }]),
+          now,
+          now
+        );
+        authz.clearCache();
+      }
+      return col;
+    };
+    schema.setPolicyLifecycleHooks({
+      onCollectionDeletedSync: (name) => authz.deleteResourceAccessSync('collection', name),
+      onCollectionDeleted: (name) => authz.deleteResourceAccess('collection', name),
+      onCollectionRenamedSync: (oldName, newName) => authz.renameResourceAccessSync('collection', oldName, newName),
+      onCollectionRenamed: (oldName, newName) => authz.renameResourceAccess('collection', oldName, newName),
+      onCollectionRlsChangedSync: (name, enabled) => authz.syncCollectionRlsStateSync(name, enabled),
+      onCollectionRlsChanged: (name, enabled) => authz.syncCollectionRlsState(name, enabled),
     });
     realtime = new RealtimeService(ruleEngine, schema, authz);
     records = new RecordService(db, schema, ruleEngine, eventBus, realtime, undefined, fts, authz);
@@ -437,14 +453,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
     });
 
     it('infers join column types (including relation, select, email, bool, json, date) and supports expand & rules', async () => {
-      await authz.deletePolicy('pol_view_test_public_read');
-      await authz.createPolicy({
-        name: 'Customers Public Read',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'customers',
-        actions: ['list', 'view'],
-        rowScope: 'all',
+      await authz.setResourceAccess('collection', 'customers', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view'], rowScope: 'all' }],
       });
       const viewCol = await schema.createCollection({
         name: 'order_details',
@@ -470,23 +481,12 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           },
         },
       });
-      await authz.createPolicy({
-        name: 'Order Details List Policy',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'order_details',
-        actions: ['list'],
-        rowScope: 'filtered',
-        condition: 'customer = @request.auth.id || paid = true',
-      });
-      await authz.createPolicy({
-        name: 'Order Details View Policy',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'order_details',
-        actions: ['view'],
-        rowScope: 'filtered',
-        condition: 'paid = true',
+      await authz.setResourceAccess('collection', 'order_details', {
+        enabled: true,
+        rules: [
+          { subject: 'public', actions: ['list'], rowScope: 'filtered', condition: 'customer = @request.auth.id || paid = true' },
+          { subject: 'public', actions: ['view'], rowScope: 'filtered', condition: 'paid = true' },
+        ],
       });
 
       expect(viewCol.type).toBe('view');
@@ -613,16 +613,11 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       });
       expect(updated.schema.map((f) => f.name)).toEqual(['id', 'amount']);
 
-      // Creating a policy condition referencing dropped 'paid' column is rejected
+      // Creating a rule condition referencing dropped 'paid' column is rejected
       await expect(
-        authz.createPolicy({
-          name: 'Invalid Paid Policy',
-          subjectType: 'public',
-          resourceType: 'collection',
-          resourceName: 'guarded_view',
-          actions: ['list'],
-          rowScope: 'filtered',
-          condition: 'paid = true',
+        authz.setResourceAccess('collection', 'guarded_view', {
+          enabled: true,
+          rules: [{ subject: 'public', actions: ['list'], rowScope: 'filtered', condition: 'paid = true' }],
         })
       ).rejects.toThrow(/missing|unknown|not found|column|field/i);
     });
@@ -636,25 +631,16 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       });
 
       await expect(
-        authz.createPolicy({
-          name: 'Bad View Policy',
-          subjectType: 'public',
-          resourceType: 'collection',
-          resourceName: 'validated_policy_view',
-          actions: ['list'],
-          rowScope: 'filtered',
-          condition: 'missing_col = 1',
+        authz.setResourceAccess('collection', 'validated_policy_view', {
+          enabled: true,
+          rules: [{ subject: 'public', actions: ['list'], rowScope: 'filtered', condition: 'missing_col = 1' }],
         })
       ).rejects.toThrow(/missing_col/i);
 
       await expect(
-        authz.createPolicy({
-          name: 'Bad View Write Action',
-          subjectType: 'public',
-          resourceType: 'collection',
-          resourceName: 'validated_policy_view',
-          actions: ['create'],
-          rowScope: 'all',
+        authz.setResourceAccess('collection', 'validated_policy_view', {
+          enabled: true,
+          rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
         })
       ).rejects.toThrow(/read-only/i);
     });
@@ -830,21 +816,15 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
     });
 
     it('enforces row-level policies on authEmail view columns and auth email columns while still blocking client filter probing', async () => {
-      await authz.deletePolicy('pol_view_test_public_read');
       await schema.createCollection({
         name: 'auth_customers',
         type: 'auth',
         rlsEnabled: true,
         schema: [{ id: 'f_nick', name: 'nickname', type: 'text' }],
       });
-      const authColPol = await authz.createPolicy({
-        name: 'Auth Customers Email Owner',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'auth_customers',
-        actions: ['list', 'view', 'export'],
-        rowScope: 'filtered',
-        condition: 'email = @request.auth.email',
+      const authColPol = await authz.setResourceAccess('collection', 'auth_customers', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'email = @request.auth.email' }],
       });
 
       const alice = await records.create('auth_customers', {
@@ -881,14 +861,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           },
         },
       });
-      const viewPol = await authz.createPolicy({
-        name: 'Auth Customer Orders View Owner',
-        subjectType: 'authenticated',
-        resourceType: 'collection',
-        resourceName: 'auth_customer_orders_view',
-        actions: ['list', 'view', 'export'],
-        rowScope: 'filtered',
-        condition: 'customer_email = @request.auth.email',
+      const viewPol = await authz.setResourceAccess('collection', 'auth_customer_orders_view', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'customer_email = @request.auth.email' }],
       });
 
       const aliceAuth = { id: alice.id, email: 'alice@example.com' };
@@ -925,8 +900,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(adminViewList.items[0].uid).toBe(bob.id);
 
       // 2. View negative policy on authEmail column must filter out banned row (never fail-open)
-      await authz.updatePolicy(viewPol.id, {
-        condition: 'customer_email != "banned@example.com"',
+      await authz.setResourceAccess('collection', 'auth_customer_orders_view', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'customer_email != "banned@example.com"' }],
       });
 
       const nonAdminNegView = await records.getList('auth_customer_orders_view', { sort: 'nickname' }, aliceAuth);
@@ -952,8 +928,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         records.getList('auth_customers', { filter: "email = 'bob@example.com'" }, aliceAuth)
       ).rejects.toThrow(/Invalid filter field 'email'/i);
 
-      await authz.updatePolicy(authColPol.id, {
-        condition: 'email != "banned@example.com"',
+      await authz.setResourceAccess('collection', 'auth_customers', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'email != "banned@example.com"' }],
       });
 
       const nonAdminNegAuth = await records.getList('auth_customers', { sort: 'nickname' }, aliceAuth);
@@ -2472,14 +2449,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         });
         const asyncAuthz = new AuthorizationService(asyncDb, asyncSchema, ruleEngine);
         await expect(
-          asyncAuthz.createPolicy({
-            name: 'Async Bad View Policy',
-            subjectType: 'public',
-            resourceType: 'collection',
-            resourceName: 'async_policy_view',
-            actions: ['list'],
-            rowScope: 'filtered',
-            condition: 'missing_col = 1',
+          asyncAuthz.setResourceAccess('collection', 'async_policy_view', {
+            enabled: true,
+            rules: [{ subject: 'public', actions: ['list'], rowScope: 'filtered', condition: 'missing_col = 1' }],
           })
         ).rejects.toThrow(/missing_col/i);
       } finally {
@@ -3111,6 +3083,16 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         fts,
         authz
       );
+      const nowIso = new Date().toISOString();
+      db.runSync(
+        `INSERT OR REPLACE INTO _resource_access (id, resourceType, resourceName, enabled, rules, system, created, updated) VALUES (?, 'collection', ?, 1, ?, 0, ?, ?)`,
+        'ra_test_user_spend_summary',
+        'user_spend_summary',
+        JSON.stringify([{ subject: 'public', actions: ['list', 'view', 'export'], rowScope: 'all' }]),
+        nowIso,
+        nowIso
+      );
+      authz.clearCache();
       await anonRecords.getList('user_spend_summary', { page: 1, perPage: 10 });
       expect(anonSql).toContain('ORDER BY [tier] ASC');
       expect(anonSql).not.toContain('contact_email');

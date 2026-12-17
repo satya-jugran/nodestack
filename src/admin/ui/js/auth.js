@@ -3,7 +3,7 @@
 // ==========================================
 
 const authState = {
-  subTab: 'identity', // 'identity' | 'policies' | 'api-keys'
+  subTab: 'identity', // 'identity' | 'policies' | 'roles' | 'api-keys'
   saving: false,
 };
 
@@ -471,13 +471,25 @@ function collectAppAuthPayload(prefix, existingApp) {
 }
 
 function switchAuthSubTab(subTab, pushState = true) {
-  authState.subTab = subTab === 'api-keys' ? 'api-keys' : (subTab === 'policies' ? 'policies' : 'identity');
+  const activeMode = (typeof state !== 'undefined' && state.activeApp?.authMode) || 'local';
+  const normalized =
+    subTab === 'api-keys'
+      ? 'api-keys'
+      : subTab === 'policies'
+        ? 'policies'
+        : subTab === 'roles' && activeMode !== 'external_oidc'
+          ? 'roles'
+          : 'identity';
+  authState.subTab = normalized;
   if (pushState && typeof updateUrl === 'function') {
-    const targetUrl = authState.subTab === 'api-keys'
-      ? '/_/auth/api-keys'
-      : authState.subTab === 'policies'
-        ? '/_/auth/policies'
-        : '/_/auth';
+    const targetUrl =
+      authState.subTab === 'api-keys'
+        ? '/_/auth/api-keys'
+        : authState.subTab === 'policies'
+          ? '/_/auth/policies'
+          : authState.subTab === 'roles'
+            ? '/_/auth/roles'
+            : '/_/auth';
     updateUrl(targetUrl);
   }
   if (typeof updateBreadcrumbs === 'function') {
@@ -488,26 +500,14 @@ function switchAuthSubTab(subTab, pushState = true) {
     loadApiKeys();
   } else if (authState.subTab === 'policies' && typeof loadPolicies === 'function') {
     loadPolicies();
+  } else if (authState.subTab === 'roles' && typeof loadRoles === 'function') {
+    loadRoles();
   }
 }
 
 function renderAuthView() {
   const container = document.getElementById('page-view-auth');
   if (!container) return;
-
-  const subTab = authState.subTab === 'api-keys' ? 'api-keys' : (authState.subTab === 'policies' ? 'policies' : 'identity');
-  const isIdentity = subTab === 'identity';
-  const isPolicies = subTab === 'policies';
-  const isApiKeys = subTab === 'api-keys';
-
-  const activeKeysCount =
-    typeof apiKeysState !== 'undefined' && Array.isArray(apiKeysState.keys)
-      ? apiKeysState.keys.filter((k) => k.status === 'active').length
-      : 0;
-  const activePoliciesCount =
-    typeof policiesState !== 'undefined' && Array.isArray(policiesState.policies)
-      ? policiesState.policies.filter((p) => p.enabled).length
-      : 0;
 
   const activeApp = (typeof state !== 'undefined' && state.activeApp) || {
     id: 'app_default',
@@ -517,6 +517,34 @@ function renderAuthView() {
     authMode: 'local',
   };
   const activeMode = activeApp.authMode || 'local';
+  const showLocalRoles = activeMode !== 'external_oidc';
+
+  const subTab =
+    authState.subTab === 'api-keys'
+      ? 'api-keys'
+      : authState.subTab === 'policies'
+        ? 'policies'
+        : authState.subTab === 'roles' && showLocalRoles
+          ? 'roles'
+          : 'identity';
+  const isIdentity = subTab === 'identity';
+  const isPolicies = subTab === 'policies';
+  const isRoles = subTab === 'roles';
+  const isApiKeys = subTab === 'api-keys';
+
+  const activeKeysCount =
+    typeof apiKeysState !== 'undefined' && Array.isArray(apiKeysState.keys)
+      ? apiKeysState.keys.filter((k) => k.status === 'active').length
+      : 0;
+  const activePoliciesCount =
+    typeof policiesState !== 'undefined' && Array.isArray(policiesState.resources)
+      ? policiesState.resources.filter((r) => r.enabled).length
+      : 0;
+  const activeRolesCount =
+    typeof rolesState !== 'undefined' && Array.isArray(rolesState.roles)
+      ? rolesState.roles.length
+      : 0;
+
   const appSlug = activeApp.slug || activeApp.id || 'default';
   const modePillHtml =
     activeMode === 'external_oidc'
@@ -556,9 +584,23 @@ function renderAuthView() {
             onclick="switchAuthSubTab('policies')"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            <span>Policies</span>
+            <span>Access</span>
             <span class="badge badge-primary" id="auth-tab-policies-count" style="font-size: 10px; padding: 1px 6px; ${activePoliciesCount > 0 ? 'display: inline-block;' : 'display: none;'}">${activePoliciesCount}</span>
           </button>
+          ${showLocalRoles ? `
+            <button
+              type="button"
+              role="tab"
+              id="auth-tab-roles"
+              aria-selected="${isRoles ? 'true' : 'false'}"
+              class="audit-subtab-btn ${isRoles ? 'active' : ''}"
+              onclick="switchAuthSubTab('roles')"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span>Roles</span>
+              <span class="badge badge-primary" id="auth-tab-roles-count" style="font-size: 10px; padding: 1px 6px; ${activeRolesCount > 0 ? 'display: inline-block;' : 'display: none;'}">${activeRolesCount}</span>
+            </button>
+          ` : ''}
           <button
             type="button"
             role="tab"
@@ -583,6 +625,8 @@ function renderAuthView() {
         <div id="auth-api-keys-mount"></div>
       ` : isPolicies ? `
         <div id="auth-policies-mount"></div>
+      ` : isRoles ? `
+        <div id="auth-roles-mount"></div>
       ` : `
         <div class="auth-page-container">
           <div class="webhooks-header" style="margin-bottom: 1.25rem;">
@@ -630,11 +674,11 @@ function renderAuthView() {
                 </div>
 
                 <div>
-                  <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px;">Central Access Policies (PoLP)</div>
+                  <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px;">Access Control</div>
                   <p style="font-size: 12px; color: var(--text-main); line-height: 1.45; margin: 0 0 8px 0;">
-                    All Collections, Functions, Flows, Queues, Crons, and App Admin elevations are managed centrally in the <strong>Policies</strong> tab (deny-by-default).
+                    All Collections, Functions, Flows, Queues, Crons, and App Admin start as <strong>Deny (Admin-only)</strong> and are switched on with canonical scopes in the <strong>Access</strong> tab.
                   </p>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="switchAuthSubTab('policies')">Manage Policies &rarr;</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="switchAuthSubTab('policies')">Manage Access &rarr;</button>
                   <p style="font-size: 11.5px; color: var(--text-muted); line-height: 1.45; margin: 8px 0 0 0;">
                     External OIDC &amp; Hybrid apps auto-provision the <code>_identities</code> system table (<code>id ↔ (issuer, subject)</code>) for native <code>relation</code> fields and <code>?expand=</code>.
                   </p>
@@ -651,6 +695,8 @@ function renderAuthView() {
     renderApiKeysView();
   } else if (isPolicies && typeof renderPoliciesView === 'function') {
     renderPoliciesView();
+  } else if (isRoles && typeof renderRolesView === 'function') {
+    renderRolesView();
   }
 }
 

@@ -354,7 +354,7 @@ export class OpenApiGenerator {
           items: { $ref: '#/components/schemas/CollectionField' },
         },
         indexes: { type: 'array', items: { type: 'string' } },
-        rlsEnabled: { type: 'boolean', description: 'When false (default), collection is strictly Admin-only (PoLP). When true, non-admin access is controlled by _access_policies.' },
+        rlsEnabled: { type: 'boolean', description: 'When false (default), collection is strictly Admin-only (PoLP). When true, non-admin access is controlled by _resource_access.' },
         options: { type: 'object' },
         created: { type: 'string', format: 'date-time', readOnly: true },
         updated: { type: 'string', format: 'date-time', readOnly: true },
@@ -630,7 +630,7 @@ export class OpenApiGenerator {
       paths[recordsPath].get = {
         tags: [col.name],
         summary: `List ${col.name} records`,
-        description: `Returns a paginated list of **${col.name}** records.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
+        description: `Returns a paginated list of **${col.name}** records.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_resource_access`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         parameters: [
           {
@@ -743,7 +743,7 @@ export class OpenApiGenerator {
       paths[recordsPath].post = {
         tags: [col.name],
         summary: `Create ${col.name} record`,
-        description: `Creates a new record in **${col.name}**.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
+        description: `Creates a new record in **${col.name}**.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_resource_access`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         requestBody: {
           required: true,
@@ -784,7 +784,7 @@ export class OpenApiGenerator {
       paths[recordItemPath].get = {
         tags: [col.name],
         summary: `Get ${col.name} record by ID`,
-        description: `Retrieves a single **${col.name}** record by its unique ID.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
+        description: `Retrieves a single **${col.name}** record by its unique ID.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_resource_access`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         parameters: [
           {
@@ -856,7 +856,7 @@ export class OpenApiGenerator {
       paths[recordItemPath].patch = {
         tags: [col.name],
         summary: `Update ${col.name} record`,
-        description: `Partially updates an existing **${col.name}** record.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
+        description: `Partially updates an existing **${col.name}** record.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_resource_access`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         parameters: [
           {
@@ -911,7 +911,7 @@ export class OpenApiGenerator {
       paths[recordItemPath].delete = {
         tags: [col.name],
         summary: `Delete ${col.name} record`,
-        description: `Deletes a single **${col.name}** record.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_access_policies`)' : 'Admin only (RLS disabled)'}`,
+        description: `Deletes a single **${col.name}** record.\n\n**Access:** ${col.rlsEnabled ? 'RLS enabled (controlled by `_resource_access`)' : 'Admin only (RLS disabled)'}`,
         security: [{ BearerAuth: [] }, {}],
         parameters: [
           {

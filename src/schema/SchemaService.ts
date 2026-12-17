@@ -13,6 +13,8 @@ export interface CollectionPolicyLifecycleHooks {
   onCollectionDeleted?: (name: string) => Promise<void>;
   onCollectionRenamedSync?: (oldName: string, newName: string) => void;
   onCollectionRenamed?: (oldName: string, newName: string) => Promise<void>;
+  onCollectionRlsChangedSync?: (name: string, rlsEnabled: boolean) => void;
+  onCollectionRlsChanged?: (name: string, rlsEnabled: boolean) => Promise<void>;
 }
 
 class PreviewRollbackSignal<T> extends Error {
@@ -567,6 +569,9 @@ export class SchemaService {
         if (targetName !== current.name) {
           this.policyHooks?.onCollectionRenamedSync?.(current.name, targetName);
         }
+        if (Boolean(rlsEnabled) !== Boolean(current.rlsEnabled)) {
+          this.policyHooks?.onCollectionRlsChangedSync?.(targetName, Boolean(rlsEnabled));
+        }
 
         const updated = this.getCollectionOrThrow(current.id);
         if (this.ftsService && updated.type !== 'view') {
@@ -690,6 +695,9 @@ export class SchemaService {
 
         if (targetName !== current.name) {
           await this.policyHooks?.onCollectionRenamed?.(current.name, targetName);
+        }
+        if (Boolean(rlsEnabled) !== Boolean(current.rlsEnabled)) {
+          await this.policyHooks?.onCollectionRlsChanged?.(targetName, Boolean(rlsEnabled));
         }
 
         const updated = await this.getCollectionOrThrow(current.id);

@@ -47,13 +47,9 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
         { name: 'stars', type: 'number', required: false },
       ],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Projects Snapshots Access',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'projects',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'projects', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
     });
 
     // Seed 2 initial records

@@ -20,14 +20,23 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       dataDir: testDataDir,
       port: PORT,
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public FTS Test Collections',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: '*',
-      actions: ['list', 'view', 'create', 'update', 'delete', 'export'],
-      rowScope: 'all',
-    });
+    const origCreate = app.schema.createCollection.bind(app.schema);
+    (app.schema as any).createCollection = (dto: any) => {
+      const col = origCreate(dto);
+      if (col && col.rlsEnabled) {
+        const now = new Date().toISOString();
+        app.db.runSync(
+          `INSERT OR REPLACE INTO _resource_access (id, resourceType, resourceName, enabled, rules, system, created, updated) VALUES (?, 'collection', ?, 1, ?, 0, ?, ?)`,
+          `ra_test_${col.name}`,
+          col.name,
+          JSON.stringify([{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete', 'export'], rowScope: 'all' }]),
+          now,
+          now
+        );
+        app.defaultApp.authz.clearCache();
+      }
+      return col;
+    };
   });
 
   afterEach(async () => {

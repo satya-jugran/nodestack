@@ -865,26 +865,50 @@ export class HttpServer {
     app.get('/api/apps/:appId/auth/config', (req: any, reply) =>
       this.authController.getAuthConfig(req, reply)
     );
-    app.get('/api/apps/:appId/auth/policies', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.list(req, reply) : reply.status(501).send()
+    app.get('/api/apps/:appId/auth/access', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.listAccess(req, reply) : reply.status(501).send()
     );
-    app.post('/api/apps/:appId/auth/policies', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.create(req, reply) : reply.status(501).send()
+    app.get('/api/apps/:appId/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getAccess(req, reply) : reply.status(501).send()
     );
-    app.get('/api/apps/:appId/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getOne(req, reply) : reply.status(501).send()
+    app.put('/api/apps/:appId/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.setAccess(req, reply) : reply.status(501).send()
     );
-    app.patch('/api/apps/:appId/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.update(req, reply) : reply.status(501).send()
-    );
-    app.delete('/api/apps/:appId/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.remove(req, reply) : reply.status(501).send()
+    app.delete('/api/apps/:appId/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.resetAccess(req, reply) : reply.status(501).send()
     );
     app.get('/api/apps/:appId/auth/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
       this.policyController ? this.policyController.catalog(req, reply) : reply.status(501).send()
     );
     app.post('/api/apps/:appId/auth/simulate', { preHandler: requireAdmin }, (req: any, reply) =>
       this.policyController ? this.policyController.simulate(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/apps/:appId/auth/users/:collection/:recordId/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getUserPermissions(req, reply) : reply.status(501).send()
+    );
+    app.put('/api/apps/:appId/auth/users/:collection/:recordId/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.setUserPermissions(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/apps/:appId/auth/users/:collection/:recordId/roles', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getUserRoles(req, reply) : reply.status(501).send()
+    );
+    app.put('/api/apps/:appId/auth/users/:collection/:recordId/roles', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.setUserRoles(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/apps/:appId/auth/roles', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.listRoles(req, reply) : reply.status(501).send()
+    );
+    app.post('/api/apps/:appId/auth/roles', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.createRole(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/apps/:appId/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getRole(req, reply) : reply.status(501).send()
+    );
+    app.patch('/api/apps/:appId/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.updateRole(req, reply) : reply.status(501).send()
+    );
+    app.delete('/api/apps/:appId/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.deleteRole(req, reply) : reply.status(501).send()
     );
 
     // Scoped API Keys & Service Accounts
@@ -1199,26 +1223,50 @@ export class HttpServer {
     };
 
     app.get('/api/auth/config', (req, reply) => this.authController.getAuthConfig(req, reply));
-    app.get('/api/auth/policies', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.list(req, reply) : reply.status(501).send()
+    app.get('/api/auth/access', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.listAccess(req, reply) : reply.status(501).send()
     );
-    app.post('/api/auth/policies', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.create(req, reply) : reply.status(501).send()
+    app.get('/api/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getAccess(req, reply) : reply.status(501).send()
     );
-    app.get('/api/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getOne(req, reply) : reply.status(501).send()
+    app.put('/api/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.setAccess(req, reply) : reply.status(501).send()
     );
-    app.patch('/api/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.update(req, reply) : reply.status(501).send()
-    );
-    app.delete('/api/auth/policies/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.remove(req, reply) : reply.status(501).send()
+    app.delete('/api/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.resetAccess(req, reply) : reply.status(501).send()
     );
     app.get('/api/auth/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
       this.policyController ? this.policyController.catalog(req, reply) : reply.status(501).send()
     );
     app.post('/api/auth/simulate', { preHandler: requireAdmin }, (req: any, reply) =>
       this.policyController ? this.policyController.simulate(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/auth/users/:collection/:recordId/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getUserPermissions(req, reply) : reply.status(501).send()
+    );
+    app.put('/api/auth/users/:collection/:recordId/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.setUserPermissions(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/auth/users/:collection/:recordId/roles', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getUserRoles(req, reply) : reply.status(501).send()
+    );
+    app.put('/api/auth/users/:collection/:recordId/roles', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.setUserRoles(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/auth/roles', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.listRoles(req, reply) : reply.status(501).send()
+    );
+    app.post('/api/auth/roles', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.createRole(req, reply) : reply.status(501).send()
+    );
+    app.get('/api/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.getRole(req, reply) : reply.status(501).send()
+    );
+    app.patch('/api/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.updateRole(req, reply) : reply.status(501).send()
+    );
+    app.delete('/api/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
+      this.policyController ? this.policyController.deleteRole(req, reply) : reply.status(501).send()
     );
     app.get('/api/admins/has-admins', (req, reply) => this.authController.hasAdmins(req, reply));
     app.post('/api/admins', { preHandler: [registrationRateLimit, requireAdminOrInitialAuth] }, (req, reply) =>

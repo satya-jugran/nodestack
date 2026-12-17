@@ -206,13 +206,9 @@ describe('EventBus Error Isolation Tests', () => {
           { id: 'f_published', name: 'published', type: 'bool', defaultValue: false },
         ],
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Public Posts Access',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'posts',
-        actions: ['list', 'view', 'create', 'update', 'delete'],
-        rowScope: 'all',
+      await app.defaultApp.authz.setResourceAccess('collection', 'posts', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
       });
 
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});

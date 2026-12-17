@@ -1,4 +1,5 @@
-export type PolicySubjectType = 'public' | 'authenticated' | 'scope' | 'role';
+export type AccessSubjectMode = 'public' | 'authenticated' | 'permissioned';
+export type AccessRowScope = 'all' | 'filtered';
 
 export type PolicyResourceType =
   | 'collection'
@@ -15,13 +16,12 @@ export type CollectionPolicyAction =
   | 'update'
   | 'delete'
   | 'export'
-  | 'import'
-  | '*';
+  | 'import';
 
-export type FunctionPolicyAction = 'invoke' | '*';
-export type FlowPolicyAction = 'execute' | '*';
-export type QueuePolicyAction = 'send' | 'read' | 'delete' | '*';
-export type CronPolicyAction = 'read' | 'trigger' | '*';
+export type FunctionPolicyAction = 'invoke';
+export type FlowPolicyAction = 'execute';
+export type QueuePolicyAction = 'send' | 'read' | 'delete';
+export type CronPolicyAction = 'read' | 'trigger';
 export type AppPolicyAction = 'admin';
 
 export type PolicyAction =
@@ -32,13 +32,10 @@ export type PolicyAction =
   | CronPolicyAction
   | AppPolicyAction;
 
-export type PolicyRowScope = 'all' | 'filtered';
-
-export const POLICY_SUBJECT_TYPES: readonly PolicySubjectType[] = [
+export const ACCESS_SUBJECT_MODES: readonly AccessSubjectMode[] = [
   'public',
   'authenticated',
-  'scope',
-  'role',
+  'permissioned',
 ] as const;
 
 export const POLICY_RESOURCE_TYPES: readonly PolicyResourceType[] = [
@@ -50,138 +47,163 @@ export const POLICY_RESOURCE_TYPES: readonly PolicyResourceType[] = [
   'app',
 ] as const;
 
-export const POLICY_ACTIONS_BY_RESOURCE: Record<PolicyResourceType, readonly string[]> = {
-  collection: ['list', 'view', 'create', 'update', 'delete', 'export', 'import', '*'],
-  function: ['invoke', '*'],
-  flow: ['execute', '*'],
-  queue: ['send', 'read', 'delete', '*'],
-  cron: ['read', 'trigger', '*'],
+export const POLICY_ACTIONS_BY_RESOURCE: Record<PolicyResourceType, readonly PolicyAction[]> = {
+  collection: ['list', 'view', 'create', 'update', 'delete', 'export', 'import'],
+  function: ['invoke'],
+  flow: ['execute'],
+  queue: ['send', 'read', 'delete'],
+  cron: ['read', 'trigger'],
   app: ['admin'],
 };
 
-export interface AccessPolicyModel {
+export interface ResourceAccessRuleInput {
+  id?: string;
+  subject: AccessSubjectMode;
+  actions: PolicyAction[];
+  rowScope?: AccessRowScope;
+  condition?: string | null;
+}
+
+export interface ResourceAccessRule {
   id: string;
-  name: string;
-  description: string;
-  enabled: boolean;
-  subjectType: PolicySubjectType;
-  subjectValue: string | null;
+  subject: AccessSubjectMode;
+  actions: PolicyAction[];
+  rowScope: AccessRowScope;
+  condition: string | null;
+}
+
+export interface ResourceAccessModel {
+  id: string;
   resourceType: PolicyResourceType;
   resourceName: string;
-  actions: PolicyAction[];
-  rowScope: PolicyRowScope;
-  condition: string | null;
+  enabled: boolean;
+  rules: ResourceAccessRule[];
+  canonicalScopes: string[];
   system: boolean;
   created: string;
   updated: string;
 }
 
-export interface CreateAccessPolicyDto {
-  id?: string;
-  name: string;
-  description?: string;
-  enabled?: boolean;
-  subjectType: PolicySubjectType;
-  subjectValue?: string | null;
-  resourceType: PolicyResourceType;
-  resourceName: string;
-  actions: PolicyAction[];
-  rowScope?: PolicyRowScope;
-  condition?: string | null;
-  /** When true and targeting a collection with rlsEnabled=false, atomically enables RLS on that collection */
-  enableRls?: boolean;
+export interface SetResourceAccessDto {
+  enabled: boolean;
+  rules: ResourceAccessRuleInput[];
   system?: boolean;
 }
 
-export interface UpdateAccessPolicyDto {
-  name?: string;
-  description?: string;
-  enabled?: boolean;
-  subjectType?: PolicySubjectType;
-  subjectValue?: string | null;
-  resourceType?: PolicyResourceType;
-  resourceName?: string;
-  actions?: PolicyAction[];
-  rowScope?: PolicyRowScope;
-  condition?: string | null;
-  enableRls?: boolean;
+export interface ResourceAccessSeed extends SetResourceAccessDto {
+  resourceType: PolicyResourceType;
+  resourceName: string;
 }
 
-export interface ListPoliciesFilter {
+export interface SwitchboardFilter {
   resourceType?: PolicyResourceType;
-  resourceName?: string;
-  subjectType?: PolicySubjectType;
-  subjectValue?: string;
-  enabled?: boolean;
+  search?: string;
+  status?: 'all' | 'allowed' | 'denied';
+}
+
+export interface SwitchboardResourceEntry {
+  resourceType: PolicyResourceType;
+  resourceName: string;
+  displayName: string;
+  enabled: boolean;
+  rules: ResourceAccessRule[];
+  canonicalScopes: string[];
+  availableScopes: string[];
+  system: boolean;
+  meta?: Record<string, any>;
 }
 
 export interface AuthorizationDecision {
   allowed: boolean;
   reason: string;
-  matchedPolicyIds: string[];
+  matchedRuleIds: string[];
 }
 
 export interface CollectionListDecision extends AuthorizationDecision {
   filter?: string;
 }
 
-export interface PermissionCatalogGrant {
-  policyId: string;
-  policyName: string;
+export interface PermissionCatalogResource {
   resourceType: PolicyResourceType;
   resourceName: string;
-  actions: PolicyAction[];
-  rowScope: PolicyRowScope;
-  condition: string | null;
-}
-
-export interface PermissionCatalogEntry {
-  value: string;
-  grants: PermissionCatalogGrant[];
+  displayName: string;
+  enabled: boolean;
+  scopes: string[];
 }
 
 export interface PermissionCatalog {
-  scopes: PermissionCatalogEntry[];
-  roles: PermissionCatalogEntry[];
+  scopes: string[];
+  resources: PermissionCatalogResource[];
   summary: {
-    totalPolicies: number;
-    enabledPolicies: number;
-    uniqueScopes: number;
-    uniqueRoles: number;
+    totalResources: number;
+    allowedResources: number;
+    deniedResources: number;
+    activeScopes: number;
   };
 }
 
+export interface LocalRoleModel {
+  id: string;
+  name: string;
+  description: string | null;
+  permissions: string[];
+  memberCount?: number;
+  created: string;
+  updated: string;
+}
+
+export interface CreateLocalRoleDto {
+  name: string;
+  description?: string | null;
+  permissions: string[];
+}
+
+export interface UpdateLocalRoleDto {
+  name?: string;
+  description?: string | null;
+  permissions?: string[];
+}
+
+export interface UserAccessDetail {
+  collection: string;
+  recordId: string;
+  roleIds: string[];
+  roles: LocalRoleModel[];
+  permissions: string[];
+  effectivePermissions: string[];
+}
+
 export interface SimulateAccessInput {
-  subjectType?: PolicySubjectType | 'admin' | 'apiKey';
+  subjectType?: AccessSubjectMode | 'admin' | 'apiKey' | 'localUser';
   scopes?: string[];
-  roles?: string[];
   apiKeyId?: string;
   userId?: string;
+  userCollection?: string;
   identityId?: string;
+  email?: string;
   resourceType: PolicyResourceType;
   resourceName: string;
-  action: PolicyAction;
+  action: string;
   record?: Record<string, any>;
   data?: Record<string, any>;
-  clientIp?: string;
 }
 
 export interface SimulateAccessResult {
   allowed: boolean;
-  status: number;
   reason: string;
-  isAdmin: boolean;
-  rlsEnabled?: boolean;
-  resourceType: PolicyResourceType;
-  resourceName: string;
-  action: PolicyAction;
-  matchedPolicies: Array<{
+  matchedRules: Array<{
     id: string;
-    name: string;
-    subjectType: PolicySubjectType;
-    subjectValue: string | null;
-    rowScope: PolicyRowScope;
+    subject: AccessSubjectMode;
+    actions: PolicyAction[];
+    rowScope: AccessRowScope;
     condition: string | null;
+    canonicalScopes: string[];
   }>;
-  effectiveRowFilter: string | null;
+  effectiveRowFilter?: string | null;
+  evaluatedAuth?: {
+    id: string | null;
+    isAdmin: boolean;
+    isSuperAdmin?: boolean;
+    scopes?: string[];
+  } | null;
 }

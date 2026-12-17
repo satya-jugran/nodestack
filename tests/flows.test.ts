@@ -44,21 +44,21 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
         { id: 'f_status', name: 'status', type: 'text', required: false },
       ],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Orders Public Access',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'orders',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'orders', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Test Flows Execute',
-      subjectType: 'public',
-      resourceType: 'flow',
-      resourceName: '*',
-      actions: ['execute'],
-    });
+    const origCreateFlow = app.flows.createFlow.bind(app.flows);
+    (app.flows as any).createFlow = async (dto: any) => {
+      const created = await origCreateFlow(dto);
+      if (created && created.name) {
+        await app.defaultApp.authz.setResourceAccess('flow', created.name, {
+          enabled: true,
+          rules: [{ subject: 'public', actions: ['execute'] }],
+        });
+      }
+      return created;
+    };
     for (const fnName of [
       'calculate-tax',
       'apply-discount',
@@ -70,12 +70,9 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       'atomic-claim-side-effect-fn',
       'choice-branch-test-fn',
     ]) {
-      await app.defaultApp.authz.createPolicy({
-        name: `Public Test Function ${fnName}`,
-        subjectType: 'public',
-        resourceType: 'function',
-        resourceName: fnName,
-        actions: ['invoke'],
+      await app.defaultApp.authz.setResourceAccess('function', fnName, {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['invoke'] }],
       });
     }
 

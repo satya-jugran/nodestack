@@ -48,13 +48,9 @@ describe('Sprint 3 Performance & Architecture Tests', () => {
     schema.updateCollection('users', usersCol);
     const { AuthorizationService } = await import('../src/authz/AuthorizationService');
     const authz = new AuthorizationService(db, schema);
-    await authz.createPolicy({
-      name: 'Perf Users Public',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'users',
-      actions: ['list', 'view', 'create', 'update', 'delete', 'import'],
-      rowScope: 'all',
+    await authz.setResourceAccess('collection', 'users', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete', 'import'], rowScope: 'all' }],
     });
     recordService = new RecordService(db, schema, undefined, eventBus, undefined, undefined, undefined, authz);
   });

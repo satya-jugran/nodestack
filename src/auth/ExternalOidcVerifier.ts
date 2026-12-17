@@ -331,12 +331,9 @@ export class ExternalOidcVerifier {
       }
     }
 
-    // Normalize scopes & roles
+    // Normalize scopes (strict OAuth 2.0 scope-only authorization — external JWT roles[] are ignored)
     const scopesKey = claimsCfg.scopes || 'scope';
     const scopes = this.normalizeStringList(payload[scopesKey], true);
-
-    const rolesKey = claimsCfg.roles || 'roles';
-    const roles = this.normalizeStringList(payload[rolesKey], false);
 
     const emailKey = claimsCfg.email || 'email';
     const email = payload[emailKey] ? String(payload[emailKey]) : '';
@@ -353,7 +350,7 @@ export class ExternalOidcVerifier {
       email,
       collection: this.oidcConfig.profileCollection || '_external_oidc',
       tokenKey: payload.jti ? String(payload.jti) : '',
-      isAdmin: false, // App-level admin elevation is evaluated centrally via _access_policies (app:admin)
+      isAdmin: false, // App-level admin elevation is evaluated centrally via _resource_access (app:admin)
       isSuperAdmin: false, // External tenant IdPs can NEVER escalate to host super-admin
       isTenantScoped: true,
       authProvider: 'external_oidc',
@@ -362,7 +359,6 @@ export class ExternalOidcVerifier {
       jti: payload.jti ? String(payload.jti) : undefined,
       amr: Array.isArray(payload.amr) ? payload.amr.map(String) : undefined,
       scopes,
-      roles,
       actor,
       appId: this.app.id,
       appSlug: this.app.slug,

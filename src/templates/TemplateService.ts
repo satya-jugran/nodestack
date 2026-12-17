@@ -118,12 +118,10 @@ export class TemplateService {
             } catch {}
           }
         }
-        if (this.authzService && template.policies) {
-          for (const pol of template.policies) {
+        if (this.authzService && template.access) {
+          for (const seed of template.access) {
             try {
-              if (pol.id && !(await this.authzService.getPolicy(pol.id))) {
-                await this.authzService.createPolicy(pol);
-              }
+              await this.authzService.ensureSystemResourceAccess(seed);
             } catch {}
           }
         }
@@ -405,20 +403,16 @@ export class TemplateService {
         }
       }
 
-      // 7. Seed Access Policies (if declared by template)
-      if (this.authzService && template.policies && template.policies.length > 0) {
-        for (const polDto of template.policies) {
+      // 7. Seed Resource Access Switchboard (if declared by template)
+      if (this.authzService && template.access && template.access.length > 0) {
+        for (const seed of template.access) {
           try {
-            if (polDto.id) {
-              const existingPol = await this.authzService.getPolicy(polDto.id);
-              if (!existingPol) {
-                await this.authzService.createPolicy(polDto);
-              }
-            } else {
-              await this.authzService.createPolicy(polDto);
-            }
+            await this.authzService.ensureSystemResourceAccess(seed);
           } catch (err: any) {
-            console.warn(`[TemplateService] Could not register policy '${polDto.name}':`, err?.message);
+            console.warn(
+              `[TemplateService] Could not register access for '${seed.resourceType}:${seed.resourceName}':`,
+              err?.message
+            );
           }
         }
       }

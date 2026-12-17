@@ -67,14 +67,12 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
         { id: 'f_is_featured', name: 'is_featured', type: 'bool' },
       ],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Mock Data Collections',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: '*',
-      actions: ['list', 'view', 'create', 'update', 'delete'],
-      rowScope: 'all',
-    });
+    for (const colName of ['authors', 'articles']) {
+      await app.defaultApp.authz.setResourceAccess('collection', colName, {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
+      });
+    }
 
     // Start HTTP server for API and Client SDK tests
     await app.start();

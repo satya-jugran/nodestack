@@ -39,8 +39,6 @@ export interface AuthClaims {
   identityId?: string;
   issuer?: string;
   subject?: string;
-  roles?: string[];
-  trustedLocalRoles?: string[];
   clientId?: string;
   jti?: string;
   amr?: string[];
@@ -75,7 +73,6 @@ const RESERVED_AUTH_CLAIM_KEYS = new Set([
   'issuer',
   'subject',
   'roles',
-  'trustedLocalRoles',
   'clientId',
   'jti',
   'amr',
@@ -270,30 +267,21 @@ export class AuthService {
   private mergeHydratedProfile(
     decoded: AuthClaims,
     profile?: Record<string, any>,
-    col?: CollectionModel
+    _col?: CollectionModel,
+    assignedScopes?: string[]
   ): AuthClaims {
-    if (!profile) {
-      return decoded;
-    }
     const merged: AuthClaims = { ...decoded };
-    for (const [key, val] of Object.entries(profile)) {
-      if (!RESERVED_AUTH_CLAIM_KEYS.has(key)) {
-        merged[key] = val;
+    if (profile) {
+      for (const [key, val] of Object.entries(profile)) {
+        if (!RESERVED_AUTH_CLAIM_KEYS.has(key)) {
+          merged[key] = val;
+        }
       }
     }
-    // Only hydrate local collection `role` into `trustedLocalRoles` when the schema field is strictly `adminOnly: true`
-    const roleField = col?.schema?.find((f) => f.name === 'role');
-    if (roleField && roleField.adminOnly === true) {
-      const rawRole = profile.role;
-      if (typeof rawRole === 'string' && rawRole.trim()) {
-        merged.trustedLocalRoles = [rawRole.trim()];
-      } else if (Array.isArray(rawRole)) {
-        merged.trustedLocalRoles = rawRole.map((r) => String(r).trim()).filter(Boolean);
-      } else {
-        merged.trustedLocalRoles = [];
-      }
-    } else {
-      delete merged.trustedLocalRoles;
+    if (Array.isArray(assignedScopes)) {
+      merged.scopes = [...assignedScopes];
+    } else if (!Array.isArray(merged.scopes)) {
+      merged.scopes = [];
     }
     return merged;
   }
@@ -504,6 +492,19 @@ export class AuthService {
           throw new UnauthorizedError('Authentication token collection not found');
         }
 
+        const attachUserScopes = (profile: Record<string, any>) => {
+          if (!this.authzService) {
+            return this.mergeHydratedProfile(decoded, profile, col, []);
+          }
+          if (typeof (this.db as any).getDriver === 'function' && typeof ((this.db as any).getDriver() as any)?.prepareSync === 'function') {
+            const perms = this.authzService.getUserPermissionsSync(col.name, decoded.id);
+            return this.mergeHydratedProfile(decoded, profile, col, perms);
+          }
+          return this.authzService
+            .getUserPermissions(col.name, decoded.id)
+            .then((perms) => this.mergeHydratedProfile(decoded, profile, col, perms));
+        };
+
         const cacheKey = `${col.name}:${decoded.id}`;
         const cachedEntry = this.getCachedAuthEntry(cacheKey);
         if (cachedEntry !== null) {
@@ -511,7 +512,7 @@ export class AuthService {
             throw new UnauthorizedError('Authentication token has been revoked or expired');
           }
           if (cachedEntry.profile) {
-            return this.mergeHydratedProfile(decoded, cachedEntry.profile, col);
+            return attachUserScopes(cachedEntry.profile);
           }
         }
 
@@ -527,7 +528,7 @@ export class AuthService {
           }
           const profile = this.sanitizeAuthRecord(record, col);
           this.setCachedAuthEntry(cacheKey, record.tokenKey, profile);
-          return this.mergeHydratedProfile(decoded, profile, col);
+          return attachUserScopes(profile);
         };
 
         if (recordRaw && typeof (recordRaw as any).then === 'function') {

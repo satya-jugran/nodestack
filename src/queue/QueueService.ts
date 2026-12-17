@@ -381,7 +381,7 @@ export class QueueService {
     this.drainingQueues.delete(name);
     const deleted = await this.driver.deleteQueue(name);
     if (this.authzService) {
-      await this.authzService.deletePoliciesForResource('queue', name);
+      await this.authzService.deleteResourceAccess('queue', name);
     }
     return deleted;
   }

@@ -86,14 +86,9 @@ describe('Auth Token Revocation & Password Reset Session Invalidation', () => {
 
   it('should invalidate existing user collection JWTs immediately upon password change', async () => {
     await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Users Self Update',
-      subjectType: 'authenticated',
-      resourceType: 'collection',
-      resourceName: 'users',
-      actions: ['update'],
-      rowScope: 'filtered',
-      condition: 'id = @request.auth.id',
+    await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+      enabled: true,
+      rules: [{ subject: 'authenticated', actions: ['update'], rowScope: 'filtered', condition: 'id = @request.auth.id' }],
     });
 
     // 1. Create a user in auth collection

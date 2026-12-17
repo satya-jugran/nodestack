@@ -24,24 +24,44 @@ export class SystemMigrations {
         created ${date} NOT NULL,
         updated ${date} NOT NULL
       `),
-      dialect.createTableIfNotExists('_access_policies', `
+      dialect.createTableIfNotExists('_resource_access', `
         id ${pk} PRIMARY KEY,
-        name ${txt} NOT NULL,
-        description ${txt} NOT NULL DEFAULT '',
-        enabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(true)},
-        subjectType ${idx} NOT NULL,
-        subjectValue ${idx},
         resourceType ${idx} NOT NULL,
         resourceName ${idx} NOT NULL,
-        actions ${txt} NOT NULL DEFAULT '[]',
-        rowScope ${txt} NOT NULL DEFAULT 'all',
-        rowCondition ${txt},
+        enabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
+        rules ${txt} NOT NULL DEFAULT '[]',
         system ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
         created ${date} NOT NULL,
         updated ${date} NOT NULL
       `),
-      dialect.createIndexIfNotExists('idx_access_policies_resource', '_access_policies', 'resourceType, resourceName'),
-      dialect.createIndexIfNotExists('idx_access_policies_subject', '_access_policies', 'subjectType, subjectValue'),
+      dialect.createIndexIfNotExists('idx_resource_access_unique', '_resource_access', 'resourceType, resourceName', true),
+      dialect.createTableIfNotExists('_user_permissions', `
+        id ${pk} PRIMARY KEY,
+        collection ${idx} NOT NULL,
+        recordId ${idx} NOT NULL,
+        permission ${idx} NOT NULL,
+        created ${date} NOT NULL
+      `),
+      dialect.createIndexIfNotExists('idx_user_permissions_unique', '_user_permissions', 'collection, recordId, permission', true),
+      dialect.createIndexIfNotExists('idx_user_permissions_user', '_user_permissions', 'collection, recordId'),
+      dialect.createTableIfNotExists('_roles', `
+        id ${pk} PRIMARY KEY,
+        name ${unq} UNIQUE NOT NULL,
+        description ${txt},
+        permissions ${txt} NOT NULL DEFAULT '[]',
+        created ${date} NOT NULL,
+        updated ${date} NOT NULL
+      `),
+      dialect.createTableIfNotExists('_user_roles', `
+        id ${pk} PRIMARY KEY,
+        collection ${idx} NOT NULL,
+        recordId ${idx} NOT NULL,
+        roleId ${idx} NOT NULL,
+        created ${date} NOT NULL
+      `),
+      dialect.createIndexIfNotExists('idx_user_roles_unique', '_user_roles', 'collection, recordId, roleId', true),
+      dialect.createIndexIfNotExists('idx_user_roles_user', '_user_roles', 'collection, recordId'),
+      dialect.createIndexIfNotExists('idx_user_roles_role', '_user_roles', 'roleId'),
       dialect.createTableIfNotExists('_admins', `
         id ${pk} PRIMARY KEY,
         email ${unq} UNIQUE NOT NULL,

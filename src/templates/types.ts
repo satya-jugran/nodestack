@@ -1,7 +1,7 @@
 import { CreateCollectionDto } from '../schema/models/Collection';
 import { CreateFunctionDto } from '../functions/types';
 import { CreateFlowDto } from '../flows/types';
-import { CreateAccessPolicyDto } from '../authz/types';
+import { ResourceAccessSeed } from '../authz/types';
 
 export interface GeneratedFileAsset {
   fieldName: string;
@@ -37,7 +37,7 @@ export interface TemplateDefinition {
   collections: TemplateCollectionDef[];
   functions?: CreateFunctionDto[];
   flows?: CreateFlowDto[];
-  policies?: CreateAccessPolicyDto[];
+  access?: ResourceAccessSeed[];
   stats: {
     collections: number;
     records: number;

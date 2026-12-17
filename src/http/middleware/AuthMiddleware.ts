@@ -311,9 +311,13 @@ export class AuthMiddleware {
         requestAuthRevalidators.set(req, async (claims) => {
           const validSession = await verifiedAuthService.verifyClaims(claims as AuthClaims);
           if (!validSession) return false;
-          if ((claims as AuthClaims)?.elevatedByPolicy && authz) {
+          const typedClaims = claims as AuthClaims;
+          if (authz && typedClaims?.collection && typedClaims.collection !== '_admins' && typedClaims.id) {
+            typedClaims.scopes = await authz.getUserPermissions(typedClaims.collection, typedClaims.id);
+          }
+          if (typedClaims?.elevatedByPolicy && authz) {
             const stillAdmin = await authz.isAppAdmin({
-              ...(claims as AuthClaims),
+              ...typedClaims,
               isAdmin: false,
               elevatedByPolicy: false,
             });

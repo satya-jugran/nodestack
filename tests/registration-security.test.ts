@@ -29,22 +29,12 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
 
     // Enable RLS + self-signup & self-update policies on users for registration security tests
     await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public User Registration',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'users',
-      actions: ['create'],
-      rowScope: 'all',
-    });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Users Self Update',
-      subjectType: 'authenticated',
-      resourceType: 'collection',
-      resourceName: 'users',
-      actions: ['update'],
-      rowScope: 'filtered',
-      condition: 'id = @request.auth.id',
+    await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+      enabled: true,
+      rules: [
+        { subject: 'public', actions: ['create'], rowScope: 'all' },
+        { subject: 'authenticated', actions: ['update'], rowScope: 'filtered', condition: 'id = @request.auth.id' },
+      ],
     });
   });
 
@@ -163,13 +153,9 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
           requireEmailVerification: true,
         },
       });
-      await app.defaultApp.authz.createPolicy({
-        name: 'Public Members Registration',
-        subjectType: 'public',
-        resourceType: 'collection',
-        resourceName: 'members',
-        actions: ['create'],
-        rowScope: 'all',
+      await app.defaultApp.authz.setResourceAccess('collection', 'members', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
       });
 
       // Register an unverified member

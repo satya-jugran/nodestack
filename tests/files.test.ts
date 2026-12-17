@@ -25,13 +25,9 @@ describe('File Storage and Upload Integration Test', () => {
         { id: 'f_file', name: 'file', type: 'file', required: false },
       ],
     });
-    await app.defaultApp.authz.createPolicy({
-      name: 'Public Documents Access',
-      subjectType: 'public',
-      resourceType: 'collection',
-      resourceName: 'documents',
-      actions: ['list', 'view', 'create', 'update', 'delete', 'import', 'export'],
-      rowScope: 'all',
+    await app.defaultApp.authz.setResourceAccess('collection', 'documents', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete', 'import', 'export'], rowScope: 'all' }],
     });
   });
 
