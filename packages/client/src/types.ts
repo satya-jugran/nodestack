@@ -208,7 +208,7 @@ export interface SimulateApiKeyOptions {
   role?: 'admin' | 'service' | 'custom';
   scopes?: string[];
   allowedIps?: string[];
-  subsystem: 'collections' | 'functions' | 'flows' | 'queues';
+  subsystem: 'collection' | 'function' | 'flow' | 'queue' | 'cron';
   resource: string;
   action: string;
   clientIp?: string;
@@ -290,6 +290,7 @@ export interface ExternalIdentityModel extends BaseSystemFields {
 export interface AppModel extends BaseSystemFields {
   name: string;
   slug: string;
+  resourceId?: string;
   description: string;
   icon: string;
   isDefault: boolean;
@@ -577,6 +578,7 @@ export interface SwitchboardFilter {
 }
 
 export interface SwitchboardResourceEntry {
+  resourceId: string;
   resourceType: PolicyResourceType;
   resourceName: string;
   displayName: string;
@@ -589,6 +591,7 @@ export interface SwitchboardResourceEntry {
 }
 
 export interface PermissionCatalogResource {
+  resourceId: string;
   resourceType: PolicyResourceType;
   resourceName: string;
   displayName: string;

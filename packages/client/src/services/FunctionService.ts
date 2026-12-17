@@ -4,6 +4,7 @@ import type { SendOptions } from '../types';
 export interface FunctionConfig {
   id: string;
   name: string;
+  resourceId?: string;
   description?: string;
   code?: string;
   enabled: boolean;

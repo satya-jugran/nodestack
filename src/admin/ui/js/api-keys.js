@@ -316,24 +316,24 @@ async function openApiKeyDrawer(keyId = null) {
   // Identify known matrix scopes so unknown manual scopes stay preserved in Raw Extras
   const knownMatrixScopes = new Set();
   for (const col of collections) {
-    knownMatrixScopes.add(`collections:${col.name}:list`);
-    knownMatrixScopes.add(`collections:${col.name}:view`);
-    knownMatrixScopes.add(`collections:${col.name}:create`);
-    knownMatrixScopes.add(`collections:${col.name}:update`);
-    knownMatrixScopes.add(`collections:${col.name}:delete`);
-    knownMatrixScopes.add(`collections:${col.name}:*`);
+    knownMatrixScopes.add(`collection:${col.name}:list`);
+    knownMatrixScopes.add(`collection:${col.name}:view`);
+    knownMatrixScopes.add(`collection:${col.name}:create`);
+    knownMatrixScopes.add(`collection:${col.name}:update`);
+    knownMatrixScopes.add(`collection:${col.name}:delete`);
+    knownMatrixScopes.add(`collection:${col.name}:*`);
   }
   for (const fn of apiKeysState.functions) {
-    knownMatrixScopes.add(`functions:${fn.name}:invoke`);
+    knownMatrixScopes.add(`function:${fn.name}:invoke`);
   }
   for (const fl of httpFlows) {
-    const flowToken = String(fl.name || '').trim().replace(/\s+/g, '_');
-    knownMatrixScopes.add(`flows:${flowToken}:execute`);
+    const flowKey = String(fl.slug || fl.name || '').trim().toLowerCase();
+    knownMatrixScopes.add(`flow:${flowKey}:execute`);
   }
   for (const q of apiKeysState.queues) {
-    knownMatrixScopes.add(`queues:${q.name}:send`);
-    knownMatrixScopes.add(`queues:${q.name}:read`);
-    knownMatrixScopes.add(`queues:${q.name}:delete`);
+    knownMatrixScopes.add(`queue:${q.name}:send`);
+    knownMatrixScopes.add(`queue:${q.name}:read`);
+    knownMatrixScopes.add(`queue:${q.name}:delete`);
   }
 
   const extraScopes = Array.from(existingScopes).filter(s => !knownMatrixScopes.has(s));
@@ -471,22 +471,22 @@ async function openApiKeyDrawer(keyId = null) {
                       <code style="color: var(--text-heading); font-weight: 600;">${escapeHtml(c.name)}</code>
                       <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                         <label for="scope-col-r-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-r-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:list" ${existingScopes.has(`collections:${c.name}:list`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> list
+                          <input type="checkbox" id="scope-col-r-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:list" ${existingScopes.has(`collection:${c.name}:list`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> list
                         </label>
                         <label for="scope-col-v-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-v-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:view" ${existingScopes.has(`collections:${c.name}:view`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> view
+                          <input type="checkbox" id="scope-col-v-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:view" ${existingScopes.has(`collection:${c.name}:view`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> view
                         </label>
                         <label for="scope-col-c-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-c-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:create" ${existingScopes.has(`collections:${c.name}:create`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> create
+                          <input type="checkbox" id="scope-col-c-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:create" ${existingScopes.has(`collection:${c.name}:create`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> create
                         </label>
                         <label for="scope-col-w-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-w-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:update" ${existingScopes.has(`collections:${c.name}:update`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> update
+                          <input type="checkbox" id="scope-col-w-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:update" ${existingScopes.has(`collection:${c.name}:update`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> update
                         </label>
                         <label for="scope-col-d-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-col-d-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collections:${escapeHtml(c.name)}:delete" ${existingScopes.has(`collections:${c.name}:delete`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> delete
+                          <input type="checkbox" id="scope-col-d-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="specific" value="collection:${escapeHtml(c.name)}:delete" ${existingScopes.has(`collection:${c.name}:delete`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> delete
                         </label>
                         <label for="scope-col-all-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;" title="All actions on this collection">
-                          <input type="checkbox" id="scope-col-all-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="all" value="collections:${escapeHtml(c.name)}:*" ${existingScopes.has(`collections:${c.name}:*`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> *
+                          <input type="checkbox" id="scope-col-all-${idx}" class="apikey-scope-cb" data-scope-group="col-${idx}" data-scope-role="all" value="collection:${escapeHtml(c.name)}:*" ${existingScopes.has(`collection:${c.name}:*`) ? 'checked' : ''} onchange="syncApiKeyScopeExclusions('col-${idx}')"> *
                         </label>
                       </div>
                     </div>
@@ -502,8 +502,8 @@ async function openApiKeyDrawer(keyId = null) {
                 <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto;">
                   ${apiKeysState.functions.map((fn, idx) => `
                     <label for="scope-fn-${idx}" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
-                      <input type="checkbox" id="scope-fn-${idx}" class="apikey-scope-cb" value="functions:${escapeHtml(fn.name)}:invoke" ${existingScopes.has(`functions:${fn.name}:invoke`) ? 'checked' : ''}>
-                      <code style="font-size: 11.5px;">functions:${escapeHtml(fn.name)}:invoke</code>
+                      <input type="checkbox" id="scope-fn-${idx}" class="apikey-scope-cb" value="function:${escapeHtml(fn.name)}:invoke" ${existingScopes.has(`function:${fn.name}:invoke`) ? 'checked' : ''}>
+                      <code style="font-size: 11.5px;">function:${escapeHtml(fn.name)}:invoke</code>
                     </label>
                   `).join('')}
                 </div>
@@ -516,8 +516,8 @@ async function openApiKeyDrawer(keyId = null) {
               ${httpFlows.length === 0 ? '<div style="font-size: 11.5px; color: var(--text-muted);">No HTTP-triggered flows created yet.</div>' : `
                 <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto;">
                   ${httpFlows.map((fl, idx) => {
-                    const flowToken = String(fl.name || '').trim().replace(/\s+/g, '_');
-                    const flowScope = `flows:${flowToken}:execute`;
+                    const flowKey = String(fl.slug || fl.name || '').trim().toLowerCase();
+                    const flowScope = `flow:${flowKey}:execute`;
                     return `
                     <label for="scope-flow-${idx}" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer;">
                       <input type="checkbox" id="scope-flow-${idx}" class="apikey-scope-cb" value="${escapeHtml(flowScope)}" ${existingScopes.has(flowScope) ? 'checked' : ''}>
@@ -539,13 +539,13 @@ async function openApiKeyDrawer(keyId = null) {
                       <code style="color: var(--text-heading); font-weight: 600;">${escapeHtml(q.name)}</code>
                       <div style="display: flex; gap: 10px;">
                         <label for="scope-q-s-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-s-${idx}" class="apikey-scope-cb" value="queues:${escapeHtml(q.name)}:send" ${existingScopes.has(`queues:${q.name}:send`) ? 'checked' : ''}> Send
+                          <input type="checkbox" id="scope-q-s-${idx}" class="apikey-scope-cb" value="queue:${escapeHtml(q.name)}:send" ${existingScopes.has(`queue:${q.name}:send`) ? 'checked' : ''}> Send
                         </label>
                         <label for="scope-q-r-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-r-${idx}" class="apikey-scope-cb" value="queues:${escapeHtml(q.name)}:read" ${existingScopes.has(`queues:${q.name}:read`) ? 'checked' : ''}> Read
+                          <input type="checkbox" id="scope-q-r-${idx}" class="apikey-scope-cb" value="queue:${escapeHtml(q.name)}:read" ${existingScopes.has(`queue:${q.name}:read`) ? 'checked' : ''}> Read
                         </label>
                         <label for="scope-q-d-${idx}" style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                          <input type="checkbox" id="scope-q-d-${idx}" class="apikey-scope-cb" value="queues:${escapeHtml(q.name)}:delete" ${existingScopes.has(`queues:${q.name}:delete`) ? 'checked' : ''}> Delete
+                          <input type="checkbox" id="scope-q-d-${idx}" class="apikey-scope-cb" value="queue:${escapeHtml(q.name)}:delete" ${existingScopes.has(`queue:${q.name}:delete`) ? 'checked' : ''}> Delete
                         </label>
                       </div>
                     </div>
@@ -563,7 +563,7 @@ async function openApiKeyDrawer(keyId = null) {
                 name="extraScopes"
                 class="form-input"
                 value="${escapeHtml(extraScopes.join(', '))}"
-                placeholder="e.g. collections:orders:list:own, app:admin"
+                placeholder="e.g. collection:orders:list:own, app:admin"
                 aria-describedby="apikey-extra-help"
                 autocorrect="off"
                 autocapitalize="none"
@@ -791,19 +791,19 @@ function closeApiKeySecretModal() {
 }
 
 const API_KEY_SUBSYSTEM_META = {
-  collections: {
+  collection: {
     label: 'Collections',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-primary); flex-shrink: 0;"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>',
   },
-  functions: {
+  function: {
     label: 'Functions',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-primary); flex-shrink: 0;"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
   },
-  flows: {
+  flow: {
     label: 'Flows',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-primary); flex-shrink: 0;"><circle cx="12" cy="5" r="3"></circle><line x1="12" y1="8" x2="12" y2="12"></line><circle cx="6" cy="19" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M12 12h-6v4"></path><path d="M12 12h6v4"></path></svg>',
   },
-  queues: {
+  queue: {
     label: 'Queues',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-primary); flex-shrink: 0;"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>',
   },
@@ -917,13 +917,13 @@ async function openApiKeyTesterModal(keyId) {
               <div class="dropdown-wrapper" style="width: 100%;">
                 <button type="button" id="tester-subsystem-trigger" class="form-select" onclick="toggleTesterSubsystemMenu(event)" style="width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; cursor: pointer; padding: 0.55rem 0.75rem; background: var(--bg-input);">
                   <div id="tester-subsystem-selected" style="display: flex; align-items: center; gap: 8px;">
-                    ${API_KEY_SUBSYSTEM_META.collections.icon}
+                    ${API_KEY_SUBSYSTEM_META.collection.icon}
                     <span style="font-size: 13px; font-weight: 500;">Collections</span>
                   </div>
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--text-muted); flex-shrink: 0;"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </button>
                 <div id="tester-subsystem-popover" class="dropdown-menu-popover" style="display: none; position: absolute; left: 0; right: 0; width: 100%; top: calc(100% + 4px); z-index: 1000; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; box-shadow: var(--shadow-dropdown); padding: 4px;">
-                  ${['collections', 'functions', 'flows', 'queues'].map(s => `
+                  ${['collection', 'function', 'flow', 'queue'].map(s => `
                     <button type="button" class="dropdown-menu-item tester-subsystem-item" data-subsystem="${s}" onclick="selectTesterSubsystem('${s}', '${escapeHtml(key.id)}')" style="display: flex; align-items: center; gap: 8px; border-radius: 6px; padding: 7px 10px; font-size: 13px; font-weight: 500; border: none; cursor: pointer; text-align: left; width: 100%; transition: background 0.15s ease;">
                       ${API_KEY_SUBSYSTEM_META[s].icon}
                       <span>${API_KEY_SUBSYSTEM_META[s].label}</span>
@@ -932,10 +932,10 @@ async function openApiKeyTesterModal(keyId) {
                 </div>
               </div>
               <select id="tester-subsystem-select" style="display: none;" onchange="handleTesterSubsystemChange(this.value, '${escapeHtml(key.id)}')">
-                <option value="collections">Collections</option>
-                <option value="functions">Functions</option>
-                <option value="flows">Flows</option>
-                <option value="queues">Queues</option>
+                <option value="collection">Collections</option>
+                <option value="function">Functions</option>
+                <option value="flow">Flows</option>
+                <option value="queue">Queues</option>
               </select>
             </div>
 
@@ -989,7 +989,7 @@ async function openApiKeyTesterModal(keyId) {
     </div>
   `;
 
-  handleTesterSubsystemChange('collections', key.id);
+  handleTesterSubsystemChange('collection', key.id);
 }
 
 function closeApiKeyTesterModal() {
@@ -1029,7 +1029,7 @@ function handleTesterSubsystemChange(subsystem, keyId) {
   const flows = apiKeysState.flows || [];
   const queues = apiKeysState.queues || [];
 
-  if (subsystem === 'collections') {
+  if (subsystem === 'collection') {
     const optionsHtml = collections.length > 0
       ? collections.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('')
       : '<option value="orders">orders</option>';
@@ -1047,7 +1047,7 @@ function handleTesterSubsystemChange(subsystem, keyId) {
         <option value="delete">delete (Remove record)</option>
       </select>
     `;
-  } else if (subsystem === 'functions') {
+  } else if (subsystem === 'function') {
     const optionsHtml = functions.length > 0
       ? functions.map(fn => `<option value="${escapeHtml(fn.name)}">${escapeHtml(fn.name)}</option>`).join('')
       : '<option value="hello-world">hello-world</option>';
@@ -1061,9 +1061,9 @@ function handleTesterSubsystemChange(subsystem, keyId) {
         <option value="invoke">invoke (Execute function)</option>
       </select>
     `;
-  } else if (subsystem === 'flows') {
+  } else if (subsystem === 'flow') {
     const optionsHtml = flows.length > 0
-      ? flows.map(fl => `<option value="${escapeHtml(fl.name)}">${escapeHtml(fl.name)}</option>`).join('')
+      ? flows.map(fl => `<option value="${escapeHtml(fl.slug || fl.name)}">${escapeHtml(fl.name)}</option>`).join('')
       : '<option value="approval-flow">approval-flow</option>';
     resContainer.innerHTML = `
       <select id="tester-resource-select" class="form-select">
@@ -1076,7 +1076,7 @@ function handleTesterSubsystemChange(subsystem, keyId) {
         <option value="poll">poll (Check execution status)</option>
       </select>
     `;
-  } else if (subsystem === 'queues') {
+  } else if (subsystem === 'queue') {
     const optionsHtml = queues.length > 0
       ? queues.map(q => `<option value="${escapeHtml(q.name)}">${escapeHtml(q.name)}</option>`).join('')
       : '<option value="email-jobs">email-jobs</option>';
@@ -1103,7 +1103,7 @@ async function runApiKeySimulation(keyId) {
   const resultContainer = document.getElementById('api-key-tester-result');
   if (!resultContainer) return;
 
-  const subsystem = subEl?.value || 'collections';
+  const subsystem = subEl?.value || 'collection';
   const resource = resEl?.value || '';
   const action = actEl?.value || 'list';
   const clientIp = ipEl?.value?.trim() || undefined;
@@ -1202,18 +1202,19 @@ async function runApiKeyFullAudit(keyId) {
 
   const targets = [];
   for (const c of collections) {
-    targets.push({ subsystem: 'collections', resource: c.name, action: 'list', label: `${c.name}:read` });
-    targets.push({ subsystem: 'collections', resource: c.name, action: 'create', label: `${c.name}:write` });
+    targets.push({ subsystem: 'collection', resource: c.name, action: 'list', label: `collection:${c.name}:list` });
+    targets.push({ subsystem: 'collection', resource: c.name, action: 'create', label: `collection:${c.name}:create` });
   }
   for (const fn of functions) {
-    targets.push({ subsystem: 'functions', resource: fn.name, action: 'invoke', label: `functions:${fn.name}` });
+    targets.push({ subsystem: 'function', resource: fn.name, action: 'invoke', label: `function:${fn.name}:invoke` });
   }
   for (const fl of flows) {
-    targets.push({ subsystem: 'flows', resource: fl.name, action: 'execute', label: `flows:${fl.name}` });
+    const fSlug = fl.slug || fl.name;
+    targets.push({ subsystem: 'flow', resource: fSlug, action: 'execute', label: `flow:${fSlug}:execute` });
   }
   for (const q of queues) {
-    targets.push({ subsystem: 'queues', resource: q.name, action: 'send', label: `queues:${q.name}:send` });
-    targets.push({ subsystem: 'queues', resource: q.name, action: 'read', label: `queues:${q.name}:read` });
+    targets.push({ subsystem: 'queue', resource: q.name, action: 'send', label: `queue:${q.name}:send` });
+    targets.push({ subsystem: 'queue', resource: q.name, action: 'read', label: `queue:${q.name}:read` });
   }
 
   if (targets.length === 0) {

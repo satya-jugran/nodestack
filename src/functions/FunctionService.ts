@@ -1,10 +1,11 @@
-import * as crypto from 'crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseService } from '../database/DatabaseService';
 import { SchemaService } from '../schema/SchemaService';
 import { RecordService } from '../records/RecordService';
 import { RuleEngine } from '../rules/RuleEngine';
 import { EventBus } from '../core/events/EventBus';
+import { generateId } from '../core/id';
+import { formatResourceId, validateResourceKey } from '../core/resourceId';
 import { SandboxedRunner } from './runtime/SandboxedRunner';
 import { SsrfGuard } from './security/SsrfGuard';
 import {
@@ -246,7 +247,7 @@ export class FunctionService {
       }
     }
 
-    const cleanName = dto.name.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    const cleanName = validateResourceKey(dto.name, 'Function name');
     const existing = await this.getFunctionByName(cleanName);
     if (existing) {
       throw new ConflictError(`Function with name '${cleanName}' already exists`);
@@ -255,7 +256,7 @@ export class FunctionService {
   }
 
   private async finishCreateFunction(cleanName: string, dto: CreateFunctionDto, actor?: any): Promise<FunctionConfig> {
-    const id = dto.id || `fn_${crypto.randomBytes(6).toString('hex')}`;
+    const id = dto.id || generateId('fnc');
     const now = new Date().toISOString();
     const methods = Array.isArray(dto.methods) && dto.methods.length > 0 ? dto.methods.join(',') : 'GET,POST';
     const allowedDomains = JSON.stringify(dto.allowedDomains || []);
@@ -316,17 +317,17 @@ export class FunctionService {
       }
     }
 
-    const current = await this.getFunctionById(id);
+    const current = (await this.getFunctionById(id)) || (await this.getFunctionByName(id));
     if (!current) {
       throw new NotFoundError(`Function '${id}' not found`);
     }
-    return await this.finishUpdateFunction(id, current, dto, actor);
+    return await this.finishUpdateFunction(current.id, current, dto, actor);
   }
 
   private async finishUpdateFunction(id: string, current: FunctionConfig, dto: UpdateFunctionDto, actor?: any): Promise<FunctionConfig> {
     let name = current.name;
     if (dto.name && dto.name.trim() !== current.name) {
-      const cleanName = dto.name.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+      const cleanName = validateResourceKey(dto.name, 'Function name');
       const conflict = await this.getFunctionByName(cleanName);
       if (conflict && conflict.id !== id) {
         throw new ConflictError(`Function with name '${cleanName}' already exists`);
@@ -1494,7 +1495,7 @@ export class FunctionService {
 
   private recordLog(log: Omit<FunctionLog, 'id' | 'timestamp'>): void {
     try {
-      const id = `fnlog_${crypto.randomBytes(6).toString('hex')}`;
+      const id = generateId('fnl');
       const now = new Date().toISOString();
       this.db.prepare(`
         INSERT INTO _function_logs (
@@ -1567,6 +1568,7 @@ export class FunctionService {
     return {
       id: row.id,
       name: row.name,
+      resourceId: formatResourceId(this.appScope?.slug || 'default', 'function', row.name),
       description: row.description || '',
       code: row.code,
       enabled: Boolean(row.enabled),

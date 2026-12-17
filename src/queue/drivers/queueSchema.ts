@@ -1,4 +1,5 @@
 import { DatabaseService } from '../../database/DatabaseService';
+import { generateId } from '../../core/id';
 
 export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
   const isSqlite = db.dialect.name === 'sqlite';
@@ -6,6 +7,7 @@ export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
   if (isSqlite) {
     await db.exec(`
       CREATE TABLE IF NOT EXISTS _queues (
+        id TEXT UNIQUE,
         name TEXT PRIMARY KEY,
         concurrency INTEGER NOT NULL DEFAULT 0,
         visibilityTimeoutSeconds INTEGER NOT NULL DEFAULT 30,
@@ -64,6 +66,14 @@ export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
       `);
     } catch {}
 
+    try { await db.exec(`ALTER TABLE _queues ADD COLUMN id TEXT;`); } catch {}
+    try {
+      const missingIds = (await db.all<any>("SELECT name FROM _queues WHERE id IS NULL OR id = ''")) || [];
+      for (const q of missingIds) {
+        await db.run('UPDATE _queues SET id = ? WHERE name = ?', generateId('que'), q.name);
+      }
+    } catch {}
+    try { await db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_queues_id ON _queues(id);`); } catch {}
     try { await db.exec(`ALTER TABLE _queues ADD COLUMN strictOrder INTEGER NOT NULL DEFAULT 0;`); } catch {}
     try { await db.exec(`ALTER TABLE _queues ADD COLUMN isSystem INTEGER NOT NULL DEFAULT 0;`); } catch {}
     try { await db.exec(`UPDATE _queues SET isSystem = 1 WHERE name LIKE '_system:%' AND isSystem = 0;`); } catch {}
@@ -81,6 +91,7 @@ export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
     const idx = dialect.mapFieldType('text', { isIndexed: true });
 
     await db.exec(dialect.createTableIfNotExists('_queues', `
+      id ${idx},
       name ${pk} PRIMARY KEY,
       concurrency ${num} NOT NULL DEFAULT 0,
       visibilityTimeoutSeconds ${num} NOT NULL DEFAULT 30,
@@ -116,6 +127,24 @@ export async function ensureQueueSchema(db: DatabaseService): Promise<void> {
       updated ${date} NOT NULL,
       finishedAt ${date}
     `));
+
+    try {
+      if (dialect.name === 'postgres') {
+        await db.exec(`ALTER TABLE "_queues" ADD COLUMN IF NOT EXISTS "id" ${idx}`);
+      } else {
+        await db.exec(dialect.addColumnSql('_queues', `id ${idx}`));
+      }
+    } catch {}
+    try {
+      const missingIds = (await db.all<any>("SELECT name FROM _queues WHERE id IS NULL OR id = ''")) || [];
+      for (const q of missingIds) {
+        await db.run('UPDATE _queues SET id = ? WHERE name = ?', generateId('que'), q.name);
+      }
+    } catch {}
+    try {
+      const idColExpr = dialect.name === 'postgres' ? '"id"' : 'id';
+      await db.exec(dialect.createIndexIfNotExists('idx_queues_id', '_queues', idColExpr, true));
+    } catch {}
 
     await db.exec(dialect.createIndexIfNotExists('idx_qmsg_poll', '_queue_messages', 'queue, status, availableAt'));
     await db.exec(dialect.createIndexIfNotExists('idx_qmsg_group', '_queue_messages', 'groupKey, status'));

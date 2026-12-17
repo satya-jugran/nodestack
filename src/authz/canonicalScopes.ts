@@ -6,24 +6,15 @@ import {
   ResourceAccessRule,
 } from './types';
 
-const RESOURCE_PREFIX_MAP: Record<PolicyResourceType, string> = {
-  collection: 'collections',
-  function: 'functions',
-  flow: 'flows',
-  queue: 'queues',
-  cron: 'cron',
-  app: 'app',
-};
-
 /**
- * Deterministic RFC 6749 whitespace-free canonical OAuth scope string for a resource action.
+ * Deterministic RFC 6749 whitespace-free all-singular canonical OAuth scope string for a resource action.
  * Examples:
- *  - collection (all):      collections:deals:list
- *  - collection (filtered): collections:deals:list:own
- *  - function:              functions:send-email:invoke
- *  - flow:                  flows:approve-order:execute
- *  - queue:                 queues:emails:send
- *  - cron:                  cron:<id>:trigger
+ *  - collection (all):      collection:deals:list
+ *  - collection (filtered): collection:deals:list:own
+ *  - function:              function:send-email:invoke
+ *  - flow:                  flow:customers-checkout:execute
+ *  - queue:                 queue:email-jobs:send
+ *  - cron:                  cron:check-email-health:trigger
  *  - app:                   app:admin
  */
 export function getCanonicalScope(
@@ -36,20 +27,22 @@ export function getCanonicalScope(
   if (resourceType === 'app') {
     return 'app:admin';
   }
-  const prefix = RESOURCE_PREFIX_MAP[resourceType];
-  const cleanName = String(resourceName || '').trim().replace(/\s+/g, '_');
+  const cleanName = String(resourceName || '').trim().toLowerCase();
   if (resourceType === 'collection' && rowScope === 'filtered') {
-    return `${prefix}:${cleanName}:${cleanAction}:own`;
+    return `${resourceType}:${cleanName}:${cleanAction}:own`;
   }
-  return `${prefix}:${cleanName}:${cleanAction}`;
+  return `${resourceType}:${cleanName}:${cleanAction}`;
 }
 
 /**
  * Resource-scoped wildcard variant (NEVER bare '*').
  * Examples:
- *  - collection (all):      collections:deals:*
- *  - collection (filtered): collections:deals:*:own
- *  - function:              functions:send-email:*
+ *  - collection (all):      collection:deals:*
+ *  - collection (filtered): collection:deals:*:own
+ *  - function:              function:send-email:*
+ *  - flow:                  flow:customers-checkout:*
+ *  - queue:                 queue:email-jobs:*
+ *  - cron:                  cron:check-email-health:*
  *  - app:                   null (no wildcard for app:admin)
  */
 export function getCanonicalWildcardScope(
@@ -60,13 +53,12 @@ export function getCanonicalWildcardScope(
   if (resourceType === 'app') {
     return null;
   }
-  const prefix = RESOURCE_PREFIX_MAP[resourceType];
-  const cleanName = String(resourceName || '').trim().replace(/\s+/g, '_');
+  const cleanName = String(resourceName || '').trim().toLowerCase();
   if (!cleanName) return null;
   if (resourceType === 'collection' && rowScope === 'filtered') {
-    return `${prefix}:${cleanName}:*:own`;
+    return `${resourceType}:${cleanName}:*:own`;
   }
-  return `${prefix}:${cleanName}:*`;
+  return `${resourceType}:${cleanName}:*`;
 }
 
 /**
@@ -152,6 +144,7 @@ export function getAvailableScopesForResource(
 
 /**
  * Validates that a user-assigned canonical permission string is well-formed (RFC 6749 token, no whitespace, no bare '*').
+ * All-singular prefixes: collection, function, flow, queue, cron, app:admin.
  */
 export function isValidCanonicalScopeString(scope: string): boolean {
   const clean = String(scope || '').trim();
@@ -161,6 +154,24 @@ export function isValidCanonicalScopeString(scope: string): boolean {
   if (clean.toLowerCase() === 'app:admin') {
     return true;
   }
-  // Format: <prefix>:<name>:<action>[:own]
-  return /^(collections|functions|flows|queues|cron):[^:\s]+:([a-z]+|\*)(:own)?$/i.test(clean);
+  // Format: <resourceType>:<resourceKey>:<action>[:own]
+  return /^(collection|function|flow|queue|cron):[a-z][a-z0-9_-]{0,62}:([a-z]+|\*)(:own)?$/i.test(clean);
+}
+
+/**
+ * Rewrites canonical scope strings when a resource key/slug is renamed.
+ */
+export function rewriteResourceScope(
+  scope: string,
+  resourceType: PolicyResourceType,
+  oldKey: string,
+  newKey: string
+): string {
+  if (resourceType === 'app') return scope;
+  const clean = String(scope || '').trim();
+  const prefix = `${resourceType}:${oldKey.trim().toLowerCase()}:`;
+  if (clean.toLowerCase().startsWith(prefix)) {
+    return `${resourceType}:${newKey.trim().toLowerCase()}:${clean.slice(prefix.length)}`;
+  }
+  return clean;
 }

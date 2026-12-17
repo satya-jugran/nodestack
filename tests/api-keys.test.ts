@@ -357,7 +357,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const created = await app.apiKeys.createKey({
         name: 'CI Daemon',
         role: 'service',
-        scopes: ['collections:orders:*'],
+        scopes: ['collection:orders:*'],
       });
 
       const res = await fetch(`${serverUrl}/api/collections/orders/records`, {
@@ -375,7 +375,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const created = await app.apiKeys.createKey({
         name: 'Header Worker',
         role: 'service',
-        scopes: ['collections:orders:*'],
+        scopes: ['collection:orders:*'],
       });
 
       const res = await fetch(`${serverUrl}/api/collections/orders/records`, {
@@ -426,7 +426,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const readOnlyOrders = await app.apiKeys.createKey({
         name: 'Orders Reader',
         role: 'service',
-        scopes: ['collections:orders:list', 'collections:orders:view'],
+        scopes: ['collection:orders:list', 'collection:orders:view'],
       });
 
       // 1. Can list orders
@@ -461,7 +461,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const ordersWildcard = await app.apiKeys.createKey({
         name: 'Orders Manager',
         role: 'service',
-        scopes: ['collections:orders:*'],
+        scopes: ['collection:orders:*'],
       });
 
       // Can create order
@@ -511,7 +511,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const created = await app.apiKeys.createKey({
         name: 'Rotatable Key',
         role: 'service',
-        scopes: ['collections:orders:list'],
+        scopes: ['collection:orders:list'],
       });
 
       // Old secret works
@@ -555,7 +555,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const created = await app.apiKeys.createKey({
         name: 'SDK Service Client',
         role: 'service',
-        scopes: ['collections:orders:*'],
+        scopes: ['collection:orders:*'],
       });
 
       const client = new NodeStackClient(serverUrl, {
@@ -646,7 +646,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const reportsReader = await app.apiKeys.createKey({
         name: 'Reports Reader',
         role: 'service',
-        scopes: ['collections:reports:list:own', 'collections:reports:view:own'],
+        scopes: ['collection:reports:list:own', 'collection:reports:view:own'],
       });
 
       // 1. Non-admin key must evaluate row-level filter and only receive published records
@@ -716,7 +716,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const txManager = await app.apiKeys.createKey({
         name: 'Tx Manager',
         role: 'service',
-        scopes: ['collections:transactions:*', 'collections:transactions:*:own'],
+        scopes: ['collection:transactions:*', 'collection:transactions:*:own'],
       });
 
       // 1. Rejected on create when create policy condition fails (amount <= 0)
@@ -791,7 +791,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const vaultReader = await app.apiKeys.createKey({
         name: 'Vault Scoped Key',
         role: 'service',
-        scopes: ['collections:secret_vault:list'],
+        scopes: ['collection:secret_vault:list'],
       });
 
       // Non-admin API key MUST be rejected when rlsEnabled is false
@@ -824,13 +824,13 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const queueSenderKey = await app.apiKeys.createKey({
         name: 'Queue Producer Key',
         role: 'service',
-        scopes: ['queues:api-key-test-queue:send'],
+        scopes: ['queue:api-key-test-queue:send'],
       });
 
       const unauthorizedKey = await app.apiKeys.createKey({
         name: 'Read Only Key',
         role: 'service',
-        scopes: ['collections:orders:list'],
+        scopes: ['collection:orders:list'],
       });
 
       // 1. Authorized API key with queues:send succeeds (201)
@@ -873,13 +873,13 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       const fnScopedKey = await app.apiKeys.createKey({
         name: 'Function Invoker Key',
         role: 'service',
-        scopes: ['functions:finance-report-fn:invoke'],
+        scopes: ['function:finance-report-fn:invoke'],
       });
 
       const unprivilegedKey = await app.apiKeys.createKey({
         name: 'Orders Reader Key',
         role: 'service',
-        scopes: ['collections:orders:list'],
+        scopes: ['collection:orders:list'],
       });
 
       // 1. Key with functions:invoke succeeds (200)

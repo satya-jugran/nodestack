@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/DatabaseService';
+import { generateId } from '../../core/id';
 import {
   QueueMessage,
   EnqueueMessageDto,
@@ -50,9 +51,11 @@ export class AsyncQueueEngine {
     let defaultMaxAttempts = 3;
     if (!existingQueue) {
       const isSys = dto.queue.startsWith('_system:') ? 1 : 0;
+      const queueId = generateId('que');
       const upsertSql = this.db.dialect.upsertSql(
         '_queues',
         [
+          'id',
           'name',
           'concurrency',
           'visibilityTimeoutSeconds',
@@ -68,7 +71,7 @@ export class AsyncQueueEngine {
         'name',
         []
       );
-      await target.prepare(upsertSql).run(dto.queue, 0, 30, 3, 1000, null, null, isSys, 0, now, now);
+      await target.prepare(upsertSql).run(queueId, dto.queue, 0, 30, 3, 1000, null, null, isSys, 0, now, now);
     } else {
       defaultMaxAttempts = existingQueue.maxAttempts ?? 3;
     }
@@ -85,7 +88,7 @@ export class AsyncQueueEngine {
       }
     }
 
-    const id = dto.id || `msg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const id = dto.id || generateId('msg');
     const delayMs = dto.delaySeconds && dto.delaySeconds > 0 ? Math.floor(dto.delaySeconds * 1000) : 0;
     const availableAt = delayMs > 0 ? new Date(Date.now() + delayMs).toISOString() : now;
     const priority = dto.priority !== undefined ? Math.floor(dto.priority) : 0;

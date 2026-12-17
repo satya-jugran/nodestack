@@ -102,6 +102,7 @@ export interface SwitchboardFilter {
 }
 
 export interface SwitchboardResourceEntry {
+  resourceId: string;
   resourceType: PolicyResourceType;
   resourceName: string;
   displayName: string;
@@ -124,6 +125,7 @@ export interface CollectionListDecision extends AuthorizationDecision {
 }
 
 export interface PermissionCatalogResource {
+  resourceId: string;
   resourceType: PolicyResourceType;
   resourceName: string;
   displayName: string;

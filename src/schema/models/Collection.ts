@@ -12,6 +12,7 @@ export interface CollectionOptions {
 export interface CollectionModel {
   id: string;
   name: string;
+  resourceId?: string;
   type: CollectionType;
   system: boolean;
   schema: SchemaField[];
@@ -19,7 +20,7 @@ export interface CollectionModel {
   /**
    * Principle of Least Privilege (PoLP) gate:
    * - `false` (default): strictly Admin-only (all non-admin access denied with 403).
-   * - `true`: non-admin access is evaluated via `_access_policies` (still deny-by-default until policies exist).
+   * - `true`: non-admin access is evaluated via `_resource_access` (still deny-by-default until rules exist).
    */
   rlsEnabled: boolean;
   options: CollectionOptions;

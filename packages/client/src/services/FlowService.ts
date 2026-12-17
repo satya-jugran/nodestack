@@ -4,6 +4,8 @@ import type { SendOptions } from '../types';
 export interface FlowConfig {
   id: string;
   name: string;
+  slug: string;
+  resourceId?: string;
   description?: string;
   enabled: boolean;
   triggerType: string;

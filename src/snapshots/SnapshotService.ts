@@ -8,6 +8,7 @@ import { FileStorageService } from '../files/FileStorageService';
 import { EventBus } from '../core/events/EventBus';
 import { RealtimeService } from '../realtime/RealtimeService';
 import { AppError, NotFoundError, ConflictError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
 import { MaintenanceGate } from '../core/maintenance/MaintenanceGate';
 import {
   SnapshotCollectionSummary,
@@ -333,7 +334,7 @@ export class SnapshotService {
 
       await this.db.checkpoint();
 
-      const id = `snap_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const id = generateId('snp');
       const snapDir = path.join(this.snapshotsDir, id);
       fs.mkdirSync(snapDir, { recursive: true });
 

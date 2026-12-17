@@ -1154,7 +1154,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       try {
         await sseConnected;
         expect(clientId).toBeDefined();
-        expect(clientId.startsWith('cl_')).toBe(true);
+        expect(clientId.startsWith('cli_')).toBe(true);
 
         // 2. Verify client registered in ecommerce scope, NOT in default scope
         expect(shopScope.realtime.getConnectedClientsCount()).toBe(prevShopClients + 1);
@@ -1507,7 +1507,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       const defaultNarrowKey = await server.defaultApp.apiKeys.createKey({
         name: 'Default Scoped Key',
         role: 'user',
-        scopes: ['collections:tenant_projects:list', 'collections:tenant_projects:view'],
+        scopes: ['collection:tenant_projects:list', 'collection:tenant_projects:view'],
       });
       expect(defaultNarrowKey.secretKey).toBeDefined();
 

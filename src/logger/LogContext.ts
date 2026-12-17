@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import * as crypto from 'crypto';
+import { generateId } from '../core/id';
 
 export interface LogTraceContext {
   traceId: string;
@@ -12,7 +12,7 @@ export interface LogTraceContext {
 const logStorage = new AsyncLocalStorage<LogTraceContext>();
 
 export function generateTraceId(): string {
-  return `tr_${crypto.randomBytes(8).toString('hex')}`;
+  return generateId('trc');
 }
 
 export function getLogContext(): LogTraceContext | undefined {

@@ -130,6 +130,8 @@ export interface FlowDefinition {
 export interface FlowConfig {
   id: string;
   name: string;
+  slug: string;
+  resourceId?: string;
   description?: string;
   enabled: boolean;
   triggerType: FlowTriggerType;
@@ -144,11 +146,12 @@ export interface FlowConfig {
   updated: string;
 }
 
-export type CreateFlowDto = Omit<FlowConfig, 'id' | 'created' | 'updated'> & {
+export type CreateFlowDto = Omit<FlowConfig, 'id' | 'slug' | 'resourceId' | 'created' | 'updated'> & {
   id?: string;
+  slug?: string;
 };
 
-export type UpdateFlowDto = Partial<Omit<FlowConfig, 'id' | 'created' | 'updated'>>;
+export type UpdateFlowDto = Partial<Omit<FlowConfig, 'id' | 'resourceId' | 'created' | 'updated'>>;
 
 export interface FlowStepLog {
   step: string;

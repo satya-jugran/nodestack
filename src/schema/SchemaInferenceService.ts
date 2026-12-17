@@ -6,6 +6,7 @@ import { RealtimeService } from '../realtime/RealtimeService';
 import { CollectionModel, CollectionType } from './models/Collection';
 import { SchemaField, FieldType } from './models/Field';
 import { AppError, ConflictError, ValidationError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
 import { isReservedFtsFieldName } from '../records/FtsService';
 import { RecordValidator } from '../records/RecordValidator';
 
@@ -391,7 +392,7 @@ export class SchemaInferenceService {
     // Fallback if no user fields were inferred for base collections
     if (!isAuth && fields.length === 0) {
       fields.push({
-        id: `f_${crypto.randomBytes(4).toString('hex')}`,
+        id: generateId('fld'),
         name: 'title',
         type: 'text',
         required: false,
@@ -506,7 +507,7 @@ export class SchemaInferenceService {
       } catch (idErr: any) {
         throw new ValidationError(`Record ${i + 1}: ${idErr.message}`);
       }
-      row.id = safeId || `r_${crypto.randomBytes(6).toString('hex')}`;
+      row.id = safeId || generateId('rec');
 
       // Auth system columns
       if (isAuth) {

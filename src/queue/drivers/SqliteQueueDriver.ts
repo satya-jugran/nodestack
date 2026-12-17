@@ -1,4 +1,5 @@
 import { DatabaseService } from '../../database/DatabaseService';
+import { generateId } from '../../core/id';
 import { IQueueDriver } from './IQueueDriver';
 import {
   QueueConfig,
@@ -101,9 +102,11 @@ export class SqliteQueueDriver implements IQueueDriver {
       const isSystem = dto.name.startsWith('_system:') || dto.isSystem
         ? 1
         : (existing ? (existing.isSystem ? 1 : 0) : 0);
+      const id = existing?.id || generateId('que');
       const created = existing?.created || now;
 
       const cols = [
+        'id',
         'name',
         'concurrency',
         'visibilityTimeoutSeconds',
@@ -116,10 +119,11 @@ export class SqliteQueueDriver implements IQueueDriver {
         'created',
         'updated',
       ];
-      const updateCols = cols.filter((c) => c !== 'name' && c !== 'created');
+      const updateCols = cols.filter((c) => c !== 'id' && c !== 'name' && c !== 'created');
       const upsertSql = this.db.dialect.upsertSql('_queues', cols, 'name', updateCols);
 
       await this.db.prepare(upsertSql).run(
+        id,
         dto.name,
         concurrency,
         visibilityTimeoutSeconds,
@@ -137,10 +141,10 @@ export class SqliteQueueDriver implements IQueueDriver {
     });
   }
 
-  public async getQueue(name: string): Promise<QueueConfig | null> {
+  public async getQueue(nameOrId: string): Promise<QueueConfig | null> {
     return this.trackInFlight(async () => {
       await this.ensureInit();
-      const row = (await this.db.prepare('SELECT * FROM _queues WHERE name = ?').get(name)) as any;
+      const row = (await this.db.prepare('SELECT * FROM _queues WHERE name = ? OR id = ?').get(nameOrId, nameOrId)) as any;
       return row ? mapRowToQueue(row) : null;
     });
   }

@@ -26,15 +26,6 @@ const POLICY_ACTIONS_BY_TYPE = {
   app: ['admin'],
 };
 
-const ACCESS_PREFIX_MAP = {
-  collection: 'collections',
-  function: 'functions',
-  flow: 'flows',
-  queue: 'queues',
-  cron: 'cron',
-  app: 'app',
-};
-
 const policiesState = {
   resources: [],
   catalog: null,
@@ -42,7 +33,7 @@ const policiesState = {
   filterResourceType: '',
   filterStatus: 'all', // 'all' | 'allowed' | 'denied'
   search: '',
-  editingResource: null, // { resourceType, resourceName, displayName, enabled, rules: [...], meta }
+  editingResource: null, // { resourceId, resourceType, resourceName, displayName, enabled, rules: [...], meta }
   simResult: null,
   showCatalog: false,
   showSimulator: false,
@@ -59,12 +50,11 @@ function getPoliciesApiPrefix() {
 function computeCanonicalScope(resourceType, resourceName, action, rowScope) {
   const act = String(action || '').trim().toLowerCase();
   if (resourceType === 'app') return 'app:admin';
-  const prefix = ACCESS_PREFIX_MAP[resourceType] || resourceType;
-  const cleanName = String(resourceName || '').trim();
+  const cleanName = String(resourceName || '').trim().toLowerCase();
   if (resourceType === 'collection' && rowScope === 'filtered') {
-    return `${prefix}:${cleanName}:${act}:own`;
+    return `${resourceType}:${cleanName}:${act}:own`;
   }
-  return `${prefix}:${cleanName}:${act}`;
+  return `${resourceType}:${cleanName}:${act}`;
 }
 
 function computeRuleCanonicalScopes(resourceType, resourceName, rule) {
@@ -162,7 +152,7 @@ function getFilteredPoliciesResources() {
     if (policiesState.search) {
       const q = policiesState.search.trim().toLowerCase();
       if (q) {
-        const hay = `${r.resourceType} ${r.resourceName} ${r.displayName} ${(r.canonicalScopes || []).join(' ')}`.toLowerCase();
+        const hay = `${r.resourceId || ''} ${r.resourceType} ${r.resourceName} ${r.displayName} ${(r.canonicalScopes || []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
     }
@@ -201,9 +191,11 @@ function renderPoliciesTableHtml() {
               <div style="font-weight: 600; color: var(--text-heading); font-size: 13px; font-family: var(--font-mono);">
                 ${escapeHtml(entry.displayName)}
               </div>
-              ${entry.resourceType === 'cron' && entry.resourceName !== entry.displayName ? `
+              ${entry.resourceId ? `
+                <div style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); cursor: pointer;" title="Click to copy Resource ID" onclick="copyTextToClipboard(${escapeHtml(JSON.stringify(entry.resourceId))})">${escapeHtml(entry.resourceId)}</div>
+              ` : (entry.resourceName !== entry.displayName ? `
                 <div style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">${escapeHtml(entry.resourceName)}</div>
-              ` : ''}
+              ` : '')}
             </td>
             <td style="padding: 11px 14px;">
               <span class="badge" style="font-size: 11px;">${escapeHtml(ACCESS_RESOURCE_LABELS[entry.resourceType] || entry.resourceType)}</span>
@@ -448,7 +440,7 @@ function renderAccessSimulatorDrawer() {
                   type="text"
                   class="form-input"
                   style="${inputStyle} font-family: var(--font-mono);"
-                  placeholder="e.g. collections:orders:list collections:orders:view"
+                  placeholder="e.g. collection:orders:list collection:orders:view"
                   value="${escapeHtml(form.scopes)}"
                   oninput="getSimFormState().scopes = this.value;"
                 />
@@ -659,6 +651,7 @@ function openResourceAccessDrawer(resourceType, resourceName, forceEnable = fals
       : [makeDefaultRuleForResource(resourceType)];
 
   policiesState.editingResource = {
+    resourceId: entry?.resourceId || '',
     resourceType,
     resourceName: resourceType === 'app' ? '*' : resourceName,
     displayName: entry?.displayName || (resourceType === 'app' ? 'App Admin' : resourceName),
@@ -805,7 +798,11 @@ function renderPolicyModal() {
               <h2 id="policy-drawer-title" class="drawer-title" style="margin: 0; font-family: var(--font-mono); font-size: 15px;">${escapeHtml(ed.displayName)}</h2>
               <span class="badge" style="font-size: 10.5px;">${escapeHtml(ACCESS_RESOURCE_LABELS[ed.resourceType] || ed.resourceType)}</span>
             </div>
-            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 2px;">Configure non-admin access &amp; canonical scopes</div>
+            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 2px;">
+              ${ed.resourceId
+                ? `<code style="font-size: 11px; cursor: pointer;" title="Click to copy Resource ID" onclick="copyTextToClipboard(${escapeHtml(JSON.stringify(ed.resourceId))})">${escapeHtml(ed.resourceId)}</code>`
+                : 'Configure non-admin access &amp; canonical scopes'}
+            </div>
           </div>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" onclick="closePolicyModal()" aria-label="Close drawer">✕</button>
@@ -1240,14 +1237,8 @@ function parseCanonicalScopeMeta(scope) {
     return { resourceType: 'app', resourceName: '*', displayName: 'App Admin', actionLabel: 'admin' };
   }
   const parts = s.split(':');
-  const prefixMap = {
-    collections: 'collection',
-    functions: 'function',
-    flows: 'flow',
-    queues: 'queue',
-    cron: 'cron',
-  };
-  const rt = prefixMap[parts[0]] || 'collection';
+  const validTypes = ['collection', 'function', 'flow', 'queue', 'cron', 'app'];
+  const rt = validTypes.includes(parts[0]) ? parts[0] : 'collection';
   const rName = parts[1] || '*';
   const rest = parts.slice(2).join(':') || s;
   return {

@@ -99,6 +99,7 @@ export interface AppModel {
   id: string;
   name: string;
   slug: string;
+  resourceId?: string;
   description: string;
   icon: string;
   isDefault: boolean;

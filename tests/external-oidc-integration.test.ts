@@ -281,13 +281,13 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     });
 
     const memberToken = await mintIdpToken(
-      { sub: 'sub_member_1', scope: 'collections:projects:list:own', azp: 'spa_1' },
+      { sub: 'sub_member_1', scope: 'collection:projects:list:own', azp: 'spa_1' },
       { jti: 'jti_member_1' }
     );
     const managerToken = await mintIdpToken(
       {
         sub: 'sub_member_1',
-        scope: 'collections:projects:*',
+        scope: 'collection:projects:*',
         azp: 'spa_1',
         act: { sub: 'agent_delegate_7' },
       },
@@ -456,7 +456,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
 
     activeIntrospectSet.add('jti_queue_1');
     const queueReaderToken = await mintIdpToken(
-      { sub: 'sub_q_1', scope: 'queues:jobs:read', azp: 'spa_1' },
+      { sub: 'sub_q_1', scope: 'queue:jobs:read', azp: 'spa_1' },
       { jti: 'jti_queue_1' }
     );
     const queueAllowed = await app.server.inject({
@@ -754,7 +754,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     const itemsA = JSON.parse(list1a.body).items;
     const itemsB = JSON.parse(list1b.body).items;
     expect(itemsA).toHaveLength(1);
-    expect(itemsA[0].id).toMatch(/^id_[0-9a-f]{12}$/);
+    expect(itemsA[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
     expect(itemsA[0].subject).toBe(complexSub);
     expect(itemsA[0].email).toBe('auth0user@example.com');
     expect(itemsB[0].id).toBe(itemsA[0].id);
@@ -847,7 +847,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     expect(reList.statusCode).toBe(200);
     const reItems = JSON.parse(reList.body).items;
     expect(reItems).toHaveLength(1);
-    expect(reItems[0].id).toMatch(/^id_[0-9a-f]{12}$/);
+    expect(reItems[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
     expect(reItems[0].id).not.toBe(identityId1);
 
     // 5. Switching local-app to external_oidc immediately provisions _identities
@@ -893,7 +893,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     expect(recoveredList.statusCode).toBe(200);
     const recoveredItems = JSON.parse(recoveredList.body).items;
     expect(recoveredItems).toHaveLength(1);
-    expect(recoveredItems[0].id).toMatch(/^id_[0-9a-f]{12}$/);
+    expect(recoveredItems[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
     expect(recoveredItems[0].id).not.toBe(ghostId);
     expect(recoveredItems[0].email).toBe('updated-email@example.com');
 
@@ -924,7 +924,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     expect(postRestoreList.statusCode).toBe(200);
     const postRestoreItems = JSON.parse(postRestoreList.body).items;
     expect(postRestoreItems).toHaveLength(1);
-    expect(postRestoreItems[0].id).toMatch(/^id_[0-9a-f]{12}$/);
+    expect(postRestoreItems[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
     expect(postRestoreItems[0].id).not.toBe(recoveredId);
 
     // 9. DB driver switch re-init (`scope.init(true)`) clears ensurePromise/cache and re-ensures _identities

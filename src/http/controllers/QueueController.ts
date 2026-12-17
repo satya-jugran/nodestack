@@ -19,6 +19,29 @@ export class QueueController extends BaseController {
     }
   }
 
+  private async resolveQueueRecord(service: QueueService, rawNameOrId?: string) {
+    const raw = String(rawNameOrId || '').trim();
+    if (!raw) return null;
+    return service.getQueue(raw);
+  }
+
+  /**
+   * Resolves a route queue parameter (canonical name OR `que_...` ULID) to its canonical
+   * queue name while blocking any access to internal `_system:*` queues.
+   */
+  private async resolveUserQueueName(service: QueueService, rawNameOrId: string): Promise<string> {
+    this.assertNotSystemQueue(rawNameOrId);
+    const trimmed = rawNameOrId.trim();
+    const existing = await service.getQueue(trimmed);
+    if (existing) {
+      if (existing.isSystem || existing.name.startsWith('_system:')) {
+        throw new AppError(`Cannot create, modify, or delete reserved system queue '${trimmed}'`, 403);
+      }
+      return existing.name;
+    }
+    return trimmed;
+  }
+
   public async getQueues(
     req: FastifyRequest<{ Querystring: { includeSystem?: string } }>,
     reply: FastifyReply
@@ -35,7 +58,10 @@ export class QueueController extends BaseController {
   ): Promise<void> {
     const service = this.getQueueService(req);
     const includeSystem = req.query.includeSystem === 'true' || req.query.includeSystem === '1';
-    const stats = await service.getStats(req.query?.queue || undefined, includeSystem);
+    const resolvedFilter = req.query?.queue
+      ? (await this.resolveQueueRecord(service, req.query.queue))?.name || req.query.queue
+      : undefined;
+    const stats = await service.getStats(resolvedFilter, includeSystem);
     const queues = await service.getAllQueues(includeSystem);
     this.ok(reply, {
       ...stats,
@@ -59,8 +85,11 @@ export class QueueController extends BaseController {
     const page = req.query.page ? parseInt(req.query.page, 10) : 1;
     const perPage = req.query.perPage ? parseInt(req.query.perPage, 10) : 25;
     const includeSystem = req.query.includeSystem === 'true' || req.query.includeSystem === '1';
+    const resolvedFilter = req.query.queue
+      ? (await this.resolveQueueRecord(service, req.query.queue))?.name || req.query.queue
+      : undefined;
     const result = await service.getMessages({
-      queue: req.query.queue || undefined,
+      queue: resolvedFilter,
       status: req.query.status && req.query.status !== 'all' ? (req.query.status as any) : undefined,
       page,
       perPage,
@@ -157,12 +186,12 @@ export class QueueController extends BaseController {
         this.error(reply, `Queue '${req.params.name}' not found`, 404);
         return;
       }
-      if (existing.isSystem) {
+      if (existing.isSystem || existing.name.startsWith('_system:')) {
         this.error(reply, `Cannot delete system queue '${req.params.name}'`, 403);
         return;
       }
-      await service.deleteQueue(req.params.name);
-      this.ok(reply, { success: true, message: `Queue '${req.params.name}' deleted` });
+      await service.deleteQueue(existing.name);
+      this.ok(reply, { success: true, message: `Queue '${existing.name}' deleted` });
     } catch (err: any) {
       if (err instanceof AppError) {
         this.error(reply, err.message, err.statusCode);
@@ -178,8 +207,7 @@ export class QueueController extends BaseController {
   ): Promise<void> {
     const service = this.getQueueService(req);
     try {
-      const queueName = req.params.name;
-      this.assertNotSystemQueue(queueName);
+      const queueName = await this.resolveUserQueueName(service, req.params.name);
 
       const body: Record<string, any> = (req.body as any) ?? {};
       if (Array.isArray(body?.messages)) {
@@ -244,9 +272,11 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    const queueName = req.params.name;
+    const rawQueueParam = req.params.name;
 
     if (req.query.inspect === 'true' || req.query.inspect === '1' || req.query.status) {
+      const existing = await this.resolveQueueRecord(service, rawQueueParam);
+      const queueName = existing ? existing.name : rawQueueParam.trim();
       const page = req.query.page ? parseInt(req.query.page, 10) : 1;
       const perPage = req.query.perPage ? parseInt(req.query.perPage, 10) : 25;
       const result = await service.getMessages({
@@ -259,7 +289,7 @@ export class QueueController extends BaseController {
       return;
     }
 
-    this.assertNotSystemQueue(queueName);
+    const queueName = await this.resolveUserQueueName(service, rawQueueParam);
     const limit = req.query.limit ? Math.max(1, Math.min(parseInt(req.query.limit, 10) || 1, 50)) : 1;
     const visibilityTimeout = req.query.visibilityTimeoutSeconds
       ? Math.max(1, parseInt(req.query.visibilityTimeoutSeconds, 10) || 30)
@@ -275,10 +305,10 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    this.assertNotSystemQueue(req.params.name);
+    const queueName = await this.resolveUserQueueName(service, req.params.name);
 
     const message = await service.getMessage(req.params.id);
-    if (!message || message.queue !== req.params.name) {
+    if (!message || message.queue !== queueName) {
       this.error(reply, `Message '${req.params.id}' not found in queue '${req.params.name}'`, 404);
       return;
     }
@@ -290,10 +320,10 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    this.assertNotSystemQueue(req.params.name);
+    const queueName = await this.resolveUserQueueName(service, req.params.name);
 
     const message = await service.getMessage(req.params.id);
-    if (!message || message.queue !== req.params.name) {
+    if (!message || message.queue !== queueName) {
       this.error(reply, `Message '${req.params.id}' not found in queue '${req.params.name}'`, 404);
       return;
     }
@@ -313,10 +343,10 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    this.assertNotSystemQueue(req.params.name);
+    const queueName = await this.resolveUserQueueName(service, req.params.name);
 
     const message = await service.getMessage(req.params.id);
-    if (!message || message.queue !== req.params.name) {
+    if (!message || message.queue !== queueName) {
       this.error(reply, `Message '${req.params.id}' not found in queue '${req.params.name}'`, 404);
       return;
     }
@@ -337,10 +367,10 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    this.assertNotSystemQueue(req.params.name);
+    const queueName = await this.resolveUserQueueName(service, req.params.name);
 
     const message = await service.getMessage(req.params.id);
-    if (!message || message.queue !== req.params.name) {
+    if (!message || message.queue !== queueName) {
       this.error(reply, `Message '${req.params.id}' not found in queue '${req.params.name}'`, 404);
       return;
     }
@@ -361,10 +391,10 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    this.assertNotSystemQueue(req.params.name);
+    const queueName = await this.resolveUserQueueName(service, req.params.name);
 
     const message = await service.getMessage(req.params.id);
-    if (!message || message.queue !== req.params.name) {
+    if (!message || message.queue !== queueName) {
       this.error(reply, `Message '${req.params.id}' not found in queue '${req.params.name}'`, 404);
       return;
     }
@@ -384,14 +414,17 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    const queueName = req.params.name;
-    if (queueName) {
-      this.assertNotSystemQueue(queueName);
-    }
+    const resolvedQueueName = req.params.name
+      ? await this.resolveUserQueueName(service, req.params.name)
+      : undefined;
     const messageId = req.params.id;
     const existing = await service.getMessage(messageId);
     if (!existing) {
       this.error(reply, `Message '${messageId}' not found`, 404);
+      return;
+    }
+    if (resolvedQueueName && existing.queue !== resolvedQueueName) {
+      this.error(reply, `Message '${messageId}' not found in queue '${req.params.name}'`, 404);
       return;
     }
     if (existing.queue && existing.queue.startsWith('_system:')) {
@@ -411,10 +444,10 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    this.assertNotSystemQueue(req.params.name);
+    const queueName = await this.resolveUserQueueName(service, req.params.name);
 
     const limit = req.body?.limit || 100;
-    const retriedCount = await service.retryDeadLetterMessages(req.params.name, limit);
+    const retriedCount = await service.retryDeadLetterMessages(queueName, limit);
     this.ok(reply, { success: true, retriedCount });
   }
 
@@ -423,10 +456,9 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    const queueName = req.params.name;
-    if (queueName) {
-      this.assertNotSystemQueue(queueName);
-    }
+    const queueName = req.params.name
+      ? await this.resolveUserQueueName(service, req.params.name)
+      : undefined;
     const messageId = req.params.id;
     const existing = await service.getMessage(messageId);
     if (!existing) {
@@ -434,7 +466,7 @@ export class QueueController extends BaseController {
       return;
     }
     if (queueName && existing.queue !== queueName) {
-      this.error(reply, `Message '${messageId}' not found in queue '${queueName}'`, 404);
+      this.error(reply, `Message '${messageId}' not found in queue '${req.params.name}'`, 404);
       return;
     }
     if (existing.queue && existing.queue.startsWith('_system:')) {
@@ -453,8 +485,8 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    this.assertNotSystemQueue(req.params.name);
-    const purgedCount = await service.purge(req.params.name, req.query.status);
+    const queueName = await this.resolveUserQueueName(service, req.params.name);
+    const purgedCount = await service.purge(queueName, req.query.status);
     this.ok(reply, { success: true, purgedCount });
   }
 
@@ -463,7 +495,10 @@ export class QueueController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getQueueService(req);
-    const prunedCount = await service.cleanup(req.body?.retentionDays, req.body?.queue);
+    const resolvedQueue = req.body?.queue
+      ? (await this.resolveQueueRecord(service, req.body.queue))?.name || req.body.queue
+      : undefined;
+    const prunedCount = await service.cleanup(req.body?.retentionDays, resolvedQueue);
     this.ok(reply, { success: true, prunedCount });
   }
 }

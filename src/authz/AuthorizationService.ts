@@ -1,10 +1,11 @@
-import * as crypto from 'crypto';
 import { DatabaseService } from '../database/DatabaseService';
 import { SchemaService } from '../schema/SchemaService';
 import { CollectionModel } from '../schema/models/Collection';
 import { RuleEngine } from '../rules/RuleEngine';
 import { AuthClaims } from '../auth/AuthService';
 import { AppError, ForbiddenError, NotFoundError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
+import { formatResourceId } from '../core/resourceId';
 import {
   ACCESS_SUBJECT_MODES,
   AccessRowScope,
@@ -38,6 +39,7 @@ import {
   getCanonicalScope,
   isValidCanonicalScopeString,
   matchesCanonicalScope,
+  rewriteResourceScope,
 } from './canonicalScopes';
 
 const VIEW_DISALLOWED_ACTIONS = new Set(['create', 'update', 'delete', 'import']);
@@ -52,7 +54,8 @@ export class AuthorizationService {
   constructor(
     private readonly db: DatabaseService,
     private readonly schema: SchemaService,
-    private readonly ruleEngine: RuleEngine
+    private readonly ruleEngine: RuleEngine,
+    private readonly appSlug: string = 'default'
   ) {}
 
   public setOnChangeCallback(cb: (() => void) | undefined): void {
@@ -97,7 +100,7 @@ export class AuthorizationService {
         const raw = JSON.parse(row.rules || '[]');
         if (Array.isArray(raw)) {
           parsedRules = raw.map((r: any) => ({
-            id: String(r.id || `rule_${crypto.randomBytes(6).toString('hex')}`),
+            id: String(r.id || generateId('rul')),
             subject: r.subject as AccessSubjectMode,
             actions: Array.isArray(r.actions) ? r.actions : [],
             rowScope: r.rowScope === 'filtered' ? 'filtered' : 'all',
@@ -299,7 +302,7 @@ export class AuthorizationService {
         id:
           typeof raw.id === 'string' && raw.id.trim().length > 0
             ? raw.id.trim()
-            : `rule_${crypto.randomBytes(6).toString('hex')}`,
+            : generateId('rul'),
         subject: raw.subject,
         actions,
         rowScope,
@@ -386,7 +389,7 @@ export class AuthorizationService {
           existingRow.id
         );
     } else {
-      const id = `acc_${crypto.randomBytes(8).toString('hex')}`;
+      const id = generateId('acc');
       await this.db
         .prepare(
           `INSERT INTO _resource_access
@@ -466,7 +469,7 @@ export class AuthorizationService {
           .run(rlsEnabled ? 1 : 0, now, row.id);
         this.notifyChange();
       } else if (rlsEnabled) {
-        const id = `acc_${crypto.randomBytes(8).toString('hex')}`;
+        const id = generateId('acc');
         this.db
           .prepareSync(
             `INSERT INTO _resource_access
@@ -501,7 +504,7 @@ export class AuthorizationService {
         .run(rlsEnabled ? 1 : 0, now, existingRow.id);
       this.notifyChange();
     } else if (rlsEnabled) {
-      const id = `acc_${crypto.randomBytes(8).toString('hex')}`;
+      const id = generateId('acc');
       await this.db
         .prepare(
           `INSERT INTO _resource_access
@@ -609,6 +612,68 @@ export class AuthorizationService {
           'UPDATE _resource_access SET resourceName = ?, updated = ? WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)'
         )
         .run(newName, now, resourceType, oldName);
+      // Rewrite canonical scopes referencing oldName in _user_permissions, _roles, and _api_keys
+      // Each table is isolated in its own try/catch so a collision or uninitialized table never aborts the others.
+      try {
+        const upRows = this.db.prepareSync('SELECT id, permission FROM _user_permissions').all() as any[];
+        for (const r of upRows || []) {
+          const next = rewriteResourceScope(String(r.permission || ''), resourceType, oldName, newName);
+          if (next !== r.permission) {
+            try {
+              this.db.prepareSync('UPDATE _user_permissions SET permission = ? WHERE id = ?').run(next, r.id);
+            } catch {
+              // Unique collision: user already holds the target permission; remove redundant old row
+              try {
+                this.db.prepareSync('DELETE FROM _user_permissions WHERE id = ?').run(r.id);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore if _user_permissions not initialized
+      }
+      try {
+        const roleRows = this.db.prepareSync('SELECT id, permissions FROM _roles').all() as any[];
+        for (const r of roleRows || []) {
+          const parsed = JSON.parse(r.permissions || '[]');
+          if (Array.isArray(parsed)) {
+            let changed = false;
+            const mapped = parsed.map((s: string) => {
+              const next = rewriteResourceScope(s, resourceType, oldName, newName);
+              if (next !== s) changed = true;
+              return next;
+            });
+            if (changed) {
+              const deduped = Array.from(new Set(mapped));
+              this.db.prepareSync('UPDATE _roles SET permissions = ?, updated = ? WHERE id = ?').run(JSON.stringify(deduped), now, r.id);
+            }
+          }
+        }
+      } catch {
+        // ignore if _roles not initialized
+      }
+      try {
+        const keyRows = this.db.prepareSync('SELECT id, scopes FROM _api_keys').all() as any[];
+        for (const r of keyRows || []) {
+          const parsed = JSON.parse(r.scopes || '[]');
+          if (Array.isArray(parsed)) {
+            let changed = false;
+            const mapped = parsed.map((s: string) => {
+              const next = rewriteResourceScope(s, resourceType, oldName, newName);
+              if (next !== s) changed = true;
+              return next;
+            });
+            if (changed) {
+              const deduped = Array.from(new Set(mapped));
+              this.db.prepareSync('UPDATE _api_keys SET scopes = ?, updated = ? WHERE id = ?').run(JSON.stringify(deduped), now, r.id);
+            }
+          }
+        }
+      } catch {
+        // ignore if _api_keys not initialized
+      }
       if (resourceType === 'collection') {
         try {
           this.db
@@ -644,6 +709,68 @@ export class AuthorizationService {
           'UPDATE _resource_access SET resourceName = ?, updated = ? WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)'
         )
         .run(newName, now, resourceType, oldName);
+      // Rewrite canonical scopes referencing oldName in _user_permissions, _roles, and _api_keys
+      // Each table is isolated in its own try/catch so a collision or uninitialized table never aborts the others.
+      try {
+        const upRows = (await this.db.prepare('SELECT id, permission FROM _user_permissions').all()) as any[];
+        for (const r of upRows || []) {
+          const next = rewriteResourceScope(String(r.permission || ''), resourceType, oldName, newName);
+          if (next !== r.permission) {
+            try {
+              await this.db.prepare('UPDATE _user_permissions SET permission = ? WHERE id = ?').run(next, r.id);
+            } catch {
+              // Unique collision: user already holds the target permission; remove redundant old row
+              try {
+                await this.db.prepare('DELETE FROM _user_permissions WHERE id = ?').run(r.id);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore if _user_permissions not initialized
+      }
+      try {
+        const roleRows = (await this.db.prepare('SELECT id, permissions FROM _roles').all()) as any[];
+        for (const r of roleRows || []) {
+          const parsed = JSON.parse(r.permissions || '[]');
+          if (Array.isArray(parsed)) {
+            let changed = false;
+            const mapped = parsed.map((s: string) => {
+              const next = rewriteResourceScope(s, resourceType, oldName, newName);
+              if (next !== s) changed = true;
+              return next;
+            });
+            if (changed) {
+              const deduped = Array.from(new Set(mapped));
+              await this.db.prepare('UPDATE _roles SET permissions = ?, updated = ? WHERE id = ?').run(JSON.stringify(deduped), now, r.id);
+            }
+          }
+        }
+      } catch {
+        // ignore if _roles not initialized
+      }
+      try {
+        const keyRows = (await this.db.prepare('SELECT id, scopes FROM _api_keys').all()) as any[];
+        for (const r of keyRows || []) {
+          const parsed = JSON.parse(r.scopes || '[]');
+          if (Array.isArray(parsed)) {
+            let changed = false;
+            const mapped = parsed.map((s: string) => {
+              const next = rewriteResourceScope(s, resourceType, oldName, newName);
+              if (next !== s) changed = true;
+              return next;
+            });
+            if (changed) {
+              const deduped = Array.from(new Set(mapped));
+              await this.db.prepare('UPDATE _api_keys SET scopes = ?, updated = ? WHERE id = ?').run(JSON.stringify(deduped), now, r.id);
+            }
+          }
+        }
+      } catch {
+        // ignore if _api_keys not initialized
+      }
       if (resourceType === 'collection') {
         try {
           await this.db
@@ -686,6 +813,7 @@ export class AuthorizationService {
       const enabled = Boolean(col.rlsEnabled && access?.enabled);
       const rules = access?.rules || [];
       entries.push({
+        resourceId: formatResourceId(this.appSlug, 'collection', col.name),
         resourceType: 'collection',
         resourceName: col.name,
         displayName: col.name,
@@ -695,6 +823,7 @@ export class AuthorizationService {
         availableScopes: getAvailableScopesForResource('collection', col.name, col.type !== 'view'),
         system: Boolean(access?.system || col.system),
         meta: {
+          id: col.id,
           collectionType: col.type,
           rlsEnabled: Boolean(col.rlsEnabled),
           systemCollection: Boolean(col.system),
@@ -711,6 +840,7 @@ export class AuthorizationService {
       const enabled = Boolean(access?.enabled);
       const rules = access?.rules || [];
       entries.push({
+        resourceId: formatResourceId(this.appSlug, 'function', name),
         resourceType: 'function',
         resourceName: name,
         displayName: name,
@@ -723,29 +853,30 @@ export class AuthorizationService {
       });
     }
 
-    // 3. Flows
-    const flowRows = await this.safeQueryRows('SELECT id, name, enabled, triggerType FROM _flows ORDER BY name ASC');
+    // 3. Flows (addressed by URL-safe slug; human name shown as displayName)
+    const flowRows = await this.safeQueryRows('SELECT id, name, slug, enabled, triggerType FROM _flows ORDER BY name ASC');
     for (const fl of flowRows) {
-      const name = String(fl.name || '').trim();
-      if (!name) continue;
-      const access = accessMap.get(this.makeCacheKey('flow', name));
+      const slug = String(fl.slug || fl.name || '').trim();
+      if (!slug) continue;
+      const access = accessMap.get(this.makeCacheKey('flow', slug));
       const enabled = Boolean(access?.enabled);
       const rules = access?.rules || [];
       entries.push({
+        resourceId: formatResourceId(this.appSlug, 'flow', slug),
         resourceType: 'flow',
-        resourceName: name,
-        displayName: name,
+        resourceName: slug,
+        displayName: String(fl.name || slug),
         enabled,
         rules,
-        canonicalScopes: enabled ? deriveScopesForRules('flow', name, rules) : [],
-        availableScopes: getAvailableScopesForResource('flow', name),
+        canonicalScopes: enabled ? deriveScopesForRules('flow', slug, rules) : [],
+        availableScopes: getAvailableScopesForResource('flow', slug),
         system: Boolean(access?.system),
-        meta: { id: fl.id, triggerType: fl.triggerType, flowEnabled: Boolean(fl.enabled) },
+        meta: { id: fl.id, slug, triggerType: fl.triggerType, flowEnabled: Boolean(fl.enabled) },
       });
     }
 
     // 4. Queues (exclude internal _system:* / isSystem queues)
-    const queueRows = await this.safeQueryRows('SELECT name, isSystem, targetFunction FROM _queues ORDER BY name ASC');
+    const queueRows = await this.safeQueryRows('SELECT id, name, isSystem, targetFunction FROM _queues ORDER BY name ASC');
     for (const q of queueRows) {
       const name = String(q.name || '').trim();
       if (!name || name.startsWith('_system:') || Boolean(q.isSystem)) continue;
@@ -753,6 +884,7 @@ export class AuthorizationService {
       const enabled = Boolean(access?.enabled);
       const rules = access?.rules || [];
       entries.push({
+        resourceId: formatResourceId(this.appSlug, 'queue', name),
         resourceType: 'queue',
         resourceName: name,
         displayName: name,
@@ -761,31 +893,34 @@ export class AuthorizationService {
         canonicalScopes: enabled ? deriveScopesForRules('queue', name, rules) : [],
         availableScopes: getAvailableScopesForResource('queue', name),
         system: Boolean(access?.system),
-        meta: { targetFunction: q.targetFunction || null },
+        meta: { id: q.id || null, targetFunction: q.targetFunction || null },
       });
     }
 
-    // 5. Cron Schedules
+    // 5. Cron Schedules (addressed by URL-safe slug; human name shown as displayName)
     const cronRows = await this.safeQueryRows(
-      'SELECT id, name, enabled, targetType, targetId FROM _cron_schedules ORDER BY name ASC'
+      'SELECT id, name, slug, enabled, targetType, targetId FROM _cron_schedules ORDER BY name ASC'
     );
     for (const cr of cronRows) {
-      const id = String(cr.id || '').trim();
-      if (!id) continue;
-      const access = accessMap.get(this.makeCacheKey('cron', id));
+      const slug = String(cr.slug || cr.id || '').trim();
+      if (!slug) continue;
+      const access = accessMap.get(this.makeCacheKey('cron', slug));
       const enabled = Boolean(access?.enabled);
       const rules = access?.rules || [];
       entries.push({
+        resourceId: formatResourceId(this.appSlug, 'cron', slug),
         resourceType: 'cron',
-        resourceName: id,
-        displayName: cr.name ? `${cr.name}` : id,
+        resourceName: slug,
+        displayName: cr.name ? `${cr.name}` : slug,
         enabled,
         rules,
-        canonicalScopes: enabled ? deriveScopesForRules('cron', id, rules) : [],
-        availableScopes: getAvailableScopesForResource('cron', id),
+        canonicalScopes: enabled ? deriveScopesForRules('cron', slug, rules) : [],
+        availableScopes: getAvailableScopesForResource('cron', slug),
         system: Boolean(access?.system),
         meta: {
-          scheduleName: cr.name || id,
+          id: cr.id,
+          slug,
+          scheduleName: cr.name || slug,
           targetType: cr.targetType,
           targetId: cr.targetId,
           scheduleEnabled: Boolean(cr.enabled),
@@ -798,6 +933,7 @@ export class AuthorizationService {
     const appEnabled = Boolean(appAccess?.enabled);
     const appRules = appAccess?.rules || [];
     entries.push({
+      resourceId: formatResourceId(this.appSlug, 'app', '*'),
       resourceType: 'app',
       resourceName: '*',
       displayName: 'App Admin',
@@ -816,7 +952,7 @@ export class AuthorizationService {
       if (filter?.search) {
         const q = filter.search.trim().toLowerCase();
         if (q) {
-          const hay = `${entry.resourceType} ${entry.resourceName} ${entry.displayName} ${entry.canonicalScopes.join(' ')}`.toLowerCase();
+          const hay = `${entry.resourceId} ${entry.resourceType} ${entry.resourceName} ${entry.displayName} ${entry.canonicalScopes.join(' ')}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
       }
@@ -837,6 +973,7 @@ export class AuthorizationService {
       }
       if (entry.enabled && entry.canonicalScopes.length > 0) {
         resources.push({
+          resourceId: entry.resourceId,
           resourceType: entry.resourceType,
           resourceName: entry.resourceName,
           displayName: entry.displayName,
@@ -878,7 +1015,7 @@ export class AuthorizationService {
       if (!p) continue;
       if (!isValidCanonicalScopeString(p)) {
         throw new AppError(
-          `Invalid canonical permission '${p}'. Expected format like 'collections:deals:list', 'collections:deals:list:own', 'functions:my-fn:invoke', or 'app:admin'.`,
+          `Invalid canonical permission '${p}'. Expected format like 'collection:deals:list', 'collection:deals:list:own', 'function:my-fn:invoke', 'flow:checkout:execute', 'cron:daily-sync:trigger', or 'app:admin'.`,
           400
         );
       }
@@ -979,7 +1116,7 @@ export class AuthorizationService {
       dto.description !== undefined && dto.description !== null && String(dto.description).trim().length > 0
         ? String(dto.description).trim()
         : null;
-    const id = `role_${crypto.randomBytes(8).toString('hex')}`;
+    const id = generateId('rol');
     const now = new Date().toISOString();
 
     await this.db
@@ -1136,7 +1273,7 @@ export class AuthorizationService {
           .prepare('DELETE FROM _user_roles WHERE LOWER(collection) = LOWER(?) AND recordId = ?')
           .run(col.name, cleanId);
         for (const role of resolvedRoles) {
-          const id = `ur_${crypto.randomBytes(8).toString('hex')}`;
+          const id = generateId('uro');
           await this.db
             .prepare(
               'INSERT INTO _user_roles (id, collection, recordId, roleId, created) VALUES (?, ?, ?, ?, ?)'
@@ -1150,7 +1287,7 @@ export class AuthorizationService {
           .prepare('DELETE FROM _user_permissions WHERE LOWER(collection) = LOWER(?) AND recordId = ?')
           .run(col.name, cleanId);
         for (const perm of cleanPerms) {
-          const id = `up_${crypto.randomBytes(8).toString('hex')}`;
+          const id = generateId('upr');
           await this.db
             .prepare(
               'INSERT INTO _user_permissions (id, collection, recordId, permission, created) VALUES (?, ?, ?, ?, ?)'

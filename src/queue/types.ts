@@ -1,7 +1,9 @@
 export type QueueMessageStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'dead_letter';
 
 export interface QueueConfig {
+  id: string;
   name: string;
+  resourceId?: string;
   concurrency: number;
   visibilityTimeoutSeconds: number;
   /** Max retry attempts before moving to DLQ. 0 means infinite retries (never auto-DLQ). */

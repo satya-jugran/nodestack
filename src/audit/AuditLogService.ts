@@ -1,6 +1,6 @@
-import * as crypto from 'crypto';
 import { DatabaseService } from '../database/DatabaseService';
 import { RecordAfterEventContext } from '../core/events/types';
+import { generateId } from '../core/id';
 
 export interface AuditFieldDiff {
   old: any;
@@ -161,7 +161,7 @@ export class AuditLogService {
         return;
       }
 
-      const id = `audit_${crypto.randomBytes(8).toString('hex')}`;
+      const id = generateId('aud');
       const now = new Date().toISOString();
 
       const authObj = ctx.auth as any;

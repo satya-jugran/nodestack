@@ -436,8 +436,44 @@ export class AuthMiddleware {
       }
 
       const authz = this.getAuthorizationService(req);
-      const resourceName =
+      let resourceName =
         (resourceNameParam ? String((req.params as any)?.[resourceNameParam] || '').trim() : '') || '*';
+
+      // Normalize ID-or-slug route parameters to the canonical resource key used in _resource_access
+      if (resourceName !== '*') {
+        if (resourceType === 'cron' && (req as any)?.appScope?.cron) {
+          try {
+            const sched = await (req as any).appScope.cron.getSchedule(resourceName);
+            if (sched?.slug) {
+              resourceName = sched.slug;
+            }
+          } catch {
+            // Fall through with original param so unauthorized callers get uniform 401/403
+          }
+        } else if (resourceType === 'queue' && (req as any)?.appScope?.queue) {
+          try {
+            const q = await (req as any).appScope.queue.getQueue(resourceName);
+            if (q?.name) {
+              if (q.isSystem || q.name.startsWith('_system:')) {
+                return reply.status(403).send({
+                  statusCode: 403,
+                  message: `Cannot access reserved system queue '${resourceName}'`,
+                  error: 'Forbidden',
+                });
+              }
+              resourceName = q.name;
+            } else if (resourceName.startsWith('_system:')) {
+              return reply.status(403).send({
+                statusCode: 403,
+                message: `Cannot access reserved system queue '${resourceName}'`,
+                error: 'Forbidden',
+              });
+            }
+          } catch {
+            // Fall through
+          }
+        }
+      }
 
       if (!authz) {
         return reply.status(req.auth ? 403 : 401).send({

@@ -51,6 +51,24 @@ if (typeof window !== 'undefined') {
   window.cronState = cronState;
 }
 
+function previewCronSlug(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return '';
+  const normalized = input
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '');
+  let slug = normalized;
+  if (!slug) {
+    slug = 'cron';
+  } else if (!/^[a-z]/.test(slug)) {
+    slug = `cron-${slug}`;
+  }
+  return slug.slice(0, 63).replace(/[-_]+$/g, '') || 'cron';
+}
+
 function getCronApiPrefix() {
   const slug = typeof getActiveAppSlug === 'function' ? getActiveAppSlug() : 'default';
   return slug && slug !== 'default' ? `/api/apps/${encodeURIComponent(slug)}/cron` : '/api/cron';
@@ -1169,7 +1187,7 @@ function renderScheduleDrawer() {
             <div style="display: flex; gap: 12px; align-items: flex-end;">
               <div style="flex: 1;">
                 <label for="sched-input-name" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Schedule Name *</label>
-                <input type="text" id="sched-input-name" class="input" required value="${escapeHtml(s.name)}" placeholder="e.g. Daily Metrics Aggregation" style="width: 100%;">
+                <input type="text" id="sched-input-name" class="input" required value="${escapeHtml(s.name)}" placeholder="e.g. Daily Metrics Aggregation" style="width: 100%;" oninput="const sl=document.getElementById('sched-input-slug'); if(sl && !sl.dataset.edited) { const p=previewCronSlug(this.value); sl.placeholder=p ? ('Auto: ' + p) : 'e.g. daily-metrics-aggregation'; }">
               </div>
               <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
                 <label class="switch">
@@ -1178,6 +1196,10 @@ function renderScheduleDrawer() {
                 </label>
                 <span style="font-size: 12px; font-weight: 500;">Enabled</span>
               </div>
+            </div>
+            <div style="margin-top: 10px;">
+              <label for="sched-input-slug" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Slug <span style="font-weight: 400; color: var(--text-muted);">(URL &amp; scope identifier, optional)</span></label>
+              <input type="text" id="sched-input-slug" class="input" value="${escapeHtml(isEdit ? (s.slug || '') : '')}" data-edited="" data-original-slug="${escapeHtml(isEdit ? (s.slug || '') : '')}" placeholder="${escapeHtml(isEdit && s.slug ? s.slug : 'e.g. daily-metrics-aggregation')}" style="width: 100%; font-family: monospace;" oninput="this.dataset.edited = this.value.trim() ? '1' : '';">
             </div>
           </div>
 
@@ -1542,8 +1564,19 @@ async function handleSaveSchedule(e) {
     enabledEl.checked = false;
   }
 
+  const isEdit = Boolean(cronState.activeScheduleForEdit);
+  const slugEl = document.getElementById('sched-input-slug');
+  const rawSlugVal = slugEl ? slugEl.value.trim() : '';
+  const originalSlug = slugEl ? (slugEl.dataset.originalSlug || '') : '';
+  const shouldSendSlug = Boolean(
+    slugEl &&
+    slugEl.dataset.edited === '1' &&
+    rawSlugVal &&
+    (!isEdit || rawSlugVal !== originalSlug)
+  );
   const dto = {
     name: nameEl.value.trim(),
+    ...(shouldSendSlug ? { slug: rawSlugVal } : {}),
     targetType: targetTypeEl.value,
     targetId: targetIdEl.value.trim(),
     cronExpression: exprEl.value.trim(),
@@ -1558,7 +1591,6 @@ async function handleSaveSchedule(e) {
   };
 
   try {
-    const isEdit = Boolean(cronState.activeScheduleForEdit);
     const apiPrefix = getCronApiPrefix();
     const url = isEdit
       ? `${apiPrefix}/schedules/${encodeURIComponent(cronState.activeScheduleForEdit.id)}`

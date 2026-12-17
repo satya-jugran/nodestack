@@ -3,6 +3,7 @@ import { DatabaseService } from '../database/DatabaseService';
 import { EventBus } from '../core/events/EventBus';
 import { RecordAfterEventContext } from '../core/events/types';
 import { AppError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
 import { timingSafeEqualStrings } from '../core/crypto/secret';
 import { SsrfGuard, SsrfGuardError } from '../functions/security/SsrfGuard';
 
@@ -263,7 +264,7 @@ export class WebhookService {
     }
 
     const action = data.action ? data.action.trim() : event !== '*' ? event : '*';
-    const id = `whk_${crypto.randomBytes(6).toString('hex')}`;
+    const id = generateId('whk');
     const now = new Date().toISOString();
 
     let normalizedHeaders: Record<string, string> = {};
@@ -598,7 +599,7 @@ export class WebhookService {
     payload: any,
     attempt = 1
   ): Promise<WebhookDeliveryLog> {
-    const deliveryId = `whd_${crypto.randomBytes(8).toString('hex')}`;
+    const deliveryId = generateId('whd');
     const timestamp = new Date().toISOString();
     const eventName = payload?.event || 'custom';
     const collectionName = payload?.collection || (payload?.event?.includes('.') ? payload.event.split('.')[0] : 'default');

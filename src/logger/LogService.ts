@@ -5,6 +5,7 @@ import { ConfigService } from '../core/config/ConfigService';
 import { LogRetentionService } from './LogRetentionService';
 import { ScopedLogger } from './ScopedLogger';
 import { getLogContext } from './LogContext';
+import { generateId } from '../core/id';
 import {
   LOG_LEVEL_WEIGHT,
   LogCategory,
@@ -299,7 +300,7 @@ export class LogService {
         }
       }
 
-      const id = entry.id || `log_${crypto.randomBytes(6).toString('hex')}`;
+      const id = entry.id || generateId('log');
       const now = entry.created || new Date().toISOString();
 
       let message = entry.message !== undefined && entry.message !== null ? String(entry.message) : null;
@@ -761,7 +762,7 @@ export class LogService {
   }
 
   public subscribeTail(filter: LogLiveTailFilter, listener: (entry: StoredLogEntry) => void): () => void {
-    const id = `tail_${crypto.randomBytes(6).toString('hex')}`;
+    const id = generateId('cli');
     this.tailSubscribers.set(id, { id, filter: { ...filter }, listener });
     return () => {
       this.tailSubscribers.delete(id);

@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import { IDatabaseDriver } from '../drivers/IDatabaseDriver';
 import { DatabaseConfig, DriverRegistry } from '../drivers/DriverRegistry';
 import { ConfigService } from '../../core/config/ConfigService';
+import { generateId } from '../../core/id';
 import { NodeSqliteDriver } from '../drivers/NodeSqliteDriver';
 
 export interface ReplicaTestResult {
@@ -219,7 +220,7 @@ export class DatabaseConfigService {
       config.appsDir = this.config.appsDir;
     }
 
-    const id = config.id || `dbcfg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const id = config.id || generateId('dbc');
     const now = new Date().toISOString();
     const { encryptedConfig, iv, authTag } = this.encryptConfig(config);
 

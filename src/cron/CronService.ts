@@ -15,7 +15,9 @@ import {
 } from './types';
 import { FunctionConfig, FunctionCronContext } from '../functions/types';
 import { FlowConfig } from '../flows/types';
-import { AppError, NotFoundError, ValidationError } from '../core/errors/AppError';
+import { AppError, ConflictError, NotFoundError, ValidationError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
+import { formatResourceId, slugifyResourceName, validateResourceKey } from '../core/resourceId';
 import type { AuthorizationService } from '../authz/AuthorizationService';
 
 export interface CronServiceOptions {
@@ -24,6 +26,8 @@ export interface CronServiceOptions {
   functionService?: any;
   flowService?: any;
   snapshotService?: any;
+  authorizationService?: AuthorizationService;
+  appSlug?: string;
 }
 
 export class CronService {
@@ -35,6 +39,7 @@ export class CronService {
   private snapshotService?: any;
   private logService?: any;
   private authzService?: AuthorizationService;
+  private appSlug: string;
 
   private isDisposed = false;
   private isStarted = false;
@@ -42,7 +47,7 @@ export class CronService {
   private loopTimer: NodeJS.Timeout | null = null;
   private isTicking = false;
   private activeRenewals = new Map<string, NodeJS.Timeout>();
-  private readonly instanceId: string = randomUUID();
+  private readonly instanceId: string = generateId('trc');
   private startPromise: Promise<void> | null = null;
   private ensureTablesPromise: Promise<void> | null = null;
 
@@ -53,6 +58,8 @@ export class CronService {
     this.functionService = options.functionService;
     this.flowService = options.flowService;
     this.snapshotService = options.snapshotService;
+    this.authzService = options.authorizationService;
+    this.appSlug = options.appSlug || 'default';
   }
 
   public setFunctionService(svc: any): void {
@@ -210,6 +217,7 @@ export class CronService {
           `
           id ${pk} PRIMARY KEY,
           name ${txt} NOT NULL,
+          slug ${pk} UNIQUE,
           targetType ${idx} NOT NULL,
           targetId ${idx} NOT NULL,
           cronExpression ${txt} NOT NULL,
@@ -270,6 +278,10 @@ export class CronService {
             await this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${colDef}`);
           } catch {}
         };
+        await tryAddColumn('_cron_schedules', `slug ${pk}`);
+        try {
+          await this.db.exec(dialect.createIndexIfNotExists('idx_cron_slug', '_cron_schedules', 'slug', true));
+        } catch {}
         await tryAddColumn('_cron_schedules', `maxRetries ${num} NOT NULL DEFAULT 0`);
         await tryAddColumn('_cron_schedules', `autoPauseAfterFailures ${num} NOT NULL DEFAULT 0`);
         await tryAddColumn('_cron_schedules', `consecutiveFailures ${num} NOT NULL DEFAULT 0`);
@@ -372,7 +384,8 @@ export class CronService {
       }
     }
 
-    const id = dto.id || randomUUID();
+    const id = dto.id || generateId('crn');
+    const slug = await this.resolveUniqueSlug(dto.slug, dto.name);
     const enabled = dto.enabled !== false;
     const isSystemBound = dto.isSystemBound ? 1 : 0;
 
@@ -393,13 +406,14 @@ export class CronService {
 
     await this.db.run(
       `INSERT INTO _cron_schedules (
-        id, name, targetType, targetId, cronExpression, timezone, missedRunPolicy,
+        id, name, slug, targetType, targetId, cronExpression, timezone, missedRunPolicy,
         payload, isSystemBound, enabled, nextRunAt, lastRunAt, lastStatus, lastError,
         leaseOwner, leaseExpiresAt, claimToken, maxRetries, autoPauseAfterFailures,
         consecutiveFailures, expiresAt, keepLast, created, updated
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, 0, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, 0, ?, ?, ?, ?)`,
       id,
       dto.name.trim(),
+      slug,
       dto.targetType,
       dto.targetId.trim(),
       dto.cronExpression.trim(),
@@ -426,11 +440,43 @@ export class CronService {
     return created;
   }
 
-  public async getSchedule(id: string): Promise<CronSchedule | null> {
+  private async resolveUniqueSlug(explicitSlug: string | undefined, fallbackName: string, excludeId?: string): Promise<string> {
+    if (explicitSlug !== undefined && explicitSlug !== null && String(explicitSlug).trim() !== '') {
+      const validated = validateResourceKey(explicitSlug, 'Cron schedule slug');
+      const existing = await this.db.get<any>(
+        'SELECT id FROM _cron_schedules WHERE LOWER(slug) = LOWER(?)',
+        validated
+      );
+      if (existing && existing.id !== excludeId) {
+        throw new ConflictError(`Cron schedule with slug '${validated}' already exists`);
+      }
+      return validated;
+    }
+
+    const base = slugifyResourceName(fallbackName, 'cron');
+    let candidate = base;
+    let suffix = 2;
+    while (true) {
+      const existing = await this.db.get<any>(
+        'SELECT id FROM _cron_schedules WHERE LOWER(slug) = LOWER(?)',
+        candidate
+      );
+      if (!existing || existing.id === excludeId) {
+        return candidate;
+      }
+      candidate = `${base.slice(0, 58)}-${suffix++}`;
+    }
+  }
+
+  public async getSchedule(idOrSlug: string): Promise<CronSchedule | null> {
     if (!this.tablesEnsured && this.isDbAvailable()) {
       await this.ensureTables();
     }
-    const row = await this.db.get<any>('SELECT * FROM _cron_schedules WHERE id = ?', id);
+    const row = await this.db.get<any>(
+      'SELECT * FROM _cron_schedules WHERE id = ? OR LOWER(slug) = LOWER(?)',
+      idOrSlug,
+      idOrSlug
+    );
     return row ? this.mapRowToSchedule(row) : null;
   }
 
@@ -473,6 +519,11 @@ export class CronService {
     if (!name) {
       throw new ValidationError('Schedule name cannot be empty');
     }
+
+    const slug =
+      dto.slug !== undefined
+        ? await this.resolveUniqueSlug(dto.slug, name, existing.id)
+        : existing.slug;
 
     if (dto.targetType !== undefined) {
       if (!dto.targetType || !['function', 'flow', 'snapshot'].includes(dto.targetType)) {
@@ -587,7 +638,7 @@ export class CronService {
 
     await this.db.run(
       `UPDATE _cron_schedules SET
-        name = ?, targetType = ?, targetId = ?, cronExpression = ?, timezone = ?,
+        name = ?, slug = ?, targetType = ?, targetId = ?, cronExpression = ?, timezone = ?,
         missedRunPolicy = ?, payload = ?, enabled = ?, nextRunAt = ?,
         maxRetries = ?, autoPauseAfterFailures = ?, consecutiveFailures = ?,
         expiresAt = ?, keepLast = ?, updated = ?,
@@ -596,6 +647,7 @@ export class CronService {
         claimToken = CASE WHEN ? = 0 THEN NULL ELSE claimToken END
       WHERE id = ?`,
       name,
+      slug,
       targetType,
       targetId,
       cronExpr,
@@ -613,8 +665,12 @@ export class CronService {
       enabled ? 1 : 0,
       enabled ? 1 : 0,
       enabled ? 1 : 0,
-      id
+      existing.id
     );
+
+    if (slug !== existing.slug && this.authzService) {
+      await this.authzService.renameResourceAccess('cron', existing.slug, slug);
+    }
 
     // Bidirectional sync for system-bound inline schedules:
     if (existing.isSystemBound) {
@@ -655,21 +711,25 @@ export class CronService {
 
     this.scheduleNextWake();
 
-    const updated = await this.getSchedule(id);
+    const updated = await this.getSchedule(existing.id);
     return updated!;
   }
 
-  public async deleteSchedule(id: string, actor?: any): Promise<boolean> {
-    const row = await this.db.get<any>('SELECT * FROM _cron_schedules WHERE id = ?', id);
+  public async deleteSchedule(idOrSlug: string, actor?: any): Promise<boolean> {
+    const row = await this.db.get<any>(
+      'SELECT * FROM _cron_schedules WHERE id = ? OR LOWER(slug) = LOWER(?)',
+      idOrSlug,
+      idOrSlug
+    );
     if (!row) {
       return false;
     }
-    const deleted = await this.finishDeleteSchedule(id, row);
+    const deleted = await this.finishDeleteSchedule(row.id, row);
     if (deleted && this.authzService) {
-      await this.authzService.deleteResourceAccess('cron', id);
-      if (row.name && row.name !== id) {
-        await this.authzService.deleteResourceAccess('cron', row.name);
+      if (row.slug) {
+        await this.authzService.deleteResourceAccess('cron', row.slug);
       }
+      await this.authzService.deleteResourceAccess('cron', row.id);
     }
     return deleted;
   }
@@ -732,13 +792,15 @@ export class CronService {
       }
       const nowIso = now.toISOString();
 
+      const fnSlug = await this.resolveUniqueSlug(undefined, `fn-${fn.name}`, scheduleId);
       if (existing) {
         await this.db.run(
           `UPDATE _cron_schedules SET
-            name = ?, cronExpression = ?, timezone = ?, missedRunPolicy = ?,
+            name = ?, slug = ?, cronExpression = ?, timezone = ?, missedRunPolicy = ?,
             payload = ?, enabled = 1, nextRunAt = ?, updated = ?
            WHERE id = ?`,
           `Function: ${fn.name}`,
+          fnSlug,
           fn.cronSchedule.trim(),
           tz,
           missedPolicy,
@@ -747,15 +809,19 @@ export class CronService {
           nowIso,
           scheduleId
         );
+        if (existing.slug && fnSlug !== existing.slug && this.authzService) {
+          await this.authzService.renameResourceAccess('cron', existing.slug, fnSlug);
+        }
       } else {
         await this.db.run(
           `INSERT INTO _cron_schedules (
-            id, name, targetType, targetId, cronExpression, timezone, missedRunPolicy,
+            id, name, slug, targetType, targetId, cronExpression, timezone, missedRunPolicy,
             payload, isSystemBound, enabled, nextRunAt, lastRunAt, lastStatus, lastError,
             leaseOwner, leaseExpiresAt, claimToken, created, updated
-          ) VALUES (?, ?, 'function', ?, ?, ?, ?, ?, 1, 1, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
+          ) VALUES (?, ?, ?, 'function', ?, ?, ?, ?, ?, 1, 1, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
           scheduleId,
           `Function: ${fn.name}`,
+          fnSlug,
           fn.id,
           fn.cronSchedule.trim(),
           tz,
@@ -802,13 +868,15 @@ export class CronService {
       }
       const nowIso = now.toISOString();
 
+      const flowSlug = await this.resolveUniqueSlug(undefined, `flow-${flow.slug || flow.name}`, scheduleId);
       if (existing) {
         await this.db.run(
           `UPDATE _cron_schedules SET
-            name = ?, cronExpression = ?, timezone = ?, missedRunPolicy = ?,
+            name = ?, slug = ?, cronExpression = ?, timezone = ?, missedRunPolicy = ?,
             payload = ?, enabled = 1, nextRunAt = ?, updated = ?
            WHERE id = ?`,
           `Flow: ${flow.name}`,
+          flowSlug,
           flow.cronSchedule.trim(),
           tz,
           missedPolicy,
@@ -817,15 +885,19 @@ export class CronService {
           nowIso,
           scheduleId
         );
+        if (existing.slug && flowSlug !== existing.slug && this.authzService) {
+          await this.authzService.renameResourceAccess('cron', existing.slug, flowSlug);
+        }
       } else {
         await this.db.run(
           `INSERT INTO _cron_schedules (
-            id, name, targetType, targetId, cronExpression, timezone, missedRunPolicy,
+            id, name, slug, targetType, targetId, cronExpression, timezone, missedRunPolicy,
             payload, isSystemBound, enabled, nextRunAt, lastRunAt, lastStatus, lastError,
             leaseOwner, leaseExpiresAt, claimToken, created, updated
-          ) VALUES (?, ?, 'flow', ?, ?, ?, ?, ?, 1, 1, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
+          ) VALUES (?, ?, ?, 'flow', ?, ?, ?, ?, ?, 1, 1, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
           scheduleId,
           `Flow: ${flow.name}`,
+          flowSlug,
           flow.id,
           flow.cronSchedule.trim(),
           tz,
@@ -859,13 +931,13 @@ export class CronService {
   // Immediate Trigger & Run History
   // ==========================================
 
-  public async triggerSchedule(id: string, actor?: any): Promise<CronRunLog> {
-    const schedule = await this.getSchedule(id);
+  public async triggerSchedule(idOrSlug: string, actor?: any): Promise<CronRunLog> {
+    const schedule = await this.getSchedule(idOrSlug);
     if (!schedule) {
-      throw new NotFoundError(`Schedule '${id}' not found`);
+      throw new NotFoundError(`Schedule '${idOrSlug}' not found`);
     }
 
-    const runId = randomUUID();
+    const runId = generateId('crr');
     const scheduledAt = new Date();
     return await this.executeTarget(schedule, scheduledAt, false, runId, true);
   }
@@ -887,8 +959,9 @@ export class CronService {
     const params: any[] = [];
 
     if (options.scheduleId) {
+      const resolved = await this.getSchedule(options.scheduleId);
       whereSql += ' AND scheduleId = ?';
-      params.push(options.scheduleId);
+      params.push(resolved ? resolved.id : options.scheduleId);
     }
     if (options.targetType) {
       whereSql += ' AND targetType = ?';
@@ -912,7 +985,8 @@ export class CronService {
   public async clearRuns(scheduleId?: string): Promise<number> {
     let res: any;
     if (scheduleId) {
-      res = await this.db.run('DELETE FROM _cron_runs WHERE scheduleId = ?', scheduleId);
+      const resolved = await this.getSchedule(scheduleId);
+      res = await this.db.run('DELETE FROM _cron_runs WHERE scheduleId = ?', resolved ? resolved.id : scheduleId);
     } else {
       res = await this.db.run('DELETE FROM _cron_runs');
     }
@@ -1182,7 +1256,7 @@ export class CronService {
       if (diffMs > 60_000) {
         if (schedule.missedRunPolicy === 'skip') {
           // Record skipped run log
-          const runId = randomUUID();
+          const runId = generateId('crr');
           await this.db.run(
             `INSERT INTO _cron_runs (
               id, scheduleId, scheduleName, targetType, targetId, scheduledAt, startedAt,
@@ -1256,7 +1330,7 @@ export class CronService {
     claimToken: string,
     isManual = false
   ): Promise<CronRunLog> {
-    const runId = randomUUID();
+    const runId = generateId('crr');
     const startedAt = new Date();
     const startedAtIso = startedAt.toISOString();
     const scheduledAtIso = scheduledAt.toISOString();
@@ -1582,9 +1656,12 @@ export class CronService {
       }
     }
 
+    const slug = row.slug ? String(row.slug) : slugifyResourceName(String(row.name || row.id), 'cron');
     return {
       id: String(row.id),
       name: String(row.name),
+      slug,
+      resourceId: formatResourceId(this.appSlug, 'cron', slug),
       targetType: row.targetType as CronTargetType,
       targetId: String(row.targetId),
       cronExpression: String(row.cronExpression),

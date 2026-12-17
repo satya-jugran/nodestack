@@ -2162,7 +2162,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
         name: 'CI Worker',
         description: 'Automated worker',
         role: 'service',
-        scopes: ['app:admin', 'collections:orders:*:own', 'collections:orders:list'],
+        scopes: ['app:admin', 'collection:orders:*:own', 'collection:orders:list'],
         allowedIps: [],
       },
     ];
@@ -2172,7 +2172,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     const extraInput = doc.getElementById('apikey-extra-scopes') as HTMLInputElement;
     expect(extraInput).not.toBeNull();
     expect(extraInput.value).toContain('app:admin');
-    expect(extraInput.value).toContain('collections:orders:*:own');
+    expect(extraInput.value).toContain('collection:orders:*:own');
 
     // Save without changing anything else and verify scopes are preserved in PATCH body
     await win.handleSaveApiKey({ preventDefault: () => {} });
@@ -2180,7 +2180,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     expect(patchCall).toBeDefined();
     const sentBody = JSON.parse(patchCall!.opts.body);
     expect(sentBody.scopes).toEqual(
-      expect.arrayContaining(['app:admin', 'collections:orders:*:own', 'collections:orders:list'])
+      expect.arrayContaining(['app:admin', 'collection:orders:*:own', 'collection:orders:list'])
     );
   });
 
@@ -2205,7 +2205,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
         displayName: 'orders',
         enabled: true,
         rules: [{ id: 'r1', subject: 'permissioned', actions: ['list'], rowScope: 'all' }],
-        canonicalScopes: ['collections:orders:list'],
+        canonicalScopes: ['collection:orders:list'],
       },
       {
         resourceType: 'flow',
@@ -2213,7 +2213,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
         displayName: "Customer's Checkout",
         enabled: false,
         rules: [],
-        canonicalScopes: ['flows:Customer\'s_Checkout:execute'],
+        canonicalScopes: ['flow:Customer\'s_Checkout:execute'],
       },
       {
         resourceType: 'flow',
@@ -2289,7 +2289,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
             condition: 'owner = @request.auth.identityId',
           },
         ],
-        canonicalScopes: ['collections:orders:list:own'],
+        canonicalScopes: ['collection:orders:list:own'],
       },
     ];
 
@@ -2318,7 +2318,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
         displayName: 'orders',
         enabled: true,
         rules: [{ id: 'r1', subject: 'permissioned', actions: ['list'], rowScope: 'all' }],
-        canonicalScopes: ['collections:orders:list'],
+        canonicalScopes: ['collection:orders:list'],
       },
     ];
     win.api = vi.fn().mockImplementation(async (url: string, opts?: any) => {
@@ -2337,7 +2337,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     win.openAccessSimulatorDrawer();
     expect(doc.getElementById('sim-drawer-panel')).not.toBeNull();
 
-    win.onSimFieldChange('scopes', 'collections:orders:list');
+    win.onSimFieldChange('scopes', 'collection:orders:list');
     await win.runPolicySimulation();
 
     const panel = doc.getElementById('sim-drawer-panel') as HTMLElement;
@@ -2367,7 +2367,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
               id: 'role_ed',
               name: 'Editor',
               description: 'Can manage orders',
-              permissions: ['collections:orders:list'],
+              permissions: ['collection:orders:list'],
               userCount: 1,
             },
           ],
@@ -2375,19 +2375,19 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
       }
       if (url.endsWith('/permissions') && method === 'GET') {
         return {
-          scopes: ['collections:orders:list', 'collections:orders:create'],
+          scopes: ['collection:orders:list', 'collection:orders:create'],
           resources: [
             {
               resourceType: 'collection',
               resourceName: 'orders',
               displayName: 'orders',
-              scopes: ['collections:orders:list', 'collections:orders:create'],
+              scopes: ['collection:orders:list', 'collection:orders:create'],
             },
           ],
         };
       }
       if (url.endsWith('/roles') && method === 'POST') {
-        return { id: 'role_new', name: 'Auditor', permissions: ['collections:orders:list'] };
+        return { id: 'role_new', name: 'Auditor', permissions: ['collection:orders:list'] };
       }
       if (url.includes('/roles/role_ed') && method === 'DELETE') {
         return {};
@@ -2401,7 +2401,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     await win.openRoleDrawer(null);
     expect(doc.getElementById('role-drawer-panel')).not.toBeNull();
     (doc.getElementById('role-drawer-name') as HTMLInputElement).value = 'Auditor';
-    win.toggleRolePermScope('collections:orders:list', true);
+    win.toggleRolePermScope('collection:orders:list', true);
     await win.saveRoleDrawer({ preventDefault: () => {} });
     expect(apiLog.some((c) => c.method === 'POST' && c.url.endsWith('/roles') && c.body.name === 'Auditor')).toBe(true);
 
@@ -2432,11 +2432,11 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     win.openUserAccessDrawer('users', { id: 'u_b', email: 'bob@example.com' });
 
     // Resolve User B first, then stale User A later
-    resolveUserB({ permissions: ['collections:orders:create'], roleIds: [] });
+    resolveUserB({ permissions: ['collection:orders:create'], roleIds: [] });
     await new Promise((r) => setTimeout(r, 10));
     expect(doc.getElementById('user-access-drawer-title')?.textContent?.trim()).toBe('bob@example.com');
 
-    resolveUserA({ permissions: ['collections:orders:delete'], roleIds: [] });
+    resolveUserA({ permissions: ['collection:orders:delete'], roleIds: [] });
     await new Promise((r) => setTimeout(r, 10));
 
     // Drawer must still show Bob (not overwritten by stale Alice response)
@@ -2474,5 +2474,145 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
       (b as HTMLElement).textContent?.trim()
     );
     expect(rowButtons).not.toContain('Access');
+  });
+});
+
+describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
+  function loadScriptIntoDom(dom: JSDOM, relPath: string) {
+    const code = fs.readFileSync(path.join(__dirname, '../src/admin/ui/js', relPath), 'utf8');
+    dom.window.eval(code);
+  }
+
+  it('omits unedited Flow slug on submit (even for digit-leading names) and sends slug only when edited', async () => {
+    const dom = new JSDOM('<!DOCTYPE html><html><body><div id="modal-root"></div></body></html>', {
+      runScripts: 'dangerously',
+      url: 'http://localhost:8090/_/',
+    });
+    const win = dom.window as any;
+    const doc = win.document;
+
+    win.escapeHtml = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    win.toast = vi.fn();
+    win.getActiveAppSlug = () => 'default';
+    win.loadFlows = vi.fn().mockResolvedValue(undefined);
+    win.openFlowBuilder = vi.fn();
+    win.openFlowDesigner = vi.fn();
+    win.closeFlowModal = vi.fn();
+    const apiCalls: Array<{ url: string; opts: any }> = [];
+    win.api = vi.fn().mockImplementation(async (url: string, opts: any) => {
+      apiCalls.push({ url, opts });
+      return { id: 'flw_01test', slug: 'flow-2026-daily-report', name: opts?.body?.name || 'Test' };
+    });
+
+    loadScriptIntoDom(dom, 'flows.js');
+    win.openCreateFlowModal();
+
+    const nameInput = doc.getElementById('new-flow-name') as HTMLInputElement;
+    const slugInput = doc.getElementById('new-flow-slug') as HTMLInputElement;
+
+    // 1. Type digit-leading name without editing slug
+    nameInput.value = '2026 Daily Report';
+    nameInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+
+    expect(slugInput.value).toBe('');
+    expect(slugInput.placeholder).toBe('Auto: flow-2026-daily-report');
+
+    await win.handleCreateFlowSubmit({ preventDefault: () => {} });
+    const flowPosts1 = apiCalls.filter((c) => c.opts?.method === 'POST' && c.url.includes('/flows'));
+    expect(flowPosts1.length).toBe(1);
+    const body1 = typeof flowPosts1[0].opts.body === 'string' ? JSON.parse(flowPosts1[0].opts.body) : flowPosts1[0].opts.body;
+    expect(body1.name).toBe('2026 Daily Report');
+    expect('slug' in body1).toBe(false);
+
+    // 2. Re-open modal and manually edit slug -> included in payload
+    win.openCreateFlowModal();
+    const nameInput2 = doc.getElementById('new-flow-name') as HTMLInputElement;
+    const slugInput2 = doc.getElementById('new-flow-slug') as HTMLInputElement;
+    nameInput2.value = '2026 Daily Report';
+    slugInput2.value = 'custom-report';
+    slugInput2.dispatchEvent(new win.Event('input', { bubbles: true }));
+    expect(slugInput2.dataset.edited).toBe('1');
+
+    await win.handleCreateFlowSubmit({ preventDefault: () => {} });
+    const flowPosts2 = apiCalls.filter((c) => c.opts?.method === 'POST' && c.url.includes('/flows'));
+    expect(flowPosts2.length).toBe(2);
+    const body2 = typeof flowPosts2[1].opts.body === 'string' ? JSON.parse(flowPosts2[1].opts.body) : flowPosts2[1].opts.body;
+    expect(body2.slug).toBe('custom-report');
+  });
+
+  it('omits unedited Cron slug on create/edit and sends slug only when explicitly modified', async () => {
+    const dom = new JSDOM('<!DOCTYPE html><html><body><div id="drawer-root"></div></body></html>', {
+      runScripts: 'dangerously',
+      url: 'http://localhost:8090/_/',
+    });
+    const win = dom.window as any;
+    const doc = win.document;
+
+    win.escapeHtml = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    win.toast = vi.fn();
+    win.getActiveAppSlug = () => 'default';
+    win.state = { demo: { supported: true } };
+    win.loadSchedulesData = vi.fn().mockResolvedValue(undefined);
+    const apiCalls: Array<{ url: string; opts: any }> = [];
+    win.api = vi.fn().mockImplementation(async (url: string, opts: any) => {
+      apiCalls.push({ url, opts });
+      return { id: 'crn_01test', slug: 'cron-2026-daily-report' };
+    });
+
+    loadScriptIntoDom(dom, 'cron.js');
+    win.cronState.functionsList = [{ id: 'fn_1', name: 'sync-fn' }];
+    win.cronState.flowsList = [];
+
+    // 1. Create schedule with digit-leading name & untouched slug
+    win.cronState.activeScheduleForEdit = null;
+    win.renderScheduleDrawer();
+    const nameInput = doc.getElementById('sched-input-name') as HTMLInputElement;
+    const slugInput = doc.getElementById('sched-input-slug') as HTMLInputElement;
+    const targetInput = doc.getElementById('sched-input-target-id') as HTMLSelectElement;
+    const exprInput = doc.getElementById('sched-input-expr') as HTMLInputElement;
+
+    nameInput.value = '2026 Daily Report';
+    nameInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+    expect(slugInput.value).toBe('');
+    expect(slugInput.placeholder).toBe('Auto: cron-2026-daily-report');
+
+    targetInput.value = 'fn_1';
+    exprInput.value = '0 * * * *';
+
+    await win.handleSaveSchedule({ preventDefault: () => {} });
+    const saveCalls1 = apiCalls.filter((c) => c.url.includes('/schedules') && (c.opts?.method === 'POST' || c.opts?.method === 'PATCH'));
+    expect(saveCalls1.length).toBe(1);
+    expect(saveCalls1[0].opts.method).toBe('POST');
+    expect('slug' in saveCalls1[0].opts.body).toBe(false);
+
+    // 2. Edit existing schedule without changing slug -> slug omitted from PATCH
+    win.cronState.activeScheduleForEdit = {
+      id: 'crn_01existing',
+      name: 'Daily Sync',
+      slug: 'daily-sync',
+      targetType: 'function',
+      targetId: 'fn_1',
+      cronExpression: '0 * * * *',
+      timezone: 'UTC',
+      missedRunPolicy: 'skip',
+      enabled: true,
+    };
+    win.renderScheduleDrawer();
+    const editSlugInput = doc.getElementById('sched-input-slug') as HTMLInputElement;
+    expect(editSlugInput.value).toBe('daily-sync');
+
+    await win.handleSaveSchedule({ preventDefault: () => {} });
+    const saveCalls2 = apiCalls.filter((c) => c.url.includes('/schedules') && (c.opts?.method === 'POST' || c.opts?.method === 'PATCH'));
+    expect(saveCalls2.length).toBe(2);
+    expect(saveCalls2[1].opts.method).toBe('PATCH');
+    expect('slug' in saveCalls2[1].opts.body).toBe(false);
+
+    // 3. Edit existing schedule and modify slug -> new slug included in PATCH
+    editSlugInput.value = 'daily-sync-v2';
+    editSlugInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await win.handleSaveSchedule({ preventDefault: () => {} });
+    const saveCalls3 = apiCalls.filter((c) => c.url.includes('/schedules') && (c.opts?.method === 'POST' || c.opts?.method === 'PATCH'));
+    expect(saveCalls3.length).toBe(3);
+    expect(saveCalls3[2].opts.body.slug).toBe('daily-sync-v2');
   });
 });

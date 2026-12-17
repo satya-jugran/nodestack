@@ -1524,7 +1524,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       expect(asyncData.flowId).toBe(flow.id);
       expect(asyncData.flowName).toBe(flow.name);
       expect(typeof asyncData.executionId).toBe('string');
-      expect(asyncData.executionId).toMatch(/^exec_\d+_[a-z0-9]+$/);
+      expect(asyncData.executionId).toMatch(/^flx_[0-9a-hjkmnp-tv-z]{26}$/);
       expect(asyncData.pollUrl).toBe(`/api/flows/executions/${asyncData.executionId}`);
 
       // Query the pollUrl

@@ -309,8 +309,8 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         body: JSON.stringify({ role: 'moderator' }),
       });
       await app.defaultApp.authz.setUserPermissions('users', userA.id, [
-        'functions:mod-audit-fn:invoke',
-        'flows:mod-approval-flow:execute',
+        'function:mod-audit-fn:invoke',
+        'flow:mod-approval-flow:execute',
       ]);
 
       const modLogin = await fetch(`${serverUrl}/api/collections/users/auth-with-password`, {
@@ -347,12 +347,12 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       const scopedFnKey = await app.apiKeys.createKey({
         name: 'Audit Fn Key',
         role: 'service',
-        scopes: ['functions:mod-audit-fn:invoke'],
+        scopes: ['function:mod-audit-fn:invoke'],
       });
       const wrongKey = await app.apiKeys.createKey({
         name: 'Unrelated Key',
         role: 'service',
-        scopes: ['collections:orders:list'],
+        scopes: ['collection:orders:list'],
       });
 
       // Function checks: anon (403), regular user (403), moderator (200), scoped key (200), wrong key (403)
@@ -415,13 +415,13 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       const scopedFlowKey = await app.apiKeys.createKey({
         name: 'Flow Key',
         role: 'service',
-        scopes: ['flows:mod-approval-flow:execute'],
+        scopes: ['flow:mod-approval-flow:execute'],
       });
 
       const anotherScopedFlowKey = await app.apiKeys.createKey({
         name: 'Another Flow Key',
         role: 'service',
-        scopes: ['flows:mod-approval-flow:execute'],
+        scopes: ['flow:mod-approval-flow:execute'],
       });
 
       // Flow checks: anon (403), regular user (403), moderator (202 + poll 200), wrong user poll (403), scoped key (202 + poll 200), wrong key (403)
@@ -517,7 +517,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       const directModExec = await app.flows.executeFlow(
         'mod-approval-flow',
         { orderId: 4 },
-        { id: 'u_mod', scopes: ['flows:mod-approval-flow:execute'] },
+        { id: 'u_mod', scopes: ['flow:mod-approval-flow:execute'] },
         { wait: true }
       );
       expect(directModExec.status).toBe('succeeded');
@@ -567,7 +567,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       const emailWorkerKey = await app.apiKeys.createKey({
         name: 'Email Queue Key',
         role: 'service',
-        scopes: ['queues:email-jobs:send', 'functions:queue-proxy-fn:invoke'],
+        scopes: ['queue:email-jobs:send', 'function:queue-proxy-fn:invoke'],
       });
 
       // REST enqueue: email-jobs succeeds (201), payout-jobs is rejected (403)
@@ -635,13 +635,13 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       const sendOnlyKey = await app.apiKeys.createKey({
         name: 'Send Only Key',
         role: 'service',
-        scopes: ['queues:email-jobs:send', 'functions:queue-claim-fn:invoke'],
+        scopes: ['queue:email-jobs:send', 'function:queue-claim-fn:invoke'],
       });
 
       const readKey = await app.apiKeys.createKey({
         name: 'Read Key',
         role: 'service',
-        scopes: ['queues:email-jobs:read', 'functions:queue-claim-fn:invoke'],
+        scopes: ['queue:email-jobs:read', 'function:queue-claim-fn:invoke'],
       });
 
       // send-only key attempting to claim should fail
@@ -720,8 +720,8 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         const colR0 = doc.getElementById('scope-col-r-0') as HTMLInputElement;
         const colW0 = doc.getElementById('scope-col-w-0') as HTMLInputElement;
         const colR1 = doc.getElementById('scope-col-r-1') as HTMLInputElement;
-        expect(colR0.value).toBe('collections:users:list');
-        expect(colAll0.value).toBe('collections:users:*');
+        expect(colR0.value).toBe('collection:users:list');
+        expect(colAll0.value).toBe('collection:users:*');
 
         // Checking collection '*' disables specific actions on that collection only
         colAll0.checked = true;
@@ -744,16 +744,16 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         expect(colAll0.disabled).toBe(false);
 
         // Canonical scopes on Functions, Flows, and Queues checkboxes
-        expect((doc.getElementById('scope-fn-0') as HTMLInputElement).value).toBe('functions:my-fn:invoke');
-        expect((doc.getElementById('scope-flow-0') as HTMLInputElement).value).toBe('flows:my-flow:execute');
-        expect((doc.getElementById('scope-q-s-0') as HTMLInputElement).value).toBe('queues:email-jobs:send');
-        expect((doc.getElementById('scope-q-r-0') as HTMLInputElement).value).toBe('queues:email-jobs:read');
-        expect((doc.getElementById('scope-q-d-0') as HTMLInputElement).value).toBe('queues:email-jobs:delete');
+        expect((doc.getElementById('scope-fn-0') as HTMLInputElement).value).toBe('function:my-fn:invoke');
+        expect((doc.getElementById('scope-flow-0') as HTMLInputElement).value).toBe('flow:my-flow:execute');
+        expect((doc.getElementById('scope-q-s-0') as HTMLInputElement).value).toBe('queue:email-jobs:send');
+        expect((doc.getElementById('scope-q-r-0') as HTMLInputElement).value).toBe('queue:email-jobs:read');
+        expect((doc.getElementById('scope-q-d-0') as HTMLInputElement).value).toBe('queue:email-jobs:delete');
         win.closeApiKeyDrawer();
 
         // 2b. Initial drawer sync when editing an existing key with canonical scopes
         win.apiKeysState.keys = [
-          { id: 'k_existing', name: 'Order Writer', role: 'service', scopes: ['collections:orders:update', 'functions:my-fn:invoke'] },
+          { id: 'k_existing', name: 'Order Writer', role: 'service', scopes: ['collection:orders:update', 'function:my-fn:invoke'] },
         ];
         await win.openApiKeyDrawer('k_existing');
         expect((doc.getElementById('scope-col-w-1') as HTMLInputElement).checked).toBe(true);
@@ -771,7 +771,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         expect(doc.getElementById('btn-run-api-key-test')).not.toBeNull();
 
         // Switch to Queues in tester
-        win.handleTesterSubsystemChange('queues', 'k_existing');
+        win.handleTesterSubsystemChange('queue', 'k_existing');
         const actSelect = doc.getElementById('tester-action-select') as HTMLSelectElement;
         expect(actSelect.textContent).toContain('send');
         expect(actSelect.textContent).toContain('claim');
@@ -782,8 +782,8 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
             return {
               allowed: true,
               status: 200,
-              reason: "Granted by scope 'queues:email-jobs:send'",
-              matchedScope: 'queues:email-jobs:send',
+              reason: "Granted by scope 'queue:email-jobs:send'",
+              matchedScope: 'queue:email-jobs:send',
               curlExample: 'curl -X POST "/api/queues/email-jobs/messages"',
             };
           }
@@ -791,7 +791,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         });
         await win.runApiKeySimulation('k_existing');
         expect(doc.getElementById('api-key-tester-result')?.textContent).toContain('ACCESS GRANTED');
-        expect(doc.getElementById('api-key-tester-result')?.textContent).toContain('queues:email-jobs:send');
+        expect(doc.getElementById('api-key-tester-result')?.textContent).toContain('queue:email-jobs:send');
         win.closeApiKeyTesterModal();
 
         // 3. New Function UI removes scattered authPolicy dropdown and points to central Policies
@@ -844,20 +844,20 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         name: 'SDK Worker',
         role: 'service',
         scopes: [
-          'collections:orders:list',
-          'collections:orders:list',
-          'functions:mod-audit-fn:invoke',
-          'queues:email-jobs:send',
-          'queues:email-jobs:read',
+          'collection:orders:list',
+          'collection:orders:list',
+          'function:mod-audit-fn:invoke',
+          'queue:email-jobs:send',
+          'queue:email-jobs:read',
         ],
       });
 
       expect(created.secretKey.startsWith('nsk_')).toBe(true);
       expect(created.apiKey.scopes).toEqual([
-        'collections:orders:list',
-        'functions:mod-audit-fn:invoke',
-        'queues:email-jobs:send',
-        'queues:email-jobs:read',
+        'collection:orders:list',
+        'function:mod-audit-fn:invoke',
+        'queue:email-jobs:send',
+        'queue:email-jobs:read',
       ]);
 
       const listed = await adminClient.apiKeys.getList();
@@ -891,9 +891,9 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
 
       // Update scopes -> deduplicates cleanly
       const updated = await adminClient.apiKeys.update(created.apiKey.id, {
-        scopes: ['flows:execute', 'flows:execute', 'flows:mod-approval-flow'],
+        scopes: ['flow:execute', 'flow:execute', 'flow:mod-approval-flow'],
       });
-      expect(updated.scopes).toEqual(['flows:execute', 'flows:mod-approval-flow']);
+      expect(updated.scopes).toEqual(['flow:execute', 'flow:mod-approval-flow']);
 
       // Delete
       const deleted = await adminClient.apiKeys.delete(created.apiKey.id);
@@ -930,7 +930,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
             'create',
             'CLI Pipeline Key',
             '--scopes',
-            '*:write,orders:write,queues:jobs:send',
+            '*:write,orders:write,queue:jobs:send',
             '-d',
             cliDir,
             '--json',
@@ -939,7 +939,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         const created = JSON.parse(createOut);
         expect(created.secretKey.startsWith('nsk_')).toBe(true);
         expect(created.apiKey.name).toBe('CLI Pipeline Key');
-        expect(created.apiKey.scopes).toEqual(['*:write', 'orders:write', 'queues:jobs:send']);
+        expect(created.apiKey.scopes).toEqual(['*:write', 'orders:write', 'queue:jobs:send']);
 
         const keyId = created.apiKey.id;
 
@@ -1021,11 +1021,11 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         name: 'Multi-Role Worker',
         role: 'service',
         scopes: [
-          'collections:orders:list',
-          'collections:orders:view',
-          'functions:queue-proxy-fn:invoke',
-          'flows:mod-approval-flow:execute',
-          'queues:email-jobs:send',
+          'collection:orders:list',
+          'collection:orders:view',
+          'function:queue-proxy-fn:invoke',
+          'flow:mod-approval-flow:execute',
+          'queue:email-jobs:send',
         ],
         allowedIps: ['127.0.0.1', '10.0.0.0/24'],
       });
@@ -1045,46 +1045,46 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       };
 
       // 2. Collections: orders:list succeeds, orders:create is denied
-      const colAllowed = await simulateCall({ subsystem: 'collections', resource: 'orders', action: 'list' });
+      const colAllowed = await simulateCall({ subsystem: 'collection', resource: 'orders', action: 'list' });
       expect(colAllowed.status).toBe(200);
       expect(colAllowed.body.allowed).toBe(true);
-      expect(colAllowed.body.matchedScope).toBe('collections:orders:list');
+      expect(colAllowed.body.matchedScope).toBe('collection:orders:list');
       expect(colAllowed.body.curlExample).toContain('GET "/api/collections/orders/records"');
 
-      const colDenied = await simulateCall({ subsystem: 'collections', resource: 'orders', action: 'create' });
+      const colDenied = await simulateCall({ subsystem: 'collection', resource: 'orders', action: 'create' });
       expect(colDenied.status).toBe(200);
       expect(colDenied.body.allowed).toBe(false);
       expect(colDenied.body.status).toBe(403);
       expect(colDenied.body.reason).toMatch(/Access denied|no policy grants/i);
 
       // 3. Functions: queue-proxy-fn succeeds, unknown-fn is denied
-      const fnAllowed = await simulateCall({ subsystem: 'functions', resource: 'queue-proxy-fn', action: 'invoke' });
+      const fnAllowed = await simulateCall({ subsystem: 'function', resource: 'queue-proxy-fn', action: 'invoke' });
       expect(fnAllowed.body.allowed).toBe(true);
-      expect(fnAllowed.body.matchedScope).toBe('functions:queue-proxy-fn:invoke');
+      expect(fnAllowed.body.matchedScope).toBe('function:queue-proxy-fn:invoke');
 
-      const fnDenied = await simulateCall({ subsystem: 'functions', resource: 'unknown-fn', action: 'invoke' });
+      const fnDenied = await simulateCall({ subsystem: 'function', resource: 'unknown-fn', action: 'invoke' });
       expect(fnDenied.body.allowed).toBe(false);
 
       // 4. Flows: mod-approval-flow succeeds, unknown-flow is denied
-      const flowAllowed = await simulateCall({ subsystem: 'flows', resource: 'mod-approval-flow', action: 'execute' });
+      const flowAllowed = await simulateCall({ subsystem: 'flow', resource: 'mod-approval-flow', action: 'execute' });
       expect(flowAllowed.body.allowed).toBe(true);
-      expect(flowAllowed.body.matchedScope).toBe('flows:mod-approval-flow:execute');
+      expect(flowAllowed.body.matchedScope).toBe('flow:mod-approval-flow:execute');
 
-      const flowDenied = await simulateCall({ subsystem: 'flows', resource: 'other-flow', action: 'execute' });
+      const flowDenied = await simulateCall({ subsystem: 'flow', resource: 'other-flow', action: 'execute' });
       expect(flowDenied.body.allowed).toBe(false);
 
       // 5. Queues: send succeeds, read/claim is denied
-      const queueSend = await simulateCall({ subsystem: 'queues', resource: 'email-jobs', action: 'send' });
+      const queueSend = await simulateCall({ subsystem: 'queue', resource: 'email-jobs', action: 'send' });
       expect(queueSend.body.allowed).toBe(true);
-      expect(queueSend.body.matchedScope).toBe('queues:email-jobs:send');
+      expect(queueSend.body.matchedScope).toBe('queue:email-jobs:send');
 
-      const queueRead = await simulateCall({ subsystem: 'queues', resource: 'email-jobs', action: 'read' });
+      const queueRead = await simulateCall({ subsystem: 'queue', resource: 'email-jobs', action: 'read' });
       expect(queueRead.body.allowed).toBe(false);
       expect(queueRead.body.reason).toMatch(/Access denied|no policy grants/i);
 
       // 6. IP Allowlist checks
       const ipAllowed = await simulateCall({
-        subsystem: 'queues',
+        subsystem: 'queue',
         resource: 'email-jobs',
         action: 'send',
         clientIp: '127.0.0.1',
@@ -1094,7 +1094,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       expect(ipAllowed.body.ipCheck.allowed).toBe(true);
 
       const ipDenied = await simulateCall({
-        subsystem: 'queues',
+        subsystem: 'queue',
         resource: 'email-jobs',
         action: 'send',
         clientIp: '198.51.100.25',
@@ -1105,7 +1105,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
 
       // 7. Revocation checks
       await app.apiKeys.updateKey(key.id, { status: 'revoked' });
-      const revokedCheck = await simulateCall({ subsystem: 'collections', resource: 'orders', action: 'list' });
+      const revokedCheck = await simulateCall({ subsystem: 'collection', resource: 'orders', action: 'list' });
       expect(revokedCheck.body.allowed).toBe(false);
       expect(revokedCheck.body.reason).toContain('API key is revoked');
     });

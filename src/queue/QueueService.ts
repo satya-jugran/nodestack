@@ -15,6 +15,7 @@ import { ConfigService } from '../core/config/ConfigService';
 import { FunctionService, FunctionConcurrencyLimitError } from '../functions/FunctionService';
 import { DatabaseService } from '../database/DatabaseService';
 import { AppError } from '../core/errors/AppError';
+import { formatResourceId, validateResourceKey } from '../core/resourceId';
 import { EventBus } from '../core/events/EventBus';
 import type { AuthorizationService } from '../authz/AuthorizationService';
 
@@ -23,6 +24,7 @@ export interface QueueServiceOptions {
   cleanupIntervalMs?: number;
   workerId?: string;
   eventBus?: EventBus;
+  appSlug?: string;
 }
 
 /**
@@ -62,6 +64,7 @@ export class QueueService {
   private cleanupIntervalMs: number;
   private eventBus?: EventBus;
   private logService?: any;
+  private appSlug: string;
 
   public get inFlightJobCount(): number {
     return this.inFlightJobs.size;
@@ -78,7 +81,16 @@ export class QueueService {
     this.reclaimIntervalMs = options.reclaimIntervalMs ?? 15000;
     this.cleanupIntervalMs = options.cleanupIntervalMs ?? 24 * 60 * 60 * 1000;
     this.eventBus = options.eventBus;
+    this.appSlug = options.appSlug || 'default';
     this.initSync();
+  }
+
+  private attachResourceId(q: QueueConfig): QueueConfig {
+    if (!q || q.isSystem || q.name.startsWith('_system:')) return q;
+    return {
+      ...q,
+      resourceId: formatResourceId(this.appSlug, 'queue', q.name),
+    };
   }
 
   public setEventBus(bus: EventBus): void {
@@ -302,7 +314,8 @@ export class QueueService {
     if (!dto.name || typeof dto.name !== 'string' || !dto.name.trim()) {
       throw new AppError('Queue name is required', 400);
     }
-    const cleanName = dto.name.trim();
+    const isSystemQueue = Boolean(dto.isSystem) || dto.name.trim().startsWith('_system:');
+    const cleanName = validateResourceKey(dto.name, 'Queue name', { allowSystemPrefix: isSystemQueue });
 
     // Concurrency normalization: only normalize if explicitly provided; undefined preserves stored values on update
     let normalizedConcurrency: number | undefined = undefined;
@@ -354,15 +367,16 @@ export class QueueService {
       this.wakeWorker(cleanName);
     }
 
-    return config;
+    return this.attachResourceId(config);
   }
 
   public async createQueue(dto: CreateQueueDto): Promise<QueueConfig> {
     return this.upsertQueue(dto);
   }
 
-  public async getQueue(name: string): Promise<QueueConfig | null> {
-    return this.driver.getQueue(name);
+  public async getQueue(nameOrId: string): Promise<QueueConfig | null> {
+    const q = await this.driver.getQueue(nameOrId);
+    return q ? this.attachResourceId(q) : null;
   }
 
   public async getAllQueues(includeSystem = false): Promise<Array<QueueConfig & { stats: QueueStats }>> {
@@ -370,18 +384,20 @@ export class QueueService {
     const results: Array<QueueConfig & { stats: QueueStats }> = [];
     for (const q of queues) {
       const stats = await this.driver.getStats(q.name);
-      results.push({ ...q, stats });
+      results.push({ ...this.attachResourceId(q), stats });
     }
     return results;
   }
 
-  public async deleteQueue(name: string): Promise<boolean> {
-    this.handlers.delete(name);
-    this.pendingWake.delete(name);
-    this.drainingQueues.delete(name);
-    const deleted = await this.driver.deleteQueue(name);
+  public async deleteQueue(nameOrId: string): Promise<boolean> {
+    const existing = await this.driver.getQueue(nameOrId);
+    const targetName = existing ? existing.name : nameOrId;
+    this.handlers.delete(targetName);
+    this.pendingWake.delete(targetName);
+    this.drainingQueues.delete(targetName);
+    const deleted = await this.driver.deleteQueue(targetName);
     if (this.authzService) {
-      await this.authzService.deleteResourceAccess('queue', name);
+      await this.authzService.deleteResourceAccess('queue', targetName);
     }
     return deleted;
   }
@@ -462,6 +478,27 @@ export class QueueService {
   // Enqueue & Job Lifecycle Operations
   // ==========================================
 
+  private async resolveAndValidateQueueName(
+    rawQueue: string,
+    cache?: Map<string, string>
+  ): Promise<string> {
+    if (!rawQueue || typeof rawQueue !== 'string' || !rawQueue.trim()) {
+      throw new AppError('Queue name is required', 400);
+    }
+    const trimmed = rawQueue.trim();
+    if (cache?.has(trimmed)) {
+      return cache.get(trimmed)!;
+    }
+    const existingQueue = await this.driver.getQueue(trimmed);
+    const resolved = existingQueue
+      ? existingQueue.name
+      : validateResourceKey(trimmed, 'Queue name', {
+          allowSystemPrefix: trimmed.startsWith('_system:'),
+        });
+    cache?.set(trimmed, resolved);
+    return resolved;
+  }
+
   public async send<T = any>(
     queueOrJob: string | EnqueueMessageDto<T>,
     payload?: T,
@@ -476,10 +513,7 @@ export class QueueService {
           }
         : queueOrJob;
 
-    if (!dto.queue || typeof dto.queue !== 'string' || !dto.queue.trim()) {
-      throw new AppError('Queue name is required', 400);
-    }
-    dto.queue = dto.queue.trim();
+    dto.queue = await this.resolveAndValidateQueueName(dto.queue);
 
     const job = await this.driver.send(dto);
 
@@ -505,13 +539,20 @@ export class QueueService {
         : queueOrJobs;
 
     if (!jobs || jobs.length === 0) return [];
-    const created = await this.driver.sendBatch(jobs);
+    const resolvedCache = new Map<string, string>();
+    const normalizedJobs: EnqueueMessageDto<T>[] = [];
+    for (const item of jobs) {
+      const resolvedQueue = await this.resolveAndValidateQueueName(item.queue, resolvedCache);
+      normalizedJobs.push({ ...item, queue: resolvedQueue });
+    }
+
+    const created = await this.driver.sendBatch(normalizedJobs);
     const touchedQueues = new Set<string>();
     let earliestDelayed: number | null = null;
 
     for (let i = 0; i < created.length; i++) {
       const job = created[i];
-      const dto = jobs[i];
+      const dto = normalizedJobs[i];
       if (dto?.delaySeconds && dto.delaySeconds > 0) {
         const ts = new Date(job.availableAt).getTime();
         if (earliestDelayed === null || ts < earliestDelayed) {

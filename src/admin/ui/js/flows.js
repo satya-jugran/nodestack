@@ -499,6 +499,24 @@ function deleteFlowPrompt(flowId, name) {
   openDeleteFlowModal(flowId, name);
 }
 
+function previewFlowSlug(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return '';
+  const normalized = input
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '');
+  let slug = normalized;
+  if (!slug) {
+    slug = 'flow';
+  } else if (!/^[a-z]/.test(slug)) {
+    slug = `flow-${slug}`;
+  }
+  return slug.slice(0, 63).replace(/[-_]+$/g, '') || 'flow';
+}
+
 function openCreateFlowModal() {
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
@@ -521,9 +539,22 @@ function openCreateFlowModal() {
                 type="text"
                 id="new-flow-name"
                 class="form-input"
-                placeholder="e.g. OrderProcessingFlow"
+                placeholder="e.g. Customer's Checkout"
                 required
                 autofocus
+                oninput="const s=document.getElementById('new-flow-slug'); if(s && !s.dataset.edited) { const p=previewFlowSlug(this.value); s.placeholder=p ? ('Auto: ' + p) : 'e.g. customers-checkout'; }"
+              />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="new-flow-slug">Slug <span style="font-weight: 400; color: var(--text-muted);">(URL &amp; scope identifier, optional)</span></label>
+              <input
+                type="text"
+                id="new-flow-slug"
+                class="form-input"
+                style="font-family: var(--font-mono);"
+                data-edited=""
+                placeholder="e.g. customers-checkout"
+                oninput="this.dataset.edited = this.value.trim() ? '1' : '';"
               />
             </div>
             <div class="form-group">
@@ -616,6 +647,7 @@ function toggleFlowTriggerInput(val) {
 async function handleCreateFlowSubmit(e) {
   e.preventDefault();
   const nameInput = document.getElementById('new-flow-name');
+  const slugInput = document.getElementById('new-flow-slug');
   const descInput = document.getElementById('new-flow-desc');
   const triggerInput = document.getElementById('new-flow-trigger');
   const eventInput = document.getElementById('new-flow-event');
@@ -625,6 +657,10 @@ async function handleCreateFlowSubmit(e) {
 
   const name = nameInput ? nameInput.value.trim() : '';
   if (!name) return;
+  const slug =
+    slugInput && slugInput.dataset.edited === '1' && slugInput.value.trim()
+      ? slugInput.value.trim()
+      : undefined;
 
   const triggerType = triggerInput ? triggerInput.value : 'http';
   const eventTrigger = triggerType === 'event' && eventInput ? eventInput.value.trim() : null;
@@ -635,6 +671,7 @@ async function handleCreateFlowSubmit(e) {
 
   const initialFlow = {
     name,
+    ...(slug ? { slug } : {}),
     description: descInput ? descInput.value.trim() : '',
     enabled: true,
     triggerType,

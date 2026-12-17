@@ -2,6 +2,8 @@ import * as crypto from 'crypto';
 import { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
 import { NodeSqliteDriver } from '../database/drivers/NodeSqliteDriver';
 import { ConfigService } from '../core/config/ConfigService';
+import { generateId } from '../core/id';
+import { formatResourceId, slugifyResourceName, validateResourceKey } from '../core/resourceId';
 import {
   AppAuthConfig,
   AppAuthMode,
@@ -218,6 +220,7 @@ export class AppRegistry {
       id: 'app_default',
       name: 'Default App',
       slug: 'default',
+      resourceId: formatResourceId('default', 'app', '*'),
       description: 'Default system application',
       icon: 'zap',
       isDefault: true,
@@ -265,17 +268,17 @@ export class AppRegistry {
       throw new AppError('Application name is required', 400);
     }
 
-    const slug = (dto.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')).trim();
-    if (!slug || !/^[a-z0-9-_]+$/.test(slug)) {
-      throw new AppError('Application slug must only contain lowercase alphanumeric characters, hyphens, and underscores', 400);
-    }
+    const rawSlug = dto.slug !== undefined && dto.slug !== null && String(dto.slug).trim() !== ''
+      ? String(dto.slug).trim()
+      : slugifyResourceName(name, 'app');
+    const slug = validateResourceKey(rawSlug, 'Application slug');
 
     const existing = await this.getApp(slug);
     if (existing) {
       throw new ConflictError(`Application with slug '${slug}' already exists`);
     }
 
-    const id = dto.slug === 'ecommerce-demo' ? 'app_ecommerce_demo' : `app_${crypto.randomBytes(6).toString('hex')}`;
+    const id = slug === 'ecommerce-demo' ? 'app_ecommerce_demo' : generateId('app');
     const now = new Date().toISOString();
     const description = (dto.description || '').trim();
     const icon = (dto.icon || 'cube').trim();
@@ -353,7 +356,7 @@ export class AppRegistry {
       throw new ConflictError(`Admin with email '${cleanEmail}' already exists`);
     }
 
-    const id = `adm_${crypto.randomBytes(6).toString('hex')}`;
+    const id = generateId('adm');
     const now = new Date().toISOString();
 
     await this.driver.prepare(`
@@ -600,6 +603,7 @@ export class AppRegistry {
       id: r.id,
       name: r.name,
       slug: r.slug,
+      resourceId: formatResourceId(r.slug, 'app', '*'),
       description: r.description || '',
       icon: r.icon || 'cube',
       isDefault: Boolean(r.isDefault),

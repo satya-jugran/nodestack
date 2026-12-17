@@ -2097,7 +2097,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       const apiKeyResult = await app.apiKeys.createKey({
         name: 'Test Service Key',
         role: 'user',
-        scopes: ['functions:apikey-protected-fn:invoke'],
+        scopes: ['function:apikey-protected-fn:invoke'],
       });
       const apiKeyProtectedFn = await app.functions.createFunction({
         name: 'apikey-protected-fn',
@@ -2118,7 +2118,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       );
       expect(apiKeyRes.status).toBe('success');
       expect(apiKeyRes.body.isApiKey).toBe(true);
-      expect(apiKeyRes.body.scopes).toContain('functions:apikey-protected-fn:invoke');
+      expect(apiKeyRes.body.scopes).toContain('function:apikey-protected-fn:invoke');
 
       // HTTP endpoint inject verification: POST /api/functions/:id/test
       const httpTestRes = await app.server.inject({

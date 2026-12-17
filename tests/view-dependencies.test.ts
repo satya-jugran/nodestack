@@ -591,7 +591,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       for (const badName of ['orders v2', 'orders; DROP TABLE users--', 'orders-v2', '', '   ']) {
         expect(() =>
           schema.updateCollection('orders', { name: badName }, { force: true, cascade: true })
-        ).toThrow(/alphanumeric characters and underscores/i);
+        ).toThrow(/letters, numbers, and underscores/i);
       }
 
       // Dependent views remain untouched after rejected rename attempts
@@ -663,9 +663,9 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             { name: 'async_orders UNION SELECT 1' },
             { force: true, cascade: true }
           )
-        ).rejects.toThrow(/alphanumeric characters and underscores/i);
+        ).rejects.toThrow(/letters, numbers, and underscores/i);
         await expect(asyncSchema.updateCollection('async_orders', { name: '   ' })).rejects.toThrow(
-          /alphanumeric characters and underscores/i
+          /letters, numbers, and underscores/i
         );
 
         const unchangedView = await asyncSchema.getCollection('async_orders_view');

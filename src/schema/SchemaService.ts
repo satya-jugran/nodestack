@@ -4,6 +4,8 @@ import { DatabaseService } from '../database/DatabaseService';
 import { CollectionModel, CollectionOptions, CreateCollectionDto, UpdateCollectionDto, ViewDialect } from './models/Collection';
 import { SchemaField, FieldType } from './models/Field';
 import { AppError, ConflictError, NotFoundError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
+import { formatResourceId, validateCollectionName as validateCanonicalCollectionName } from '../core/resourceId';
 import { FtsService, isReservedFtsFieldName } from '../records/FtsService';
 import { ViewQueryValidator } from './ViewQueryValidator';
 import { ViewSchemaDiff, ViewSchemaInferrer } from './ViewSchemaInferrer';
@@ -29,7 +31,11 @@ export class SchemaService {
   private pendingSerializedOps = 0;
   private policyHooks?: CollectionPolicyLifecycleHooks;
 
-  constructor(private db: DatabaseService, private ftsService?: FtsService) {}
+  constructor(
+    private db: DatabaseService,
+    private ftsService?: FtsService,
+    private appSlug: string = 'default'
+  ) {}
 
   public setPolicyLifecycleHooks(hooks: CollectionPolicyLifecycleHooks): void {
     this.policyHooks = hooks;
@@ -128,17 +134,7 @@ export class SchemaService {
   }
 
   private validateCollectionName(rawName: unknown, isSystem = false): string {
-    if (typeof rawName !== 'string') {
-      throw new AppError('Collection name must only contain alphanumeric characters and underscores', 400);
-    }
-    const cleanName = rawName.trim().toLowerCase();
-    if (!cleanName || !/^[a-zA-Z0-9_]+$/.test(cleanName)) {
-      throw new AppError('Collection name must only contain alphanumeric characters and underscores', 400);
-    }
-    if (!isSystem && cleanName.startsWith('_')) {
-      throw new AppError('Custom collection names cannot start with underscore (_)', 400);
-    }
-    return cleanName;
+    return validateCanonicalCollectionName(rawName, isSystem);
   }
 
   private resolveRenameTargetName(current: CollectionModel, rawName: unknown): string | undefined {
@@ -172,7 +168,7 @@ export class SchemaService {
         }
       }
 
-      const id = (dto.id && String(dto.id).trim()) || `c_${crypto.randomBytes(6).toString('hex')}`;
+      const id = (dto.id && String(dto.id).trim()) || generateId('col');
       const now = new Date().toISOString();
       const type = dto.type || 'base';
       const indexes = dto.indexes || [];
@@ -188,7 +184,7 @@ export class SchemaService {
 
       const schema = (dto.schema || []).map((f) => ({
         ...f,
-        id: f.id || `f_${crypto.randomBytes(4).toString('hex')}`,
+        id: f.id || generateId('fld'),
       }));
 
       const effectiveRlsEnabled = Boolean(dto.rlsEnabled);
@@ -370,7 +366,7 @@ export class SchemaService {
             if (!currentNames.has(field.name.toLowerCase())) {
               fieldsToAdd.push({
                 ...field,
-                id: field.id || `f_${crypto.randomBytes(4).toString('hex')}`,
+                id: field.id || generateId('fld'),
               });
             }
           }
@@ -1983,6 +1979,7 @@ export class SchemaService {
     return {
       id: row.id,
       name: row.name,
+      resourceId: formatResourceId(this.appSlug, 'collection', row.name),
       type: row.type,
       system: Boolean(row.system),
       schema: typeof row.schema === 'string' ? JSON.parse(row.schema || '[]') : row.schema || [],

@@ -85,9 +85,9 @@ export class AppScope {
     }
 
     this.fts = new FtsService(this.db);
-    this.schema = new SchemaService(this.db, this.fts);
+    this.schema = new SchemaService(this.db, this.fts, app.slug);
     this.ruleEngine = new RuleEngine();
-    this.authz = new AuthorizationService(this.db, this.schema, this.ruleEngine);
+    this.authz = new AuthorizationService(this.db, this.schema, this.ruleEngine, app.slug);
     this.schema.setPolicyLifecycleHooks({
       onCollectionDeletedSync: (name) => this.authz.deleteResourceAccessSync('collection', name),
       onCollectionDeleted: (name) => this.authz.deleteResourceAccess('collection', name),
@@ -177,7 +177,10 @@ export class AppScope {
     });
     this.auth.setLogService(this.logs);
     this.auth.setAuthorizationService(this.authz);
-    this.authz.setOnChangeCallback(() => this.auth.invalidateTokenCache());
+    this.authz.setOnChangeCallback(() => {
+      this.auth.invalidateTokenCache();
+      this.apiKeys.clearCache();
+    });
 
     this.records = new RecordService(
       this.db,
@@ -237,7 +240,7 @@ export class AppScope {
       this.config,
       this.functions,
       this.db,
-      { eventBus: this.eventBus }
+      { eventBus: this.eventBus, appSlug: app.slug }
     );
     this.queue.setLogService(this.logs);
     this.queue.setAuthorizationService(this.authz);
@@ -257,6 +260,8 @@ export class AppScope {
       functionService: this.functions,
       flowService: this.flows,
       snapshotService: this.snapshots,
+      authorizationService: this.authz,
+      appSlug: app.slug,
     });
     this.cron.setLogService(this.logs);
     this.cron.setAuthorizationService(this.authz);

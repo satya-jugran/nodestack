@@ -66,14 +66,14 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       await app.defaultApp.apiKeys.createKey({
         name: 'Realtime Key 1',
         role: 'service',
-        scopes: ['collections:posts:list', 'collections:posts:view'],
+        scopes: ['collection:posts:list', 'collection:posts:view'],
       })
     ).secretKey;
     apiKey2Secret = (
       await app.defaultApp.apiKeys.createKey({
         name: 'Realtime Key 2',
         role: 'service',
-        scopes: ['collections:posts:list', 'collections:posts:view'],
+        scopes: ['collection:posts:list', 'collection:posts:view'],
       })
     ).secretKey;
 
@@ -896,7 +896,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
     });
 
-    // apiKey1Secret is scoped ONLY to ['collections:posts:list', 'collections:posts:view']
+    // apiKey1Secret is scoped ONLY to ['collection:posts:list', 'collection:posts:view']
     const postsKeySSE = await connectSSE({
       headers: { 'x-api-key': apiKey1Secret },
     });
@@ -905,17 +905,17 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     const writeOnlyKey = await app.defaultApp.apiKeys.createKey({
       name: 'Posts Write Only Key',
       role: 'service',
-      scopes: ['collections:posts:create', 'collections:posts:update', 'collections:posts:delete'],
+      scopes: ['collection:posts:create', 'collection:posts:update', 'collection:posts:delete'],
     });
     const viewOnlyKey = await app.defaultApp.apiKeys.createKey({
       name: 'Posts View Only Key',
       role: 'service',
-      scopes: ['collections:posts:view'],
+      scopes: ['collection:posts:view'],
     });
     const allReadKey = await app.defaultApp.apiKeys.createKey({
       name: 'All Collections Read Key',
       role: 'service',
-      scopes: ['collections:posts:list', 'collections:posts:view', 'collections:private_posts:list', 'collections:private_posts:view'],
+      scopes: ['collection:posts:list', 'collection:posts:view', 'collection:private_posts:list', 'collection:private_posts:view'],
     });
 
     const writeKeySSE = await connectSSE({ headers: { 'x-api-key': writeOnlyKey.secretKey } });

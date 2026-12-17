@@ -1,0 +1,170 @@
+import { AppError } from './errors/AppError';
+import { POLICY_RESOURCE_TYPES, PolicyResourceType } from '../authz/types';
+
+/**
+ * Strict SQL-table-safe lowercase snake_case regex for user Collections (1..63 chars).
+ */
+export const COLLECTION_NAME_REGEX = /^[a-z][a-z0-9_]{0,62}$/;
+
+/**
+ * Strict system collection regex (starts with `_`, followed by lowercase alnum/underscore).
+ */
+export const SYSTEM_COLLECTION_NAME_REGEX = /^_[a-z][a-z0-9_]{0,62}$/;
+
+/**
+ * Strict URL- & RFC-6749-safe resource slug/key regex for Apps, Functions, Flows, Queues, and Cron Schedules.
+ * Lowercase letters, digits, hyphens, and underscores; must start with a lowercase letter (1..63 chars).
+ */
+export const RESOURCE_SLUG_REGEX = /^[a-z][a-z0-9_-]{0,62}$/;
+
+/**
+ * Converts an arbitrary human display name (e.g. "Customer's Checkout", "Check Email Health!")
+ * into a clean URL- and scope-safe lowercase slug (e.g. "customers-checkout", "check-email-health").
+ */
+export function slugifyResourceName(raw: string, fallbackPrefix = 'item'): string {
+  const normalized = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '');
+
+  let slug = normalized;
+  if (!slug) {
+    slug = fallbackPrefix;
+  } else if (!/^[a-z]/.test(slug)) {
+    slug = `${fallbackPrefix}-${slug}`;
+  }
+
+  return slug.slice(0, 63).replace(/[-_]+$/g, '') || fallbackPrefix;
+}
+
+/**
+ * Validates and normalizes a Collection name.
+ * User collections must match `^[a-z][a-z0-9_]{0,62}$` (lowercase snake_case; no leading `_`, no hyphens).
+ * System collections may start with `_`.
+ */
+export function validateCollectionName(raw: unknown, isSystem = false): string {
+  if (typeof raw !== 'string') {
+    throw new AppError(
+      'Collection name must start with a letter and contain only lowercase letters, numbers, and underscores',
+      400
+    );
+  }
+  const cleanName = raw.trim().toLowerCase();
+  if (!cleanName) {
+    throw new AppError(
+      'Collection name must start with a letter and contain only lowercase letters, numbers, and underscores',
+      400
+    );
+  }
+  if (!isSystem && cleanName.startsWith('_')) {
+    throw new AppError('Custom collection names cannot start with underscore (_)', 400);
+  }
+  const regex = isSystem ? /^_?[a-z][a-z0-9_]{0,62}$/ : COLLECTION_NAME_REGEX;
+  if (!regex.test(cleanName)) {
+    throw new AppError(
+      'Collection name must start with a letter and contain only lowercase letters, numbers, and underscores (max 63 chars)',
+      400
+    );
+  }
+  return cleanName;
+}
+
+/**
+ * Validates a URL- and RFC-6749-safe resource key/slug for Apps, Functions, Flows, Queues, and Cron Schedules.
+ */
+export function validateResourceKey(
+  raw: unknown,
+  label = 'Resource identifier',
+  options?: { allowSystemPrefix?: boolean }
+): string {
+  if (typeof raw !== 'string') {
+    throw new AppError(
+      `${label} must start with a lowercase letter and contain only lowercase letters, numbers, hyphens, and underscores`,
+      400
+    );
+  }
+  const clean = raw.trim();
+  if (!clean) {
+    throw new AppError(`${label} is required`, 400);
+  }
+
+  // Internal system queues (e.g. _system:flow:flw_...) bypass user slug rules when explicitly flagged
+  if (options?.allowSystemPrefix && clean.startsWith('_system:')) {
+    if (/\s/.test(clean)) {
+      throw new AppError(`${label} cannot contain whitespace`, 400);
+    }
+    return clean;
+  }
+
+  const lower = clean.toLowerCase();
+  if (lower.startsWith('_')) {
+    throw new AppError(`${label} cannot start with underscore (_) — reserved for internal system resources`, 400);
+  }
+  if (!RESOURCE_SLUG_REGEX.test(lower)) {
+    throw new AppError(
+      `${label} '${clean}' is invalid. Must start with a letter and contain only lowercase letters, numbers, hyphens (-), and underscores (_) (max 63 chars, no spaces or colons).`,
+      400
+    );
+  }
+  return lower;
+}
+
+/**
+ * Formats a globally unique NodeStack Resource Identifier:
+ * `ns:<appSlug>:<resourceType>:<resourceKey>`
+ *
+ * Examples:
+ *  - `ns:crm-app:collection:order_items`
+ *  - `ns:crm-app:function:send-email`
+ *  - `ns:crm-app:flow:customers-checkout`
+ *  - `ns:crm-app:queue:email-jobs`
+ *  - `ns:crm-app:cron:check-email-health`
+ *  - `ns:crm-app:app:*`
+ */
+export function formatResourceId(
+  appSlug: string,
+  resourceType: PolicyResourceType,
+  resourceKey: string
+): string {
+  const cleanApp = String(appSlug || 'default').trim().toLowerCase() || 'default';
+  const key = resourceType === 'app' ? '*' : String(resourceKey || '').trim().toLowerCase();
+  return `ns:${cleanApp}:${resourceType}:${key}`;
+}
+
+export interface ParsedResourceId {
+  appSlug: string;
+  resourceType: PolicyResourceType;
+  resourceKey: string;
+}
+
+/**
+ * Parses a NodeStack Resource Identifier (`ns:<appSlug>:<resourceType>:<resourceKey>`).
+ * Returns null if the string is not a valid resource identifier.
+ */
+export function parseResourceId(resourceId: string): ParsedResourceId | null {
+  if (typeof resourceId !== 'string') return null;
+  const parts = resourceId.trim().split(':');
+  if (parts.length !== 4 || parts[0] !== 'ns') return null;
+
+  const appSlug = parts[1].toLowerCase();
+  const resourceType = parts[2].toLowerCase() as PolicyResourceType;
+  const resourceKey = parts[3].toLowerCase();
+
+  if (!appSlug || !RESOURCE_SLUG_REGEX.test(appSlug)) return null;
+  if (!POLICY_RESOURCE_TYPES.includes(resourceType)) return null;
+  if (resourceType === 'app') {
+    if (resourceKey !== '*') return null;
+    return { appSlug, resourceType, resourceKey: '*' };
+  }
+  if (resourceType === 'collection') {
+    if (!COLLECTION_NAME_REGEX.test(resourceKey) && !SYSTEM_COLLECTION_NAME_REGEX.test(resourceKey)) {
+      return null;
+    }
+    return { appSlug, resourceType, resourceKey };
+  }
+  if (!RESOURCE_SLUG_REGEX.test(resourceKey)) return null;
+  return { appSlug, resourceType, resourceKey };
+}

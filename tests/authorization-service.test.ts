@@ -56,7 +56,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       id: 'sub_alice',
       isAdmin: false,
       authProvider: 'external_oidc' as const,
-      scopes: ['collections:secrets:list', 'collections:secrets:*', 'functions:refund-payment:invoke', '*'],
+      scopes: ['collection:secrets:list', 'collection:secrets:*', 'function:refund-payment:invoke', '*'],
     };
 
     // Denied because switch is OFF on both resources
@@ -97,9 +97,9 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       ],
     });
     expect(saved.enabled).toBe(true);
-    expect(saved.canonicalScopes).toContain('collections:deals:list:own');
-    expect(saved.canonicalScopes).toContain('collections:deals:export:own');
-    expect(saved.canonicalScopes).toContain('collections:deals:list');
+    expect(saved.canonicalScopes).toContain('collection:deals:list:own');
+    expect(saved.canonicalScopes).toContain('collection:deals:export:own');
+    expect(saved.canonicalScopes).toContain('collection:deals:list');
 
     // Verify Collection.rlsEnabled synced to true
     const refreshedCol = await ns.schema.getCollectionOrThrow('deals');
@@ -115,7 +115,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       identityId: 'id_alice',
       isAdmin: false,
       authProvider: 'external_oidc' as const,
-      scopes: ['collections:deals:list:own', 'collections:deals:export:own'],
+      scopes: ['collection:deals:list:own', 'collection:deals:export:own'],
     };
     const repList = await ns.records.getList('deals', {}, salesRep);
     expect(repList.items.map((r) => r.title).sort()).toEqual(['Alice Deal', 'Bob Public Deal']);
@@ -125,13 +125,13 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     const exportedItems = JSON.parse(String(exported.data));
     expect(exportedItems.map((r: any) => r.title)).toEqual(['Alice Deal']);
 
-    // Manager carrying base canonical scope 'collections:deals:list' sees ALL rows
+    // Manager carrying base canonical scope 'collection:deals:list' sees ALL rows
     const manager = {
       id: 'sub_mgr',
       identityId: 'id_mgr',
       isAdmin: false,
       authProvider: 'external_oidc' as const,
-      scopes: ['collections:deals:list'],
+      scopes: ['collection:deals:list'],
     };
     const mgrList = await ns.records.getList('deals', {}, manager);
     expect(mgrList.items).toHaveLength(3);
@@ -177,7 +177,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       payload: { enabled: true, rules: [{ subject: 'permissioned', actions: ['invoke'] }] },
     });
     expect(putFn.statusCode).toBe(200);
-    expect(putFn.json().canonicalScopes).toEqual(['functions:send-email:invoke']);
+    expect(putFn.json().canonicalScopes).toEqual(['function:send-email:invoke']);
 
     await ns.authz.setResourceAccess('flow', 'approve-order', {
       enabled: true,
@@ -187,7 +187,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       enabled: true,
       rules: [{ subject: 'permissioned', actions: ['send', 'read'] }],
     });
-    await ns.authz.setResourceAccess('cron', schedule.id, {
+    await ns.authz.setResourceAccess('cron', schedule.slug, {
       enabled: true,
       rules: [{ subject: 'permissioned', actions: ['read', 'trigger'] }],
     });
@@ -211,12 +211,12 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     expect(catRes.statusCode).toBe(200);
     expect(catRes.json().scopes).toEqual(
       expect.arrayContaining([
-        'functions:send-email:invoke',
-        'flows:approve-order:execute',
-        'queues:emails:send',
-        'queues:emails:read',
-        `cron:${schedule.id}:read`,
-        `cron:${schedule.id}:trigger`,
+        'function:send-email:invoke',
+        'flow:approve-order:execute',
+        'queue:emails:send',
+        'queue:emails:read',
+        `cron:${schedule.slug}:read`,
+        `cron:${schedule.slug}:trigger`,
       ])
     );
 
@@ -235,11 +235,11 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       name: 'Ops Canonical Key',
       role: 'service',
       scopes: [
-        'functions:send-email:invoke',
-        'flows:approve-order:execute',
-        'queues:emails:send',
-        `cron:${schedule.id}:read`,
-        `cron:${schedule.id}:trigger`,
+        'function:send-email:invoke',
+        'flow:approve-order:execute',
+        'queue:emails:send',
+        `cron:${schedule.slug}:read`,
+        `cron:${schedule.slug}:trigger`,
       ],
     });
     expect(
@@ -312,7 +312,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       method: 'PATCH',
       url: `/api/collections/users/records/${alice.id}`,
       headers: { Authorization: `Bearer ${aliceToken}` },
-      payload: { name: 'Alice Hacker', scopes: ['collections:notes:list:own', 'app:admin'] },
+      payload: { name: 'Alice Hacker', scopes: ['collection:notes:list:own', 'app:admin'] },
     });
     const stillDenied = await ns.server.app.inject({
       method: 'GET',
@@ -326,7 +326,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       method: 'PUT',
       url: `/api/auth/users/users/${alice.id}/permissions`,
       headers: { Authorization: `Bearer ${adminToken}` },
-      payload: { permissions: ['collections:notes:list:own'] },
+      payload: { permissions: ['collection:notes:list:own'] },
     });
     expect(assignRes.statusCode).toBe(200);
 
@@ -407,7 +407,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     }
 
     // Deleting Alice cascades _user_permissions cleanup
-    await ns.authz.setUserPermissions('users', alice.id, ['collections:notes:list:own']);
+    await ns.authz.setUserPermissions('users', alice.id, ['collection:notes:list:own']);
     await ns.records.delete('users', alice.id, { id: 'adm', isAdmin: true });
     expect(await ns.authz.getUserPermissions('users', alice.id)).toEqual([]);
   });
@@ -596,7 +596,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
         rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
       });
       expect(saved.enabled).toBe(true);
-      expect(saved.canonicalScopes).toEqual(['collections:pg_orders:list', 'collections:pg_orders:view']);
+      expect(saved.canonicalScopes).toEqual(['collection:pg_orders:list', 'collection:pg_orders:view']);
 
       // Simulate SchemaService async lifecycle hook firing again
       await ns.authz.syncCollectionRlsState('pg_orders', true);
@@ -643,31 +643,31 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       payload: {
         name: 'Editor',
         description: 'Can read and create articles',
-        permissions: ['collections:articles:list', 'collections:articles:create'],
+        permissions: ['collection:articles:list', 'collection:articles:create'],
       },
     });
     expect(roleCreateRes.statusCode).toBe(201);
     const editorRole = roleCreateRes.json();
     expect(editorRole.name).toBe('Editor');
 
-    // 2. Assign "Editor" role + direct override "collections:articles:delete" to Bob in one PUT
+    // 2. Assign "Editor" role + direct override "collection:articles:delete" to Bob in one PUT
     const assignRes = await ns.server.app.inject({
       method: 'PUT',
       url: `/api/auth/users/users/${bob.id}/permissions`,
       headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         roleIds: [editorRole.id],
-        permissions: ['collections:articles:delete'],
+        permissions: ['collection:articles:delete'],
       },
     });
     expect(assignRes.statusCode).toBe(200);
     const detail = assignRes.json();
     expect(detail.roleIds).toEqual([editorRole.id]);
-    expect(detail.permissions).toEqual(['collections:articles:delete']);
+    expect(detail.permissions).toEqual(['collection:articles:delete']);
     expect(detail.effectivePermissions).toEqual([
-      'collections:articles:create',
-      'collections:articles:delete',
-      'collections:articles:list',
+      'collection:articles:create',
+      'collection:articles:delete',
+      'collection:articles:list',
     ]);
 
     // 3. Existing JWT works immediately (no re-login): can list (via role), create (via role), delete (via direct), NOT view
@@ -701,7 +701,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       method: 'PATCH',
       url: `/api/auth/roles/${editorRole.id}`,
       headers: { Authorization: `Bearer ${adminToken}` },
-      payload: { permissions: ['collections:articles:list', 'collections:articles:view'] },
+      payload: { permissions: ['collection:articles:list', 'collection:articles:view'] },
     });
     expect(patchRoleRes.statusCode).toBe(200);
 
@@ -744,10 +744,10 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
         headers: { Authorization: `Bearer ${bobToken}` },
       })).statusCode
     ).toBe(403);
-    expect(await ns.authz.getUserPermissions('users', bob.id)).toEqual(['collections:articles:delete']);
+    expect(await ns.authz.getUserPermissions('users', bob.id)).toEqual(['collection:articles:delete']);
 
     // 6. Deleting Bob cascades _user_permissions & _user_roles cleanup
-    const r2 = await ns.authz.createRole({ name: 'Reader', permissions: ['collections:articles:list'] });
+    const r2 = await ns.authz.createRole({ name: 'Reader', permissions: ['collection:articles:list'] });
     await ns.authz.setUserRoles('users', bob.id, [r2.id]);
     await ns.records.delete('users', bob.id, { id: 'adm', isAdmin: true });
     expect(await ns.authz.getUserPermissions('users', bob.id)).toEqual([]);
@@ -812,7 +812,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       id: 'u_inv',
       isAdmin: false,
       authProvider: 'external_oidc' as const,
-      scopes: ['collections:invoices:list', 'collections:invoices:*'],
+      scopes: ['collection:invoices:list', 'collection:invoices:*'],
     };
     await expect(ns.records.getList('invoices', {}, caller)).rejects.toThrow(/Admin-only|disabled/i);
   });
@@ -841,7 +841,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     // Caller with :own export scope gets ALLOW + effectiveRowFilter
     const allowSim = await ns.authz.simulate({
       subjectType: 'permissioned',
-      scopes: ['collections:deals:export:own'],
+      scopes: ['collection:deals:export:own'],
       identityId: 'id_seller_1',
       resourceType: 'collection',
       resourceName: 'deals',
@@ -853,7 +853,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     // Caller without export scope gets DENY
     const denySim = await ns.authz.simulate({
       subjectType: 'permissioned',
-      scopes: ['collections:deals:list:own'],
+      scopes: ['collection:deals:list:own'],
       identityId: 'id_seller_1',
       resourceType: 'collection',
       resourceName: 'deals',
@@ -881,7 +881,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     const login = await ns.auth.authenticateRecord('users', 'atomic@example.com', 'Password123!');
     const role = await ns.authz.createRole({
       name: 'ReportViewer',
-      permissions: ['collections:reports:list'],
+      permissions: ['collection:reports:list'],
     });
 
     // Invalid permission alongside valid roleId must fail 400 and leave roles untouched
@@ -972,20 +972,27 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     expect(delRes.statusCode).toBe(403);
   });
 
-  it('validates app:admin case-insensitively and normalizes whitespace in flow names for canonical scopes', async () => {
+  it('validates app:admin case-insensitively and enforces strict URL-safe slugs on flows', async () => {
     expect(isValidCanonicalScopeString('app:admin')).toBe(true);
     expect(isValidCanonicalScopeString('APP:ADMIN')).toBe(true);
 
-    const flowScope = getCanonicalScope('flow', 'My Checkout Flow', 'execute');
-    expect(flowScope).toBe('flows:My_Checkout_Flow:execute');
+    const flow = await ns.flows.createFlow({
+      name: 'My Checkout Flow',
+      enabled: true,
+      triggerType: 'http',
+      definition: { startAt: 'Done', states: { Done: { type: 'Pass', end: true } } },
+    });
+    expect(flow.slug).toBe('my-checkout-flow');
+    const flowScope = getCanonicalScope('flow', flow.slug, 'execute');
+    expect(flowScope).toBe('flow:my-checkout-flow:execute');
     expect(isValidCanonicalScopeString(flowScope)).toBe(true);
-    expect(matchesCanonicalScope([flowScope], 'flow', 'My Checkout Flow', 'execute')).toBe(true);
+    expect(matchesCanonicalScope([flowScope], 'flow', flow.slug, 'execute')).toBe(true);
 
-    // Assigning the normalized flow scope to a Local Role succeeds without validation failure
+    // Assigning the flow slug scope to a Local Role succeeds without validation failure
     const role = await ns.authz.createRole({
       name: 'FlowRunner',
       permissions: [flowScope],
     });
-    expect(role.permissions).toEqual(['flows:My_Checkout_Flow:execute']);
+    expect(role.permissions).toEqual(['flow:my-checkout-flow:execute']);
   });
 });

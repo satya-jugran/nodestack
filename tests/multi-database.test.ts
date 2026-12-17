@@ -3148,6 +3148,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
               if (sql.includes('_queues')) {
                 if (sql.includes('MERGE INTO') || sql.includes('ON CONFLICT')) {
                   const [
+                    id,
                     name,
                     concurrency,
                     visibilityTimeoutSeconds,
@@ -3176,6 +3177,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
                     });
                   } else if (!existing) {
                     queues.set(name, {
+                      id,
                       name,
                       concurrency,
                       visibilityTimeoutSeconds,
@@ -3271,12 +3273,12 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const upsertCall = queries.find((c) => c.method === 'run' && c.sql.includes('_queues'));
       expect(upsertCall).toBeDefined();
       expect(upsertCall!.sql).toContain('MERGE INTO [_queues] AS target');
-      expect(upsertCall!.sql).toContain('USING (VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11))');
+      expect(upsertCall!.sql).toContain('USING (VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12))');
       expect(upsertCall!.sql).toContain('WHEN MATCHED THEN UPDATE SET');
       expect(upsertCall!.sql).toContain('WHEN NOT MATCHED THEN INSERT');
       expect(upsertCall!.sql).not.toContain('ON CONFLICT');
       expect(upsertCall!.sql).not.toContain('?');
-      expect(upsertCall!.params).toHaveLength(11);
+      expect(upsertCall!.params).toHaveLength(12);
 
       queries.length = 0;
 
@@ -3344,7 +3346,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const upsertCall = queries.find((c) => c.method === 'run' && c.sql.includes('_queues'));
       expect(upsertCall).toBeDefined();
       expect(upsertCall!.sql).toContain('INSERT INTO "_queues"');
-      expect(upsertCall!.sql).toContain('VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)');
+      expect(upsertCall!.sql).toContain('VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)');
       expect(upsertCall!.sql).toContain('ON CONFLICT ("name") DO UPDATE SET');
       expect(upsertCall!.sql).toContain('"concurrency" = EXCLUDED."concurrency"');
 

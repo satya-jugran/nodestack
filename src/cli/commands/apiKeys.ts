@@ -70,7 +70,7 @@ export function registerApiKeysCommands(program: Command): void {
     .description('Create a new scoped API key (secretKey is printed once)')
     .option('-a, --app <slug>', 'Target application slug (default: "default")')
     .option('-r, --role <role>', 'Key role (service, admin, custom)', 'service')
-    .option('-s, --scopes <scopes>', 'Comma-separated scopes (e.g. "*:read,functions:my-fn")')
+    .option('-s, --scopes <scopes>', 'Comma-separated scopes (e.g. "collection:orders:list,function:my-fn:invoke")')
     .option('--description <text>', 'Optional description')
     .option('--ips <ips>', 'Comma-separated allowed IPv4/IPv6 addresses')
     .option('--expires-in-days <days>', 'Expiration window in days')

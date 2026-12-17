@@ -61,7 +61,9 @@ export interface QueueStats {
 }
 
 export interface QueueConfig {
+  id: string;
   name: string;
+  resourceId?: string;
   concurrency: number;
   visibilityTimeoutSeconds: number;
   maxAttempts: number;

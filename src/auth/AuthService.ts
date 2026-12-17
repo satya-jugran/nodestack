@@ -5,6 +5,7 @@ import { DatabaseService } from '../database/DatabaseService';
 import { ConfigService } from '../core/config/ConfigService';
 import { SchemaService } from '../schema/SchemaService';
 import { AppError, ConflictError, NotFoundError, UnauthorizedError, ForbiddenError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
 import { AppRegistry } from '../apps/AppRegistry';
 import { OAuthProviderRegistry } from './oauth/OAuthProviderRegistry';
 import { AuthMethodProviderInfo, ExternalAuthModel, OAuthProfile } from './oauth/types';
@@ -564,7 +565,7 @@ export class AuthService {
       throw new AppError('Initial admin setup is already complete', 400);
     }
 
-    const id = `adm_${crypto.randomBytes(6).toString('hex')}`;
+    const id = generateId('adm');
     const passwordHash = await this.hashPassword(password);
     const tokenKey = crypto.randomBytes(16).toString('hex');
     const now = new Date().toISOString();
@@ -647,7 +648,7 @@ export class AuthService {
         throw new ConflictError(`Admin with email '${cleanEmail}' already exists`);
       }
 
-      const id = `adm_${crypto.randomBytes(6).toString('hex')}`;
+      const id = generateId('adm');
       const passwordHash = await this.hashPassword(password);
       const tokenKey = crypto.randomBytes(16).toString('hex');
       const now = new Date().toISOString();
@@ -1404,7 +1405,7 @@ export class AuthService {
 
           targetRecord = existingByEmail;
           // Link this external auth to the existing user
-          const linkId = `ea_${crypto.randomBytes(6).toString('hex')}`;
+          const linkId = generateId('eal');
           await this.db.run(
             `INSERT INTO _external_auths (id, collection, recordId, provider, providerUserId, email, created, updated)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1417,7 +1418,7 @@ export class AuthService {
     // 4. Provision new user if not found
     if (!targetRecord) {
       isNewUser = true;
-      const newId = `r_${crypto.randomBytes(6).toString('hex')}`;
+      const newId = generateId('rec');
       const randomPassword = crypto.randomBytes(32).toString('hex');
       const passwordHash = await this.hashPassword(randomPassword);
       const tokenKey = crypto.randomBytes(16).toString('hex');
@@ -1527,7 +1528,7 @@ export class AuthService {
       );
 
       // 5. Link external social identity
-      const linkId = `ea_${crypto.randomBytes(6).toString('hex')}`;
+      const linkId = generateId('eal');
       await this.db.run(
         `INSERT INTO _external_auths (id, collection, recordId, provider, providerUserId, email, created, updated)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

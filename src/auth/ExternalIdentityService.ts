@@ -3,6 +3,7 @@ import { DatabaseService } from '../database/DatabaseService';
 import { SchemaService } from '../schema/SchemaService';
 import { CollectionModel } from '../schema/models/Collection';
 import type { AuthorizationService } from '../authz/AuthorizationService';
+import { generateId } from '../core/id';
 
 export const EXTERNAL_IDENTITIES_COLLECTION = '_identities';
 export const EXTERNAL_IDENTITIES_SELF_READ_POLICY_ID = 'pol_identities_self_read';
@@ -222,7 +223,7 @@ export class ExternalIdentityService {
       return record;
     }
 
-    const newId = `id_${crypto.randomBytes(6).toString('hex')}`;
+    const newId = generateId('ext');
     try {
       await this.db.run(
         `INSERT INTO ${tbl} (${colId}, ${colKey}, ${colIssuer}, ${colSubject}, ${colEmail}, ${colLastSeen}, ${colCreated}, ${colUpdated}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

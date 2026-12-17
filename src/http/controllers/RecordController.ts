@@ -1,6 +1,6 @@
-import * as crypto from 'crypto';
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { generateId } from '../../core/id';
 import { RecordService, QueryOptions } from '../../records/RecordService';
 import { CsvHelper } from '../../records/CsvHelper';
 import { FileStorageService } from '../../files/FileStorageService';
@@ -98,7 +98,7 @@ export class RecordController extends BaseController {
 
       // Validate supplied ID if provided (or generate safe random ID if omitted)
       const suppliedId = RecordValidator.validateRecordId(data.id);
-      const recordId = suppliedId || `r_${crypto.randomBytes(6).toString('hex')}`;
+      const recordId = suppliedId || generateId('rec');
       data.id = recordId;
 
       // Process uploaded files

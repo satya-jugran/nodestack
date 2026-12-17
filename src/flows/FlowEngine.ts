@@ -26,6 +26,7 @@ import {
 import { FlowPathMapper } from './utils/FlowPathMapper';
 import { FunctionService } from '../functions/FunctionService';
 import { AppError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
 
 export class FlowEngine {
   private handlers = new Map<FlowStateType, IStateHandler<any>>();
@@ -35,7 +36,7 @@ export class FlowEngine {
   }
 
   public static generateExecutionId(): string {
-    return `exec_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    return generateId('flx');
   }
 
   public registerHandler(type: FlowStateType, handler: IStateHandler<any>): void {

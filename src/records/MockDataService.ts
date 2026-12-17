@@ -9,6 +9,7 @@ import { CollectionModel } from '../schema/models/Collection';
 import { SchemaField } from '../schema/models/Field';
 import { FakerEngine, FakerContext, GeneratedFilePayload } from './FakerEngine';
 import { ValidationError, NotFoundError, AppError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
 import { RecordValidator } from './RecordValidator';
 
 export interface MockGenerateOptions {
@@ -109,7 +110,7 @@ export class MockDataService {
     const usedEmails = new Set<string>();
 
     for (let i = 0; i < count; i++) {
-      const recordId = `r_${crypto.randomBytes(6).toString('hex')}`;
+      const recordId = generateId('rec');
       const now = new Date(Date.now() - (count - i) * 60000).toISOString();
 
       const insertData: Record<string, any> = {

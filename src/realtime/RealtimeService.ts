@@ -6,6 +6,7 @@ import { CollectionModel } from '../schema/models/Collection';
 import { RecordSanitizer } from '../records/RecordSanitizer';
 import { AppError, ForbiddenError, UnauthorizedError } from '../core/errors/AppError';
 import { hashSecret, verifySecret } from '../core/crypto/secret';
+import { generateId } from '../core/id';
 import type { AuthorizationService } from '../authz/AuthorizationService';
 
 export type RealtimeAuthRevalidator = (auth: any) => boolean | Promise<boolean>;
@@ -69,7 +70,7 @@ export class RealtimeService {
     auth?: any,
     revalidateAuth?: RealtimeAuthRevalidator
   ): string {
-    const id = `cl_${crypto.randomBytes(8).toString('hex')}`;
+    const id = generateId('cli');
     const clientSecret = crypto.randomBytes(32).toString('hex');
     const client: RealtimeClient = {
       id,

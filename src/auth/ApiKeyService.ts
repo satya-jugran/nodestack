@@ -3,6 +3,7 @@ import { DatabaseService } from '../database/DatabaseService';
 import { ConfigService } from '../core/config/ConfigService';
 import { AppError, NotFoundError, UnauthorizedError, ForbiddenError } from '../core/errors/AppError';
 import { hashSecret, timingSafeEqualStrings, verifySecret } from '../core/crypto/secret';
+import { generateId } from '../core/id';
 import { AuthClaims } from './AuthService';
 import type { RealtimeService, RealtimeIdentityFilter } from '../realtime/RealtimeService';
 import type { AuthorizationService } from '../authz/AuthorizationService';
@@ -65,7 +66,7 @@ export interface SimulateKeyOptions {
   role?: string;
   scopes?: string[];
   allowedIps?: string[];
-  subsystem: 'collections' | 'functions' | 'flows' | 'queues';
+  subsystem: 'collection' | 'function' | 'flow' | 'queue' | 'cron';
   resource: string;
   action: string;
   clientIp?: string;
@@ -143,6 +144,10 @@ export class ApiKeyService {
 
   public setAuthorizationService(authzService: AuthorizationService): void {
     this.authzService = authzService;
+  }
+
+  public clearCache(): void {
+    this.keyCache.clear();
   }
 
   public onKeyRevoked(listener: (filter: RealtimeIdentityFilter) => void): void {
@@ -272,7 +277,7 @@ export class ApiKeyService {
     const redactedKey = `${keyPrefix}...${secretEntropy.slice(-4)}`;
 
     const secretHash = this.hashApiKey(secretKey);
-    const id = `key_${keyId}_${crypto.randomBytes(3).toString('hex')}`;
+    const id = generateId('key');
     const now = new Date().toISOString();
 
     let expiresAt: string | null = null;
@@ -845,21 +850,21 @@ export class ApiKeyService {
     }
 
     const isAdmin = effectiveRole === 'admin';
-    const resourceTypeMap: Record<string, PolicyResourceType> = {
-      collections: 'collection',
-      functions: 'function',
-      flows: 'flow',
-      queues: 'queue',
-    };
-    const mappedResourceType = resourceTypeMap[subsystem];
+    const validSubsystems: readonly PolicyResourceType[] = ['collection', 'function', 'flow', 'queue', 'cron'];
+    const mappedResourceType = validSubsystems.includes(subsystem as PolicyResourceType)
+      ? (subsystem as PolicyResourceType)
+      : undefined;
     if (!mappedResourceType) {
-      throw new AppError(`Invalid subsystem '${options.subsystem}'. Expected one of: collections, functions, flows, queues`, 400);
+      throw new AppError(
+        `Invalid subsystem '${options.subsystem}'. Expected one of: collection, function, flow, queue, cron`,
+        400
+      );
     }
 
     const mappedAction: PolicyAction =
-      subsystem === 'queues' && action === 'claim'
+      mappedResourceType === 'queue' && action === 'claim'
         ? 'read'
-        : subsystem === 'flows' && action === 'poll'
+        : mappedResourceType === 'flow' && action === 'poll'
           ? 'execute'
           : (action as PolicyAction);
 
@@ -895,7 +900,7 @@ export class ApiKeyService {
       ? `/api/apps/${encodeURIComponent(options.appSlug)}`
       : '/api';
     let curlExample = '';
-    if (subsystem === 'collections') {
+    if (mappedResourceType === 'collection') {
       if (action === 'list') {
         curlExample = `curl -X GET "${pathPrefix}/collections/${resource}/records" \\\n  -H "Authorization: ApiKey ${keyToken}"`;
       } else if (action === 'view') {
@@ -907,21 +912,27 @@ export class ApiKeyService {
       } else if (action === 'delete') {
         curlExample = `curl -X DELETE "${pathPrefix}/collections/${resource}/records/<RECORD_ID>" \\\n  -H "Authorization: ApiKey ${keyToken}"`;
       }
-    } else if (subsystem === 'functions') {
+    } else if (mappedResourceType === 'function') {
       curlExample = `curl -X POST "${pathPrefix}/functions/${resource}/invoke" \\\n  -H "Authorization: ApiKey ${keyToken}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"param": "value"}'`;
-    } else if (subsystem === 'flows') {
+    } else if (mappedResourceType === 'flow') {
       if (action === 'poll') {
         curlExample = `curl -X GET "${pathPrefix}/flows/executions/<EXECUTION_ID>" \\\n  -H "Authorization: ApiKey ${keyToken}"`;
       } else {
         curlExample = `curl -X POST "${pathPrefix}/flows/${resource}/execute" \\\n  -H "Authorization: ApiKey ${keyToken}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"param": "value"}'`;
       }
-    } else if (subsystem === 'queues') {
+    } else if (mappedResourceType === 'queue') {
       if (action === 'send') {
         curlExample = `curl -X POST "${pathPrefix}/queues/${resource}/messages" \\\n  -H "Authorization: ApiKey ${keyToken}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"payload": {"task": "demo"}}'`;
       } else if (action === 'read' || action === 'claim') {
         curlExample = `curl -X GET "${pathPrefix}/queues/${resource}/messages" \\\n  -H "Authorization: ApiKey ${keyToken}"`;
       } else {
         curlExample = `curl -X DELETE "${pathPrefix}/queues/${resource}/messages/<MESSAGE_ID>" \\\n  -H "Authorization: ApiKey ${keyToken}"`;
+      }
+    } else if (mappedResourceType === 'cron') {
+      if (action === 'trigger') {
+        curlExample = `curl -X POST "${pathPrefix}/cron/schedules/${resource}/trigger" \\\n  -H "Authorization: ApiKey ${keyToken}"`;
+      } else {
+        curlExample = `curl -X GET "${pathPrefix}/cron/schedules/${resource}" \\\n  -H "Authorization: ApiKey ${keyToken}"`;
       }
     }
 

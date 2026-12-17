@@ -8,6 +8,7 @@ import { FunctionService } from '../functions/FunctionService';
 import { FlowService } from '../flows/FlowService';
 import type { AuthorizationService } from '../authz/AuthorizationService';
 import { ConflictError, NotFoundError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
 import { RecordValidator } from '../records/RecordValidator';
 import { STARTER_TEMPLATES } from './definitions';
 import {
@@ -286,7 +287,7 @@ export class TemplateService {
           }
 
           const safeId = RecordValidator.validateRecordId(record.id);
-          record.id = safeId || `r_${crypto.randomBytes(6).toString('hex')}`;
+          record.id = safeId || generateId('rec');
 
           const now = new Date(Date.now() - (seedData.length - i) * 60000).toISOString();
           if (!record.created) record.created = now;

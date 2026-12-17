@@ -1,4 +1,6 @@
 import { IDatabaseDriver } from '../drivers/IDatabaseDriver';
+import { generateId } from '../../core/id';
+import { slugifyResourceName } from '../../core/resourceId';
 
 export class SystemMigrations {
   public static async run(driver: IDatabaseDriver): Promise<void> {
@@ -227,6 +229,7 @@ export class SystemMigrations {
       dialect.createIndexIfNotExists('idx_api_keys_prefix', '_api_keys', 'keyPrefix', true),
       dialect.createIndexIfNotExists('idx_api_keys_status', '_api_keys', 'status'),
       dialect.createTableIfNotExists('_queues', `
+        id ${unq},
         name ${pk} PRIMARY KEY,
         concurrency ${num} NOT NULL DEFAULT 0,
         visibilityTimeoutSeconds ${num} NOT NULL DEFAULT 30,
@@ -300,6 +303,7 @@ export class SystemMigrations {
       dialect.createTableIfNotExists('_flows', `
         id ${pk} PRIMARY KEY,
         name ${unq} UNIQUE NOT NULL,
+        slug ${unq} UNIQUE,
         description ${txt} DEFAULT '',
         enabled ${num} NOT NULL DEFAULT 1,
         triggerType ${txt} NOT NULL DEFAULT 'http',
@@ -340,6 +344,7 @@ export class SystemMigrations {
       dialect.createTableIfNotExists('_cron_schedules', `
         id ${pk} PRIMARY KEY,
         name ${txt} NOT NULL,
+        slug ${unq} UNIQUE,
         targetType ${idx} NOT NULL,
         targetId ${idx} NOT NULL,
         cronExpression ${txt} NOT NULL,
@@ -453,11 +458,45 @@ export class SystemMigrations {
         try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronTimezone ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronMissedPolicy ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronInput ${txt}`); } catch {}
+        try { target.execSync(`ALTER TABLE _flows ADD COLUMN slug ${unq}`); } catch {}
+        try { target.execSync(`ALTER TABLE _cron_schedules ADD COLUMN slug ${unq}`); } catch {}
+        try { target.execSync(`ALTER TABLE _queues ADD COLUMN id ${unq}`); } catch {}
+        // Backfill missing slugs / IDs on existing SQLite rows BEFORE creating unique indexes
+        if (target.prepareSync) {
+          try {
+            const qRows = target.prepareSync("SELECT name FROM _queues WHERE id IS NULL OR id = ''").all() as any[];
+            for (const q of qRows || []) {
+              target.prepareSync('UPDATE _queues SET id = ? WHERE name = ?').run(generateId('que'), q.name);
+            }
+          } catch {}
+          for (const tbl of ['_flows', '_cron_schedules'] as const) {
+            try {
+              const allRows = target.prepareSync(`SELECT id, name, slug FROM ${tbl} ORDER BY created ASC`).all() as any[];
+              const used = new Set<string>(
+                (allRows || []).map((r: any) => String(r.slug || '').trim().toLowerCase()).filter(Boolean)
+              );
+              for (const row of allRows || []) {
+                if (row.slug && String(row.slug).trim()) continue;
+                const base = slugifyResourceName(row.name || row.id, tbl === '_flows' ? 'flow' : 'cron');
+                let candidate = base;
+                let suffix = 2;
+                while (used.has(candidate)) {
+                  candidate = `${base.slice(0, 58)}-${suffix++}`;
+                }
+                used.add(candidate);
+                target.prepareSync(`UPDATE ${tbl} SET slug = ? WHERE id = ?`).run(candidate, row.id);
+              }
+            } catch {}
+          }
+        }
+        try { target.execSync(dialect.createIndexIfNotExists('idx_flows_slug', '_flows', 'slug', true)); } catch {}
+        try { target.execSync(dialect.createIndexIfNotExists('idx_cron_slug', '_cron_schedules', 'slug', true)); } catch {}
+        try { target.execSync(dialect.createIndexIfNotExists('idx_queues_id', '_queues', 'id', true)); } catch {}
         const usersExists = target.prepareSync ? target.prepareSync('SELECT id FROM _collections WHERE name = ?').get('users') : null;
         if (!usersExists) {
           if (target.prepareSync) {
             target.prepareSync(insertUserSql).run(
-              'c_users_default',
+              generateId('col'),
               'users',
               'auth',
               0,
@@ -505,7 +544,7 @@ export class SystemMigrations {
       const usersExists = await d.prepare('SELECT id FROM _collections WHERE name = ?').get('users');
       if (!usersExists) {
         await d.prepare(insertUserSql).run(
-          'c_users_default',
+          generateId('col'),
           'users',
           'auth',
           0,
@@ -544,6 +583,9 @@ export class SystemMigrations {
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronTimezone" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronMissedPolicy" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronInput" ${txt}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "slug" ${unq}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_cron_schedules" ADD COLUMN IF NOT EXISTS "slug" ${unq}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_queues" ADD COLUMN IF NOT EXISTS "id" ${unq}`); } catch {}
     } else {
       try { await driver.exec(dialect.addColumnSql('_collections', `rlsEnabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_logs', `category ${idx} NOT NULL DEFAULT 'http'`)); } catch {}
@@ -568,7 +610,44 @@ export class SystemMigrations {
       try { await driver.exec(dialect.addColumnSql('_flows', `cronTimezone ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_flows', `cronMissedPolicy ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_flows', `cronInput ${txt}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_flows', `slug ${unq}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_cron_schedules', `slug ${unq}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_queues', `id ${unq}`)); } catch {}
     }
+
+    // Backfill missing slugs / IDs on existing async DB rows BEFORE creating unique indexes
+    // (MSSQL standard unique indexes reject multiple NULLs with Error 1505)
+    try {
+      const qRows = (await driver.prepare("SELECT name FROM _queues WHERE id IS NULL OR id = ''").all()) as any[];
+      for (const q of qRows || []) {
+        await driver.prepare('UPDATE _queues SET id = ? WHERE name = ?').run(generateId('que'), q.name);
+      }
+    } catch {}
+    for (const tbl of ['_flows', '_cron_schedules'] as const) {
+      try {
+        const allRows = (await driver.prepare(`SELECT id, name, slug FROM ${tbl} ORDER BY created ASC`).all()) as any[];
+        const used = new Set<string>(
+          (allRows || []).map((r: any) => String(r.slug || '').trim().toLowerCase()).filter(Boolean)
+        );
+        for (const row of allRows || []) {
+          if (row.slug && String(row.slug).trim()) continue;
+          const base = slugifyResourceName(row.name || row.id, tbl === '_flows' ? 'flow' : 'cron');
+          let candidate = base;
+          let suffix = 2;
+          while (used.has(candidate)) {
+            candidate = `${base.slice(0, 58)}-${suffix++}`;
+          }
+          used.add(candidate);
+          await driver.prepare(`UPDATE ${tbl} SET slug = ? WHERE id = ?`).run(candidate, row.id);
+        }
+      } catch {}
+    }
+
+    const slugColExpr = dialect.name === 'postgres' ? '"slug"' : 'slug';
+    const idColExpr = dialect.name === 'postgres' ? '"id"' : 'id';
+    try { await driver.exec(dialect.createIndexIfNotExists('idx_flows_slug', '_flows', slugColExpr, true)); } catch {}
+    try { await driver.exec(dialect.createIndexIfNotExists('idx_cron_slug', '_cron_schedules', slugColExpr, true)); } catch {}
+    try { await driver.exec(dialect.createIndexIfNotExists('idx_queues_id', '_queues', idColExpr, true)); } catch {}
   }
 
   public static runSync(driver: IDatabaseDriver): void {

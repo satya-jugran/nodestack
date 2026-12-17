@@ -180,7 +180,7 @@ export const ecommerceTemplate: TemplateDefinition = {
       },
       {
         resourceType: 'flow',
-        resourceName: 'CheckoutPromotionFlow',
+        resourceName: 'checkoutpromotionflow',
         enabled: true,
         rules: [{ id: 'ecom_checkout_promo_flow', subject: 'public', actions: ['execute'] }],
       },

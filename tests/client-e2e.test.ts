@@ -412,9 +412,9 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       expect(saved.enabled).toBe(true);
       expect(saved.canonicalScopes).toEqual(
         expect.arrayContaining([
-          'collections:sdk_items:list',
-          'collections:sdk_items:view',
-          'collections:sdk_items:create',
+          'collection:sdk_items:list',
+          'collection:sdk_items:view',
+          'collection:sdk_items:create',
         ])
       );
 
@@ -423,12 +423,12 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       expect(switchboard.some((e) => e.resourceName === 'sdk_items' && e.enabled)).toBe(true);
 
       const catalog = await client.access.catalog();
-      expect(catalog.scopes).toContain('collections:sdk_items:list');
+      expect(catalog.scopes).toContain('collection:sdk_items:list');
 
       // 4. Dry-run simulation
       const allowSim = await client.access.simulate({
         subjectType: 'permissioned',
-        scopes: ['collections:sdk_items:list'],
+        scopes: ['collection:sdk_items:list'],
         resourceType: 'collection',
         resourceName: 'sdk_items',
         action: 'list',
@@ -437,7 +437,7 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
 
       const denySim = await client.access.simulate({
         subjectType: 'permissioned',
-        scopes: ['collections:sdk_items:list'],
+        scopes: ['collection:sdk_items:list'],
         resourceType: 'collection',
         resourceName: 'sdk_items',
         action: 'delete',
@@ -448,7 +448,7 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       const role = await client.access.createRole({
         name: 'SdkEditor',
         description: 'SDK managed editor role',
-        permissions: ['collections:sdk_items:list', 'collections:sdk_items:view'],
+        permissions: ['collection:sdk_items:list', 'collection:sdk_items:view'],
       });
       expect(role.id).toBeTruthy();
 
@@ -459,20 +459,20 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       expect(fetchedRole.name).toBe('SdkEditor');
 
       const updatedRole = await client.access.updateRole(role.id, {
-        permissions: ['collections:sdk_items:list', 'collections:sdk_items:view', 'collections:sdk_items:create'],
+        permissions: ['collection:sdk_items:list', 'collection:sdk_items:view', 'collection:sdk_items:create'],
       });
-      expect(updatedRole.permissions).toContain('collections:sdk_items:create');
+      expect(updatedRole.permissions).toContain('collection:sdk_items:create');
 
       const userAccess = await client.access.setUserAccess('users', user.id, {
         roleIds: [role.id],
-        permissions: ['collections:sdk_items:list'],
+        permissions: ['collection:sdk_items:list'],
       });
       expect(userAccess.roleIds).toEqual([role.id]);
       expect(userAccess.effectivePermissions).toEqual(
         expect.arrayContaining([
-          'collections:sdk_items:list',
-          'collections:sdk_items:view',
-          'collections:sdk_items:create',
+          'collection:sdk_items:list',
+          'collection:sdk_items:view',
+          'collection:sdk_items:create',
         ])
       );
 
@@ -484,7 +484,7 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
 
       const clearedRoles = await client.access.setUserRoles('users', user.id, []);
       expect(clearedRoles.roleIds).toEqual([]);
-      expect(clearedRoles.permissions).toEqual(['collections:sdk_items:list']);
+      expect(clearedRoles.permissions).toEqual(['collection:sdk_items:list']);
 
       // 6. Delete role & reset resource back to Admin-only
       expect(await client.access.deleteRole(role.id)).toBe(true);

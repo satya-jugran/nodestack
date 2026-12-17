@@ -39,7 +39,7 @@ export class FlowController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getFlowsService(req);
-    const flow = (await service.getFlowById(req.params.id)) || (await service.getFlowByName(req.params.id));
+    const flow = await service.getFlow(req.params.id);
     if (!flow) {
       this.error(reply, 'Flow not found', 404);
       return;
@@ -107,7 +107,7 @@ export class FlowController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const service = this.getFlowsService(req);
-    const flow = (await service.getFlowById(req.params.id)) || (await service.getFlowByName(req.params.id));
+    const flow = await service.getFlow(req.params.id);
     if (!flow) {
       this.error(reply, 'Flow not found', 404);
       return;
@@ -202,7 +202,7 @@ export class FlowController extends BaseController {
     const rawFlowId = req.params?.id || req.query.flowId;
     let flowId = rawFlowId;
     if (rawFlowId) {
-      const resolved = (await service.getFlowById(rawFlowId)) || (await service.getFlowByName(rawFlowId));
+      const resolved = await service.getFlow(rawFlowId);
       if (resolved) {
         flowId = resolved.id;
       }
@@ -268,7 +268,7 @@ export class FlowController extends BaseController {
     const rawFlowId = req.params?.id;
     let flowId = rawFlowId;
     if (rawFlowId) {
-      const resolved = (await service.getFlowById(rawFlowId)) || (await service.getFlowByName(rawFlowId));
+      const resolved = await service.getFlow(rawFlowId);
       if (resolved) {
         flowId = resolved.id;
       }
