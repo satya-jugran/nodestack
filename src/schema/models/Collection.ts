@@ -1,6 +1,6 @@
 import { SchemaField } from './Field';
 
-export type CollectionType = 'base' | 'auth' | 'view';
+export type CollectionType = 'base' | 'view';
 
 export type ViewDialect = 'sqlite' | 'postgres' | 'mssql';
 

@@ -142,11 +142,13 @@ export class MssqlDialect implements ISqlDialect {
     indexName: string,
     tableName: string,
     columnsSql: string,
-    isUnique = false
+    isUnique = false,
+    whereClause?: string
   ): string {
     const unique = isUnique ? 'UNIQUE ' : '';
+    const whereSql = whereClause && whereClause.trim() ? ` WHERE ${whereClause.trim()}` : '';
     return `IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = '${indexName.replace(/'/g, "''")}' AND object_id = OBJECT_ID('${tableName.replace(/'/g, "''")}'))
-            CREATE ${unique}INDEX ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${columnsSql})`;
+            CREATE ${unique}INDEX ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${columnsSql})${whereSql}`;
   }
 
   public dropTableIfExists(table: string, _cascade?: boolean): string {

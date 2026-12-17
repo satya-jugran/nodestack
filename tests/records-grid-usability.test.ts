@@ -36,13 +36,10 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
         { id: 'f_score', name: 'score', type: 'number', required: false },
       ],
     });
-    await app.schema.updateCollection('users', { rlsEnabled: true });
-    for (const colName of ['members', 'users']) {
-      await app.defaultApp.authz.setResourceAccess('collection', colName, {
-        enabled: true,
-        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete', 'export'], rowScope: 'all' }],
-      });
-    }
+    await app.defaultApp.authz.setResourceAccess('collection', 'members', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete', 'export'], rowScope: 'all' }],
+    });
     const origCreateCol = app.schema.createCollection.bind(app.schema);
     (app.schema as any).createCollection = (dto: any) => {
       const col = origCreateCol(dto);
@@ -283,156 +280,157 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
     });
   });
 
-  describe('Auth Collection Search & Sorting (email, verified)', () => {
-    it('should support searching and sorting by email on users collection', async () => {
+  describe('Unified IAM _users & Auth Email View Search & Sorting (email, verified)', () => {
+    it('should support searching and sorting by email on _users as admin and deny non-admin direct access', async () => {
       const adminAuth = { id: 'admin', isAdmin: true };
 
-      // Create user records
-      const u1 = await app.records.create('users', {
-        email: 'zack@company.io',
-        password: 'password123',
-        name: 'Zack',
-      });
-      const u2 = await app.records.create('users', {
-        email: 'aaron@company.io',
-        password: 'password123',
-        name: 'Aaron',
-      });
+      // Create unified IAM users
+      await app.users.createUser(
+        {
+          email: 'zack@company.io',
+          password: 'Password123!',
+          displayName: 'Zack',
+          verified: false,
+        },
+        adminAuth
+      );
+      await app.users.createUser(
+        {
+          email: 'aaron@company.io',
+          password: 'Password123!',
+          displayName: 'Aaron',
+          verified: false,
+        },
+        adminAuth
+      );
 
-      // Search by email on users auth collection as admin
-      const searchRes = await app.records.getList('users', { filter: "email ~ 'aaron'" }, adminAuth);
-      expect(searchRes.items.some(u => u.email === 'aaron@company.io')).toBe(true);
-      expect(searchRes.items.every(u => u.email.includes('aaron'))).toBe(true);
+      // Search by email on system _users collection as admin
+      const searchRes = await app.records.getList('_users', { filter: "email ~ 'aaron'" }, adminAuth);
+      expect(searchRes.items.some((u) => u.email === 'aaron@company.io')).toBe(true);
+      expect(searchRes.items.every((u) => u.email.includes('aaron'))).toBe(true);
 
-      // Sort by email ascending on users auth collection as admin
-      const sortRes = await app.records.getList('users', { sort: 'email' }, adminAuth);
-      const emails = sortRes.items.map(u => u.email);
+      // Sort by email ascending on _users as admin
+      const sortRes = await app.records.getList('_users', { sort: 'email' }, adminAuth);
+      const emails = sortRes.items.map((u) => u.email);
       const sortedEmails = [...emails].sort();
       expect(emails).toEqual(sortedEmails);
+
+      // Direct non-admin access to _users is denied (PoLP Admin-only by default)
+      await expect(app.records.getList('_users', {})).rejects.toThrow(/admin-only|denied|not allowed/i);
     });
 
-    it('should NOT allow non-admin requests to filter or sort by email on auth collection', async () => {
-      // Non-admin request (public / unauthenticated)
-      // When non-admin tries to filter by email, 'email' is omitted from allowedFields and rejected
+    it('should NOT allow non-admin requests to filter or sort by authEmail on a public view over _users', async () => {
+      app.schema.createCollection({
+        name: 'public_users_directory',
+        type: 'view',
+        rlsEnabled: true,
+        options: {
+          viewQueries: {
+            sqlite: 'SELECT id, displayName, email, verified, created FROM _users',
+          },
+        },
+      });
+
+      // Non-admin request (public / unauthenticated): 'email' is auto-tagged authEmail and omitted from allowedFields
       await expect(
-        app.records.getList('users', { filter: "email ~ 'aaron'" })
+        app.records.getList('public_users_directory', { filter: "email ~ 'aaron'" })
       ).rejects.toThrow(/invalid filter field 'email'/i);
 
-      // When non-admin tries to sort by email, it falls back to created DESC
-      const nonAdminSort = await app.records.getList('users', { sort: 'email' });
-      // Non-admin sanitized results have emails masked unless emailVisibility is true
+      // When non-admin tries to sort by email, it falls back and emails remain masked
+      const nonAdminSort = await app.records.getList('public_users_directory', { sort: 'email' });
       expect(nonAdminSort.items.length).toBeGreaterThan(0);
+      expect(nonAdminSort.items.every((u) => u.email === undefined)).toBe(true);
 
-      // verified and emailVisibility remain queryable for non-admin requests
-      const verifiedFilter = await app.records.getList('users', { filter: 'verified = false' });
-      expect(verifiedFilter.items.every(u => u.verified === false)).toBe(true);
+      // verified remains queryable for non-admin requests
+      const verifiedFilter = await app.records.getList('public_users_directory', { filter: 'verified = false' });
+      expect(verifiedFilter.items.every((u) => u.verified === false)).toBe(true);
     });
 
-    it('should allow admin to filter by email in exportRecords and disallow non-admin', async () => {
+    it('should allow admin to filter by email in exportRecords and disallow non-admin on authEmail view', async () => {
       const adminAuth = { id: 'admin', isAdmin: true };
-      const adminExport = await app.records.exportRecords('users', 'json', { filter: "email ~ 'aaron'" }, adminAuth);
+      const adminExport = await app.records.exportRecords('public_users_directory', 'json', { filter: "email ~ 'aaron'" }, adminAuth);
       const parsedAdmin = JSON.parse(adminExport.data);
       expect(parsedAdmin.length).toBe(1);
       expect(parsedAdmin[0].email).toBe('aaron@company.io');
 
-      // Non-admin export is rejected
+      // Non-admin export filtering on authEmail is rejected
       await expect(
-        app.records.exportRecords('users', 'json', { filter: "email ~ 'aaron'" })
+        app.records.exportRecords('public_users_directory', 'json', { filter: "email ~ 'aaron'" })
       ).rejects.toThrow(/invalid filter field 'email'/i);
     });
 
-    it('should prevent hidden-email disclosure to non-admin callers on a public/listable auth collection with emailVisibility: false', async () => {
+    it('should prevent hidden-email disclosure to non-admin callers on a public/listable view over _users', async () => {
       const adminAuth = { id: 'admin', isAdmin: true };
 
-      // Create a public/listable auth collection (open listRule and viewRule)
-      app.schema.createCollection({
-        name: 'public_members',
-        type: 'auth',
-        schema: [
-          { id: 'f_name', name: 'name', type: 'text', required: true },
-        ],
-        rlsEnabled: true,
-      });
+      // Seed additional users in _users
+      const target = await app.users.createUser(
+        {
+          email: 'secret_victim@classified.org',
+          password: 'Password123!',
+          displayName: 'Target Person',
+          verified: true,
+        },
+        adminAuth
+      );
+      await app.users.createUser(
+        {
+          email: 'hidden_stealth@other.com',
+          password: 'Password123!',
+          displayName: 'Stealth Person',
+          verified: false,
+        },
+        adminAuth
+      );
 
-      // Seed members with hidden email (emailVisibility: false) and visible email (emailVisibility: true)
-      await app.records.create('public_members', {
-        email: 'secret_victim@classified.org',
-        password: 'password123',
-        name: 'Target Person',
-        emailVisibility: false,
-      });
-      await app.records.create('public_members', {
-        email: 'open_user@classified.org',
-        password: 'password123',
-        name: 'Public Person',
-        emailVisibility: true,
-      });
-      await app.records.create('public_members', {
-        email: 'hidden_stealth@other.com',
-        password: 'password123',
-        name: 'Stealth Person',
-        emailVisibility: false,
-      });
+      // 1. Non-admin listing: emails are masked for anonymous callers, while owner sees only their own email
+      const nonAdminList = await app.records.getList('public_users_directory', {});
+      const targetUser = nonAdminList.items.find((u: any) => u.displayName === 'Target Person');
+      expect(targetUser).toBeDefined();
+      expect(targetUser?.email).toBeUndefined();
 
-      // 1. Non-admin listing: secret emails must be masked in sanitized response
-      const nonAdminList = await app.records.getList('public_members', {});
-      expect(nonAdminList.totalItems).toBe(3);
-      const targetUser = nonAdminList.items.find((u: any) => u.name === 'Target Person');
-      const publicUser = nonAdminList.items.find((u: any) => u.name === 'Public Person');
-      expect(targetUser?.email).toBeUndefined(); // Masked due to emailVisibility: false
-      expect(publicUser?.email).toBe('open_user@classified.org'); // Visible due to emailVisibility: true
+      const ownerList = await app.records.getList('public_users_directory', {}, { id: target.id });
+      expect(ownerList.items.find((u: any) => u.id === target.id)?.email).toBe('secret_victim@classified.org');
+      expect(ownerList.items.find((u: any) => u.displayName === 'Stealth Person')?.email).toBeUndefined();
 
-      // 2. Non-admin filtering by hidden email (exact match):
-      // The filter on 'email' must be rejected with 400 Bad Request.
-      // This prevents using result count as an oracle to discover if 'secret_victim@classified.org' exists.
+      // 2. Non-admin filtering by email (exact or like): rejected with 400 Bad Request (no existence oracle)
       await expect(
-        app.records.getList('public_members', {
+        app.records.getList('public_users_directory', {
           filter: "email = 'secret_victim@classified.org'",
         })
       ).rejects.toThrow(/invalid filter field 'email'/i);
 
-      // 3. Non-admin filtering by non-existent email:
-      // Rejected with 400 Bad Request identically
       await expect(
-        app.records.getList('public_members', {
+        app.records.getList('public_users_directory', {
           filter: "email = 'nonexistent_account@nowhere.com'",
         })
       ).rejects.toThrow(/invalid filter field 'email'/i);
 
-      // 4. Non-admin filtering by hidden email with like (~):
       await expect(
-        app.records.getList('public_members', {
+        app.records.getList('public_users_directory', {
           filter: "email ~ 'secret_victim'",
         })
       ).rejects.toThrow(/invalid filter field 'email'/i);
 
-      // 5. Non-admin sorting by email:
-      // Sort on email is rejected and falls back to default created DESC
-      const nonAdminSort = await app.records.getList('public_members', { sort: 'email' });
-      expect(nonAdminSort.items.length).toBe(3);
-
-      // 6. Admin request can filter and sort by email, and sees unmasked email
+      // 3. Admin request can filter and sort by email, and sees unmasked email
       const adminFilter = await app.records.getList(
-        'public_members',
+        'public_users_directory',
         { filter: "email = 'secret_victim@classified.org'" },
         adminAuth
       );
       expect(adminFilter.totalItems).toBe(1);
-      expect(adminFilter.items[0].name).toBe('Target Person');
+      expect(adminFilter.items[0].displayName).toBe('Target Person');
       expect(adminFilter.items[0].email).toBe('secret_victim@classified.org');
 
-      // Admin sort by email
-      const adminSort = await app.records.getList('public_members', { sort: 'email' }, adminAuth);
+      const adminSort = await app.records.getList('public_users_directory', { sort: 'email' }, adminAuth);
       const adminSortedEmails = adminSort.items.map((u: any) => u.email);
-      const expectedSorted = ['hidden_stealth@other.com', 'open_user@classified.org', 'secret_victim@classified.org'].sort();
-      expect(adminSortedEmails).toEqual(expectedSorted);
+      expect(adminSortedEmails).toEqual([...adminSortedEmails].sort());
 
-      // 7. Non-admin CAN still filter by allowed fields like emailVisibility and verified
-      const nonAdminVisibilityFilter = await app.records.getList('public_members', {
-        filter: 'emailVisibility = false',
+      // 4. Non-admin CAN still filter by non-sensitive fields like verified
+      const nonAdminVerifiedFilter = await app.records.getList('public_users_directory', {
+        filter: 'verified = true',
       });
-      expect(nonAdminVisibilityFilter.totalItems).toBe(2);
-      expect(nonAdminVisibilityFilter.items.every((u: any) => u.emailVisibility === false)).toBe(true);
+      expect(nonAdminVerifiedFilter.totalItems).toBeGreaterThanOrEqual(1);
+      expect(nonAdminVerifiedFilter.items.every((u: any) => u.verified === true)).toBe(true);
     });
   });
 

@@ -263,6 +263,9 @@ export function isRestrictedCatalogSchema(schema: string): boolean {
 }
 
 export function isRestrictedSystemTable(tableName: string): boolean {
+  if (tableName === '_users') {
+    return false;
+  }
   return (
     tableName.startsWith('_') ||
     tableName.startsWith('sqlite_') ||

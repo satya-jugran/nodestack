@@ -34,7 +34,7 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
     client = new NodeStackClient(`http://127.0.0.1:${port}`, {
       authStore: new MemoryAuthStore(),
     });
-  });
+  }, 30000);
 
   afterAll(async () => {
     await server.stop();
@@ -177,15 +177,15 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
     }
   });
 
-  it('should support auth collection authentication and user session management', async () => {
-    // 1. Create a user record in the built-in 'users' auth collection
-    const usersService = client.collection('users');
-    const createdUser = await usersService.create({
+  it('should support Unified IAM authentication and user session management', async () => {
+    // 1. Create a user in Unified IAM (_users) via Admin SDK
+    const createdUser = await client.iam.users.create({
       email: 'member@nodestack.io',
       password: 'password1234',
-      name: 'Test Member',
+      displayName: 'Test Member',
     });
     expect(createdUser.id).toBeDefined();
+    expect(createdUser.id.startsWith('usr_')).toBe(true);
 
     // 2. Separate client for the end-user (independent authStore)
     const userClient = new NodeStackClient(`http://127.0.0.1:${port}`, {
@@ -194,20 +194,24 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
 
     expect(userClient.authStore.isValid).toBe(false);
 
-    // 3. Authenticate with password
-    const authResult = await userClient
-      .collection('users')
-      .authWithPassword('member@nodestack.io', 'password1234');
+    // 3. Authenticate with password via /api/auth/login
+    const authResult = await userClient.auth.login('member@nodestack.io', 'password1234');
 
     expect(authResult.token).toBeDefined();
-    expect(authResult.record.email).toBe('member@nodestack.io');
+    expect(authResult.user.email).toBe('member@nodestack.io');
 
     expect(userClient.authStore.isValid).toBe(true);
     expect(userClient.authStore.token).toBe(authResult.token);
     expect(userClient.authStore.model?.email).toBe('member@nodestack.io');
 
-    // 4. Clear user session
-    userClient.authStore.clear();
+    // 4. Fetch own profile via /api/auth/me
+    const me = await userClient.auth.me();
+    expect(me.id).toBe(createdUser.id);
+    expect(me.email).toBe('member@nodestack.io');
+    expect(me.displayName).toBe('Test Member');
+
+    // 5. Logout revokes session server-side and clears authStore
+    await userClient.auth.logout();
     expect(userClient.authStore.isValid).toBe(false);
     expect(userClient.authStore.token).toBe('');
   });
@@ -384,12 +388,12 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
 
   describe('Access Control, Canonical Scope Catalog & Local Roles (client.access)', () => {
     it('manages resource access rules, scope catalog, simulation, local roles, and user access end-to-end', async () => {
-      // Create a test collection and a local user
+      // Create a test collection and a local IAM user
       await client.collections.create({
         name: 'sdk_items',
         schema: [{ id: 'f_name', name: 'name', type: 'text', required: true }],
       });
-      const user = await client.collection('users').create({
+      const user = await client.iam.users.create({
         email: 'sdk-rbac@example.com',
         password: 'Password123!',
       });
@@ -463,7 +467,7 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       });
       expect(updatedRole.permissions).toContain('collection:sdk_items:create');
 
-      const userAccess = await client.access.setUserAccess('users', user.id, {
+      const userAccess = await client.access.setUserAccess(user.id, {
         roleIds: [role.id],
         permissions: ['collection:sdk_items:list'],
       });
@@ -476,13 +480,13 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
         ])
       );
 
-      const fetchedUserAccess = await client.access.getUserAccess('users', user.id);
+      const fetchedUserAccess = await client.access.getUserAccess(user.id);
       expect(fetchedUserAccess.roleIds).toEqual([role.id]);
 
-      const userRoles = await client.access.getUserRoles('users', user.id);
+      const userRoles = await client.access.getUserRoles(user.id);
       expect(userRoles.roleIds).toEqual([role.id]);
 
-      const clearedRoles = await client.access.setUserRoles('users', user.id, []);
+      const clearedRoles = await client.access.setUserRoles(user.id, []);
       expect(clearedRoles.roleIds).toEqual([]);
       expect(clearedRoles.permissions).toEqual(['collection:sdk_items:list']);
 

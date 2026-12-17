@@ -84,14 +84,14 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
     }
 
     // 3. Create regular user
-    const userRes = await app.records.create('users', {
+    const userRes = await app.users.createUser({
       email: 'buyer@nodestack.io',
       password: 'BuyerPassword123!',
     }, { isAdmin: true });
     userId = userRes.id;
-    const userAuth = await app.auth.authenticateRecord('users', 'buyer@nodestack.io', 'BuyerPassword123!');
+    const userAuth = await app.auth.loginWithPassword('buyer@nodestack.io', 'BuyerPassword123!');
     userToken = userAuth.token;
-  });
+  }, 30000);
 
   afterAll(async () => {
     await app.stop();

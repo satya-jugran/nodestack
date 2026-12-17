@@ -104,8 +104,11 @@ export interface Favorite {
 export interface User {
   id: string;
   email: string;
+  displayName?: string | null;
   name?: string;
-  avatar?: string;
+  avatar?: string | null;
+  verified?: boolean;
+  scopes?: string[];
   created?: string;
 }
 

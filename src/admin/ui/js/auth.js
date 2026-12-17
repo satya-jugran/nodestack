@@ -3,7 +3,7 @@
 // ==========================================
 
 const authState = {
-  subTab: 'identity', // 'identity' | 'policies' | 'roles' | 'api-keys'
+  subTab: 'identity', // 'identity' | 'users' | 'policies' | 'roles' | 'api-keys'
   saving: false,
 };
 
@@ -62,6 +62,17 @@ function renderAppAuthFieldsHtml(prefix, app) {
   );
 
   const allowSuperAdminBypass = authConfig.allowSuperAdminBypass !== false;
+  const allowSelfRegistration = authConfig.allowSelfRegistration !== false;
+  const autoLinkVerifiedEmail = authConfig.autoLinkVerifiedEmail !== false;
+  const minPasswordLength = Math.max(8, Math.min(128, Number(authConfig.minPasswordLength || 8)));
+  const requireVerifiedEmail = Boolean(authConfig.requireVerifiedEmail);
+  const defaultRoleIds = new Set(Array.isArray(authConfig.defaultRoleIds) ? authConfig.defaultRoleIds : []);
+  const availableRoles =
+    typeof rolesState !== 'undefined' && Array.isArray(rolesState.roles) && rolesState.roles.length > 0
+      ? rolesState.roles
+      : typeof iamUsersState !== 'undefined' && Array.isArray(iamUsersState.availableRoles)
+        ? iamUsersState.availableRoles
+        : [];
 
   return `
     <fieldset class="app-auth-mode-fieldset">
@@ -293,14 +304,84 @@ function renderAppAuthFieldsHtml(prefix, app) {
         </div>
       </details>
     </div>
+
+    <div id="${prefix}-policy-panel" style="margin-top: 1.15rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 0.75rem;">
+      <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">
+        Registration, Linking &amp; Password Policy
+      </div>
+
+      <div class="app-oidc-checkboxes" style="display: flex; flex-direction: column; gap: 8px;">
+        <label class="app-oidc-check-row" for="${prefix}-allow-self-registration" id="${prefix}-self-reg-row" style="display: ${authMode === 'external_oidc' ? 'none' : 'flex'};">
+          <input type="checkbox" id="${prefix}-allow-self-registration" ${allowSelfRegistration ? 'checked' : ''} />
+          <span>Allow Self-Registration (<code>POST /api/auth/register</code>)</span>
+        </label>
+
+        <label class="app-oidc-check-row" for="${prefix}-auto-link-verified-email">
+          <input type="checkbox" id="${prefix}-auto-link-verified-email" ${autoLinkVerifiedEmail ? 'checked' : ''} />
+          <span>Auto-Link Verified Email Across Providers (OAuth2 &amp; External OIDC)</span>
+        </label>
+
+        <label class="app-oidc-check-row" for="${prefix}-require-verified-email" id="${prefix}-require-verified-row" style="display: ${authMode === 'external_oidc' ? 'none' : 'flex'};">
+          <input type="checkbox" id="${prefix}-require-verified-email" ${requireVerifiedEmail ? 'checked' : ''} />
+          <span>Require Verified Email Before Local Password Login</span>
+        </label>
+      </div>
+
+      <div id="${prefix}-password-policy-row" style="display: ${authMode === 'external_oidc' ? 'none' : 'grid'}; grid-template-columns: minmax(0, 200px) 1fr; gap: 12px; align-items: end;">
+        <div class="form-group" style="margin: 0;">
+          <label class="form-label" for="${prefix}-min-password-length">Minimum Password Length</label>
+          <input
+            type="number"
+            id="${prefix}-min-password-length"
+            class="form-input"
+            min="8"
+            max="128"
+            value="${escapeHtml(String(minPasswordLength))}"
+          />
+        </div>
+        <div style="font-size: 11.5px; color: var(--text-muted); padding-bottom: 8px;">
+          Enforced on registration, password resets, and admin user creation (8–128 characters).
+        </div>
+      </div>
+
+      <div id="${prefix}-default-roles-row" style="display: ${authMode === 'external_oidc' || availableRoles.length === 0 ? 'none' : 'block'};">
+        <div class="form-label" style="margin-bottom: 6px;">Default Signup Roles</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px 16px;">
+          ${availableRoles.map((role) => `
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;">
+              <input
+                type="checkbox"
+                class="${prefix}-default-role-cb"
+                value="${escapeHtml(role.id)}"
+                ${defaultRoleIds.has(role.id) ? 'checked' : ''}
+                style="width: 14px; height: 14px; accent-color: var(--accent-primary);"
+              />
+              <span>${escapeHtml(role.name)}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+    </div>
   `;
 }
 
 function onAppAuthModeChange(prefix, mode) {
   const panel = document.getElementById(`${prefix}-oidc-panel`);
   const errEl = document.getElementById(`${prefix}-auth-error`);
+  const isOidcOnly = mode === 'external_oidc';
   if (panel) {
     panel.style.display = mode === 'local' ? 'none' : 'block';
+  }
+  const selfRegRow = document.getElementById(`${prefix}-self-reg-row`);
+  if (selfRegRow) selfRegRow.style.display = isOidcOnly ? 'none' : 'flex';
+  const reqVerRow = document.getElementById(`${prefix}-require-verified-row`);
+  if (reqVerRow) reqVerRow.style.display = isOidcOnly ? 'none' : 'flex';
+  const pwRow = document.getElementById(`${prefix}-password-policy-row`);
+  if (pwRow) pwRow.style.display = isOidcOnly ? 'none' : 'grid';
+  const rolesRow = document.getElementById(`${prefix}-default-roles-row`);
+  if (rolesRow) {
+    const hasRoles = document.querySelectorAll(`.${prefix}-default-role-cb`).length > 0;
+    rolesRow.style.display = !isOidcOnly && hasRoles ? 'block' : 'none';
   }
   if (errEl) {
     errEl.style.display = 'none';
@@ -346,11 +427,37 @@ function collectAppAuthPayload(prefix, existingApp) {
     errEl.textContent = '';
   }
 
+  const allowSelfRegEl = document.getElementById(`${prefix}-allow-self-registration`);
+  const autoLinkEl = document.getElementById(`${prefix}-auto-link-verified-email`);
+  const reqVerifiedEl = document.getElementById(`${prefix}-require-verified-email`);
+  const minPwEl = document.getElementById(`${prefix}-min-password-length`);
+  const roleCbs = document.querySelectorAll(`.${prefix}-default-role-cb`);
+
+  const policyConfig = {};
+  if (allowSelfRegEl) policyConfig.allowSelfRegistration = Boolean(allowSelfRegEl.checked);
+  if (autoLinkEl) policyConfig.autoLinkVerifiedEmail = Boolean(autoLinkEl.checked);
+  if (reqVerifiedEl) policyConfig.requireVerifiedEmail = Boolean(reqVerifiedEl.checked);
+  if (minPwEl && minPwEl.value !== '') {
+    const n = Number(minPwEl.value);
+    if (!Number.isFinite(n) || n < 8 || n > 128) {
+      showAppAuthError(prefix, 'Minimum password length must be between 8 and 128.', minPwEl);
+      return { ok: false };
+    }
+    policyConfig.minPasswordLength = Math.floor(n);
+  }
+  if (roleCbs.length > 0) {
+    policyConfig.defaultRoleIds = Array.from(roleCbs)
+      .filter((cb) => cb.checked)
+      .map((cb) => cb.value);
+  } else if (Array.isArray(existingApp?.authConfig?.defaultRoleIds)) {
+    policyConfig.defaultRoleIds = [...existingApp.authConfig.defaultRoleIds];
+  }
+
   if (authMode === 'local') {
     return {
       ok: true,
       authMode: 'local',
-      authConfig: existingApp ? null : undefined,
+      authConfig: Object.keys(policyConfig).length > 0 ? policyConfig : (existingApp ? null : undefined),
     };
   }
 
@@ -464,6 +571,7 @@ function collectAppAuthPayload(prefix, existingApp) {
     ok: true,
     authMode,
     authConfig: {
+      ...policyConfig,
       allowSuperAdminBypass,
       oidc,
     },
@@ -473,30 +581,36 @@ function collectAppAuthPayload(prefix, existingApp) {
 function switchAuthSubTab(subTab, pushState = true) {
   const activeMode = (typeof state !== 'undefined' && state.activeApp?.authMode) || 'local';
   const normalized =
-    subTab === 'api-keys'
-      ? 'api-keys'
-      : subTab === 'policies'
-        ? 'policies'
-        : subTab === 'roles' && activeMode !== 'external_oidc'
-          ? 'roles'
-          : 'identity';
+    subTab === 'users'
+      ? 'users'
+      : subTab === 'api-keys'
+        ? 'api-keys'
+        : subTab === 'policies'
+          ? 'policies'
+          : subTab === 'roles' && activeMode !== 'external_oidc'
+            ? 'roles'
+            : 'identity';
   authState.subTab = normalized;
   if (pushState && typeof updateUrl === 'function') {
     const targetUrl =
-      authState.subTab === 'api-keys'
-        ? '/_/auth/api-keys'
-        : authState.subTab === 'policies'
-          ? '/_/auth/policies'
-          : authState.subTab === 'roles'
-            ? '/_/auth/roles'
-            : '/_/auth';
+      authState.subTab === 'users'
+        ? '/_/auth/users'
+        : authState.subTab === 'api-keys'
+          ? '/_/auth/api-keys'
+          : authState.subTab === 'policies'
+            ? '/_/auth/policies'
+            : authState.subTab === 'roles'
+              ? '/_/auth/roles'
+              : '/_/auth';
     updateUrl(targetUrl);
   }
   if (typeof updateBreadcrumbs === 'function') {
     updateBreadcrumbs();
   }
   renderAuthView();
-  if (authState.subTab === 'api-keys' && typeof loadApiKeys === 'function') {
+  if (authState.subTab === 'users' && typeof loadIamUsers === 'function') {
+    loadIamUsers();
+  } else if (authState.subTab === 'api-keys' && typeof loadApiKeys === 'function') {
     loadApiKeys();
   } else if (authState.subTab === 'policies' && typeof loadPolicies === 'function') {
     loadPolicies();
@@ -521,18 +635,25 @@ function renderAuthView() {
   const showLocalRoles = activeMode !== 'external_oidc';
 
   const subTab =
-    authState.subTab === 'api-keys'
-      ? 'api-keys'
-      : authState.subTab === 'policies'
-        ? 'policies'
-        : authState.subTab === 'roles' && showLocalRoles
-          ? 'roles'
-          : 'identity';
+    authState.subTab === 'users'
+      ? 'users'
+      : authState.subTab === 'api-keys'
+        ? 'api-keys'
+        : authState.subTab === 'policies'
+          ? 'policies'
+          : authState.subTab === 'roles' && showLocalRoles
+            ? 'roles'
+            : 'identity';
   const isIdentity = subTab === 'identity';
+  const isUsers = subTab === 'users';
   const isPolicies = subTab === 'policies';
   const isRoles = subTab === 'roles';
   const isApiKeys = subTab === 'api-keys';
 
+  const activeUsersCount =
+    typeof iamUsersState !== 'undefined' && Number.isFinite(Number(iamUsersState.totalItems))
+      ? Number(iamUsersState.totalItems)
+      : 0;
   const activeKeysCount =
     typeof apiKeysState !== 'undefined' && Array.isArray(apiKeysState.keys)
       ? apiKeysState.keys.filter((k) => k.status === 'active').length
@@ -556,10 +677,10 @@ function renderAuthView() {
 
   const modeSummaryText =
     activeMode === 'external_oidc'
-      ? 'Verifies external OIDC JWTs via JWKS. Local password login routes return 403 EXTERNAL_AUTH_ENFORCED; nsk_ API keys remain active.'
+      ? 'Verifies external OIDC JWTs via JWKS and JIT-provisions principals into _users. Local password login routes return 403 EXTERNAL_AUTH_ENFORCED; nsk_ API keys remain active.'
       : activeMode === 'hybrid'
-        ? 'Accepts both external OIDC JWTs (verified against JWKS) and built-in NodeStack users/passwords.'
-        : 'Uses NodeStack built-in auth collections (users / _admins) with local password & OAuth2 handlers.';
+        ? 'Accepts both external OIDC JWTs (verified against JWKS) and built-in NodeStack _users passwords & OAuth2.'
+        : 'Uses NodeStack unified IAM (_users & _identities) with local password, registration, and social OAuth2 endpoints (/api/auth/*).';
 
   container.innerHTML = `
     <div class="auth-page-shell">
@@ -575,6 +696,18 @@ function renderAuthView() {
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             <span>Identity</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="auth-tab-users"
+            aria-selected="${isUsers ? 'true' : 'false'}"
+            class="audit-subtab-btn ${isUsers ? 'active' : ''}"
+            onclick="switchAuthSubTab('users')"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span>Users</span>
+            <span class="badge badge-primary" id="auth-tab-users-count" style="font-size: 10px; padding: 1px 6px; ${activeUsersCount > 0 ? 'display: inline-block;' : 'display: none;'}">${activeUsersCount}</span>
           </button>
           <button
             type="button"
@@ -622,7 +755,9 @@ function renderAuthView() {
         </div>
       </div>
 
-      ${isApiKeys ? `
+      ${isUsers ? `
+        <div id="auth-users-mount"></div>
+      ` : isApiKeys ? `
         <div id="auth-api-keys-mount"></div>
       ` : isPolicies ? `
         <div id="auth-policies-mount"></div>
@@ -681,7 +816,7 @@ function renderAuthView() {
                   </p>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="switchAuthSubTab('policies')">Manage Access &rarr;</button>
                   <p style="font-size: 11.5px; color: var(--text-muted); line-height: 1.45; margin: 8px 0 0 0;">
-                    External OIDC &amp; Hybrid apps auto-provision the <code>_identities</code> system table (<code>id ↔ (issuer, subject)</code>) for native <code>relation</code> fields and <code>?expand=</code>.
+                    All authenticated users resolve to a unified <code>_users</code> principal (<code>@request.auth.id</code>, <code>usr_...</code>) that any collection can reference via a <code>relation</code> field and <code>?expand=</code>.
                   </p>
                 </div>
               </div>
@@ -692,7 +827,9 @@ function renderAuthView() {
     </div>
   `;
 
-  if (isApiKeys && typeof renderApiKeysView === 'function') {
+  if (isUsers && typeof renderIamUsersView === 'function') {
+    renderIamUsersView();
+  } else if (isApiKeys && typeof renderApiKeysView === 'function') {
     renderApiKeysView();
   } else if (isPolicies && typeof renderPoliciesView === 'function') {
     renderPoliciesView();
@@ -728,13 +865,32 @@ async function handleAuthPageSave(event) {
   }
 
   try {
-    const updated = await api('/api/apps/' + encodeURIComponent(targetSlug), {
-      method: 'PATCH',
-      body: JSON.stringify({
-        authMode: authPayload.authMode,
-        authConfig: authPayload.authConfig,
-      }),
-    });
+    let updated;
+    try {
+      updated = await api('/api/apps/' + encodeURIComponent(targetSlug), {
+        method: 'PATCH',
+        body: JSON.stringify({
+          authMode: authPayload.authMode,
+          authConfig: authPayload.authConfig,
+        }),
+      });
+    } catch (patchErr) {
+      if (patchErr && (patchErr.status === 403 || patchErr.statusCode === 403) && authPayload.authConfig) {
+        const updatedPolicy = await api('/api/auth/config', {
+          method: 'PUT',
+          body: JSON.stringify(authPayload.authConfig),
+        });
+        updated = {
+          ...activeApp,
+          authConfig: {
+            ...(activeApp.authConfig || {}),
+            ...(updatedPolicy || {}),
+          },
+        };
+      } else {
+        throw patchErr;
+      }
+    }
 
     if (typeof state !== 'undefined' && updated) {
       state.activeApp = updated;

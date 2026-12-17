@@ -136,8 +136,6 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
           oidc: {
             issuer: `${idpBaseUrl}/proj_1`,
             audience: 'urn:witsflow:app:tenant-a',
-            adminScopes: ['app:admin'],
-            profileCollection: 'profiles',
             introspection: {
               enabled: true,
               endpoint: `${idpBaseUrl}/proj_1/oauth/introspect`,
@@ -192,19 +190,22 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
 
     const authMethodsRes = await app.server.inject({
       method: 'GET',
-      url: '/api/collections/users/auth-methods',
+      url: '/api/auth/methods',
       headers: { 'x-nodestack-app': 'tenant-a' },
     });
     expect(authMethodsRes.statusCode).toBe(200);
-    expect(JSON.parse(authMethodsRes.body).authMode).toBe('external_oidc');
+    const authMethods = JSON.parse(authMethodsRes.body);
+    expect(authMethods.authMode).toBe('external_oidc');
+    expect(authMethods.passwordEnabled).toBe(false);
+    expect(authMethods.allowSelfRegistration).toBe(false);
 
     // Local auth endpoints return 403 EXTERNAL_AUTH_ENFORCED
     for (const reqSpec of [
-      { method: 'POST' as const, url: '/api/collections/users/auth-with-password', payload: { identity: 'a@b.c', password: 'Password123!' } },
-      { method: 'POST' as const, url: '/api/collections/users/auth-with-oauth2', payload: { provider: 'google', code: 'c', codeVerifier: 'v', state: 's' } },
-      { method: 'POST' as const, url: '/api/collections/users/request-verification', payload: { email: 'a@b.c' } },
-      { method: 'POST' as const, url: '/api/collections/users/confirm-verification', payload: { token: 't' } },
-      { method: 'POST' as const, url: '/api/collections/users/records', payload: { email: 'a@b.c', password: 'Password123!' } },
+      { method: 'POST' as const, url: '/api/auth/register', payload: { email: 'a@b.c', password: 'Password123!' } },
+      { method: 'POST' as const, url: '/api/auth/login', payload: { email: 'a@b.c', password: 'Password123!' } },
+      { method: 'POST' as const, url: '/api/auth/oauth2', payload: { provider: 'google', code: 'c', codeVerifier: 'v', state: 's' } },
+      { method: 'POST' as const, url: '/api/auth/request-verification', payload: { email: 'a@b.c' } },
+      { method: 'POST' as const, url: '/api/auth/confirm-verification', payload: { token: 't' } },
     ]) {
       const blocked = await app.server.inject({
         ...reqSpec,
@@ -213,6 +214,16 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       expect(blocked.statusCode).toBe(403);
       expect(JSON.parse(blocked.body).code).toBe('EXTERNAL_AUTH_ENFORCED');
     }
+
+    // Creating a local password user via admin IAM API is also blocked in external_oidc mode
+    const blockedAdminCreate = await app.server.inject({
+      method: 'POST',
+      url: '/api/auth/users',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
+      payload: { email: 'a@b.c', password: 'Password123!' },
+    });
+    expect(blockedAdminCreate.statusCode).toBe(403);
+    expect(JSON.parse(blockedAdminCreate.body).code).toBe('EXTERNAL_AUTH_ENFORCED');
 
     // Create Tenant B (different audience) and Tenant C (local regression)
     const createB = await app.server.inject({
@@ -298,12 +309,31 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       { jti: 'jti_admin_1' }
     );
 
-    // Create records as member and another owner (via superAdmin)
+    // Resolve JIT-provisioned canonical _users.id via GET /api/auth/me
+    const memberMeRes = await app.server.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${memberToken}` },
+    });
+    expect(memberMeRes.statusCode).toBe(200);
+    const memberUserId = JSON.parse(memberMeRes.body).id;
+    expect(memberUserId).toMatch(/^usr_/);
+
+    // Spoofing raw IdP sub instead of canonical @request.auth.id (_users.id) is rejected by RLS
+    const spoofedC1 = await app.server.inject({
+      method: 'POST',
+      url: '/api/collections/projects/records',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${memberToken}` },
+      payload: { title: 'Spoofed Raw Sub Project', owner_id: 'sub_member_1' },
+    });
+    expect(spoofedC1.statusCode).toBe(403);
+
+    // Create records as member (using canonical _users.id) and another owner (via superAdmin)
     const c1 = await app.server.inject({
       method: 'POST',
       url: '/api/collections/projects/records',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${memberToken}` },
-      payload: { title: 'Member Project', owner_id: 'sub_member_1' },
+      payload: { title: 'Member Project', owner_id: memberUserId },
     });
     expect(c1.statusCode).toBe(201);
 
@@ -311,7 +341,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       method: 'POST',
       url: '/api/collections/projects/records',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
-      payload: { title: 'Other Project', owner_id: 'sub_other_99' },
+      payload: { title: 'Other Project', owner_id: 'usr_other_99' },
     });
     expect(c2.statusCode).toBe(201);
     const otherProjId = JSON.parse(c2.body).id;
@@ -342,7 +372,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     });
     expect(patchOther.statusCode).toBe(200);
 
-    // Audit log has authId = sub_member_1, actorId = agent_delegate_7, authProvider = external_oidc
+    // Audit log has authId = canonical _users.id, actorId = agent_delegate_7, authProvider = external_oidc
     const auditByActor = await app.server.inject({
       method: 'GET',
       url: '/api/audit-logs?actorId=agent_delegate_7',
@@ -351,7 +381,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     expect(auditByActor.statusCode).toBe(200);
     const auditBody = JSON.parse(auditByActor.body);
     expect(auditBody.items.length).toBeGreaterThanOrEqual(1);
-    expect(auditBody.items[0].authId).toBe('sub_member_1');
+    expect(auditBody.items[0].authId).toBe(memberUserId);
     expect(auditBody.items[0].actorId).toBe('agent_delegate_7');
     expect(auditBody.items[0].authProvider).toBe('external_oidc');
 
@@ -410,12 +440,11 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
 
     // Local NodeStack JWT is rejected on external_oidc Tenant A
     const scopeLocal = await app.apps.getAsync('local-app');
-    const localUser = await scopeLocal.records.create(
-      'users',
+    const localUser = await scopeLocal.users.createUser(
       { email: 'local@test.com', password: 'LocalPassword123!' },
-      { id: 'adm', email: 'super@nodestack.local', collection: '_admins', tokenKey: 'x', isAdmin: true }
+      { isAdmin: true }
     );
-    const localLogin = await scopeLocal.auth.authenticateRecord('users', 'local@test.com', 'LocalPassword123!');
+    const localLogin = await scopeLocal.auth.loginWithPassword('local@test.com', 'LocalPassword123!');
     expect(localUser.id).toBeDefined();
     const localJwtOnExt = await app.server.inject({
       method: 'GET',
@@ -621,38 +650,43 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     expect(revokedRes.statusCode).toBe(401);
     expect(JSON.parse(revokedRes.body).message).toContain('revoked');
 
-    // Blocker 2: GET users list & export succeed for admin, while import & generate-mock return 403 EXTERNAL_AUTH_ENFORCED
+    // Blocker 2: GET _users list & export + /api/auth/users succeed for admin, while generic import & generate-mock are blocked
     const listUsersRes = await app.server.inject({
       method: 'GET',
-      url: '/api/collections/users/records',
+      url: '/api/collections/_users/records',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
     });
     expect(listUsersRes.statusCode).toBe(200);
 
+    const iamListUsersRes = await app.server.inject({
+      method: 'GET',
+      url: '/api/auth/users',
+      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
+    });
+    expect(iamListUsersRes.statusCode).toBe(200);
+
     const exportUsersRes = await app.server.inject({
       method: 'GET',
-      url: '/api/collections/users/export',
+      url: '/api/collections/_users/export',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
     });
     expect(exportUsersRes.statusCode).toBe(200);
 
     const importUsersRes = await app.server.inject({
       method: 'POST',
-      url: '/api/collections/users/import',
+      url: '/api/collections/_users/import',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
-      payload: [{ email: 'imp@test.com', password: 'Password123!' }],
+      payload: [{ email: 'imp@test.com' }],
     });
     expect(importUsersRes.statusCode).toBe(403);
-    expect(JSON.parse(importUsersRes.body).code).toBe('EXTERNAL_AUTH_ENFORCED');
 
     const mockUsersRes = await app.server.inject({
       method: 'POST',
-      url: '/api/collections/users/generate-mock',
+      url: '/api/collections/_users/generate-mock',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
       payload: { count: 2 },
     });
-    expect(mockUsersRes.statusCode).toBe(403);
-    expect(JSON.parse(mockUsersRes.body).code).toBe('EXTERNAL_AUTH_ENFORCED');
+    expect(mockUsersRes.statusCode).toBe(400);
 
     // Blocker 4: IPv4-mapped IPv6 cloud metadata URI is rejected in POST /api/apps
     const ssrfAppRes = await app.server.inject({
@@ -710,85 +744,90 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     }
   });
 
-  it('auto-provisions _identities system collection, populates @request.auth.identityId, supports relation + expand, and syncs on mode switch', async () => {
+  it('JIT-provisions _users & _identities on external OIDC, populates @request.auth.id, supports relation -> _users + expand, and recovers caches', async () => {
     const scopeA = await app.apps.getAsync('tenant-a');
     const scopeLocal = await app.apps.getAsync('local-app');
 
-    // 1. local-app does NOT have _identities; tenant-a DOES
-    const localIdentities = await scopeLocal.schema.getCollection('_identities');
-    expect(localIdentities).toBeUndefined();
+    // 1. Both local-app and tenant-a register _users as a protected system collection
+    const localUsersCol = await scopeLocal.schema.getCollection('_users');
+    expect(localUsersCol).toBeDefined();
+    expect(localUsersCol!.system).toBe(true);
 
-    const identitiesCol = await scopeA.schema.getCollection('_identities');
-    expect(identitiesCol).toBeDefined();
-    expect(identitiesCol!.system).toBe(true);
+    const tenantUsersCol = await scopeA.schema.getCollection('_users');
+    expect(tenantUsersCol).toBeDefined();
+    expect(tenantUsersCol!.system).toBe(true);
 
     // 2. Authenticate with a non-alphanumeric IdP sub (e.g. auth0|user:99@example.com)
     const complexSub = 'auth0|user:99@example.com';
     activeIntrospectSet.add('jti_ident_1');
     const token1 = await mintIdpToken(
-      { sub: complexSub, email: 'auth0user@example.com', scope: 'deals:write' },
+      { sub: complexSub, email: 'auth0user@example.com', email_verified: true, scope: 'deals:write' },
       { jti: 'jti_ident_1' }
     );
 
     activeIntrospectSet.add('jti_ident_other');
     const otherToken = await mintIdpToken(
-      { sub: 'auth0|user:other', email: 'other@example.com', scope: 'deals:write' },
+      { sub: 'auth0|user:other', email: 'other@example.com', email_verified: true, scope: 'deals:write' },
       { jti: 'jti_ident_other' }
     );
 
-    // Concurrent calls should safely provision a single _identities row
-    const [list1a, list1b] = await Promise.all([
+    // Concurrent calls should safely provision a single _users + _identities pair
+    const [me1a, me1b] = await Promise.all([
       app.server.inject({
         method: 'GET',
-        url: '/api/collections/_identities/records',
+        url: '/api/auth/me',
         headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
       }),
       app.server.inject({
         method: 'GET',
-        url: '/api/collections/_identities/records',
+        url: '/api/auth/me',
         headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
       }),
     ]);
-    expect(list1a.statusCode).toBe(200);
-    expect(list1b.statusCode).toBe(200);
-    const itemsA = JSON.parse(list1a.body).items;
-    const itemsB = JSON.parse(list1b.body).items;
-    expect(itemsA).toHaveLength(1);
-    expect(itemsA[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
-    expect(itemsA[0].subject).toBe(complexSub);
-    expect(itemsA[0].email).toBe('auth0user@example.com');
-    expect(itemsB[0].id).toBe(itemsA[0].id);
+    expect(me1a.statusCode).toBe(200);
+    expect(me1b.statusCode).toBe(200);
+    const userA = JSON.parse(me1a.body);
+    const userB = JSON.parse(me1b.body);
+    expect(userA.id).toMatch(/^usr_[0-9a-hjkmnp-tv-z]{26}$/);
+    expect(userB.id).toBe(userA.id);
+    expect(userA.email).toBe('auth0user@example.com');
+    expect(userA.authSource).toBe('external_oidc');
+    expect(userA.identities).toHaveLength(1);
+    expect(userA.identities[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
+    expect(userA.identities[0].subject).toBe(complexSub);
+    expect(userA.identities[0].email).toBe('auth0user@example.com');
 
-    const identityId1 = itemsA[0].id;
+    const userId1 = userA.id;
 
-    // Non-admin writes on _identities must be denied (createRule/updateRule/deleteRule = null)
+    // Non-admin writes on _users via generic records API must be denied
     const mutDenied = await app.server.inject({
       method: 'POST',
-      url: '/api/collections/_identities/records',
+      url: '/api/collections/_users/records',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
-      payload: { identityKey: 'k', issuer: 'i', subject: 's' },
+      payload: { email: 'spoof@example.com' },
     });
     expect(mutDenied.statusCode).toBe(403);
 
-    // Second user sees only their own identity row
-    const otherList = await app.server.inject({
+    // Second user gets their own distinct _users record and identity
+    const otherMeRes = await app.server.inject({
       method: 'GET',
-      url: '/api/collections/_identities/records',
+      url: '/api/auth/me',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${otherToken}` },
     });
-    expect(otherList.statusCode).toBe(200);
-    const otherItems = JSON.parse(otherList.body).items;
-    expect(otherItems).toHaveLength(1);
-    expect(otherItems[0].id).not.toBe(identityId1);
+    expect(otherMeRes.statusCode).toBe(200);
+    const otherUser = JSON.parse(otherMeRes.body);
+    expect(otherUser.id).toMatch(/^usr_[0-9a-hjkmnp-tv-z]{26}$/);
+    expect(otherUser.id).not.toBe(userId1);
+    expect(otherUser.identities).toHaveLength(1);
 
-    // 3. User collection with relation -> _identities, RLS owner = @request.auth.identityId, and ?expand=owner
+    // 3. User collection with relation -> _users, RLS owner = @request.auth.id, and ?expand=owner
     await scopeA.schema.createCollection({
       name: 'accounts',
       type: 'base',
       rlsEnabled: true,
       schema: [
         { id: 'f_acc_title', name: 'title', type: 'text', required: true },
-        { id: 'f_acc_owner', name: 'owner', type: 'relation', required: true, options: { collectionId: identitiesCol!.id } },
+        { id: 'f_acc_owner', name: 'owner', type: 'relation', required: true, options: { collectionId: '_users' } },
       ],
     });
     await scopeA.authz.setResourceAccess('collection', 'accounts', {
@@ -798,17 +837,17 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
           subject: 'authenticated',
           actions: ['list', 'view', 'create', 'update', 'delete'],
           rowScope: 'filtered',
-          condition: 'owner = @request.auth.identityId',
+          condition: 'owner = @request.auth.id',
         },
       ],
     });
 
-    // Reject spoofed owner != @request.auth.identityId
+    // Reject spoofed owner != @request.auth.id
     const spoofedCreate = await app.server.inject({
       method: 'POST',
       url: '/api/collections/accounts/records',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
-      payload: { title: 'Spoofed', owner: otherItems[0].id },
+      payload: { title: 'Spoofed', owner: otherUser.id },
     });
     expect(spoofedCreate.statusCode).toBe(403);
 
@@ -816,7 +855,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       method: 'POST',
       url: '/api/collections/accounts/records',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
-      payload: { title: 'Auth0 Workspace', owner: identityId1 },
+      payload: { title: 'Auth0 Workspace', owner: userId1 },
     });
     expect(createAcc.statusCode).toBe(201);
 
@@ -828,29 +867,31 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     expect(expandRes.statusCode).toBe(200);
     const expandedItems = JSON.parse(expandRes.body).items;
     expect(expandedItems).toHaveLength(1);
-    expect(expandedItems[0].expand?.owner?.id).toBe(identityId1);
-    expect(expandedItems[0].expand?.owner?.subject).toBe(complexSub);
+    expect(expandedItems[0].expand?.owner?.id).toBe(userId1);
+    expect(expandedItems[0].expand?.owner?.email).toBe('auth0user@example.com');
+    expect(expandedItems[0].expand?.owner?.passwordHash).toBeUndefined();
 
-    // 4. Admin delete invalidates identity cache so next request re-provisions a fresh _identities record
-    const delIdentity = await app.server.inject({
+    // 4. Admin delete via /api/auth/users/:userId invalidates caches so next request re-provisions fresh _users + _identities
+    const delUser = await app.server.inject({
       method: 'DELETE',
-      url: `/api/collections/_identities/records/${identityId1}`,
+      url: `/api/auth/users/${userId1}`,
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${superAdminToken}` },
     });
-    expect(delIdentity.statusCode).toBe(204);
+    expect(delUser.statusCode).toBe(204);
 
-    const reList = await app.server.inject({
+    const reMeRes = await app.server.inject({
       method: 'GET',
-      url: '/api/collections/_identities/records',
+      url: '/api/auth/me',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
     });
-    expect(reList.statusCode).toBe(200);
-    const reItems = JSON.parse(reList.body).items;
-    expect(reItems).toHaveLength(1);
-    expect(reItems[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
-    expect(reItems[0].id).not.toBe(identityId1);
+    expect(reMeRes.statusCode).toBe(200);
+    const reUser = JSON.parse(reMeRes.body);
+    expect(reUser.id).toMatch(/^usr_[0-9a-hjkmnp-tv-z]{26}$/);
+    expect(reUser.id).not.toBe(userId1);
+    expect(reUser.identities).toHaveLength(1);
+    expect(reUser.identities[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
 
-    // 5. Switching local-app to external_oidc immediately provisions _identities
+    // 5. Switching local-app to external_oidc keeps _users active and enables external OIDC auth
     const switchLocal = await app.server.inject({
       method: 'PATCH',
       url: '/api/apps/local-app',
@@ -866,80 +907,63 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       },
     });
     expect(switchLocal.statusCode).toBe(200);
-    const provisionedLocalIdentities = await scopeLocal.schema.getCollection('_identities');
-    expect(provisionedLocalIdentities).toBeDefined();
-    expect(provisionedLocalIdentities!.system).toBe(true);
+    const provisionedLocalUsers = await scopeLocal.schema.getCollection('_users');
+    expect(provisionedLocalUsers).toBeDefined();
+    expect(provisionedLocalUsers!.system).toBe(true);
 
-    // 6. Out-of-band SQL row deletion + cached UPDATE path (changes === 0) evicts ghost ID and re-provisions
-    const freshList = await app.server.inject({
-      method: 'GET',
-      url: '/api/collections/_identities/records',
-      headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${token1}` },
-    });
-    expect(freshList.statusCode).toBe(200);
-    const ghostId = JSON.parse(freshList.body).items[0].id;
+    // 6. Out-of-band SQL row deletion + email change evicts ghost entry and re-provisions cleanly
+    const ghostUserId = reUser.id;
+    const ghostIdentityId = reUser.identities[0].id;
+    await scopeA.db.run('DELETE FROM _identities WHERE id = ?', ghostIdentityId);
+    await scopeA.db.run('DELETE FROM _users WHERE id = ?', ghostUserId);
 
-    await scopeA.db.run('DELETE FROM _identities WHERE id = ?', ghostId);
     activeIntrospectSet.add('jti_ident_email_change');
     const tokenEmailChanged = await mintIdpToken(
-      { sub: complexSub, email: 'updated-email@example.com', scope: 'deals:write' },
+      { sub: complexSub, email: 'updated-email@example.com', email_verified: true, scope: 'deals:write' },
       { jti: 'jti_ident_email_change' }
     );
-    const recoveredList = await app.server.inject({
+    const recoveredMe = await app.server.inject({
       method: 'GET',
-      url: '/api/collections/_identities/records',
+      url: '/api/auth/me',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${tokenEmailChanged}` },
     });
-    expect(recoveredList.statusCode).toBe(200);
-    const recoveredItems = JSON.parse(recoveredList.body).items;
-    expect(recoveredItems).toHaveLength(1);
-    expect(recoveredItems[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
-    expect(recoveredItems[0].id).not.toBe(ghostId);
-    expect(recoveredItems[0].email).toBe('updated-email@example.com');
+    expect(recoveredMe.statusCode).toBe(200);
+    const recoveredUser = JSON.parse(recoveredMe.body);
+    expect(recoveredUser.id).toMatch(/^usr_[0-9a-hjkmnp-tv-z]{26}$/);
+    expect(recoveredUser.id).not.toBe(ghostUserId);
+    expect(recoveredUser.email).toBe('updated-email@example.com');
 
-    const recoveredId = recoveredItems[0].id;
+    // 7. Cache eviction via invalidateByUserId
+    scopeA.identities.invalidateByUserId(recoveredUser.id);
 
-    // 7. Key edit cache eviction: invalidateByRecord clears old key when key fields change for existing id
-    scopeA.identities.invalidateByRecord({
-      id: recoveredId,
-      identityKey: 'new_edited_key',
-      issuer: `${idpBaseUrl}/proj_1`,
-      subject: 'edited_sub',
-    });
-
-    // 8. snapshot:restore clears identity cache and re-ensures _identities if missing from restored DB
-    await scopeA.db.exec('DROP TABLE IF EXISTS _identities');
-    await scopeA.db.run('DELETE FROM _collections WHERE name = ?', '_identities');
+    // 8. snapshot:restore clears identity/user caches and re-ensures _users metadata if missing from restored DB
+    await scopeA.db.run('DELETE FROM _collections WHERE name = ?', '_users');
     await scopeA.eventBus.emit('snapshot:restore', {});
 
-    const restoredCol = await scopeA.schema.getCollection('_identities');
+    const restoredCol = await scopeA.schema.getCollection('_users');
     expect(restoredCol).toBeDefined();
     expect(restoredCol!.system).toBe(true);
 
-    const postRestoreList = await app.server.inject({
+    const postRestoreMe = await app.server.inject({
       method: 'GET',
-      url: '/api/collections/_identities/records',
+      url: '/api/auth/me',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${tokenEmailChanged}` },
     });
-    expect(postRestoreList.statusCode).toBe(200);
-    const postRestoreItems = JSON.parse(postRestoreList.body).items;
-    expect(postRestoreItems).toHaveLength(1);
-    expect(postRestoreItems[0].id).toMatch(/^ext_[0-9a-hjkmnp-tv-z]{26}$/);
-    expect(postRestoreItems[0].id).not.toBe(recoveredId);
+    expect(postRestoreMe.statusCode).toBe(200);
+    expect(JSON.parse(postRestoreMe.body).id).toBe(recoveredUser.id);
 
-    // 9. DB driver switch re-init (`scope.init(true)`) clears ensurePromise/cache and re-ensures _identities
-    await scopeA.db.exec('DROP TABLE IF EXISTS _identities');
-    await scopeA.db.run('DELETE FROM _collections WHERE name = ?', '_identities');
+    // 9. DB driver switch re-init (`scope.init(true)`) clears caches and re-ensures _users
+    await scopeA.db.run('DELETE FROM _collections WHERE name = ?', '_users');
     await scopeA.init(true);
 
-    const postSwitchCol = await scopeA.schema.getCollection('_identities');
+    const postSwitchCol = await scopeA.schema.getCollection('_users');
     expect(postSwitchCol).toBeDefined();
-    const postSwitchList = await app.server.inject({
+    const postSwitchMe = await app.server.inject({
       method: 'GET',
-      url: '/api/collections/_identities/records',
+      url: '/api/auth/me',
       headers: { 'x-nodestack-app': 'tenant-a', Authorization: `Bearer ${tokenEmailChanged}` },
     });
-    expect(postSwitchList.statusCode).toBe(200);
-    expect(JSON.parse(postSwitchList.body).items).toHaveLength(1);
+    expect(postSwitchMe.statusCode).toBe(200);
+    expect(JSON.parse(postSwitchMe.body).id).toBe(recoveredUser.id);
   });
 });

@@ -57,7 +57,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
           { id: 'f_metadata', name: 'metadata', type: 'json' },
           { id: 'f_cover', name: 'cover', type: 'file' },
           { id: 'f_gallery', name: 'gallery', type: 'file', options: { maxSelect: 10 } },
-          { id: 'f_author', name: 'author', type: 'relation', options: { collectionId: 'users' } },
+          { id: 'f_author', name: 'author', type: 'relation', options: { collectionId: '_users' } },
         ],
         indexes: [],
         rlsEnabled: true,
@@ -66,16 +66,17 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
         updated: '2026-01-01T00:00:00.000Z',
       },
       {
-        id: 'col_users',
-        name: 'users',
-        type: 'auth',
+        id: 'c_users_system',
+        name: '_users',
+        type: 'base',
         system: true,
         schema: [
-          { id: 'f_name', name: 'name', type: 'text', required: true },
-          { id: 'f_avatar', name: 'avatar', type: 'file' },
+          { id: 'f_usr_email', name: 'email', type: 'email' },
+          { id: 'f_usr_display_name', name: 'displayName', type: 'text' },
+          { id: 'f_usr_avatar', name: 'avatar', type: 'text' },
         ],
         indexes: [],
-        rlsEnabled: true,
+        rlsEnabled: false,
         options: {},
         created: '2026-01-01T00:00:00.000Z',
         updated: '2026-01-01T00:00:00.000Z',
@@ -129,21 +130,27 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       // Check required fields on Create
       expect(schemas.ArticlesCreate.required).toContain('title');
 
-      // Check Users schemas (auth type)
-      expect(schemas.UsersRecord).toBeDefined();
-      expect(schemas.UsersCreate).toBeDefined();
-      expect(schemas.UsersAuthResponse).toBeDefined();
+      // Check Unified IAM User & Auth schemas (system _users is excluded from public collection records)
+      expect(schemas.UsersRecord).toBeUndefined();
+      expect(schemas.UserModel).toBeDefined();
+      expect(schemas.ExpandedUser).toBeDefined();
+      expect(schemas.ExternalIdentity).toBeDefined();
+      expect(schemas.AuthResponse).toBeDefined();
+      expect(schemas.RegisterRequest).toBeDefined();
+      expect(schemas.LoginRequest).toBeDefined();
+      expect(schemas.UserListResult).toBeDefined();
 
-      const userProps = schemas.UsersRecord.properties;
+      const userProps = schemas.UserModel.properties;
       expect(userProps.email.format).toBe('email');
-      expect(userProps.emailVisibility.type).toBe('boolean');
+      expect(userProps.displayName.type).toBe('string');
       expect(userProps.verified.type).toBe('boolean');
-      expect(userProps.name.type).toBe('string');
+      expect(userProps.disabled.type).toBe('boolean');
+      expect(userProps.authSource.enum).toEqual(['local', 'oauth2', 'external_oidc']);
 
-      // Passwords are write-only on create
-      expect(schemas.UsersCreate.properties.password.writeOnly).toBe(true);
-      expect(schemas.UsersCreate.required).toContain('email');
-      expect(schemas.UsersCreate.required).toContain('password');
+      // Passwords are required on registration
+      expect(schemas.RegisterRequest.properties.password.format).toBe('password');
+      expect(schemas.RegisterRequest.required).toContain('email');
+      expect(schemas.RegisterRequest.required).toContain('password');
     });
 
     it('should generate CRUD paths and file upload schemas', () => {
@@ -188,10 +195,15 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       ]);
       expect(lockedSpec.paths['/api/collections/articles/records/{id}']?.delete.description).toContain('Admin only');
 
-      // Auth endpoint for users collection
-      const authOp = paths['/api/collections/users/auth-with-password']?.post;
-      expect(authOp).toBeDefined();
-      expect(authOp.summary).toContain('Authenticate users record');
+      // Unified IAM auth endpoints (legacy per-collection auth-with-password removed)
+      expect(paths['/api/collections/users/auth-with-password']).toBeUndefined();
+      const loginOp = paths['/api/auth/login']?.post;
+      expect(loginOp).toBeDefined();
+      expect(loginOp.summary).toContain('Authenticate user with email and password');
+      expect(paths['/api/auth/register']?.post).toBeDefined();
+      expect(paths['/api/auth/me']?.get).toBeDefined();
+      expect(paths['/api/auth/refresh']?.post).toBeDefined();
+      expect(paths['/api/auth/logout']?.post).toBeDefined();
     });
 
     it('should generate standard system endpoints and security definitions', () => {

@@ -80,9 +80,9 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     });
     expect(col.rlsEnabled).toBe(false);
 
-    await ns.records.create('deals', { title: 'Alice Deal', owner: 'id_alice', status: 'draft' }, { id: 'adm', isAdmin: true });
-    await ns.records.create('deals', { title: 'Bob Public Deal', owner: 'id_bob', status: 'public' }, { id: 'adm', isAdmin: true });
-    await ns.records.create('deals', { title: 'Bob Private Deal', owner: 'id_bob', status: 'draft' }, { id: 'adm', isAdmin: true });
+    await ns.records.create('deals', { title: 'Alice Deal', owner: 'usr_alice', status: 'draft' }, { id: 'adm', isAdmin: true });
+    await ns.records.create('deals', { title: 'Bob Public Deal', owner: 'usr_bob', status: 'public' }, { id: 'adm', isAdmin: true });
+    await ns.records.create('deals', { title: 'Bob Private Deal', owner: 'usr_bob', status: 'draft' }, { id: 'adm', isAdmin: true });
 
     // Flip deals ON with 3 distinct rules:
     // 1. Public can list/view published deals (filtered)
@@ -92,7 +92,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       enabled: true,
       rules: [
         { subject: 'public', actions: ['list', 'view'], rowScope: 'filtered', condition: 'status = "public"' },
-        { subject: 'permissioned', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'owner = @request.auth.identityId' },
+        { subject: 'permissioned', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'owner = @request.auth.id' },
         { subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' },
       ],
     });
@@ -111,8 +111,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
 
     // Sales Rep carrying :own scope sees Alice's deal OR public deals (additive OR), NOT Bob's private deal
     const salesRep = {
-      id: 'sub_alice',
-      identityId: 'id_alice',
+      id: 'usr_alice',
       isAdmin: false,
       authProvider: 'external_oidc' as const,
       scopes: ['collection:deals:list:own', 'collection:deals:export:own'],
@@ -127,8 +126,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
 
     // Manager carrying base canonical scope 'collection:deals:list' sees ALL rows
     const manager = {
-      id: 'sub_mgr',
-      identityId: 'id_mgr',
+      id: 'usr_mgr',
       isAdmin: false,
       authProvider: 'external_oidc' as const,
       scopes: ['collection:deals:list'],
@@ -283,21 +281,15 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
         { subject: 'permissioned', actions: ['list', 'view'], rowScope: 'filtered', condition: 'owner = @request.auth.id' },
       ],
     });
-    // Allow users self-update to test that local users can NEVER self-assign scopes
-    await ns.authz.setResourceAccess('collection', 'users', {
-      enabled: true,
-      rules: [{ subject: 'authenticated', actions: ['view', 'update'], rowScope: 'filtered', condition: 'id = @request.auth.id' }],
-    });
 
-    const alice = await ns.records.create(
-      'users',
-      { email: 'alice@local.test', password: 'Password123!', name: 'Alice' },
-      { id: 'adm', isAdmin: true }
+    const alice = await ns.users.createUser(
+      { email: 'alice@local.test', password: 'Password123!', displayName: 'Alice' },
+      { isAdmin: true }
     );
     await ns.records.create('notes', { body: 'Alice Note', owner: alice.id }, { id: 'adm', isAdmin: true });
     await ns.records.create('notes', { body: 'Other Note', owner: 'other_user' }, { id: 'adm', isAdmin: true });
 
-    const { token: aliceToken } = await ns.auth.authenticateRecord('users', 'alice@local.test', 'Password123!');
+    const { token: aliceToken } = await ns.auth.loginWithPassword('alice@local.test', 'Password123!');
 
     // Before assignment -> 403 on notes
     const deniedBefore = await ns.server.app.inject({
@@ -307,13 +299,14 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     });
     expect(deniedBefore.statusCode).toBe(403);
 
-    // Self-PATCH trying to inject scopes is ignored (scopes is reserved!)
-    await ns.server.app.inject({
+    // Self-PATCH on /api/auth/me trying to inject scopes/permissions is rejected with 403
+    const selfEscalateRes = await ns.server.app.inject({
       method: 'PATCH',
-      url: `/api/collections/users/records/${alice.id}`,
+      url: '/api/auth/me',
       headers: { Authorization: `Bearer ${aliceToken}` },
-      payload: { name: 'Alice Hacker', scopes: ['collection:notes:list:own', 'app:admin'] },
+      payload: { displayName: 'Alice Hacker', scopes: ['collection:notes:list:own', 'app:admin'] },
     });
+    expect(selfEscalateRes.statusCode).toBe(403);
     const stillDenied = await ns.server.app.inject({
       method: 'GET',
       url: '/api/collections/notes/records',
@@ -321,10 +314,10 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     });
     expect(stillDenied.statusCode).toBe(403);
 
-    // Admin assigns canonical scope via PUT /api/auth/users/users/:id/permissions -> takes effect immediately without re-login!
+    // Admin assigns canonical scope via PUT /api/auth/users/:userId/permissions -> takes effect immediately without re-login!
     const assignRes = await ns.server.app.inject({
       method: 'PUT',
-      url: `/api/auth/users/users/${alice.id}/permissions`,
+      url: `/api/auth/users/${alice.id}/permissions`,
       headers: { Authorization: `Bearer ${adminToken}` },
       payload: { permissions: ['collection:notes:list:own'] },
     });
@@ -345,7 +338,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     await ns.authz.setResourceAccess('app', '*', { enabled: true, rules: [{ subject: 'permissioned', actions: ['admin'] }] });
 
     // Assign app:admin to Alice -> elevates to tenant App Admin (never super-admin!) and works with live SSE
-    await ns.authz.setUserPermissions('users', alice.id, ['app:admin']);
+    await ns.authz.setUserPermissions(alice.id, ['app:admin']);
 
     const connectSse = (headers: Record<string, string>) =>
       new Promise<{ clientId: string; events: any[]; isClosed: () => boolean; close: () => void }>((resolve, reject) => {
@@ -397,7 +390,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       expect(sse.events.some((e) => e.data?.record?.id === v1.id)).toBe(true);
 
       // Revoking Alice's app:admin permission closes her open SSE stream immediately!
-      await ns.authz.setUserPermissions('users', alice.id, []);
+      await ns.authz.setUserPermissions(alice.id, []);
       const v2 = await ns.records.create('admin_vault', { secret: 's2' }, { id: 'adm', isAdmin: true });
       await new Promise((r) => setTimeout(r, 150));
       expect(sse.events.some((e) => e.data?.record?.id === v2.id)).toBe(false);
@@ -407,9 +400,9 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     }
 
     // Deleting Alice cascades _user_permissions cleanup
-    await ns.authz.setUserPermissions('users', alice.id, ['collection:notes:list:own']);
-    await ns.records.delete('users', alice.id, { id: 'adm', isAdmin: true });
-    expect(await ns.authz.getUserPermissions('users', alice.id)).toEqual([]);
+    await ns.authz.setUserPermissions(alice.id, ['collection:notes:list:own']);
+    await ns.users.deleteUser(alice.id);
+    expect(await ns.authz.getUserPermissions(alice.id)).toEqual([]);
   });
 
   it('prevents in-flight loadAllAccessConfigs() from repopulating stale rows after clearCache() and cleans up case-insensitively', async () => {
@@ -619,12 +612,11 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     });
     await ns.records.create('articles', { title: 'Hello Roles' }, { id: 'adm', isAdmin: true });
 
-    const bob = await ns.records.create(
-      'users',
+    const bob = await ns.users.createUser(
       { email: 'bob@example.com', password: 'BobPassword123!' },
-      { id: 'adm', isAdmin: true }
+      { isAdmin: true }
     );
-    const { token: bobToken } = await ns.auth.authenticateRecord('users', 'bob@example.com', 'BobPassword123!');
+    const { token: bobToken } = await ns.auth.loginWithPassword('bob@example.com', 'BobPassword123!');
 
     // Initially Bob has no roles and no direct permissions -> 403 on articles
     expect(
@@ -653,7 +645,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     // 2. Assign "Editor" role + direct override "collection:articles:delete" to Bob in one PUT
     const assignRes = await ns.server.app.inject({
       method: 'PUT',
-      url: `/api/auth/users/users/${bob.id}/permissions`,
+      url: `/api/auth/users/${bob.id}/permissions`,
       headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         roleIds: [editorRole.id],
@@ -744,14 +736,14 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
         headers: { Authorization: `Bearer ${bobToken}` },
       })).statusCode
     ).toBe(403);
-    expect(await ns.authz.getUserPermissions('users', bob.id)).toEqual(['collection:articles:delete']);
+    expect(await ns.authz.getUserPermissions(bob.id)).toEqual(['collection:articles:delete']);
 
     // 6. Deleting Bob cascades _user_permissions & _user_roles cleanup
     const r2 = await ns.authz.createRole({ name: 'Reader', permissions: ['collection:articles:list'] });
-    await ns.authz.setUserRoles('users', bob.id, [r2.id]);
-    await ns.records.delete('users', bob.id, { id: 'adm', isAdmin: true });
-    expect(await ns.authz.getUserPermissions('users', bob.id)).toEqual([]);
-    expect(await ns.authz.getUserRoles('users', bob.id)).toEqual([]);
+    await ns.authz.setUserRoles(bob.id, [r2.id]);
+    await ns.users.deleteUser(bob.id);
+    expect(await ns.authz.getUserPermissions(bob.id)).toEqual([]);
+    expect(await ns.authz.getUserRoles(bob.id)).toEqual([]);
 
     // 7. External OIDC app rejects local role mutations with 403 EXTERNAL_AUTH_ENFORCED
     const oidcApp = await ns.apps.create({
@@ -833,7 +825,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
           subject: 'permissioned',
           actions: ['list', 'export'],
           rowScope: 'filtered',
-          condition: 'owner = @request.auth.identityId',
+          condition: 'owner = @request.auth.id',
         },
       ],
     });
@@ -842,7 +834,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     const allowSim = await ns.authz.simulate({
       subjectType: 'permissioned',
       scopes: ['collection:deals:export:own'],
-      identityId: 'id_seller_1',
+      userId: 'usr_seller_1',
       resourceType: 'collection',
       resourceName: 'deals',
       action: 'export',
@@ -854,7 +846,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     const denySim = await ns.authz.simulate({
       subjectType: 'permissioned',
       scopes: ['collection:deals:list:own'],
-      identityId: 'id_seller_1',
+      userId: 'usr_seller_1',
       resourceType: 'collection',
       resourceName: 'deals',
       action: 'export',
@@ -863,7 +855,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     expect(denySim.effectiveRowFilter).toBeNull();
   });
 
-  it('atomically rejects PUT /users/:collection/:recordId/permissions when permissions are invalid without persisting roleIds', async () => {
+  it('atomically rejects PUT /users/:userId/permissions when permissions are invalid without persisting roleIds', async () => {
     await ns.schema.createCollection({
       name: 'reports',
       schema: [{ id: 'f_title', name: 'title', type: 'text', required: true }],
@@ -873,12 +865,11 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       rules: [{ subject: 'permissioned', actions: ['list'], rowScope: 'all' }],
     });
 
-    const user = await ns.records.create(
-      'users',
+    const user = await ns.users.createUser(
       { email: 'atomic@example.com', password: 'Password123!' },
-      { id: 'adm', isAdmin: true }
+      { isAdmin: true }
     );
-    const login = await ns.auth.authenticateRecord('users', 'atomic@example.com', 'Password123!');
+    const login = await ns.auth.loginWithPassword('atomic@example.com', 'Password123!');
     const role = await ns.authz.createRole({
       name: 'ReportViewer',
       permissions: ['collection:reports:list'],
@@ -887,7 +878,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     // Invalid permission alongside valid roleId must fail 400 and leave roles untouched
     const badRes = await ns.server.app.inject({
       method: 'PUT',
-      url: `/api/auth/users/users/${user.id}/permissions`,
+      url: `/api/auth/users/${user.id}/permissions`,
       headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         roleIds: [role.id],
@@ -897,8 +888,8 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     expect(badRes.statusCode).toBe(400);
 
     // Role was NOT granted in DB and live session still receives 403
-    expect(await ns.authz.getUserRoles('users', user.id)).toEqual([]);
-    expect((await ns.authz.getUserAccessDetail('users', user.id)).effectivePermissions).toEqual([]);
+    expect(await ns.authz.getUserRoles(user.id)).toEqual([]);
+    expect((await ns.authz.getUserAccessDetail(user.id)).effectivePermissions).toEqual([]);
     const deniedRes = await ns.server.app.inject({
       method: 'GET',
       url: '/api/collections/reports/records',
@@ -914,12 +905,11 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     });
     await ns.records.create('vault', { secret: 'classified' }, { id: 'adm', isAdmin: true });
 
-    const carol = await ns.records.create(
-      'users',
+    const carol = await ns.users.createUser(
       { email: 'carol@example.com', password: 'Password123!' },
-      { id: 'adm', isAdmin: true }
+      { isAdmin: true }
     );
-    const login = await ns.auth.authenticateRecord('users', 'carol@example.com', 'Password123!');
+    const login = await ns.auth.loginWithPassword('carol@example.com', 'Password123!');
 
     // Enable App Admin delegation switch
     await ns.authz.setResourceAccess('app', '*', {
@@ -931,7 +921,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
       name: 'TenantAdmin',
       permissions: ['app:admin'],
     });
-    await ns.authz.setUserRoles('users', carol.id, [tenantAdminRole.id]);
+    await ns.authz.setUserRoles(carol.id, [tenantAdminRole.id]);
 
     // Carol can now read Admin-only collection 'vault' because her role grants app:admin
     const vaultRes = await ns.server.app.inject({

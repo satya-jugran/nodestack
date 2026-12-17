@@ -136,15 +136,15 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       const products = await scope.records.getList('products', { perPage: 50 });
       expect(products.items.length).toBe(20);
 
-      // Demo User
-      const users = await scope.records.getList('users', { filter: "email = 'alex.vance@nodestack.dev'" }, { isAdmin: true });
-      expect(users.items.length).toBe(1);
-      expect(users.items[0].email).toBe('alex.vance@nodestack.dev');
+      // Demo User (Unified IAM _users directory)
+      const alexUser = await scope.users.getRawByEmail('alex.vance@nodestack.dev');
+      expect(alexUser).toBeDefined();
+      expect(alexUser!.email).toBe('alex.vance@nodestack.dev');
 
       // Demo User Authentication with DemoPassword123!
-      const authRes = await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      const authRes = await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       expect(authRes.token).toBeDefined();
-      expect(authRes.record.email).toBe('alex.vance@nodestack.dev');
+      expect(authRes.user.email).toBe('alex.vance@nodestack.dev');
 
       // Baseline snapshot
       const snapshots = await scope.snapshots.listSnapshots();
@@ -429,6 +429,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
   describe('5. Client SDK Function & Flow Services', () => {
     it('should invoke serverless function via client.functions.invoke and return minTotal', async () => {
+      client.authStore.clear();
       const res = await client.functions.invoke('calculate-discount', {
         couponCode: 'SAVE20',
         cartTotal: 150,
@@ -497,7 +498,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       ).rejects.toThrow(/Access denied|no policy grants|Superuser authorization/i);
 
       // 2. Authenticated non-admin (customer) direct invocation via client should fail with 403
-      await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       await expect(
         client.functions.invoke('update-inventory', {
           record: { orderNumber: 'ORD-HACK-2', items: [{ productId: 'prod_01', quantity: 999 }] }
@@ -522,7 +523,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       ).rejects.toThrow(/Access denied|no policy grants|Superuser authorization/i);
 
       // 2. Authenticated non-admin (customer) direct invocation via client should fail with 403
-      await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       await expect(
         client.functions.invoke('send-order-notification', {
           record: { id: 'ord_fake_123', orderNumber: 'ORD-HACK-2' }
@@ -539,12 +540,12 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
     it('should persist and synchronize cart items for authenticated customer in NodeStack backend', async () => {
       // 1. Authenticate as demo customer
-      const auth = await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      const auth = await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       expect(auth.token).toBeDefined();
 
       // 2. Add item to backend cart_items
       const created = await client.collection('cart_items').create({
-        user: auth.record.id,
+        user: auth.user.id,
         product: 'prod_01',
         quantity: 2,
       });
@@ -552,7 +553,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
       // 3. Retrieve user cart
       const list = await client.collection('cart_items').getList(1, 10, {
-        filter: `user = "${auth.record.id}"`,
+        filter: `user = "${auth.user.id}"`,
       });
       expect(list.items.length).toBe(1);
       expect(list.items[0].product).toBe('prod_01');
@@ -562,14 +563,14 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       client.authStore.clear();
       await expect(
         client.collection('cart_items').getList(1, 10, {
-          filter: `user = "${auth.record.id}"`,
+          filter: `user = "${auth.user.id}"`,
         })
       ).rejects.toThrow();
 
       // 5. Log back in and verify cart items are still intact
-      await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       const restored = await client.collection('cart_items').getList(1, 10, {
-        filter: `user = "${auth.record.id}"`,
+        filter: `user = "${auth.user.id}"`,
       });
       expect(restored.items.length).toBe(1);
 
@@ -579,19 +580,19 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
     it('should persist and synchronize favorites for authenticated customer in NodeStack backend', async () => {
       // 1. Authenticate as demo customer
-      const auth = await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      const auth = await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       expect(auth.token).toBeDefined();
 
       // 2. Add product to favorites
       const created = await client.collection('favorites').create({
-        user: auth.record.id,
+        user: auth.user.id,
         product: 'prod_02',
       });
       expect(created.id).toBeDefined();
 
       // 3. Retrieve user favorites
       const list = await client.collection('favorites').getList(1, 10, {
-        filter: `user = "${auth.record.id}"`,
+        filter: `user = "${auth.user.id}"`,
       });
       expect(list.items.length).toBeGreaterThanOrEqual(1);
       expect(list.items.some((f) => f.product === 'prod_02')).toBe(true);
@@ -600,14 +601,14 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       client.authStore.clear();
       await expect(
         client.collection('favorites').getList(1, 10, {
-          filter: `user = "${auth.record.id}"`,
+          filter: `user = "${auth.user.id}"`,
         })
       ).rejects.toThrow();
 
       // 5. Log back in and verify favorite is still intact
-      await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       const restored = await client.collection('favorites').getList(1, 10, {
-        filter: `user = "${auth.record.id}"`,
+        filter: `user = "${auth.user.id}"`,
       });
       expect(restored.items.some((f) => f.product === 'prod_02')).toBe(true);
 
@@ -617,13 +618,13 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
     it('should enforce user = @request.auth.id on orders createRule, preventing spoofing other accounts', async () => {
       // 1. Authenticate as demo customer Alex Vance
-      const auth = await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      const auth = await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       expect(auth.token).toBeDefined();
 
-      // 2. Creating order matching auth.record.id succeeds
+      // 2. Creating order matching auth.user.id succeeds
       const validOrder = await client.collection('orders').create({
         orderNumber: 'ORD-SECURITY-001',
-        user: auth.record.id,
+        user: auth.user.id,
         customerName: 'Alex Vance',
         customerEmail: 'alex.vance@nodestack.dev',
         shippingAddress: '742 Evergreen Terrace, Austin, TX 78701',
@@ -798,10 +799,10 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should persist distinct cart_items rows for different variants of the same product', async () => {
-      const auth = await client.collection('users').authWithPassword('alex.vance@nodestack.dev', 'DemoPassword123!');
+      const auth = await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
 
       const itemA = await client.collection('cart_items').create({
-        user: auth.record.id,
+        user: auth.user.id,
         product: 'prod_11',
         quantity: 1,
         variantId: 'var_s_slate',
@@ -810,7 +811,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       });
 
       const itemB = await client.collection('cart_items').create({
-        user: auth.record.id,
+        user: auth.user.id,
         product: 'prod_11',
         quantity: 2,
         variantId: 'var_m_navy',
@@ -819,7 +820,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       });
 
       const cartList = await client.collection('cart_items').getList(1, 20, {
-        filter: `user = "${auth.record.id}"`,
+        filter: `user = "${auth.user.id}"`,
       });
       const hoodieItems = cartList.items.filter((i: any) => i.product === 'prod_11');
       expect(hoodieItems.length).toBe(2);
@@ -845,7 +846,8 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       const fn = await scope.functions.getFunctionByName('upvote-review');
       expect(fn).toBeDefined();
 
-      // Increment helpfulVotes via public elevated serverless function
+      // Increment helpfulVotes via authenticated serverless function
+      await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       let upRes: { success: boolean; reviewId: string; helpfulVotes: number };
       try {
         upRes = await client.functions.invoke<{
@@ -894,6 +896,56 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
           Number(byHighest.items[i].rating)
         );
       }
+    });
+
+    it('should enforce Store Manager vs Shopper access via IAM Local Roles and canonical scopes', async () => {
+      const scope = server.apps.get('ecommerce-demo');
+
+      // 1. Both IAM roles exist and are assigned to the seeded accounts
+      const managerRole = await scope.authz.getRole('Store Manager');
+      const shopperRole = await scope.authz.getRole('Shopper');
+      expect(managerRole).toBeDefined();
+      expect(shopperRole).toBeDefined();
+
+      const alexRoles = await scope.authz.getUserRoles('usr_alex_vance');
+      const managerRoles = await scope.authz.getUserRoles('usr_store_manager');
+      expect(alexRoles.some((r) => r.name === 'Shopper')).toBe(true);
+      expect(alexRoles.some((r) => r.name === 'Store Manager')).toBe(false);
+      expect(managerRoles.some((r) => r.name === 'Store Manager')).toBe(true);
+
+      // 2. Store Manager login returns canonical manager scopes and can read manager_order_insights
+      const mgrAuth = await client.auth.login(
+        'manager@nodestack.dev',
+        process.env.STORE_MANAGER_PASSWORD || 'StoreManagerSecret2026!'
+      );
+      expect((mgrAuth.user as any).scopes).toContain('collection:manager_order_insights:list');
+      expect((mgrAuth.user as any).scopes).toContain('collection:products:update');
+      const mgrInsights = await client.collection('manager_order_insights').getList(1, 10);
+      expect(mgrInsights.items.length).toBeGreaterThan(0);
+
+      // 3. Dynamically promoting a regular user to Store Manager immediately grants access without email hardcoding
+      const promoted = await scope.users.createUser(
+        {
+          email: 'promoted.manager@nodestack.dev',
+          password: 'PromotedPassword123!',
+          displayName: 'Promoted Manager',
+          verified: true,
+        },
+        { isAdmin: true }
+      );
+      await client.auth.login('promoted.manager@nodestack.dev', 'PromotedPassword123!');
+      await expect(client.collection('manager_order_insights').getList(1, 10)).rejects.toThrow();
+
+      await scope.authz.setUserRoles(promoted.id, [managerRole!.id]);
+      const promotedInsights = await client.collection('manager_order_insights').getList(1, 10);
+      expect(promotedInsights.items.length).toBeGreaterThan(0);
+
+      // Revoking the role immediately revokes access
+      await scope.authz.setUserRoles(promoted.id, [shopperRole!.id]);
+      await expect(client.collection('manager_order_insights').getList(1, 10)).rejects.toThrow();
+
+      await scope.users.deleteUser(promoted.id);
+      client.authStore.clear();
     });
   });
 });

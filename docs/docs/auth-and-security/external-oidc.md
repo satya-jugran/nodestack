@@ -1,11 +1,11 @@
 ---
 sidebar_position: 2
 id: external-oidc
-title: External OIDC & _identities
-description: Per-app External OIDC / JWKS authentication, Hybrid mode, DPoP, Token Introspection, and the _identities system collection
+title: External OIDC & Identity Federation
+description: Per-app External OIDC / JWKS authentication, Hybrid mode, DPoP, Token Introspection, and unified _users / _identities provisioning
 ---
 
-# External OIDC & `_identities`
+# External OIDC & Identity Federation
 
 Starting in **v2.11.0**, each NodeStack application can verify bearer access tokens issued by an external OpenID Connect (OIDC) / OAuth 2.0 Identity Provider (such as WitsAuth, Auth0, Keycloak, Okta, or Entra ID) using stateless JWKS verification—without requiring local password storage or user synchronization.
 
@@ -17,9 +17,9 @@ Every application configures an `authMode` independently:
 
 | Mode | Behavior |
 | :--- | :--- |
-| **`local`** *(default)* | Built-in NodeStack authentication using local auth collections (`users`), bcrypt passwords, and HS256 JWTs. |
-| **`external_oidc`** | Verifies external OIDC access tokens via JWKS. Local login, OAuth2 exchange, verification flows, local auth record creation/imports/mocking, and password updates are blocked with `403 Forbidden` (`code: "EXTERNAL_AUTH_ENFORCED"`). |
-| **`hybrid`** | Accepts both external OIDC JWTs and local NodeStack JWTs. Incoming tokens are routed by inspecting `iss` (matching the configured OIDC issuer) or asymmetric `alg` headers. |
+| **`local`** *(default)* | Built-in NodeStack authentication using the unified `_users` IAM directory, bcrypt passwords, and HS256 JWTs. |
+| **`external_oidc`** | Verifies external OIDC access tokens via JWKS and JIT-provisions callers into `_users` + `_identities`. Local login, registration, OAuth2 exchange, and verification flows are blocked with `403 Forbidden` (`code: "EXTERNAL_AUTH_ENFORCED"`). |
+| **`hybrid`** | Accepts both external OIDC JWTs and local NodeStack JWTs into the same `_users` principal directory. Incoming tokens are routed by inspecting `iss` (matching the configured OIDC issuer) or asymmetric `alg` headers. |
 
 > Host **Super-Admin** JWTs can still administer `external_oidc` apps by default (`allowSuperAdminBypass: true`, configurable per app).
 
@@ -30,9 +30,9 @@ Every application configures an `authMode` independently:
 ### Via Web Admin UI
 
 1. Open the Admin UI (`/_/`) and select the target application in the top **App Switcher**.
-2. Navigate to **Authentication** in the left sidebar (which unifies the **Identity** and **API Keys** tabs) or open **App Settings**.
-3. Choose **External OIDC** or **Hybrid**, enter the **Issuer** and **Audience**, and optionally expand advanced settings (JWKS URI, Admin Roles/Scopes, Allowed Client IDs, DPoP, Token Introspection, Profile Collection, and Super-Admin Bypass).
-4. Save changes—NodeStack hot-reloads the app's verifier and auto-provisions the `_identities` system collection immediately.
+2. Navigate to **IAM** in the left sidebar (which unifies **Identity**, **Users**, **Access**, **Roles**, and **API Keys**) or open **App Settings**.
+3. Choose **External OIDC** or **Hybrid**, enter the **Issuer** and **Audience**, and optionally expand advanced settings (JWKS URI, Allowed Client IDs, DPoP, Token Introspection, Auto-Linking, and Super-Admin Bypass).
+4. Save changes—NodeStack hot-reloads the app's verifier immediately and JIT-provisions incoming OIDC callers into `_users` and `_identities`.
 
 ### Via REST API
 
@@ -82,7 +82,6 @@ curl -X PATCH http://localhost:8090/api/apps/default \
 | `jwksCacheTtlSec` | No | `3600` | JWKS cache TTL in seconds (`10`–`86400`), with forced refresh cooldown on unknown `kid`. |
 | `requireDpop` | No | `false` | Enforce RFC 9449 DPoP proof verification (`DPoP` header, `cnf.jkt` binding, `htm`/`htu`, and `jti` replay protection). |
 | `introspection` | No | Disabled | Optional RFC 7662 token introspection (`enabled`, `endpoint`, `clientId`, `clientSecret`, `cacheTtlSec`). |
-| `profileCollection` | No | — | Optional shadow profile collection name exposed in public auth config. |
 
 :::tip Secret Protection at Rest
 `introspection.clientSecret` is encrypted at rest using **AES-256-GCM** (key derived from `NODESTACK_JWT_SECRET`) and is always returned as `"[REDACTED]"` in `GET /api/apps` and `PATCH /api/apps/:appId` responses.
@@ -113,7 +112,7 @@ Example response:
 }
 ```
 
-When `authMode` is `'external_oidc'`, `GET /api/collections/:collection/auth-methods` also returns `authMode: "external_oidc"`, `authProviders: []`, and the public `oidc` metadata instead of local OAuth2 providers.
+When `authMode` is `'external_oidc'`, `GET /api/auth/methods` also returns `authMode: "external_oidc"`, `passwordEnabled: false`, `authProviders: []`, and the public `oidc` metadata instead of local OAuth2 providers.
 
 With `nodestack-client`:
 
@@ -130,35 +129,34 @@ if (authConfig.authMode !== 'local') {
 
 ---
 
-## The `_identities` System Collection
+## Unified `_users` & `_identities` JIT Provisioning
 
-External Identity Providers often use `sub` formats (such as `auth0|64f...`, URNs, or opaque strings) that differ from NodeStack's internal record IDs. To keep relational schemas clean, NodeStack automatically provisions a **`_identities`** system collection whenever an app uses `external_oidc` or `hybrid` mode.
+External Identity Providers often use `sub` formats (such as `auth0|64f...`, URNs, or opaque strings) that differ from NodeStack's internal record IDs. To keep relational schemas clean across all auth modes, NodeStack maps every external `(provider, issuer, providerUserId)` in `_identities` (`ext_<ULID>`) to a single canonical principal in **`_users`** (`usr_<ULID>`).
 
-### Schema
+### `_identities` Table Schema
 
-| Field | Type | Description |
+| Column | Type | Description |
 | :--- | :--- | :--- |
-| `id` | `text` | Stable internal NodeStack record ID. |
-| `identityKey` | `text` (unique) | SHA-256 hash of `issuer + "\0" + subject`. |
-| `issuer` | `text` | Verified OIDC `iss` claim. |
-| `subject` | `text` | Verified OIDC `sub` claim. |
-| `email` | `text` | Latest verified email claim (synced automatically on change). |
-| `lastSeenAt` | `date` | Last authentication timestamp (write-throttled every 5 minutes). |
+| `id` | `text` | Stable identity link ID (`ext_<ULID>`). |
+| `userId` | `text` | Foreign key to `_users.id` (`ON DELETE CASCADE`). |
+| `provider` | `text` | Provider identifier (`'external_oidc'`, `'google'`, `'github'`, etc.). |
+| `providerUserId` | `text` | Verified OIDC `sub` or OAuth2 provider user ID. |
+| `issuer` | `text` | Verified OIDC `iss` claim (nullable for social OAuth2). |
+| `identityKey` | `text` (unique) | Deterministic key linking `(provider, issuer, providerUserId)`. |
+| `email` | `text` | Latest email claim (nullable). |
+| `emailVerified` | `bool` | Whether the IdP asserted `email_verified: true`. |
+| `lastSeenAt` | `date` | Last authentication timestamp (write-throttled). |
 
-Default rules on `_identities`:
-* `listRule` / `viewRule`: `id = @request.auth.identityId` (users can read only their own identity record).
-* `createRule` / `updateRule` / `deleteRule`: `null` (managed internally or by admins).
+### Using `@request.auth.id` with Relations & `?expand=`
 
-### Using `@request.auth.identityId` with Relations & `?expand=`
+On every verified external OIDC request, NodeStack lazily resolves (or JIT-provisions / verified-email-links) the caller's `_users` row using in-flight deduplication and exposes its stable `usr_...` ID as **`@request.auth.id`**:
 
-On every verified external OIDC request, NodeStack lazily resolves (or creates) the caller's `_identities` record using an in-memory LRU cache with in-flight deduplication and exposes its ID as **`@request.auth.identityId`**.
-
-1. Add a `relation` field (e.g., `owner`) on your collection pointing to `_identities`.
-2. Protect the collection with an access rule:
+1. Add a `relation` field (e.g., `owner`) on your collection pointing to **`_users`**.
+2. Protect the collection with an RLS condition:
    ```text
-   owner = @request.auth.identityId
+   owner = @request.auth.id
    ```
-3. Expand the identity directly on record queries:
+3. Expand the user directly on record queries (non-admin / non-owner callers receive safe public fields `{ id, displayName, avatar, verified, created }` without leaking `email`):
    ```http
    GET /api/collections/orders/records?expand=owner
    ```
@@ -171,10 +169,9 @@ On every verified external OIDC request, NodeStack lazily resolves (or creates) 
 
 Verified external OIDC tokens populate the following fields on `@request.auth`:
 
-* `@request.auth.id` — External subject (`sub`)
-* `@request.auth.identityId` — Stable `_identities` record ID
+* `@request.auth.id` — Unified `_users.id` (`usr_...`)
 * `@request.auth.email` — Mapped email claim
-* `@request.auth.roles` — Array of token roles
+* `@request.auth.verified` — Email verification flag
 * `@request.auth.scopes` — Array of token scopes
 * `@request.auth.actor.sub` — Delegating actor subject (RFC 8693 `act` claim)
 * `@request.auth.authProvider` — `'external_oidc'` (or `'local'` / `'api_key'`)

@@ -1,14 +1,21 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
 import { AuthService } from '../../auth/AuthService';
-import { AppError, ForbiddenError } from '../../core/errors/AppError';
+import { IdentityService } from '../../auth/IdentityService';
+import { AppError, ForbiddenError, UnauthorizedError } from '../../core/errors/AppError';
 import { BaseOAuthProvider } from '../../auth/oauth/BaseOAuthProvider';
-import { getPublicAppAuthConfig } from '../../apps/models/App';
+import {
+  AppAuthConfig,
+  getAdminAppAuthConfig,
+  getPublicAppAuthConfig,
+} from '../../apps/models/App';
+import type { AppManager } from '../../apps/AppManager';
 
 export class AuthController extends BaseController {
   constructor(
     private authService: AuthService,
-    private fileStorageService?: any
+    private fileStorageService?: any,
+    private appManager?: AppManager
   ) {
     super();
   }
@@ -17,8 +24,16 @@ export class AuthController extends BaseController {
     return req?.appScope?.auth || this.authService;
   }
 
+  private getIdentities(req?: any): IdentityService | undefined {
+    return req?.appScope?.identities;
+  }
+
   private getFiles(req?: any): any {
     return req?.appScope?.files || this.fileStorageService;
+  }
+
+  private getAppAuthConfig(req?: any): AppAuthConfig | undefined {
+    return req?.appScope?.app?.authConfig;
   }
 
   private assertLocalAuthAllowed(req: FastifyRequest): void {
@@ -33,7 +48,61 @@ export class AuthController extends BaseController {
 
   public async getAuthConfig(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     const app = (req as any)?.appScope?.app || { authMode: 'local' };
+    if (req.auth?.isAdmin) {
+      this.ok(reply, getAdminAppAuthConfig(app));
+      return;
+    }
     this.ok(reply, getPublicAppAuthConfig(app));
+  }
+
+  public async updateAuthConfig(
+    req: FastifyRequest<{ Body: Record<string, any> }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    if (!req.auth?.isAdmin) {
+      throw new ForbiddenError('Only admins are authorized to update authentication policy');
+    }
+    const appScope = (req as any)?.appScope;
+    const app = appScope?.app;
+    if (!app || !this.appManager) {
+      throw new AppError('Application context is unavailable for updating auth config', 500);
+    }
+
+    const body = (req.body as any) || {};
+    const existingCfg: AppAuthConfig = { ...(app.authConfig || {}) };
+    const nextCfg: AppAuthConfig = { ...existingCfg };
+
+    if (body.allowSelfRegistration !== undefined) {
+      nextCfg.allowSelfRegistration = Boolean(body.allowSelfRegistration);
+    }
+    if (body.autoLinkVerifiedEmail !== undefined) {
+      nextCfg.autoLinkVerifiedEmail = Boolean(body.autoLinkVerifiedEmail);
+    }
+    if (body.minPasswordLength !== undefined) {
+      const n = Number(body.minPasswordLength);
+      if (!Number.isFinite(n) || n < 8 || n > 128) {
+        throw new AppError('minPasswordLength must be an integer between 8 and 128', 400);
+      }
+      nextCfg.minPasswordLength = Math.floor(n);
+    }
+    if (body.requireVerifiedEmail !== undefined) {
+      nextCfg.requireVerifiedEmail = Boolean(body.requireVerifiedEmail);
+    }
+    if (body.defaultRoleIds !== undefined) {
+      if (!Array.isArray(body.defaultRoleIds)) {
+        throw new AppError('defaultRoleIds must be an array of role IDs', 400);
+      }
+      const cleanIds: string[] = Array.from(
+        new Set(body.defaultRoleIds.map((r: any) => String(r || '').trim()).filter(Boolean))
+      );
+      if (cleanIds.length > 0 && appScope?.authz) {
+        await appScope.authz.resolveRoleIdsOrThrow(cleanIds);
+      }
+      nextCfg.defaultRoleIds = cleanIds;
+    }
+
+    const updatedApp = await this.appManager.update(app.id, { authConfig: nextCfg });
+    this.ok(reply, getAdminAppAuthConfig(updatedApp));
   }
 
   private static initialSetupMutex: Promise<void> = Promise.resolve();
@@ -53,6 +122,10 @@ export class AuthController extends BaseController {
     }
   }
 
+  // ==========================================
+  // Super-Admin Authentication (/api/admins/*)
+  // ==========================================
+
   public async hasAdmins(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     const auth = this.getAuth(req);
     const hasAdmins = await auth.hasAdmins();
@@ -70,10 +143,14 @@ export class AuthController extends BaseController {
       const admin = await auth.createInitialAdmin(email, password, avatar);
       const authResult = await auth.authenticateAdmin(email, password);
 
-      this.ok(reply, {
-        token: authResult.token,
-        admin,
-      }, 201);
+      this.ok(
+        reply,
+        {
+          token: authResult.token,
+          admin,
+        },
+        201
+      );
     });
   }
 
@@ -93,10 +170,14 @@ export class AuthController extends BaseController {
       if (!hasAdmins) {
         const admin = await auth.createInitialAdmin(email, password, avatar);
         const authResult = await auth.authenticateAdmin(email, password);
-        return this.ok(reply, {
-          token: authResult.token,
-          admin,
-        }, 201);
+        return this.ok(
+          reply,
+          {
+            token: authResult.token,
+            admin,
+          },
+          201
+        );
       }
 
       const admin = await auth.createAdmin(email, password, avatar);
@@ -128,27 +209,6 @@ export class AuthController extends BaseController {
     });
   }
 
-  public async recordLogin(
-    req: FastifyRequest<{ Params: { collection: string } }>,
-    reply: FastifyReply
-  ): Promise<void> {
-    this.assertLocalAuthAllowed(req);
-    const { collection } = req.params;
-    const { identity, email, password } = (req.body as any) || {};
-    const targetIdentity = identity || email;
-
-    if (!targetIdentity || !password) {
-      throw new AppError('Identity and password are required', 400);
-    }
-
-    const auth = this.getAuth(req);
-    const result = await auth.authenticateRecord(collection, targetIdentity, password);
-    this.ok(reply, {
-      token: result.token,
-      record: result.record,
-    });
-  }
-
   public async getAdminMe(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     if (!req.auth || !req.auth.isAdmin) {
       throw new AppError('Unauthorized', 401);
@@ -161,26 +221,151 @@ export class AuthController extends BaseController {
     this.ok(reply, admin);
   }
 
-  public async listAuthMethods(
-    req: FastifyRequest<{ Params: { collection: string }; Querystring: { redirectUri?: string } }>,
+  public async requestAdminVerification(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const { email } = (req.body as any) || {};
+    if (!email) {
+      throw new AppError('Email is required', 400);
+    }
+    const auth = this.getAuth(req);
+    await auth.requestVerification('admin', email);
+    this.ok(reply, { message: 'Verification email sent successfully' });
+  }
+
+  public async confirmAdminVerification(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const { token } = (req.body as any) || {};
+    if (!token) {
+      throw new AppError('Verification token is required', 400);
+    }
+    const auth = this.getAuth(req);
+    const record = await auth.confirmVerification(token);
+    this.ok(reply, record);
+  }
+
+  // ==========================================
+  // Unified End-User Auth (/api/auth/*)
+  // ==========================================
+
+  public async register(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    this.assertLocalAuthAllowed(req);
+    const { email, password, displayName } = (req.body as any) || {};
+    if (!email || !password) {
+      throw new AppError('Email and password are required', 400);
+    }
+    const auth = this.getAuth(req);
+    const result = await auth.register(
+      { email, password, displayName },
+      this.getAppAuthConfig(req)
+    );
+    this.ok(reply, result, 201);
+  }
+
+  public async login(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    this.assertLocalAuthAllowed(req);
+    const { email, identity, password } = (req.body as any) || {};
+    const targetEmail = email || identity;
+    if (!targetEmail || !password) {
+      throw new AppError('Email and password are required', 400);
+    }
+    const auth = this.getAuth(req);
+    const result = await auth.loginWithPassword(targetEmail, password, this.getAppAuthConfig(req));
+    this.ok(reply, result);
+  }
+
+  public async refresh(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    this.assertLocalAuthAllowed(req);
+    if (!req.auth) {
+      throw new UnauthorizedError('Authentication required');
+    }
+    const auth = this.getAuth(req);
+    const result = await auth.refreshToken(req.auth);
+    this.ok(reply, result);
+  }
+
+  public async logout(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    if (!req.auth) {
+      throw new UnauthorizedError('Authentication required');
+    }
+    const auth = this.getAuth(req);
+    await auth.logout(req.auth);
+    this.noContent(reply);
+  }
+
+  public async getMe(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    if (!req.auth) {
+      throw new UnauthorizedError('Authentication required');
+    }
+    const auth = this.getAuth(req);
+    const user = await auth.getMe(req.auth);
+    this.ok(reply, user);
+  }
+
+  public async updateMe(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    if (!req.auth) {
+      throw new UnauthorizedError('Authentication required');
+    }
+    const auth = this.getAuth(req);
+    const updated = await auth.updateMe(
+      req.auth,
+      (req.body as Record<string, any>) || {},
+      this.getAppAuthConfig(req)
+    );
+    this.ok(reply, updated);
+  }
+
+  public async getMyIdentities(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    if (!req.auth || req.auth.isApiKey || (req.auth.isAdmin && !req.auth.elevatedByPolicy)) {
+      throw new UnauthorizedError('User authentication required');
+    }
+    const identities = this.getIdentities(req);
+    if (!identities) {
+      this.ok(reply, { items: [], totalItems: 0 });
+      return;
+    }
+    const items = await identities.listUserIdentities(req.auth.id);
+    this.ok(reply, { items, totalItems: items.length });
+  }
+
+  public async unlinkMyIdentity(
+    req: FastifyRequest<{ Params: { identityId: string } }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    if (!req.auth || req.auth.isApiKey || (req.auth.isAdmin && !req.auth.elevatedByPolicy)) {
+      throw new UnauthorizedError('User authentication required');
+    }
+    const identities = this.getIdentities(req);
+    if (!identities) {
+      throw new AppError('Identity service unavailable', 500);
+    }
+    await identities.unlinkIdentity(req.auth.id, req.params.identityId, { isAdmin: false });
+    this.noContent(reply);
+  }
+
+  public async listMethods(
+    req: FastifyRequest<{ Querystring: { redirectUri?: string } }>,
     reply: FastifyReply
   ): Promise<void> {
     const appScope = (req as any)?.appScope;
-    if (appScope?.app?.authMode === 'external_oidc') {
-      const publicCfg = getPublicAppAuthConfig(appScope.app);
+    const app = appScope?.app || { authMode: 'local' };
+    const publicCfg = getPublicAppAuthConfig(app);
+
+    if (app.authMode === 'external_oidc') {
       this.ok(reply, {
         authMode: publicCfg.authMode,
+        passwordEnabled: false,
+        allowSelfRegistration: false,
+        requireVerifiedEmail: publicCfg.requireVerifiedEmail,
+        minPasswordLength: publicCfg.minPasswordLength,
         authProviders: [],
         oidc: publicCfg.oidc,
       });
       return;
     }
 
-    const { collection } = req.params;
     const redirectUri = req.query?.redirectUri;
     const auth = this.getAuth(req);
     const appId = appScope?.app?.id;
-    const result = await auth.listAuthMethods(collection, redirectUri);
+    const result = await auth.listAuthMethods(redirectUri);
+
     if (result.authProviders && result.authProviders.length > 0) {
       const cookieHeaders = result.authProviders.map((p) => {
         const cookie = BaseOAuthProvider.createStateCookie(p.state, undefined, p.name, appId);
@@ -188,22 +373,26 @@ export class AuthController extends BaseController {
       });
       reply.header('Set-Cookie', cookieHeaders.length === 1 ? cookieHeaders[0] : cookieHeaders);
     }
-    this.ok(reply, result);
+
+    this.ok(reply, {
+      authMode: publicCfg.authMode,
+      passwordEnabled: true,
+      allowSelfRegistration: publicCfg.allowSelfRegistration,
+      requireVerifiedEmail: publicCfg.requireVerifiedEmail,
+      minPasswordLength: publicCfg.minPasswordLength,
+      authProviders: result.authProviders,
+      ...(publicCfg.oidc ? { oidc: publicCfg.oidc } : {}),
+    });
   }
 
-  public async authWithOAuth2(
-    req: FastifyRequest<{ Params: { collection: string } }>,
-    reply: FastifyReply
-  ): Promise<void> {
+  public async authWithOAuth2(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     this.assertLocalAuthAllowed(req);
-    const { collection } = req.params;
     const {
       provider,
       code,
       codeVerifier,
       redirectUrl,
       redirectUri,
-      createData,
       state,
       user,
       extraData,
@@ -231,104 +420,51 @@ export class AuthController extends BaseController {
           : undefined) ||
         parsedCookies['oauth_state'];
       if (cookieState && cookieState !== state) {
-        throw new AppError('OAuth state mismatch: session cookie does not match state parameter (potential CSRF attack)', 400);
+        throw new AppError(
+          'OAuth state mismatch: session cookie does not match state parameter (potential CSRF attack)',
+          400
+        );
       }
     }
 
     const auth = this.getAuth(req);
     const files = this.getFiles(req);
     const effectiveExtraData = extraData || (user !== undefined ? { user } : undefined);
-    const result = await auth.authenticateOAuth2(
-      collection,
-      provider,
-      code,
-      codeVerifier,
-      redirectUrl || redirectUri,
-      createData,
-      files,
-      req.auth,
-      state,
-      req,
-      effectiveExtraData
+    const result = await auth.authWithOAuth2(
+      {
+        provider,
+        code,
+        codeVerifier,
+        redirectUri: redirectUrl || redirectUri,
+        state,
+        extraData: effectiveExtraData,
+      },
+      this.getAppAuthConfig(req),
+      files
     );
 
     this.ok(reply, result);
   }
 
-  public async getExternalAuths(
-    req: FastifyRequest<{ Params: { collection: string; id: string } }>,
-    reply: FastifyReply
-  ): Promise<void> {
+  public async requestVerification(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     this.assertLocalAuthAllowed(req);
-    const { collection, id } = req.params;
-    if (!req.auth || (!req.auth.isAdmin && req.auth.id !== id)) {
-      throw new AppError('Unauthorized to view external auth identities', 401);
-    }
-    const auth = this.getAuth(req);
-    const list = await auth.getExternalAuths(collection, id);
-    this.ok(reply, list);
-  }
-
-  public async unlinkExternalAuth(
-    req: FastifyRequest<{ Params: { collection: string; id: string; provider: string } }>,
-    reply: FastifyReply
-  ): Promise<void> {
-    this.assertLocalAuthAllowed(req);
-    const { collection, id, provider } = req.params;
-    if (!req.auth || (!req.auth.isAdmin && req.auth.id !== id)) {
-      throw new AppError('Unauthorized to unlink external auth identity', 401);
-    }
-    const auth = this.getAuth(req);
-    await auth.unlinkExternalAuth(collection, id, provider);
-    this.noContent(reply);
-  }
-
-  public async requestVerification(
-    req: FastifyRequest<{ Params: { collection: string } }>,
-    reply: FastifyReply
-  ): Promise<void> {
-    this.assertLocalAuthAllowed(req);
-    const { collection } = req.params;
     const { email } = (req.body as any) || {};
     if (!email) {
       throw new AppError('Email is required', 400);
     }
     const auth = this.getAuth(req);
-    await auth.requestVerification(collection, email);
+    await auth.requestVerification('user', email);
     this.ok(reply, { message: 'Verification email sent successfully' });
   }
 
-  public async confirmVerification(
-    req: FastifyRequest<{ Params: { collection: string } }>,
-    reply: FastifyReply
-  ): Promise<void> {
+  public async confirmVerification(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     this.assertLocalAuthAllowed(req);
     const { token } = (req.body as any) || {};
     if (!token) {
       throw new AppError('Verification token is required', 400);
     }
     const auth = this.getAuth(req);
-    const record = await auth.confirmVerification(token);
-    this.ok(reply, record);
-  }
-
-  public async requestAdminVerification(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-    const { email } = (req.body as any) || {};
-    if (!email) {
-      throw new AppError('Email is required', 400);
-    }
-    const auth = this.getAuth(req);
-    await auth.requestVerification('_admins', email);
-    this.ok(reply, { message: 'Verification email sent successfully' });
-  }
-
-  public async confirmAdminVerification(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-    const { token } = (req.body as any) || {};
-    if (!token) {
-      throw new AppError('Verification token is required', 400);
-    }
-    const auth = this.getAuth(req);
-    const record = await auth.confirmVerification(token);
-    this.ok(reply, record);
+    const user = await auth.confirmVerification(token);
+    this.ok(reply, user);
   }
 }

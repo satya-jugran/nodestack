@@ -1,5 +1,3 @@
-import * as crypto from 'crypto';
-import * as bcrypt from 'bcryptjs';
 import { DatabaseService } from '../database/DatabaseService';
 import { SchemaService } from '../schema/SchemaService';
 import { FileStorageService } from '../files/FileStorageService';
@@ -88,8 +86,14 @@ export class MockDataService {
             targetIds = [];
           }
 
-          // If no records in referenced collection and autoSeedRelations is true, seed a small batch
-          if (targetIds.length === 0 && autoSeedRelations && !visitedCollections.has(targetCol.name)) {
+          // If no records in referenced collection and autoSeedRelations is true, seed a small batch (skip system collections like _users)
+          if (
+            targetIds.length === 0 &&
+            autoSeedRelations &&
+            !targetCol.system &&
+            !targetCol.name.startsWith('_') &&
+            !visitedCollections.has(targetCol.name)
+          ) {
             try {
               const seedCount = Math.min(5, Math.max(3, Math.floor(count / 3)));
               const seedRes = await this.generate(
@@ -118,8 +122,6 @@ export class MockDataService {
       filePayloads: Array<{ fieldName: string; payload: GeneratedFilePayload }>;
     }> = [];
 
-    const usedEmails = new Set<string>();
-
     for (let i = 0; i < count; i++) {
       const recordId = generateId('rec');
       const now = new Date(Date.now() - (count - i) * 60000).toISOString();
@@ -141,21 +143,6 @@ export class MockDataService {
         downloadFiles,
         relationPool,
       };
-
-      // Auth Collection Fields
-      if (col.type === 'auth') {
-        let email = FakerEngine.email();
-        while (usedEmails.has(email)) {
-          email = FakerEngine.email();
-        }
-        usedEmails.add(email);
-
-        insertData.email = email;
-        insertData.emailVisibility = true;
-        insertData.verified = true;
-        insertData.passwordHash = bcrypt.hashSync('NodeStack2026!', 10);
-        insertData.tokenKey = crypto.randomBytes(16).toString('hex');
-      }
 
       // Schema Fields
       for (const field of col.schema) {
@@ -255,13 +242,6 @@ export class MockDataService {
           clean[field.name] = JSON.parse(clean[field.name]);
         } catch {}
       }
-    }
-
-    if (col.type === 'auth') {
-      delete clean.passwordHash;
-      delete clean.tokenKey;
-      clean.verified = Boolean(clean.verified);
-      clean.emailVisibility = Boolean(clean.emailVisibility);
     }
 
     return clean;

@@ -67,12 +67,6 @@ export class RecordController extends BaseController {
     if (col.type === 'view') {
       throw new AppError(`Collection '${col.name}' is a read-only view`, 405);
     }
-    if (col.type === 'auth' && (req as any)?.appScope?.app?.authMode === 'external_oidc') {
-      throw new ForbiddenError(
-        'Local auth record creation is disabled; this application enforces External OIDC authentication.',
-        { code: 'EXTERNAL_AUTH_ENFORCED' }
-      );
-    }
 
     let data: Record<string, any> = {};
 
@@ -174,17 +168,6 @@ export class RecordController extends BaseController {
       data = (req.body as any) || {};
     }
 
-    if (
-      col.type === 'auth' &&
-      (req as any)?.appScope?.app?.authMode === 'external_oidc' &&
-      (data.password !== undefined || data.passwordConfirm !== undefined || data.oldPassword !== undefined)
-    ) {
-      throw new ForbiddenError(
-        'Local auth password updates are disabled; this application enforces External OIDC authentication.',
-        { code: 'EXTERNAL_AUTH_ENFORCED' }
-      );
-    }
-
     const record = await records.update(collection, id, data, req.auth, req);
     this.ok(reply, record);
   }
@@ -220,13 +203,6 @@ export class RecordController extends BaseController {
     reply: FastifyReply
   ): Promise<void> {
     const { collection } = req.params;
-    const targetCol = await this.getSchema(req).getCollection(collection);
-    if (targetCol?.type === 'auth' && (req as any)?.appScope?.app?.authMode === 'external_oidc') {
-      throw new ForbiddenError(
-        'Local auth record import is disabled; this application enforces External OIDC authentication.',
-        { code: 'EXTERNAL_AUTH_ENFORCED' }
-      );
-    }
     const records = this.getRecords(req);
     let rows: Array<Record<string, any>> = [];
     let continueOnError = req.query?.continueOnError !== 'false';
@@ -296,12 +272,6 @@ export class RecordController extends BaseController {
     const targetCol = await this.getSchema(req).getCollection(collection);
     if (targetCol?.system || collection.startsWith('_')) {
       return this.error(reply, `Mock data generation is not allowed for system collection '${collection}'`, 400);
-    }
-    if (targetCol?.type === 'auth' && (req as any)?.appScope?.app?.authMode === 'external_oidc') {
-      throw new ForbiddenError(
-        'Local auth mock data generation is disabled; this application enforces External OIDC authentication.',
-        { code: 'EXTERNAL_AUTH_ENFORCED' }
-      );
     }
     const body = (req.body as any) || {};
     const count = typeof body.count === 'number' ? body.count : Number(body.count) || 25;

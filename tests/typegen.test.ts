@@ -52,12 +52,27 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
   });
 
   describe('TypeGenerator unit tests', () => {
-    it('should generate definitions for base and auth collections with various field types', () => {
+    it('should generate definitions for base collections, unified IAM _users relations, and various field types', () => {
       const mockCollections: CollectionModel[] = [
         {
-          id: 'c_users_123',
-          name: 'users',
-          type: 'auth',
+          id: 'c_users_system',
+          name: '_users',
+          type: 'base',
+          system: true,
+          schema: [
+            { id: 'f_usr_email', name: 'email', type: 'email', required: false },
+            { id: 'f_usr_display_name', name: 'displayName', type: 'text', required: false },
+            { id: 'f_usr_avatar', name: 'avatar', type: 'text', required: false },
+          ],
+          indexes: [],
+          options: {},
+          created: '2026-01-01T00:00:00Z',
+          updated: '2026-01-01T00:00:00Z',
+        },
+        {
+          id: 'c_profiles_123',
+          name: 'profiles',
+          type: 'base',
           system: false,
           schema: [
             { id: 'f_name', name: 'name', type: 'text', required: true },
@@ -65,11 +80,6 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
             { id: 'f_role', name: 'role', type: 'select', required: true, options: { values: ['admin', 'member', 'guest'] } },
           ],
           indexes: [],
-          listRule: null,
-          viewRule: null,
-          createRule: null,
-          updateRule: null,
-          deleteRule: null,
           options: {},
           created: '2026-01-01T00:00:00Z',
           updated: '2026-01-01T00:00:00Z',
@@ -108,22 +118,31 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
               name: 'author',
               type: 'relation',
               required: true,
-              options: { collectionId: 'c_users_123' },
+              options: { collectionId: 'c_users_system' },
             },
             {
               id: 'f_reviewers',
               name: 'reviewers',
               type: 'relation',
               required: false,
-              options: { collectionId: 'users', maxSelect: 5 },
+              options: { collectionId: '_users', maxSelect: 5 },
+            },
+            {
+              id: 'f_profile',
+              name: 'profile',
+              type: 'relation',
+              required: false,
+              options: { collectionId: 'c_profiles_123' },
+            },
+            {
+              id: 'f_collaborators',
+              name: 'collaborators',
+              type: 'relation',
+              required: false,
+              options: { collectionId: 'profiles', maxSelect: 5 },
             },
           ],
           indexes: [],
-          listRule: null,
-          viewRule: null,
-          createRule: null,
-          updateRule: null,
-          deleteRule: null,
           options: {},
           created: '2026-01-01T00:00:00Z',
           updated: '2026-01-01T00:00:00Z',
@@ -132,20 +151,25 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
 
       const ts = TypeGenerator.generateFromCollections(mockCollections);
 
-      // Verify Base System Types exist
+      // Verify Base & Unified IAM System Types exist (and AuthSystemFields is removed)
       expect(ts).toContain('export interface BaseSystemFields');
-      expect(ts).toContain('export interface AuthSystemFields extends BaseSystemFields');
+      expect(ts).toContain('export interface UserModel extends BaseSystemFields');
+      expect(ts).toContain('export interface ExpandedUser');
+      expect(ts).not.toContain('AuthSystemFields');
       expect(ts).toContain('export interface AdminModel extends BaseSystemFields');
       expect(ts).toContain('export interface ListResult<T = any>');
 
-      // Verify Users (Auth) Collection
-      expect(ts).toContain('export interface UsersRecord extends AuthSystemFields');
+      // System _users table is not emitted as a public collection record
+      expect(ts).not.toContain('export interface _usersRecord');
+
+      // Verify Profiles Collection
+      expect(ts).toContain('export interface ProfilesRecord extends BaseSystemFields');
       expect(ts).toContain('name: string;');
       expect(ts).toContain('bio?: string;');
-      expect(ts).toContain("export type UsersRoleOptions = 'admin' | 'member' | 'guest';");
-      expect(ts).toContain('role: UsersRoleOptions;');
-      expect(ts).toContain('export type UsersExpand = Record<string, unknown>;');
-      expect(ts).toContain('export type UsersResponse<TExpand = unknown> = UsersRecord & {');
+      expect(ts).toContain("export type ProfilesRoleOptions = 'admin' | 'member' | 'guest';");
+      expect(ts).toContain('role: ProfilesRoleOptions;');
+      expect(ts).toContain('export type ProfilesExpand = Record<string, unknown>;');
+      expect(ts).toContain('export type ProfilesResponse<TExpand = unknown> = ProfilesRecord & {');
 
       // Verify Posts Collection
       expect(ts).toContain('export interface PostsRecord extends BaseSystemFields');
@@ -165,18 +189,21 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
       expect(ts).toContain('author: string;');
       expect(ts).toContain('reviewers?: string[];');
 
-      // Verify Relations Expand
+      // Verify Relations Expand (_users -> ExpandedUser, base collections -> *Response)
       expect(ts).toContain('export type PostsExpand = {');
-      expect(ts).toContain('author?: UsersResponse;');
-      expect(ts).toContain('reviewers?: UsersResponse[];');
+      expect(ts).toContain('author?: ExpandedUser;');
+      expect(ts).toContain('reviewers?: ExpandedUser[];');
+      expect(ts).toContain('profile?: ProfilesResponse;');
+      expect(ts).toContain('collaborators?: ProfilesResponse[];');
       expect(ts).toContain('export type PostsResponse<TExpand = PostsExpand> = PostsRecord & {');
 
       // Verify Schema Collections Map
       expect(ts).toContain('export interface SchemaCollections {');
-      expect(ts).toContain('users: UsersRecord;');
+      expect(ts).toContain('profiles: ProfilesRecord;');
       expect(ts).toContain('posts: PostsRecord;');
+      expect(ts).not.toContain('_users:');
       expect(ts).toContain('export interface SchemaCollectionResponses {');
-      expect(ts).toContain('users: UsersResponse;');
+      expect(ts).toContain('profiles: ProfilesResponse;');
       expect(ts).toContain('posts: PostsResponse;');
       expect(ts).toContain('export type Collections = SchemaCollections;');
       expect(ts).toContain('export type CollectionResponses = SchemaCollectionResponses;');
@@ -235,7 +262,7 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
             name: 'author',
             type: 'relation',
             required: false,
-            options: { collectionId: 'users' },
+            options: { collectionId: '_users' },
           },
         ],
       });
@@ -251,9 +278,10 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
       expect(types).toContain('title: string;');
       expect(types).toContain('content?: string;');
       expect(types).toContain('author?: string;');
-      expect(types).toContain('author?: UsersResponse;');
+      expect(types).toContain('author?: ExpandedUser;');
+      expect(types).toContain('export interface UserModel extends BaseSystemFields');
+      expect(types).toContain('export interface ExpandedUser');
       expect(tsCheckHasCollection(types, 'articles')).toBe(true);
-      expect(tsCheckHasCollection(types, 'users')).toBe(true);
     });
 
     it('should serve generated types via GET /_/types.d.ts', async () => {
@@ -265,7 +293,9 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
       expect(res.statusCode).toBe(200);
       expect(res.headers['content-type']).toContain('text/plain');
       expect(res.body).toContain('export interface ArticlesRecord extends BaseSystemFields');
-      expect(res.body).toContain('export interface UsersRecord extends AuthSystemFields');
+      expect(res.body).toContain('export interface UserModel extends BaseSystemFields');
+      expect(res.body).toContain('export interface ExpandedUser');
+      expect(res.body).not.toContain('AuthSystemFields');
     });
 
     it('should serve generated types via GET /api/types.d.ts and /api/types', async () => {

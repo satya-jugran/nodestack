@@ -140,7 +140,7 @@ const client = new NodeStackClient('http://localhost:8090');
 const shopClient = client.app('shop');
 
 // 1. Authenticate within the 'shop' app
-await shopClient.collection('users').authWithPassword('customer@example.com', 'secret123');
+await shopClient.auth.login('customer@example.com', 'secret123');
 
 // 2. Query collections in 'shop'
 const products = await shopClient.collection('products').getList(1, 20);
@@ -209,5 +209,5 @@ GET /api/apps/blog/collections/posts/records
 POST /api/apps/shop/collections/orders/records
 
 # Authenticate user in the 'client-portal' app
-POST /api/apps/client-portal/collections/users/auth-with-password
+POST /api/apps/client-portal/auth/login
 ```

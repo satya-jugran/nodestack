@@ -509,37 +509,15 @@
     }
 
     function getDynamicAuthFieldOptions() {
-      const authFields = [
-        { val: '@request.auth.id', label: '@request.auth.id (User ID / OIDC sub)' },
-        { val: '@request.auth.identityId', label: '@request.auth.identityId (Internal Identity ID)' },
+      return [
+        { val: '@request.auth.id', label: '@request.auth.id (IAM User ID)' },
         { val: '@request.auth.email', label: '@request.auth.email (User Email)' },
+        { val: '@request.auth.verified', label: '@request.auth.verified (Email Verified)' },
         { val: '@request.auth.scopes', label: '@request.auth.scopes (Canonical Scopes)' },
         { val: '@request.auth.actor.sub', label: '@request.auth.actor.sub (Delegated Actor ID)' },
         { val: '@request.auth.authProvider', label: '@request.auth.authProvider (Auth Provider)' },
-        { val: '@request.auth.collection', label: '@request.auth.collection (Auth Table Name)' },
-        { val: '@request.auth.verified', label: '@request.auth.verified (Email Verified)' },
-        { val: '@request.auth.role', label: '@request.auth.role (User Role)' },
         { val: '@request.auth.isAdmin', label: '@request.auth.isAdmin (Admin Flag)' },
       ];
-      const seen = new Set(authFields.map(f => f.val));
-
-      if (typeof state !== 'undefined' && Array.isArray(state.collections)) {
-        for (const c of state.collections) {
-          if (!c || c.type !== 'auth' || c.system) continue;
-          for (const f of (c.schema || [])) {
-            if (!f || !f.name) continue;
-            const path = `@request.auth.${f.name}`;
-            if (!seen.has(path)) {
-              seen.add(path);
-              authFields.push({
-                val: path,
-                label: `@request.auth.${f.name} (${c.name})`,
-              });
-            }
-          }
-        }
-      }
-      return authFields;
     }
 
     function getFieldOptionsHtml(currentField, col, options = {}) {

@@ -152,7 +152,7 @@ export abstract class BaseOAuthProvider implements IOAuthProvider {
     const session: OAuthStateSession = {
       state,
       provider: this.name.toLowerCase(),
-      collection: opts.collectionName?.toLowerCase() || 'users',
+      collection: opts.collectionName?.toLowerCase(),
       appId: opts.appId,
       codeChallenge,
       codeVerifier,
@@ -462,7 +462,6 @@ export abstract class BaseOAuthProvider implements IOAuthProvider {
           session = {
             state: regSession.state,
             provider: regSession.provider,
-            collection: regSession.collection,
             appId: regSession.appId,
             codeChallenge: regSession.codeChallenge,
             codeVerifier: regSession.codeVerifier,

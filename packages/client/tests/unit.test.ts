@@ -461,7 +461,7 @@ describe('Multi-Application & MVP SDK Support', () => {
           body: opts.body ? JSON.parse(opts.body) : null,
         });
 
-        if (url.endsWith('/auth-with-password')) {
+        if (url.endsWith('/api/auth/login')) {
           return {
             ok: false,
             status: 403,
@@ -539,13 +539,66 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(requests[3].body.authConfig.oidc.requireDpop).toBe(true);
 
       try {
-        await client.collection('users').authWithPassword('user@example.com', 'secret');
+        await client.auth.login('user@example.com', 'secret');
         expect.fail('Expected EXTERNAL_AUTH_ENFORCED error');
       } catch (err: any) {
         expect(err).toBeInstanceOf(ClientResponseError);
         expect(err.status).toBe(403);
         expect(err.code).toBe('EXTERNAL_AUTH_ENFORCED');
       }
+    });
+
+    it('should support Unified IAM AuthService and IamUsersService endpoints', async () => {
+      const requests: Array<{ url: string; method: string; body: any }> = [];
+      const mockFetch = vi.fn().mockImplementation(async (url, opts) => {
+        requests.push({
+          url: String(url),
+          method: opts.method || 'GET',
+          body: opts.body ? JSON.parse(opts.body) : null,
+        });
+        const headers = { get: () => 'application/json' };
+        if (String(url).endsWith('/api/auth/register') || String(url).endsWith('/api/auth/login') || String(url).endsWith('/api/auth/refresh')) {
+          return {
+            ok: true,
+            status: 200,
+            headers,
+            json: async () => ({
+              token: 'jwt_iam_tok',
+              user: { id: 'usr_01TEST', email: 'alice@example.com', displayName: 'Alice', verified: false, disabled: false, authSource: 'local', metadata: {} },
+            }),
+          };
+        }
+        if (String(url).endsWith('/api/auth/logout') || opts.method === 'DELETE') {
+          return { ok: true, status: 204, headers: { get: () => '' } };
+        }
+        if (String(url).includes('/identities')) {
+          return { ok: true, status: 200, headers, json: async () => ({ items: [{ id: 'ext_1', provider: 'google' }], totalItems: 1 }) };
+        }
+        return { ok: true, status: 200, headers, json: async () => ({ id: 'usr_01TEST', items: [], totalItems: 0 }) };
+      });
+
+      const client = new NodeStackClient('http://127.0.0.1:8090', { fetch: mockFetch as any });
+      const reg = await client.auth.register({ email: 'alice@example.com', password: 'Password123!', displayName: 'Alice' });
+      expect(reg.token).toBe('jwt_iam_tok');
+      expect(client.authStore.token).toBe('jwt_iam_tok');
+      expect(requests[0].url).toBe('http://127.0.0.1:8090/api/auth/register');
+
+      const ids = await client.auth.listMyIdentities();
+      expect(ids).toHaveLength(1);
+      expect(ids[0].id).toBe('ext_1');
+
+      await client.auth.logout();
+      expect(client.authStore.token).toBe('');
+
+      const appClient = client.app('shop-app');
+      await appClient.iam.users.list({ search: 'alice', authSource: 'local' });
+      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/apps/shop-app/auth/users?search=alice&authSource=local');
+
+      await appClient.iam.users.revokeSessions('usr_01TEST');
+      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/apps/shop-app/auth/users/usr_01TEST/revoke-sessions');
+
+      await appClient.iam.access.getUserAccess('usr_01TEST');
+      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/apps/shop-app/auth/users/usr_01TEST/permissions');
     });
 
     it('should operate on queues via client.queue(name) (send, claim, complete, fail, getJob, forceSkip)', async () => {

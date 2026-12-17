@@ -1,9 +1,11 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { AuthService, AuthClaims } from '../../auth/AuthService';
+import { UserService } from '../../auth/UserService';
 import { ApiKeyService } from '../../auth/ApiKeyService';
 import { AuthorizationService } from '../../authz/AuthorizationService';
 import { PolicyAction } from '../../authz/types';
 import { peekUnverifiedJwt } from '../../auth/ExternalOidcVerifier';
+import { AppError } from '../../core/errors/AppError';
 import type { RealtimeAuthRevalidator } from '../../realtime/RealtimeService';
 
 const requestAuthRevalidators = new WeakMap<FastifyRequest, RealtimeAuthRevalidator>();
@@ -100,7 +102,7 @@ export class AuthMiddleware {
           req.auth = {
             id: key.id,
             email: `${key.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}@service.nodestack.local`,
-            collection: '_api_keys',
+            principalType: 'api_key',
             tokenKey: key.id,
             isAdmin: hasAdminPrivilege,
             isSuperAdmin,
@@ -212,12 +214,23 @@ export class AuthMiddleware {
         }
         const extClaims = await verifiedExternalAuth.verify(token!, req);
         if (appScope?.identities && extClaims.issuer && extClaims.subject) {
-          const identity = await appScope.identities.resolveOrCreate(
-            extClaims.issuer,
-            extClaims.subject,
-            extClaims.email
-          );
-          extClaims.identityId = identity.id;
+          const resolved = await appScope.identities.resolveOrProvision({
+            providerType: 'external_oidc',
+            provider: 'oidc',
+            issuer: extClaims.issuer,
+            subject: extClaims.subject,
+            email: extClaims.email || null,
+            emailVerified: extClaims.emailVerified === true,
+            displayName: extClaims.displayName ?? null,
+            avatar: extClaims.avatar ?? null,
+            autoLinkVerifiedEmail: appScope.app?.authConfig?.autoLinkVerifiedEmail !== false,
+          });
+          extClaims.id = resolved.user.id;
+          extClaims.email = resolved.user.email || '';
+          extClaims.verified = UserService.toBoolean(resolved.user.verified);
+          extClaims.displayName = resolved.user.displayName ?? null;
+          extClaims.avatar = resolved.user.avatar ?? null;
+          extClaims.principalType = 'user';
         }
         req.auth = extClaims;
         usedExternalAuth = true;
@@ -275,8 +288,14 @@ export class AuthMiddleware {
           return;
         }
         if (reply && !reply.sent) {
-          reply.status(401).send({
-            statusCode: 401,
+          const statusCode =
+            authError instanceof AppError && (authError.statusCode === 403 || authError.statusCode === 409)
+              ? authError.statusCode
+              : 401;
+          reply.status(statusCode).send({
+            statusCode,
+            ...(authError instanceof AppError && authError.code ? { code: authError.code } : {}),
+            ...(authError instanceof AppError && authError.data ? { data: authError.data } : {}),
             message: authError?.message || 'Invalid or expired authentication token',
           });
           return;
@@ -294,12 +313,18 @@ export class AuthMiddleware {
       if (usedExternalAuth && verifiedExternalAuth) {
         const extVerifier = verifiedExternalAuth;
         const rawToken = token;
+        const usersService = appScope?.users;
         requestAuthRevalidators.set(req, async (claims) => {
           const validToken = await extVerifier.revalidateClaims(claims as AuthClaims, rawToken);
           if (!validToken) return false;
-          if ((claims as AuthClaims)?.elevatedByPolicy && authz) {
+          const typedClaims = claims as AuthClaims;
+          if (usersService && typedClaims?.id) {
+            const snap = await usersService.getAuthSnapshot(typedClaims.id);
+            if (!snap || snap.disabled) return false;
+          }
+          if (typedClaims?.elevatedByPolicy && authz) {
             const stillAdmin = await authz.isAppAdmin({
-              ...(claims as AuthClaims),
+              ...typedClaims,
               isAdmin: false,
               elevatedByPolicy: false,
             });
@@ -312,8 +337,8 @@ export class AuthMiddleware {
           const validSession = await verifiedAuthService.verifyClaims(claims as AuthClaims);
           if (!validSession) return false;
           const typedClaims = claims as AuthClaims;
-          if (authz && typedClaims?.collection && typedClaims.collection !== '_admins' && typedClaims.id) {
-            typedClaims.scopes = await authz.getUserPermissions(typedClaims.collection, typedClaims.id);
+          if (authz && typedClaims?.principalType === 'user' && typedClaims.id) {
+            typedClaims.scopes = await authz.getUserPermissions(typedClaims.id);
           }
           if (typedClaims?.elevatedByPolicy && authz) {
             const stillAdmin = await authz.isAppAdmin({

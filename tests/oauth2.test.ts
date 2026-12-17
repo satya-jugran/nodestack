@@ -15,6 +15,7 @@ import { GitHubProvider } from '../src/auth/oauth/GitHubProvider';
 import { MicrosoftProvider } from '../src/auth/oauth/MicrosoftProvider';
 import { SsrfGuard } from '../src/functions/security/SsrfGuard';
 import { ConflictError } from '../src/core/errors/AppError';
+import { SYSTEM_USERS_COLLECTION_ID } from '../src/auth/UserService';
 
 class MockOAuthProvider implements IOAuthProvider {
   public name: string;
@@ -62,13 +63,6 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
     });
 
     serverUrl = await app.start();
-
-    // Enable RLS and public registration on users for OAuth2 signup tests
-    await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.setResourceAccess('collection', 'users', {
-      enabled: true,
-      rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
-    });
   });
 
   afterEach(async () => {
@@ -120,7 +114,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       });
       app.auth.getOAuthRegistry().register(googleMock);
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-methods?redirectUri=http://localhost:3000/callback`);
+      const res = await fetch(`${serverUrl}/api/auth/methods?redirectUri=http://localhost:3000/callback`);
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(Array.isArray(data.authProviders)).toBe(true);
@@ -150,7 +144,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(registry.isProviderEnabled('google')).toBe(false);
       expect(registry.getEnabledProviders().some((p) => p.name === 'google')).toBe(false);
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-methods`);
+      const res = await fetch(`${serverUrl}/api/auth/methods`);
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.authProviders.some((p: any) => p.name === 'google')).toBe(false);
@@ -203,7 +197,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(registry.isProviderEnabled('discord')).toBe(false);
       expect(registry.getEnabledProviders().some((p) => p.name === 'discord')).toBe(false);
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-methods`);
+      const res = await fetch(`${serverUrl}/api/auth/methods`);
       const data = await res.json();
       expect(data.authProviders.some((p: any) => p.name === 'discord')).toBe(false);
     });
@@ -218,7 +212,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
         enabled: false,
       });
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -327,7 +321,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
   });
 
   describe('3. User Provisioning & Token Exchange', () => {
-    it('should provision a new user on first-time OAuth2 login and issue session JWT', async () => {
+    it('should provision a new IAM user on first-time OAuth2 login and issue session JWT', async () => {
       const githubMock = new MockOAuthProvider('github', 'GitHub', {
         id: 'gh_999',
         email: 'dev@github.com',
@@ -339,11 +333,10 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'gh_state_1',
         provider: 'github',
-        collection: 'users',
         redirectUri: 'http://localhost:3000/callback',
       });
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -358,11 +351,13 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.token).toBeDefined();
-      expect(data.record).toBeDefined();
-      expect(data.record.email).toBe('dev@github.com');
-      expect(data.record.name).toBe('Dev Coder');
-      expect(data.record.verified).toBe(1);
-      expect(data.record.passwordHash).toBeUndefined(); // Never leaked
+      expect(data.user).toBeDefined();
+      expect(data.user.id).toMatch(/^usr_/);
+      expect(data.user.email).toBe('dev@github.com');
+      expect(data.user.displayName).toBe('Dev Coder');
+      expect(data.user.verified).toBe(true);
+      expect(data.user.authSource).toBe('oauth2');
+      expect(data.user.passwordHash).toBeUndefined(); // Never leaked
       expect(data.meta.isNew).toBe(true);
       expect(data.meta.provider).toBe('github');
 
@@ -370,11 +365,10 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'gh_state_2',
         provider: 'github',
-        collection: 'users',
         redirectUri: 'http://localhost:3000/callback',
       });
 
-      const res2 = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res2 = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -389,18 +383,17 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(res2.status).toBe(200);
       const data2 = await res2.json();
       expect(data2.meta.isNew).toBe(false);
-      expect(data2.record.id).toBe(data.record.id);
+      expect(data2.user.id).toBe(data.user.id);
     });
 
-    it('should automatically link external identity to existing account if provider email is verified', async () => {
-      // Create user first via password
-      const db = app.db;
-      const now = new Date().toISOString();
-      const existingId = 'r_bob123';
-      await db.prepare(`
-        INSERT INTO users (id, email, passwordHash, tokenKey, name, created, updated)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(existingId, 'bob@example.com', 'dummy_hash', 'dummy_token_key', 'Bob Existing', now, now);
+    it('should automatically link external identity to existing verified account if provider email is verified', async () => {
+      // Create verified user first via UserService
+      const existingUser = await app.users.createUser({
+        email: 'bob@example.com',
+        password: 'BobPassword123!',
+        displayName: 'Bob Existing',
+        verified: true,
+      }, { isAdmin: true });
 
       // Social login with matching verified email
       const discordMock = new MockOAuthProvider('discord', 'Discord', {
@@ -414,10 +407,9 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'disc_state_link',
         provider: 'discord',
-        collection: 'users',
       });
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -430,28 +422,31 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
       expect(res.status).toBe(200);
       const data = await res.json();
-      expect(data.record.id).toBe(existingId);
-      expect(data.record.email).toBe('bob@example.com');
+      expect(data.user.id).toBe(existingUser.id);
+      expect(data.user.email).toBe('bob@example.com');
       expect(data.meta.isNew).toBe(false);
 
-      // Verify link exists in _external_auths table
-      const link = await db.get<any>(
-        'SELECT * FROM _external_auths WHERE collection = ? AND provider = ? AND providerUserId = ?',
-        ['users', 'discord', 'disc_456']
+      // Verify link exists in _identities table
+      const link = await app.db.get<any>(
+        'SELECT * FROM _identities WHERE providerType = ? AND provider = ? AND subject = ?',
+        'oauth2',
+        'discord',
+        'disc_456'
       );
       expect(link).toBeDefined();
-      expect(link.recordId).toBe(existingId);
+      expect(link.id).toMatch(/^ext_/);
+      expect(link.userId).toBe(existingUser.id);
     });
 
-    it('should reject linking if provider email is unverified to prevent account takeover', async () => {
-      const db = app.db;
-      const now = new Date().toISOString();
-      await db.prepare(`
-        INSERT INTO users (id, email, passwordHash, tokenKey, name, created, updated)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run('r_victim', 'victim@secure.com', 'dummy_hash', 'dummy_token_key', 'Victim User', now, now);
+    it('should reject linking if provider email or existing account is unverified to prevent account takeover', async () => {
+      // 1. Existing verified user + unverified provider email -> 409 ACCOUNT_LINK_REQUIRED
+      await app.users.createUser({
+        email: 'victim@secure.com',
+        password: 'VictimPassword123!',
+        displayName: 'Victim User',
+        verified: true,
+      }, { isAdmin: true });
 
-      // Attacker social account with unverified matching email
       const attackerMock = new MockOAuthProvider('discord', 'Discord', {
         id: 'disc_attacker',
         email: 'victim@secure.com',
@@ -463,10 +458,9 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'attacker_state',
         provider: 'discord',
-        collection: 'users',
       });
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -477,326 +471,187 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
         }),
       });
 
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(409);
       const err = await res.json();
-      expect(err.message).toContain('is not verified');
+      expect(err.code).toBe('ACCOUNT_LINK_REQUIRED');
+      expect(err.message).toMatch(/verified/i);
+
+      // 2. Existing UNVERIFIED user + verified provider email -> ALSO rejected with 409 ACCOUNT_LINK_REQUIRED
+      await app.users.createUser({
+        email: 'unverified_local@secure.com',
+        password: 'LocalPassword123!',
+        displayName: 'Unverified Local',
+        verified: false,
+      }, { isAdmin: true });
+
+      const verifiedOAuthMock = new MockOAuthProvider('github', 'GitHub', {
+        id: 'gh_verified_attacker',
+        email: 'unverified_local@secure.com',
+        name: 'GitHub Attacker',
+        isEmailVerified: true,
+        rawUser: { id: 'gh_verified_attacker' },
+      });
+      app.auth.getOAuthRegistry().register(verifiedOAuthMock);
+      app.auth.getOAuthRegistry().registerSession({
+        state: 'unverified_local_state',
+        provider: 'github',
+      });
+
+      const res2 = await fetch(`${serverUrl}/api/auth/oauth2`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'github',
+          code: 'code_gh_unverified',
+          codeVerifier: 'verifier_gh_unverified',
+          state: 'unverified_local_state',
+        }),
+      });
+
+      expect(res2.status).toBe(409);
+      const err2 = await res2.json();
+      expect(err2.code).toBe('ACCOUNT_LINK_REQUIRED');
     });
 
-    it('should enforce collection access policy on OAuth2 provisioning (rejecting when public registration is disabled)', async () => {
-      // Replace public registration policy with authenticated-only policy
-      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
-        enabled: true,
-        rules: [{ subject: 'authenticated', actions: ['create'], rowScope: 'all' }],
+    it('should enforce autoLinkVerifiedEmail: false policy even when both sides are verified', async () => {
+      await app.users.createUser({
+        email: 'nolink@secure.com',
+        password: 'NoLinkPassword123!',
+        verified: true,
+      }, { isAdmin: true });
+
+      await app.apps.update(app.defaultApp.app.id, {
+        authConfig: { autoLinkVerifiedEmail: false },
       });
 
       const mockMs = new MockOAuthProvider('microsoft', 'Microsoft', {
-        id: 'ms_restricted',
-        email: 'ms@restricted.com',
+        id: 'ms_nolink',
+        email: 'nolink@secure.com',
         isEmailVerified: true,
-        rawUser: { id: 'ms_restricted' },
+        rawUser: { id: 'ms_nolink' },
       });
       app.auth.getOAuthRegistry().register(mockMs);
       app.auth.getOAuthRegistry().registerSession({
-        state: 'ms_state_rule',
+        state: 'ms_state_nolink',
         provider: 'microsoft',
-        collection: 'users',
       });
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider: 'microsoft',
           code: 'ms_code',
           codeVerifier: 'ms_verifier',
-          state: 'ms_state_rule',
+          state: 'ms_state_nolink',
         }),
       });
 
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(409);
       const data = await res.json();
-      expect(data.message).toMatch(/Access denied|Public registration is disabled|not allowed/i);
-
-      // Restore public registration policy
-      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
-        enabled: true,
-        rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
-      });
+      expect(data.code).toBe('ACCOUNT_LINK_REQUIRED');
     });
 
-    it('should enforce collection schema validation semantics on OAuth2 provisioning (rejecting missing required fields)', async () => {
-      // Add a required field to users collection
-      const usersCol = app.schema.getCollectionOrThrow('users');
-      usersCol.schema.push({
-        name: 'company',
-        type: 'text',
-        required: true,
-      });
-      app.schema.updateCollection('users', usersCol);
-
-      const mockMs = new MockOAuthProvider('microsoft', 'Microsoft', {
-        id: 'ms_validation_test',
-        email: 'msval@company.com',
+    it('should reject OAuth2 login when the linked IAM user account is disabled', async () => {
+      const mockGoogle = new MockOAuthProvider('google', 'Google', {
+        id: 'g_disabled_user',
+        email: 'disabled_oauth@test.com',
+        name: 'Disabled OAuth',
         isEmailVerified: true,
-        rawUser: { id: 'ms_validation_test' },
+        rawUser: { id: 'g_disabled_user' },
       });
-      app.auth.getOAuthRegistry().register(mockMs);
-
-      // Attempt provisioning without the required 'company' field in createData
+      app.auth.getOAuthRegistry().register(mockGoogle);
       app.auth.getOAuthRegistry().registerSession({
-        state: 'ms_state_fail',
-        provider: 'microsoft',
-        collection: 'users',
+        state: 'state_disable_1',
+        provider: 'google',
       });
 
-      const resFail = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      // Provision user via OAuth2
+      const firstRes = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider: 'microsoft',
-          code: 'ms_code_fail',
-          codeVerifier: 'ms_verifier_fail',
-          state: 'ms_state_fail',
+          provider: 'google',
+          code: 'code_1',
+          codeVerifier: 'verifier_1',
+          state: 'state_disable_1',
         }),
       });
+      expect(firstRes.status).toBe(200);
+      const firstData = await firstRes.json();
 
-      expect(resFail.status).toBe(422);
-      const err = await resFail.json();
-      expect(err.message).toContain("Field 'company' is required");
+      // Admin disables the account
+      await app.users.updateUser(firstData.user.id, { disabled: true }, { isAdmin: true });
 
-      // Now provision WITH the required 'company' field in createData
+      // Subsequent OAuth2 login must be blocked with 403 ACCOUNT_DISABLED
       app.auth.getOAuthRegistry().registerSession({
-        state: 'ms_state_success',
-        provider: 'microsoft',
-        collection: 'users',
+        state: 'state_disable_2',
+        provider: 'google',
       });
-
-      const resSuccess = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const blockedRes = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider: 'microsoft',
-          code: 'ms_code_success',
-          codeVerifier: 'ms_verifier_success',
-          state: 'ms_state_success',
-          createData: {
-            company: 'Acme Corp',
-          },
+          provider: 'google',
+          code: 'code_2',
+          codeVerifier: 'verifier_2',
+          state: 'state_disable_2',
         }),
       });
-
-      expect(resSuccess.status).toBe(200);
-      const dataSuccess = await resSuccess.json();
-      expect(dataSuccess.record.company).toBe('Acme Corp');
-      expect(dataSuccess.meta.isNew).toBe(true);
-
-      // Clean up schema
-      usersCol.schema = usersCol.schema.filter((f) => f.name !== 'company');
-      app.schema.updateCollection('users', usersCol);
+      expect(blockedRes.status).toBe(403);
+      const blockedBody = await blockedRes.json();
+      expect(blockedBody.code).toBe('ACCOUNT_DISABLED');
     });
 
-    it('should enforce type, length, and value constraints on custom schema fields during OAuth2 provisioning', async () => {
-      const usersCol = app.schema.getCollectionOrThrow('users');
-      usersCol.schema.push(
-        {
-          name: 'phone',
-          type: 'text',
-          options: { min: 10, max: 15 },
-        },
-        {
-          name: 'age',
-          type: 'number',
-          options: { min: 18 },
-        }
-      );
-      app.schema.updateCollection('users', usersCol);
+    it('should automatically assign configured defaultRoleIds on OAuth2 JIT user provisioning', async () => {
+      await app.schema.createCollection({
+        name: 'notes',
+        type: 'base',
+        rlsEnabled: true,
+        schema: [{ name: 'title', type: 'text', required: true }],
+      });
+      const memberRole = await app.authz.createRole({
+        name: 'oauth_member',
+        description: 'Default OAuth2 member role',
+        permissions: ['collection:notes:list', 'collection:notes:view'],
+      });
+      await app.apps.update(app.defaultApp.app.id, {
+        authConfig: { defaultRoleIds: [memberRole.id] },
+      });
 
       const mockProvider = new MockOAuthProvider('google', 'Google', {
-        id: 'g_constraints_test',
-        email: 'constraints@test.com',
+        id: 'g_default_role_user',
+        email: 'roleuser@test.com',
+        name: 'Role User',
         isEmailVerified: true,
-        rawUser: { id: 'g_constraints_test' },
+        rawUser: { id: 'g_default_role_user' },
       });
       app.auth.getOAuthRegistry().register(mockProvider);
-
-      // 1. Rejected when text length is below minimum constraint
       app.auth.getOAuthRegistry().registerSession({
-        state: 'state_too_short',
+        state: 'state_default_role',
         provider: 'google',
-        collection: 'users',
       });
-      const resTooShort = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider: 'google',
-          code: 'code_short',
-          codeVerifier: 'verifier_short',
-          state: 'state_too_short',
-          createData: {
-            phone: '123', // < 10 characters
-            age: 25,
-          },
+          code: 'code_role',
+          codeVerifier: 'verifier_role',
+          state: 'state_default_role',
         }),
       });
-      expect(resTooShort.status).toBe(422);
-      const errTooShort = await resTooShort.json();
-      expect(errTooShort.message).toContain("Field 'phone' must be at least 10 characters");
 
-      // 2. Rejected when number value is below minimum constraint
-      app.auth.getOAuthRegistry().registerSession({
-        state: 'state_underage',
-        provider: 'google',
-        collection: 'users',
-      });
-      const resUnderage = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: 'google',
-          code: 'code_underage',
-          codeVerifier: 'verifier_underage',
-          state: 'state_underage',
-          createData: {
-            phone: '+12345678901',
-            age: 16, // < 18
-          },
-        }),
-      });
-      expect(resUnderage.status).toBe(422);
-      const errUnderage = await resUnderage.json();
-      expect(errUnderage.message).toContain("Field 'age' must be greater than or equal to 18");
-
-      // 3. Accepted when constraints are satisfied
-      app.auth.getOAuthRegistry().registerSession({
-        state: 'state_valid_constraints',
-        provider: 'google',
-        collection: 'users',
-      });
-      const resValid = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: 'google',
-          code: 'code_valid',
-          codeVerifier: 'verifier_valid',
-          state: 'state_valid_constraints',
-          createData: {
-            phone: '+12345678901',
-            age: '25', // Should be normalized to number 25
-          },
-        }),
-      });
-      expect(resValid.status).toBe(200);
-      const dataValid = await resValid.json();
-      expect(dataValid.record.phone).toBe('+12345678901');
-      expect(dataValid.record.age).toBe(25);
-
-      // Clean up schema
-      usersCol.schema = usersCol.schema.filter((f) => f.name !== 'phone' && f.name !== 'age');
-      app.schema.updateCollection('users', usersCol);
-    });
-
-    it('should trigger record lifecycle hooks (onRecordBeforeCreate & onRecordAfterCreate) during OAuth2 provisioning', async () => {
-      const usersCol = app.schema.getCollectionOrThrow('users');
-      usersCol.schema.push({
-        name: 'role',
-        type: 'text',
-      });
-      app.schema.updateCollection('users', usersCol);
-
-      let beforeHookInvoked = false;
-      let afterCreatedId: string | null = null;
-
-      const unregisterBefore = app.eventBus.onRecordBeforeCreate('users', async (ctx) => {
-        beforeHookInvoked = true;
-        // Hook mutates record data before persistence
-        ctx.record.role = 'vip_member';
-      });
-
-      const unregisterAfter = app.eventBus.onRecordAfterCreate('users', async (ctx) => {
-        afterCreatedId = ctx.record.id;
-      });
-
-      try {
-        const mockProvider = new MockOAuthProvider('google', 'Google', {
-          id: 'g_hooks_user',
-          email: 'hooks@test.com',
-          isEmailVerified: true,
-          rawUser: { id: 'g_hooks_user' },
-        });
-        app.auth.getOAuthRegistry().register(mockProvider);
-        app.auth.getOAuthRegistry().registerSession({
-          state: 'state_hooks_test',
-          provider: 'google',
-          collection: 'users',
-        });
-
-        const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            provider: 'google',
-            code: 'code_hooks',
-            codeVerifier: 'verifier_hooks',
-            state: 'state_hooks_test',
-          }),
-        });
-
-        expect(res.status).toBe(200);
-        const data = await res.json();
-        expect(beforeHookInvoked).toBe(true);
-        expect(data.record.role).toBe('vip_member'); // Modified by onRecordBeforeCreate hook!
-        expect(afterCreatedId).toBe(data.record.id);
-      } finally {
-        unregisterBefore();
-        unregisterAfter();
-        usersCol.schema = usersCol.schema.filter((f) => f.name !== 'role');
-        app.schema.updateCollection('users', usersCol);
-      }
-    });
-
-    it('should allow onRecordBeforeCreate lifecycle hook to cancel OAuth2 user provisioning', async () => {
-      const unregisterCancelHook = app.eventBus.onRecordBeforeCreate('users', async (ctx) => {
-        ctx.cancel('Registration is temporarily closed for maintenance');
-      });
-
-      try {
-        const mockProvider = new MockOAuthProvider('google', 'Google', {
-          id: 'g_cancel_test',
-          email: 'cancelled@test.com',
-          isEmailVerified: true,
-          rawUser: { id: 'g_cancel_test' },
-        });
-        app.auth.getOAuthRegistry().register(mockProvider);
-        app.auth.getOAuthRegistry().registerSession({
-          state: 'state_cancel_test',
-          provider: 'google',
-          collection: 'users',
-        });
-
-        const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            provider: 'google',
-            code: 'code_cancel',
-            codeVerifier: 'verifier_cancel',
-            state: 'state_cancel_test',
-          }),
-        });
-
-        expect(res.status).toBe(400);
-        const err = await res.json();
-        expect(err.message).toContain('Registration is temporarily closed for maintenance');
-      } finally {
-        unregisterCancelHook();
-      }
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.meta.isNew).toBe(true);
+      expect(data.user.scopes).toEqual(expect.arrayContaining(['collection:notes:list', 'collection:notes:view']));
     });
   });
 
   describe('4. External Identities Management (List & Unlink)', () => {
-    it('should list and unlink social identities for an authenticated user', async () => {
+    it('should list identities, block unlinking sole passwordless identity, and allow unlink once another method exists', async () => {
       const mockGoogle = new MockOAuthProvider('google', 'Google', {
         id: 'g_link_test',
         email: 'linked@user.com',
@@ -810,10 +665,9 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'g_state_link',
         provider: 'google',
-        collection: 'users',
       });
 
-      const loginRes = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const loginRes = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -823,32 +677,88 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
           state: 'g_state_link',
         }),
       });
+      expect(loginRes.status).toBe(200);
       const loginData = await loginRes.json();
       const userToken = loginData.token;
-      const userId = loginData.record.id;
+      const userId = loginData.user.id;
 
-      // List external auths
-      const listRes = await fetch(`${serverUrl}/api/collections/users/records/${userId}/external-auths`, {
+      // List own external identities via GET /api/auth/me/identities
+      const listRes = await fetch(`${serverUrl}/api/auth/me/identities`, {
         headers: { Authorization: `Bearer ${userToken}` },
       });
       expect(listRes.status).toBe(200);
-      const externalAuths = await listRes.json();
-      expect(Array.isArray(externalAuths)).toBe(true);
-      expect(externalAuths.length).toBe(1);
-      expect(externalAuths[0].provider).toBe('google');
+      const listData = await listRes.json();
+      expect(Array.isArray(listData.items)).toBe(true);
+      expect(listData.items.length).toBe(1);
+      expect(listData.items[0].provider).toBe('google');
+      const googleIdentityId = listData.items[0].id;
+      expect(googleIdentityId).toMatch(/^ext_/);
 
-      // Unlink external auth
-      const unlinkRes = await fetch(`${serverUrl}/api/collections/users/records/${userId}/external-auths/google`, {
+      // Attempting to unlink sole identity when no password is set MUST be rejected (anti-lockout)
+      const lockoutRes = await fetch(`${serverUrl}/api/auth/me/identities/${googleIdentityId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${userToken}` },
+      });
+      expect(lockoutRes.status).toBe(400);
+      const lockoutBody = await lockoutRes.json();
+      expect(lockoutBody.code).toBe('CANNOT_UNLINK_LAST_IDENTITY');
+
+      // Link a second provider (GitHub) with matching verified email -> now user has 2 identities
+      const mockGithub = new MockOAuthProvider('github', 'GitHub', {
+        id: 'gh_link_test',
+        email: 'linked@user.com',
+        name: 'Linked User',
+        isEmailVerified: true,
+        rawUser: { id: 'gh_link_test' },
+      });
+      app.auth.getOAuthRegistry().register(mockGithub);
+      app.auth.getOAuthRegistry().registerSession({
+        state: 'gh_state_link_2',
+        provider: 'github',
+      });
+      const ghLoginRes = await fetch(`${serverUrl}/api/auth/oauth2`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'github',
+          code: 'code_gh',
+          codeVerifier: 'verifier_gh',
+          state: 'gh_state_link_2',
+        }),
+      });
+      expect(ghLoginRes.status).toBe(200);
+      const ghLoginData = await ghLoginRes.json();
+      expect(ghLoginData.user.id).toBe(userId);
+
+      // Unlink Google identity via self-service DELETE /api/auth/me/identities/:identityId
+      const unlinkRes = await fetch(`${serverUrl}/api/auth/me/identities/${googleIdentityId}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${userToken}` },
       });
       expect(unlinkRes.status).toBe(204);
 
-      // List should now be empty
-      const listAfter = await (await fetch(`${serverUrl}/api/collections/users/records/${userId}/external-auths`, {
+      // List should now contain only GitHub
+      const listAfter = await (await fetch(`${serverUrl}/api/auth/me/identities`, {
         headers: { Authorization: `Bearer ${userToken}` },
       })).json();
-      expect(listAfter.length).toBe(0);
+      expect(listAfter.items.length).toBe(1);
+      expect(listAfter.items[0].provider).toBe('github');
+
+      // Admin can inspect and unlink remaining identity via /api/auth/users/:userId/identities
+      await app.auth.createAdmin('oauth_admin@test.com', 'AdminPassword123!');
+      const adminAuth = await app.auth.authenticateAdmin('oauth_admin@test.com', 'AdminPassword123!');
+      const adminListRes = await fetch(`${serverUrl}/api/auth/users/${userId}/identities`, {
+        headers: { Authorization: `Bearer ${adminAuth.token}` },
+      });
+      expect(adminListRes.status).toBe(200);
+      const adminList = await adminListRes.json();
+      expect(adminList.items.length).toBe(1);
+
+      const adminUnlinkRes = await fetch(`${serverUrl}/api/auth/users/${userId}/identities/${adminList.items[0].id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminAuth.token}` },
+      });
+      expect(adminUnlinkRes.status).toBe(204);
     });
   });
 
@@ -866,12 +776,12 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(client.authStore.isValid).toBe(false);
 
       // List auth methods via SDK
-      const methods = await client.collection('users').listAuthMethods();
+      const methods = await client.auth.listMethods();
       const appleProvider = methods.authProviders.find((p) => p.name === 'apple')!;
       expect(appleProvider).toBeDefined();
 
       // Perform authWithOAuth2 via SDK
-      const result = await client.collection('users').authWithOAuth2({
+      const result = await client.auth.authWithOAuth2({
         provider: 'apple',
         code: 'apple_code_123',
         codeVerifier: appleProvider.codeVerifier,
@@ -879,8 +789,8 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       });
 
       expect(result.token).toBeDefined();
-      expect(result.record.email).toBe('sdk@apple.com');
-      // AuthStore should automatically persist the token and record
+      expect(result.user.email).toBe('sdk@apple.com');
+      // AuthStore should automatically persist the token and user
       expect(client.authStore.isValid).toBe(true);
       expect(client.authStore.token).toBe(result.token);
     });
@@ -928,7 +838,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
         const client = new NodeStackClient(serverUrl);
         let capturedAuthUrl = '';
 
-        const authPromise = client.collection('users').authWithOAuth2({
+        const authPromise = client.auth.authWithOAuth2({
           provider: 'discord',
           redirectUrl: 'http://localhost:3000/callback',
           urlCallback: (url) => {
@@ -988,7 +898,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
         const authResult = await authPromise;
         expect(authResult.token).toBeDefined();
-        expect(authResult.record.email).toBe('popup@discord.com');
+        expect(authResult.user.email).toBe('popup@discord.com');
         expect(messageListeners.length).toBe(0); // Listener cleaned up
         expect(mockPopup.closed).toBe(true); // Popup closed
       } finally {
@@ -1034,7 +944,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       try {
         const client = new NodeStackClient(serverUrl);
         let opened = false;
-        const authPromise = client.collection('users').authWithOAuth2({
+        const authPromise = client.auth.authWithOAuth2({
           provider: 'discord',
           redirectUrl: 'http://localhost:3000/callback',
           urlCallback: () => {
@@ -1802,7 +1712,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       });
       app.auth.getOAuthRegistry().register(mockProvider);
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1827,7 +1737,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       });
       app.auth.getOAuthRegistry().register(mockProvider);
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1855,11 +1765,10 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'expired_state_123',
         provider: 'google',
-        collection: 'users',
         expiresAt: Date.now() - 1000, // Expired in the past
       });
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1887,11 +1796,10 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'single_use_state_token',
         provider: 'google',
-        collection: 'users',
       });
 
       // First exchange: valid and consumes the state token
-      const res1 = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res1 = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1904,7 +1812,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(res1.status).toBe(200);
 
       // Replay attempt with same state token must fail
-      const res2 = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res2 = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1932,11 +1840,10 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'google_session_state',
         provider: 'google',
-        collection: 'users',
       });
 
       // Attacker or swapped request tries to exchange with 'github'
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1952,37 +1859,37 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(data.message).toContain('OAuth state provider mismatch');
     });
 
-    it('should reject authentication when state collection does not match the requested collection', async () => {
+    it('should reject authentication when state appId does not match the target app', async () => {
       const mockGoogle = new MockOAuthProvider('google', 'Google', {
-        id: 'g_col_mismatch',
-        email: 'col@mismatch.com',
+        id: 'g_app_mismatch',
+        email: 'app@mismatch.com',
         isEmailVerified: true,
-        rawUser: { id: 'g_col_mismatch' },
+        rawUser: { id: 'g_app_mismatch' },
       });
       app.auth.getOAuthRegistry().register(mockGoogle);
 
-      // Session was registered for 'admins' collection
+      // Session was registered for a different appId
       app.auth.getOAuthRegistry().registerSession({
-        state: 'admins_session_state',
+        state: 'other_app_session_state',
         provider: 'google',
-        collection: 'admins',
+        appId: 'app_other_tenant',
       });
 
-      // Request sent to 'users' collection
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      // Request sent to default app
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider: 'google',
           code: 'g_code',
           codeVerifier: 'g_verifier',
-          state: 'admins_session_state',
+          state: 'other_app_session_state',
         }),
       });
 
       expect(res.status).toBe(400);
       const data = await res.json();
-      expect(data.message).toContain('OAuth state collection mismatch');
+      expect(data.message).toContain('OAuth state app mismatch');
     });
 
     it('should reject authentication when PKCE code_verifier does not match the session code_challenge', async () => {
@@ -2000,12 +1907,11 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'pkce_bound_state',
         provider: 'google',
-        collection: 'users',
         codeChallenge: realChallenge,
       });
 
       // Attacker tries to exchange with a forged/mismatched code_verifier
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2033,11 +1939,10 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'redirect_bound_state',
         provider: 'google',
-        collection: 'users',
         redirectUri: 'http://localhost:3000/callback',
       });
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2054,7 +1959,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(data.message).toContain('OAuth state redirect_uri mismatch');
     });
 
-    it('should successfully authenticate when state, provider, collection, and PKCE challenge match', async () => {
+    it('should successfully authenticate when state, provider, app, and PKCE challenge match', async () => {
       const mockGoogle = new MockOAuthProvider('google', 'Google', {
         id: 'g_pkce_success',
         email: 'pkcesuccess@google.com',
@@ -2069,12 +1974,11 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       app.auth.getOAuthRegistry().registerSession({
         state: 'valid_session_state',
         provider: 'google',
-        collection: 'users',
         codeChallenge: challenge,
         redirectUri: 'http://localhost:3000/callback',
       });
 
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2089,7 +1993,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.token).toBeDefined();
-      expect(data.record.email).toBe('pkcesuccess@google.com');
+      expect(data.user.email).toBe('pkcesuccess@google.com');
     });
   });
 
@@ -2124,27 +2028,26 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
           app.auth.getOAuthRegistry().registerSession({
             state: `ssrf_state_${i}`,
             provider: 'google',
-            collection: 'users',
           });
 
           const fetchSpy = vi.spyOn(globalThis, 'fetch');
-          const result = await app.auth.authenticateOAuth2(
-            'users',
-            'google',
-            `code_${i}`,
-            `verifier_${i}`,
+          const result = await app.auth.authWithOAuth2(
+            {
+              provider: 'google',
+              code: `code_${i}`,
+              codeVerifier: `verifier_${i}`,
+              state: `ssrf_state_${i}`,
+            },
             undefined,
-            undefined,
-            app.files,
-            undefined,
-            `ssrf_state_${i}`
+            app.files
           );
 
           expect(fetchSpy).not.toHaveBeenCalled();
           fetchSpy.mockRestore();
 
           expect(result.token).toBeDefined();
-          expect(result.record.avatar).toBeFalsy();
+          // Must not have downloaded/saved a local avatar binary
+          expect(String(result.user.avatar || '')).not.toMatch(/^avatar_google_/);
         }
 
         expect(internalHits).toBe(0);
@@ -2184,10 +2087,9 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
         app.auth.getOAuthRegistry().registerSession({
           state: 'redir_ssrf_state',
           provider: 'google',
-          collection: 'users',
         });
 
-        const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+        const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2200,7 +2102,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
         expect(res.status).toBe(200);
         const data = await res.json();
-        expect(data.record.avatar).toBeFalsy();
+        expect(String(data.user.avatar || '')).not.toMatch(/^avatar_google_/);
         expect(requestedUrls).toEqual(['https://cdn.example.com/avatar-redirect.png']);
       } finally {
         spy.mockRestore();
@@ -2241,10 +2143,9 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
         app.auth.getOAuthRegistry().registerSession({
           state: 'valid_avatar_state',
           provider: 'google',
-          collection: 'users',
         });
 
-        const res = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+        const res = await fetch(`${serverUrl}/api/auth/oauth2`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2258,15 +2159,78 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(spy).toHaveBeenCalled();
-        expect(data.record.avatar).toMatch(/^avatar_google_[a-f0-9]+\.png$/);
+        expect(data.user.avatar).toMatch(/^avatar_google_[a-f0-9]+\.png$/);
 
-        const usersCol = await app.schema.getCollectionOrThrow('users');
-        const savedPath = app.files.getFilePath(usersCol.id, data.record.id, data.record.avatar);
+        const savedPath = app.files.getFilePath(
+          SYSTEM_USERS_COLLECTION_ID,
+          data.user.id,
+          data.user.avatar
+        );
         const savedBytes = fs.readFileSync(savedPath);
         expect(savedBytes.equals(pngBytes)).toBe(true);
       } finally {
         spy.mockRestore();
       }
+    });
+
+    it('preserves real hasPassword, metadata, and timestamps on repeated OAuth2 logins within IdentityService cache window', async () => {
+      const localUser = await app.users.createUser(
+        {
+          email: 'cached_oauth@example.com',
+          password: 'LocalStrongPassword123!',
+          displayName: 'Cached OAuth User',
+          verified: true,
+          metadata: { tier: 'pro', org: 'acme' },
+        },
+        { isAdmin: true }
+      );
+
+      const mockProvider = new MockOAuthProvider('google', 'Google', {
+        id: 'g_cached_profile_1',
+        email: 'cached_oauth@example.com',
+        name: 'Cached OAuth User',
+        isEmailVerified: true,
+        rawUser: { id: 'g_cached_profile_1' },
+      });
+      app.auth.getOAuthRegistry().register(mockProvider);
+
+      // 1st OAuth2 login — auto-links and populates IdentityService LRU cache
+      app.auth.getOAuthRegistry().registerSession({ state: 'cached_state_1', provider: 'google' });
+      const res1 = await fetch(`${serverUrl}/api/auth/oauth2`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'google',
+          code: 'code_1',
+          codeVerifier: 'ver_1',
+          state: 'cached_state_1',
+        }),
+      });
+      expect(res1.status).toBe(200);
+      const data1 = await res1.json();
+      expect(data1.user.id).toBe(localUser.id);
+      expect(data1.user.hasPassword).toBe(true);
+      expect(data1.user.metadata).toEqual({ tier: 'pro', org: 'acme' });
+      expect(data1.user.created).toBe(localUser.created);
+
+      // 2nd OAuth2 login immediately within the 5-minute lastSeenThrottleMs cache window
+      app.auth.getOAuthRegistry().registerSession({ state: 'cached_state_2', provider: 'google' });
+      const res2 = await fetch(`${serverUrl}/api/auth/oauth2`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'google',
+          code: 'code_2',
+          codeVerifier: 'ver_2',
+          state: 'cached_state_2',
+        }),
+      });
+      expect(res2.status).toBe(200);
+      const data2 = await res2.json();
+      expect(data2.user.id).toBe(localUser.id);
+      expect(data2.user.hasPassword).toBe(true);
+      expect(data2.user.metadata).toEqual({ tier: 'pro', org: 'acme' });
+      expect(data2.user.created).toBe(localUser.created);
     });
   });
 
@@ -2567,7 +2531,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(google.getStateSession(auth.state)).toBeDefined();
     });
 
-    it('should set Set-Cookie in auth-methods and reject state-cookie mismatch in auth-with-oauth2', async () => {
+    it('should set Set-Cookie in /api/auth/methods and reject state-cookie mismatch in /api/auth/oauth2', async () => {
       const mockProvider = new MockOAuthProvider('google', 'Google', {
         id: 'g_cookie_test',
         email: 'cookie@google.com',
@@ -2576,8 +2540,8 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       });
       app.auth.getOAuthRegistry().register(mockProvider);
 
-      // 1. GET auth-methods sets Set-Cookie
-      const resMethods = await fetch(`${serverUrl}/api/collections/users/auth-methods`);
+      // 1. GET /api/auth/methods sets Set-Cookie
+      const resMethods = await fetch(`${serverUrl}/api/auth/methods`);
       expect(resMethods.status).toBe(200);
       const setCookieHeader = resMethods.headers.get('set-cookie');
       expect(setCookieHeader).toBeDefined();
@@ -2589,7 +2553,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(googleMethod).toBeDefined();
 
       // 2. Attacker CSRF attempt: forged state sent with a mismatched cookie
-      const resCsrf = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const resCsrf = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2608,7 +2572,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(csrfData.message).toContain('session cookie does not match state parameter');
 
       // 3. Legitimate request: cookie matches state
-      const resValid = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const resValid = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2625,7 +2589,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(resValid.status).toBe(200);
       const validData = await resValid.json();
       expect(validData.token).toBeDefined();
-      expect(validData.record.email).toBe('cookie@google.com');
+      expect(validData.user.email).toBe('cookie@google.com');
     });
 
     it('should isolate OAuth state transactions between different app scopes', () => {
@@ -2639,18 +2603,18 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       registryB.register(mockProviderB);
 
       // App A lists auth methods and creates a state bound to app_alpha
-      const methodsA = registryA.listAuthMethods('http://localhost:3000/callback', 'users');
+      const methodsA = registryA.listAuthMethods('http://localhost:3000/callback');
       expect(methodsA.length).toBe(1);
       const stateA = methodsA[0].state;
       const verifierA = methodsA[0].codeVerifier;
 
       // Attacker tries to consume stateA in App B
       expect(() => {
-        registryB.validateAndConsumeState(stateA, 'google', 'users', verifierA);
+        registryB.validateAndConsumeState(stateA, 'google', verifierA);
       }).toThrow(/Invalid or expired OAuth state parameter/i);
 
       // State remains valid and consumable only within App A
-      const sessionA = registryA.validateAndConsumeState(stateA, 'google', 'users', verifierA);
+      const sessionA = registryA.validateAndConsumeState(stateA, 'google', verifierA);
       expect(sessionA.appId).toBe('app_alpha');
       expect(sessionA.state).toBe(stateA);
     });
@@ -2660,12 +2624,11 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       registry.registerSession({
         state: 'app_mismatch_state_123',
         provider: 'google',
-        collection: 'users',
         appId: 'app_admin', // Bound to a different app
       });
 
       expect(() => {
-        registry.validateAndConsumeState('app_mismatch_state_123', 'google', 'users', undefined, undefined, 'app_shop');
+        registry.validateAndConsumeState('app_mismatch_state_123', 'google', undefined, undefined, 'app_shop');
       }).toThrow(/OAuth state app mismatch: expected 'app_admin', got 'app_shop'/i);
     });
 
@@ -2676,21 +2639,19 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       BaseOAuthProvider.saveGlobalStateSession({
         state: 'global_state_no_app',
         provider: 'google',
-        collection: 'users',
         codeChallenge: '',
         expiresAt: Date.now() + 60000,
         createdAt: Date.now(),
       });
 
       expect(() => {
-        registry.validateAndConsumeState('global_state_no_app', 'google', 'users');
+        registry.validateAndConsumeState('global_state_no_app', 'google');
       }).toThrow(/Invalid or expired OAuth state parameter/i);
 
       // Global session with mismatched appId
       BaseOAuthProvider.saveGlobalStateSession({
         state: 'global_state_wrong_app',
         provider: 'google',
-        collection: 'users',
         appId: 'app_marketing',
         codeChallenge: '',
         expiresAt: Date.now() + 60000,
@@ -2698,7 +2659,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       });
 
       expect(() => {
-        registry.validateAndConsumeState('global_state_wrong_app', 'google', 'users');
+        registry.validateAndConsumeState('global_state_wrong_app', 'google');
       }).toThrow(/Invalid or expired OAuth state parameter/i);
     });
 
@@ -2743,25 +2704,20 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
         registry.validateAndConsumeState(
           testMethod.state,
           'test_sync_prov',
-          'users',
           testMethod.codeVerifier,
           'http://localhost:3000/callback'
         );
       }).toThrow(/Invalid or expired OAuth state parameter/i);
 
-      // authenticateOAuth2 should also reject the replayed state
+      // authWithOAuth2 should also reject the replayed state
       await expect(
-        app.auth.authenticateOAuth2(
-          'users',
-          'test_sync_prov',
-          'auth_code_replay_attempt',
-          testMethod.codeVerifier,
-          'http://localhost:3000/callback',
-          undefined,
-          undefined,
-          undefined,
-          testMethod.state
-        )
+        app.auth.authWithOAuth2({
+          provider: 'test_sync_prov',
+          code: 'auth_code_replay_attempt',
+          codeVerifier: testMethod.codeVerifier,
+          redirectUri: 'http://localhost:3000/callback',
+          state: testMethod.state,
+        })
       ).rejects.toThrow(/Invalid or expired OAuth state parameter/i);
     });
 
@@ -2778,7 +2734,6 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       const consumedSession = registry.validateAndConsumeState(
         testMethod.state,
         'test_reverse_prov',
-        'users',
         testMethod.codeVerifier,
         'http://localhost:3000/callback'
       );
@@ -2818,7 +2773,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
       // Subsequent registry.validateAndConsumeState must be rejected
       expect(() => {
-        registry.validateAndConsumeState(state, 'test_bound_prov', 'users', verifier, 'http://localhost:3000/callback');
+        registry.validateAndConsumeState(state, 'test_bound_prov', verifier, 'http://localhost:3000/callback');
       }).toThrow(/Invalid or expired OAuth state parameter/i);
     });
 
@@ -2911,8 +2866,8 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       registry.register(mockGitHub);
       registry.register(mockDiscord);
 
-      // 1. GET auth-methods returns all 3 providers
-      const res = await fetch(`${serverUrl}/api/collections/users/auth-methods`);
+      // 1. GET /api/auth/methods returns all 3 providers
+      const res = await fetch(`${serverUrl}/api/auth/methods`);
       expect(res.status).toBe(200);
 
       const setCookieHeader = res.headers.get('set-cookie');
@@ -2936,7 +2891,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       const combinedCookieHeader = `oauth_state_google=${googleInfo.state}; oauth_state_github=${gitHubInfo.state}; oauth_state_discord=${discordInfo.state}`;
 
       // 2. Select the second provider (GitHub): must match its own cookie and NOT mismatch against Google's
-      const resGitHub = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const resGitHub = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2952,10 +2907,10 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
       expect(resGitHub.status).toBe(200);
       const gitHubData = await resGitHub.json();
-      expect(gitHubData.record.email).toBe('multi_gh@example.com');
+      expect(gitHubData.user.email).toBe('multi_gh@example.com');
 
       // 3. Select the third provider (Discord): must match its own cookie and succeed
-      const resDiscord = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const resDiscord = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2971,10 +2926,10 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
 
       expect(resDiscord.status).toBe(200);
       const discordData = await resDiscord.json();
-      expect(discordData.record.email).toBe('multi_d@example.com');
+      expect(discordData.user.email).toBe('multi_d@example.com');
 
       // 4. Mismatch check: sending Discord's state under GitHub provider must fail CSRF check
-      const resMismatch = await fetch(`${serverUrl}/api/collections/users/auth-with-oauth2`, {
+      const resMismatch = await fetch(`${serverUrl}/api/auth/oauth2`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -3045,7 +3000,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       expect(html).toContain('"lastName":"Cook"');
     });
 
-    it('should provision user with name when Apple callback user payload is propagated through authenticateOAuth2', async () => {
+    it('should provision user with displayName when Apple callback user payload is propagated through authWithOAuth2', async () => {
       const { generateKeyPairSync } = await import('crypto');
       const { privateKey: e2ePrivKey, publicKey: e2ePubKey } = generateKeyPairSync('rsa', {
         modulusLength: 2048,
@@ -3084,7 +3039,6 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
         state: testState,
         codeVerifier: testVerifier,
         provider: 'apple',
-        collection: 'users',
         redirectUri: 'https://example.com/oauth2-redirect',
       });
 
@@ -3101,24 +3055,19 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       });
 
       try {
-        const result = await app.auth.authenticateOAuth2(
-          'users',
-          'apple',
-          'test_apple_e2e_code',
-          testVerifier,
-          'https://example.com/oauth2-redirect',
-          undefined,
-          undefined,
-          undefined,
-          testState,
-          undefined,
-          { user: { name: { firstName: 'Steve', lastName: 'Jobs' } } }
-        );
+        const result = await app.auth.authWithOAuth2({
+          provider: 'apple',
+          code: 'test_apple_e2e_code',
+          codeVerifier: testVerifier,
+          redirectUri: 'https://example.com/oauth2-redirect',
+          state: testState,
+          extraData: { user: { name: { firstName: 'Steve', lastName: 'Jobs' } } },
+        });
 
         expect(result.token).toBeDefined();
-        expect(result.record).toBeDefined();
-        expect(result.record.email).toBe('e2e_apple@apple.com');
-        expect(result.record.name).toBe('Steve Jobs');
+        expect(result.user).toBeDefined();
+        expect(result.user.email).toBe('e2e_apple@apple.com');
+        expect(result.user.displayName).toBe('Steve Jobs');
       } finally {
         fetchSpy.mockRestore();
       }

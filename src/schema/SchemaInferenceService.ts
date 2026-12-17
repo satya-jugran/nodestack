@@ -1,5 +1,4 @@
 import * as crypto from 'crypto';
-import * as bcrypt from 'bcryptjs';
 import { DatabaseService } from '../database/DatabaseService';
 import { SchemaService } from './SchemaService';
 import { RealtimeService } from '../realtime/RealtimeService';
@@ -306,14 +305,6 @@ export class SchemaInferenceService {
     }
 
     const reservedSystemFields = new Set<string>(['id', 'created', 'updated']);
-    if (collectionType === 'auth') {
-      reservedSystemFields.add('email');
-      reservedSystemFields.add('emailvisibility');
-      reservedSystemFields.add('verified');
-      reservedSystemFields.add('password');
-      reservedSystemFields.add('passwordhash');
-      reservedSystemFields.add('tokenkey');
-    }
 
     const fields: SchemaField[] = [];
     const existingFieldNames = new Set<string>(reservedSystemFields);
@@ -382,7 +373,13 @@ export class SchemaInferenceService {
       throw new ConflictError(`Collection with name '${cleanName}' already exists`);
     }
 
-    const isAuth = options.type === 'auth';
+    if ((options.type as string) === 'auth') {
+      throw new AppError(
+        "Collection type 'auth' has been removed. Users are managed via the unified IAM '_users' system table and /api/auth/* endpoints.",
+        400
+      );
+    }
+
     const startTime = Date.now();
 
     // 1. Infer schema and extract records
@@ -390,7 +387,7 @@ export class SchemaInferenceService {
     let fields = inference.fields;
 
     // Fallback if no user fields were inferred for base collections
-    if (!isAuth && fields.length === 0) {
+    if (fields.length === 0) {
       fields.push({
         id: generateId('fld'),
         name: 'title',
@@ -446,13 +443,6 @@ export class SchemaInferenceService {
           }
 
           const reserved = new Set(['id', 'created', 'updated']);
-          if (options.type === 'auth') {
-            reserved.add('email');
-            reserved.add('emailvisibility');
-            reserved.add('verified');
-            reserved.add('passwordhash');
-            reserved.add('tokenkey');
-          }
           if (reserved.has(rawNewName.toLowerCase())) {
             throw new ConflictError(`Field name '${rawNewName}' collides with reserved system field`);
           }
@@ -491,7 +481,6 @@ export class SchemaInferenceService {
     // 3. Prepare normalized records
     const now = new Date().toISOString();
     const preparedRows: Array<Record<string, any>> = [];
-    const seenEmails = new Set<string>();
 
     for (let i = 0; i < inference.records.length; i++) {
       const raw = inference.records[i];
@@ -508,44 +497,6 @@ export class SchemaInferenceService {
         throw new ValidationError(`Record ${i + 1}: ${idErr.message}`);
       }
       row.id = safeId || generateId('rec');
-
-      // Auth system columns
-      if (isAuth) {
-        // 1. Email (required and unique)
-        const rawEmail = raw.email !== undefined ? raw.email : (raw as any).Email;
-        if (!rawEmail || typeof rawEmail !== 'string' || !rawEmail.trim().includes('@')) {
-          throw new ValidationError(
-            `Valid 'email' is required for every record when importing an auth collection (record id: ${row.id})`
-          );
-        }
-        const cleanEmail = rawEmail.trim().toLowerCase();
-        if (seenEmails.has(cleanEmail)) {
-          throw new ConflictError(`Duplicate email '${cleanEmail}' in auth import payload`);
-        }
-        seenEmails.add(cleanEmail);
-        row.email = cleanEmail;
-
-        // 2. Email visibility & verified status
-        row.emailVisibility = RecordValidator.toBoolean(raw.emailVisibility);
-        row.verified = raw.verified !== undefined ? RecordValidator.toBoolean(raw.verified) : false;
-
-        // 3. Password hash
-        if (raw.passwordHash && typeof raw.passwordHash === 'string') {
-          row.passwordHash = raw.passwordHash;
-        } else if (raw.password !== undefined && String(raw.password).length > 0) {
-          row.passwordHash = bcrypt.hashSync(String(raw.password), 10);
-        } else {
-          // Generate a secure random password hash if no password is provided
-          row.passwordHash = bcrypt.hashSync(crypto.randomBytes(12).toString('hex'), 10);
-        }
-
-        // 4. Token key
-        if (raw.tokenKey && typeof raw.tokenKey === 'string') {
-          row.tokenKey = raw.tokenKey;
-        } else {
-          row.tokenKey = crypto.randomBytes(16).toString('hex');
-        }
-      }
 
       // Timestamps
       if (raw.created && !isNaN(Date.parse(raw.created))) {
@@ -589,19 +540,7 @@ export class SchemaInferenceService {
     });
 
     // 5. Populate records inside a high-speed SQLite transaction
-    const colNames = isAuth
-      ? [
-          'id',
-          'email',
-          'emailVisibility',
-          'verified',
-          'passwordHash',
-          'tokenKey',
-          ...fields.map((f) => f.name),
-          'created',
-          'updated',
-        ]
-      : ['id', ...fields.map((f) => f.name), 'created', 'updated'];
+    const colNames = ['id', ...fields.map((f) => f.name), 'created', 'updated'];
 
     const placeholders = colNames.map(() => '?').join(', ');
     const quotedCols = colNames.map((c) => this.db.dialect.quoteIdentifier(c)).join(', ');
@@ -627,7 +566,7 @@ export class SchemaInferenceService {
     const durationMs = Date.now() - startTime;
 
     // 6. Build sanitized response records
-    const sanitizedRecords = preparedRows.map((r) => this.sanitizeOutputRecord(r, fields, isAuth));
+    const sanitizedRecords = preparedRows.map((r) => this.sanitizeOutputRecord(r, fields));
 
     // 7. Realtime broadcast for newly populated collection
     if (this.realtime) {
@@ -667,8 +606,7 @@ export class SchemaInferenceService {
 
   private sanitizeOutputRecord(
     raw: Record<string, any>,
-    fields: SchemaField[],
-    isAuth = false
+    fields: SchemaField[]
   ): Record<string, any> {
     const clean = { ...raw };
     for (const f of fields) {
@@ -681,13 +619,6 @@ export class SchemaInferenceService {
           // keep as string
         }
       }
-    }
-
-    if (isAuth) {
-      clean.emailVisibility = Boolean(clean.emailVisibility);
-      clean.verified = Boolean(clean.verified);
-      delete clean.passwordHash;
-      delete clean.tokenKey;
     }
 
     return clean;

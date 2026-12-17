@@ -38,15 +38,49 @@ export class SystemMigrations {
         updated ${date} NOT NULL
       `),
       dialect.createIndexIfNotExists('idx_resource_access_unique', '_resource_access', 'resourceType, resourceName', true),
+      dialect.createTableIfNotExists('_users', `
+        id ${pk} PRIMARY KEY,
+        email ${idx},
+        displayName ${txt},
+        avatar ${txt},
+        passwordHash ${txt},
+        tokenKey ${txt} NOT NULL,
+        verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
+        disabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
+        authSource ${idx} NOT NULL DEFAULT 'local',
+        metadata ${txt} NOT NULL DEFAULT '{}',
+        lastLoginAt ${date},
+        created ${date} NOT NULL,
+        updated ${date} NOT NULL
+      `),
+      dialect.createIndexIfNotExists(
+        'idx_users_email_unique',
+        '_users',
+        'email',
+        true,
+        `${typeof dialect.quoteIdentifier === 'function' ? dialect.quoteIdentifier('email') : 'email'} IS NOT NULL`
+      ),
+      dialect.createIndexIfNotExists('idx_users_auth_source', '_users', 'authSource'),
+      dialect.createIndexIfNotExists('idx_users_disabled', '_users', 'disabled'),
+      dialect.createTableIfNotExists('_identities', `
+        id ${pk} PRIMARY KEY,
+        userId ${idx} NOT NULL,
+        identityKey ${unq} UNIQUE NOT NULL,
+        providerType ${idx} NOT NULL,
+        provider ${idx} NOT NULL,
+        issuer ${idx} NOT NULL,
+        subject ${idx} NOT NULL,
+        email ${txt},
+        lastSeenAt ${date},
+        created ${date} NOT NULL,
+        updated ${date} NOT NULL
+      `),
       dialect.createTableIfNotExists('_user_permissions', `
         id ${pk} PRIMARY KEY,
-        collection ${idx} NOT NULL,
-        recordId ${idx} NOT NULL,
+        userId ${idx} NOT NULL,
         permission ${idx} NOT NULL,
         created ${date} NOT NULL
       `),
-      dialect.createIndexIfNotExists('idx_user_permissions_unique', '_user_permissions', 'collection, recordId, permission', true),
-      dialect.createIndexIfNotExists('idx_user_permissions_user', '_user_permissions', 'collection, recordId'),
       dialect.createTableIfNotExists('_roles', `
         id ${pk} PRIMARY KEY,
         name ${unq} UNIQUE NOT NULL,
@@ -57,14 +91,10 @@ export class SystemMigrations {
       `),
       dialect.createTableIfNotExists('_user_roles', `
         id ${pk} PRIMARY KEY,
-        collection ${idx} NOT NULL,
-        recordId ${idx} NOT NULL,
+        userId ${idx} NOT NULL,
         roleId ${idx} NOT NULL,
         created ${date} NOT NULL
       `),
-      dialect.createIndexIfNotExists('idx_user_roles_unique', '_user_roles', 'collection, recordId, roleId', true),
-      dialect.createIndexIfNotExists('idx_user_roles_user', '_user_roles', 'collection, recordId'),
-      dialect.createIndexIfNotExists('idx_user_roles_role', '_user_roles', 'roleId'),
       dialect.createTableIfNotExists('_admins', `
         id ${pk} PRIMARY KEY,
         email ${unq} UNIQUE NOT NULL,
@@ -195,19 +225,6 @@ export class SystemMigrations {
       dialect.createIndexIfNotExists('idx_webhook_del_wh', '_webhook_deliveries', 'webhookId, created DESC'),
       dialect.createIndexIfNotExists('idx_webhook_del_created', '_webhook_deliveries', 'created DESC'),
       dialect.createIndexIfNotExists('idx_webhook_del_status', '_webhook_deliveries', 'status'),
-      dialect.createTableIfNotExists('_external_auths', `
-        id ${pk} PRIMARY KEY,
-        collection ${idx} NOT NULL,
-        recordId ${idx} NOT NULL,
-        provider ${idx} NOT NULL,
-        providerUserId ${idx} NOT NULL,
-        email ${txt},
-        created ${date} NOT NULL,
-        updated ${date} NOT NULL,
-        UNIQUE(collection, provider, providerUserId)
-      `),
-      dialect.createIndexIfNotExists('idx_ext_auth_rec', '_external_auths', 'collection, recordId'),
-      dialect.createIndexIfNotExists('idx_ext_auth_prov', '_external_auths', 'provider, providerUserId'),
       dialect.createTableIfNotExists('_api_keys', `
         id ${pk} PRIMARY KEY,
         name ${txt} NOT NULL,
@@ -389,48 +406,33 @@ export class SystemMigrations {
       dialect.createIndexIfNotExists('idx_cron_runs_status', '_cron_runs', 'status, startedAt DESC'),
     ];
 
-    const userSchema = JSON.stringify([
-      { id: 'f_name', name: 'name', type: 'text', required: false, unique: false },
-      {
-        id: 'f_avatar',
-        name: 'avatar',
-        type: 'file',
-        required: false,
-        unique: false,
-        options: {
-          maxSelect: 1,
-          maxSize: 5242880,
-          mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
-        },
-      },
+    const iamPostUpgradeIndexes: string[] = [
+      dialect.createIndexIfNotExists('idx_identities_user', '_identities', 'userId'),
+      dialect.createIndexIfNotExists('idx_identities_lookup', '_identities', 'providerType, issuer, subject'),
+      dialect.createIndexIfNotExists('idx_user_permissions_unique', '_user_permissions', 'userId, permission', true),
+      dialect.createIndexIfNotExists('idx_user_permissions_user', '_user_permissions', 'userId'),
+      dialect.createIndexIfNotExists('idx_user_roles_unique', '_user_roles', 'userId, roleId', true),
+      dialect.createIndexIfNotExists('idx_user_roles_user', '_user_roles', 'userId'),
+      dialect.createIndexIfNotExists('idx_user_roles_role', '_user_roles', 'roleId'),
+    ];
+
+    const systemUsersSchema = JSON.stringify([
+      { id: 'f_usr_email', name: 'email', type: 'email', required: false, unique: false, options: { authEmail: true } },
+      { id: 'f_usr_display_name', name: 'displayName', type: 'text', required: false, unique: false },
+      { id: 'f_usr_avatar', name: 'avatar', type: 'text', required: false, unique: false },
+      { id: 'f_usr_verified', name: 'verified', type: 'bool', required: false, unique: false },
+      { id: 'f_usr_disabled', name: 'disabled', type: 'bool', required: false, unique: false },
+      { id: 'f_usr_auth_source', name: 'authSource', type: 'text', required: false, unique: false },
+      { id: 'f_usr_metadata', name: 'metadata', type: 'json', required: false, unique: false },
+      { id: 'f_usr_last_login', name: 'lastLoginAt', type: 'date', required: false, unique: false },
     ]);
-    const userOptions = JSON.stringify({
-      allowEmailAuth: true,
-      requireEmailVerification: false,
-      minPasswordLength: 8,
-    });
     const now = new Date().toISOString();
 
-    const insertUserSql = `
+    const insertSystemUsersColSql = `
       INSERT INTO _collections (
         id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
-    const createUsersTableSql = dialect.createTableIfNotExists(
-      'users',
-      `
-      id ${pk} PRIMARY KEY,
-      email ${unq} UNIQUE NOT NULL,
-      emailVisibility ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
-      verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
-      passwordHash ${txt} NOT NULL,
-      tokenKey ${txt} NOT NULL,
-      name ${txt},
-      avatar ${txt},
-      created ${date} NOT NULL,
-      updated ${date} NOT NULL
-    `
-    );
 
     if (dialect.name === 'sqlite') {
       const d = driver as any;
@@ -468,6 +470,65 @@ export class SystemMigrations {
         try { target.execSync(`ALTER TABLE _cron_schedules ADD COLUMN displayName ${txt}`); } catch {}
         try { target.execSync(`ALTER TABLE _queues ADD COLUMN id ${unq}`); } catch {}
         try { target.execSync(`ALTER TABLE _queues ADD COLUMN displayName ${txt}`); } catch {}
+
+        // Upgrade legacy pre-IAM tables (_identities, _user_permissions, _user_roles) on existing SQLite DBs
+        try { target.execSync(`ALTER TABLE _identities ADD COLUMN userId ${idx}`); } catch {}
+        try { target.execSync(`ALTER TABLE _identities ADD COLUMN providerType ${idx} NOT NULL DEFAULT 'external_oidc'`); } catch {}
+        try { target.execSync(`ALTER TABLE _identities ADD COLUMN provider ${idx} NOT NULL DEFAULT 'external_oidc'`); } catch {}
+        if (target.prepareSync) {
+          try {
+            const permCols = (target.prepareSync(`PRAGMA table_info(_user_permissions)`).all() as any[]).map((c) => c.name);
+            if (!permCols.includes('userId') || permCols.includes('collection') || permCols.includes('recordId')) {
+              const userIdExpr = permCols.includes('userId') && permCols.includes('recordId')
+                ? 'COALESCE(userId, recordId)'
+                : permCols.includes('recordId')
+                  ? 'recordId'
+                  : 'userId';
+              target.execSync(`CREATE TABLE _user_permissions_new (
+                id ${pk} PRIMARY KEY,
+                userId ${idx} NOT NULL,
+                permission ${idx} NOT NULL,
+                created ${date} NOT NULL
+              )`);
+              target.execSync(`INSERT INTO _user_permissions_new (id, userId, permission, created)
+                SELECT MIN(id), ${userIdExpr}, permission, MIN(created)
+                FROM _user_permissions
+                WHERE ${userIdExpr} IS NOT NULL
+                GROUP BY ${userIdExpr}, permission`);
+              target.execSync(`DROP TABLE _user_permissions`);
+              target.execSync(`ALTER TABLE _user_permissions_new RENAME TO _user_permissions`);
+            }
+          } catch {}
+          try {
+            const roleCols = (target.prepareSync(`PRAGMA table_info(_user_roles)`).all() as any[]).map((c) => c.name);
+            if (!roleCols.includes('userId') || roleCols.includes('collection') || roleCols.includes('recordId')) {
+              const userIdExpr = roleCols.includes('userId') && roleCols.includes('recordId')
+                ? 'COALESCE(userId, recordId)'
+                : roleCols.includes('recordId')
+                  ? 'recordId'
+                  : 'userId';
+              target.execSync(`CREATE TABLE _user_roles_new (
+                id ${pk} PRIMARY KEY,
+                userId ${idx} NOT NULL,
+                roleId ${idx} NOT NULL,
+                created ${date} NOT NULL
+              )`);
+              target.execSync(`INSERT INTO _user_roles_new (id, userId, roleId, created)
+                SELECT MIN(id), ${userIdExpr}, roleId, MIN(created)
+                FROM _user_roles
+                WHERE ${userIdExpr} IS NOT NULL
+                GROUP BY ${userIdExpr}, roleId`);
+              target.execSync(`DROP TABLE _user_roles`);
+              target.execSync(`ALTER TABLE _user_roles_new RENAME TO _user_roles`);
+            }
+          } catch {}
+          try {
+            target.prepareSync('DELETE FROM _collections WHERE name = ?').run('_identities');
+          } catch {}
+        }
+        for (const idxSql of iamPostUpgradeIndexes) {
+          try { target.execSync(idxSql); } catch {}
+        }
         // Backfill missing IDs and normalize Flow/Cron canonical names BEFORE creating unique indexes
         if (target.prepareSync) {
           try {
@@ -523,24 +584,23 @@ export class SystemMigrations {
         try { target.execSync(dialect.createIndexIfNotExists('idx_flows_name', '_flows', 'name', true)); } catch {}
         try { target.execSync(dialect.createIndexIfNotExists('idx_cron_name', '_cron_schedules', 'name', true)); } catch {}
         try { target.execSync(dialect.createIndexIfNotExists('idx_queues_id', '_queues', 'id', true)); } catch {}
-        const usersExists = target.prepareSync ? target.prepareSync('SELECT id FROM _collections WHERE name = ?').get('users') : null;
-        if (!usersExists) {
-          if (target.prepareSync) {
-            target.prepareSync(insertUserSql).run(
-              generateId('col'),
-              'users',
-              'Users',
-              'auth',
-              0,
-              userSchema,
-              '[]',
-              0,
-              userOptions,
-              now,
-              now
-            );
-          }
-          target.execSync(createUsersTableSql);
+        const systemUsersExists = target.prepareSync
+          ? target.prepareSync('SELECT id FROM _collections WHERE name = ?').get('_users')
+          : null;
+        if (!systemUsersExists && target.prepareSync) {
+          target.prepareSync(insertSystemUsersColSql).run(
+            'c_users_system',
+            '_users',
+            'Users',
+            'base',
+            1,
+            systemUsersSchema,
+            '[]',
+            0,
+            '{}',
+            now,
+            now
+          );
         }
       };
 
@@ -572,23 +632,6 @@ export class SystemMigrations {
       const d = txDriver || driver;
       for (const sql of statements) {
         await d.exec(sql);
-      }
-      const usersExists = await d.prepare('SELECT id FROM _collections WHERE name = ?').get('users');
-      if (!usersExists) {
-        await d.prepare(insertUserSql).run(
-          generateId('col'),
-          'users',
-          'Users',
-          'auth',
-          0,
-          userSchema,
-          '[]',
-          0,
-          userOptions,
-          now,
-          now
-        );
-        await d.exec(createUsersTableSql);
       }
     });
 
@@ -623,6 +666,48 @@ export class SystemMigrations {
       try { await driver.exec(`ALTER TABLE "_cron_schedules" ADD COLUMN IF NOT EXISTS "displayName" ${txt}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_queues" ADD COLUMN IF NOT EXISTS "id" ${unq}`); } catch {}
       try { await driver.exec(`ALTER TABLE "_queues" ADD COLUMN IF NOT EXISTS "displayName" ${txt}`); } catch {}
+
+      // Upgrade legacy pre-IAM tables (_identities, _user_permissions, _user_roles) on existing PostgreSQL DBs
+      try { await driver.exec(`ALTER TABLE "_identities" ADD COLUMN IF NOT EXISTS "userId" ${idx}`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_identities" ADD COLUMN IF NOT EXISTS "providerType" ${idx} NOT NULL DEFAULT 'external_oidc'`); } catch {}
+      try { await driver.exec(`ALTER TABLE "_identities" ADD COLUMN IF NOT EXISTS "provider" ${idx} NOT NULL DEFAULT 'external_oidc'`); } catch {}
+
+      try { await driver.exec(`ALTER TABLE "_user_permissions" ADD COLUMN IF NOT EXISTS "userId" ${idx}`); } catch {}
+      try {
+        const hasLegacyPerm = await driver.prepare(
+          `SELECT 1 AS found FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '_user_permissions' AND column_name IN ('collection', 'recordId') LIMIT 1`
+        ).get();
+        if (hasLegacyPerm) {
+          try { await driver.exec(`UPDATE "_user_permissions" SET "userId" = "recordId" WHERE "userId" IS NULL AND "recordId" IS NOT NULL`); } catch {}
+          try { await driver.exec(`DELETE FROM "_user_permissions" WHERE "userId" IS NULL`); } catch {}
+          try { await driver.exec(`DELETE FROM "_user_permissions" a USING "_user_permissions" b WHERE a."id" > b."id" AND a."userId" = b."userId" AND a."permission" = b."permission"`); } catch {}
+          try { await driver.exec(`DROP INDEX IF EXISTS "idx_user_permissions_unique"`); } catch {}
+          try { await driver.exec(`DROP INDEX IF EXISTS "idx_user_permissions_user"`); } catch {}
+          try { await driver.exec(`ALTER TABLE "_user_permissions" DROP COLUMN IF EXISTS "collection"`); } catch {}
+          try { await driver.exec(`ALTER TABLE "_user_permissions" DROP COLUMN IF EXISTS "recordId"`); } catch {}
+        }
+      } catch {}
+
+      try { await driver.exec(`ALTER TABLE "_user_roles" ADD COLUMN IF NOT EXISTS "userId" ${idx}`); } catch {}
+      try {
+        const hasLegacyRoles = await driver.prepare(
+          `SELECT 1 AS found FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '_user_roles' AND column_name IN ('collection', 'recordId') LIMIT 1`
+        ).get();
+        if (hasLegacyRoles) {
+          try { await driver.exec(`UPDATE "_user_roles" SET "userId" = "recordId" WHERE "userId" IS NULL AND "recordId" IS NOT NULL`); } catch {}
+          try { await driver.exec(`DELETE FROM "_user_roles" WHERE "userId" IS NULL`); } catch {}
+          try { await driver.exec(`DELETE FROM "_user_roles" a USING "_user_roles" b WHERE a."id" > b."id" AND a."userId" = b."userId" AND a."roleId" = b."roleId"`); } catch {}
+          try { await driver.exec(`DROP INDEX IF EXISTS "idx_user_roles_unique"`); } catch {}
+          try { await driver.exec(`DROP INDEX IF EXISTS "idx_user_roles_user"`); } catch {}
+          try { await driver.exec(`ALTER TABLE "_user_roles" DROP COLUMN IF EXISTS "collection"`); } catch {}
+          try { await driver.exec(`ALTER TABLE "_user_roles" DROP COLUMN IF EXISTS "recordId"`); } catch {}
+        }
+      } catch {}
+
+      try { await driver.prepare('DELETE FROM _collections WHERE name = ?').run('_identities'); } catch {}
+      for (const idxSql of iamPostUpgradeIndexes) {
+        try { await driver.exec(idxSql); } catch {}
+      }
     } else {
       try { await driver.exec(dialect.addColumnSql('_collections', `rlsEnabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_collections', `displayName ${txt}`)); } catch {}
@@ -654,7 +739,87 @@ export class SystemMigrations {
       try { await driver.exec(dialect.addColumnSql('_cron_schedules', `displayName ${txt}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_queues', `id ${unq}`)); } catch {}
       try { await driver.exec(dialect.addColumnSql('_queues', `displayName ${txt}`)); } catch {}
+
+      // Upgrade legacy pre-IAM tables (_identities, _user_permissions, _user_roles) on existing MSSQL/other DBs
+      try { await driver.exec(dialect.addColumnSql('_identities', `userId ${idx}`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_identities', `providerType ${idx} NOT NULL DEFAULT 'external_oidc'`)); } catch {}
+      try { await driver.exec(dialect.addColumnSql('_identities', `provider ${idx} NOT NULL DEFAULT 'external_oidc'`)); } catch {}
+
+      try { await driver.exec(dialect.addColumnSql('_user_permissions', `userId ${idx}`)); } catch {}
+      try {
+        const hasLegacyPerm = await driver.prepare(
+          `SELECT TOP 1 1 AS found FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = SCHEMA_NAME() AND TABLE_NAME = '_user_permissions' AND COLUMN_NAME IN ('collection', 'recordId')`
+        ).get();
+        if (hasLegacyPerm) {
+          try { await driver.exec(`UPDATE [_user_permissions] SET [userId] = [recordId] WHERE [userId] IS NULL AND [recordId] IS NOT NULL`); } catch {}
+          try { await driver.exec(`DELETE FROM [_user_permissions] WHERE [userId] IS NULL`); } catch {}
+          try {
+            await driver.exec(`
+              WITH dup_perms AS (
+                SELECT [id], ROW_NUMBER() OVER (PARTITION BY [userId], [permission] ORDER BY [id]) AS rn
+                FROM [_user_permissions]
+              )
+              DELETE FROM dup_perms WHERE rn > 1
+            `);
+          } catch {}
+          try { await driver.exec(dialect.dropIndexIfExists('idx_user_permissions_unique', '_user_permissions')); } catch {}
+          try { await driver.exec(dialect.dropIndexIfExists('idx_user_permissions_user', '_user_permissions')); } catch {}
+          try { await driver.exec(`ALTER TABLE [_user_permissions] DROP COLUMN [collection]`); } catch {}
+          try { await driver.exec(`ALTER TABLE [_user_permissions] DROP COLUMN [recordId]`); } catch {}
+        }
+      } catch {}
+
+      try { await driver.exec(dialect.addColumnSql('_user_roles', `userId ${idx}`)); } catch {}
+      try {
+        const hasLegacyRoles = await driver.prepare(
+          `SELECT TOP 1 1 AS found FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = SCHEMA_NAME() AND TABLE_NAME = '_user_roles' AND COLUMN_NAME IN ('collection', 'recordId')`
+        ).get();
+        if (hasLegacyRoles) {
+          try { await driver.exec(`UPDATE [_user_roles] SET [userId] = [recordId] WHERE [userId] IS NULL AND [recordId] IS NOT NULL`); } catch {}
+          try { await driver.exec(`DELETE FROM [_user_roles] WHERE [userId] IS NULL`); } catch {}
+          try {
+            await driver.exec(`
+              WITH dup_roles AS (
+                SELECT [id], ROW_NUMBER() OVER (PARTITION BY [userId], [roleId] ORDER BY [id]) AS rn
+                FROM [_user_roles]
+              )
+              DELETE FROM dup_roles WHERE rn > 1
+            `);
+          } catch {}
+          try { await driver.exec(dialect.dropIndexIfExists('idx_user_roles_unique', '_user_roles')); } catch {}
+          try { await driver.exec(dialect.dropIndexIfExists('idx_user_roles_user', '_user_roles')); } catch {}
+          try { await driver.exec(`ALTER TABLE [_user_roles] DROP COLUMN [collection]`); } catch {}
+          try { await driver.exec(`ALTER TABLE [_user_roles] DROP COLUMN [recordId]`); } catch {}
+        }
+      } catch {}
+
+      try { await driver.prepare('DELETE FROM _collections WHERE name = ?').run('_identities'); } catch {}
+      for (const idxSql of iamPostUpgradeIndexes) {
+        try { await driver.exec(idxSql); } catch {}
+      }
     }
+
+    // Ensure built-in _users system collection row exists AFTER _collections column upgrades
+    try {
+      const systemUsersExists = await driver.prepare('SELECT id FROM _collections WHERE name = ?').get('_users');
+      if (!systemUsersExists) {
+        const trueVal = dialect.name === 'postgres' ? true : 1;
+        const falseVal = dialect.name === 'postgres' ? false : 0;
+        await driver.prepare(insertSystemUsersColSql).run(
+          'c_users_system',
+          '_users',
+          'Users',
+          'base',
+          trueVal,
+          systemUsersSchema,
+          '[]',
+          falseVal,
+          '{}',
+          now,
+          now
+        );
+      }
+    } catch {}
 
     // Backfill missing IDs and normalize Flow/Cron canonical names BEFORE creating unique indexes
     try {

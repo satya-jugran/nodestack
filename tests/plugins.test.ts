@@ -230,11 +230,11 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       const { token: adminToken } = await app.auth.authenticateAdmin('admin@nodestack.io', 'Password123!');
 
       // Create a regular user
-      const user = await app.records.create('users', {
+      const user = await app.users.createUser({
         email: 'user@nodestack.io',
         password: 'Password123!',
       }, { isAdmin: true });
-      const userAuth = await app.auth.authenticateRecord('users', 'user@nodestack.io', 'Password123!');
+      const userAuth = await app.auth.loginWithPassword('user@nodestack.io', 'Password123!');
       const userToken = userAuth.token;
 
       const authRoutePlugin: INodeStackPlugin = {

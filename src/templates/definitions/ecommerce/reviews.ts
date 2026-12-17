@@ -15,7 +15,7 @@ export const reviewsCollection: TemplateCollectionDef = {
         type: 'relation',
         options: { collectionId: 'products' },
       },
-      { id: 'f_rev_user', name: 'user', type: 'relation', options: { collectionId: 'users' } },
+      { id: 'f_rev_user', name: 'user', type: 'relation', options: { collectionId: '_users' } },
       { id: 'f_rev_author', name: 'author', type: 'text', required: true },
       { id: 'f_rev_rating', name: 'rating', type: 'number', required: true },
       { id: 'f_rev_title', name: 'title', type: 'text' },

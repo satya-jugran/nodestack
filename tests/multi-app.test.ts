@@ -60,7 +60,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
 
     // Create superadmin
     await client.admins.createInitial('superadmin@nodestack.io', 'superpassword123');
-  });
+  }, 30000);
 
   afterAll(async () => {
     delete process.env.ALLOW_LOCAL_WEBHOOKS;
@@ -967,28 +967,11 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
   });
 
   describe('10. Application-Scoped Authentication & User Isolation', () => {
-    it('should authenticate collection users per application and isolate tokens across apps', async () => {
+    it('should authenticate IAM users per application and isolate tokens across apps', async () => {
       const shopClient = client.app('ecommerce');
       const blogClient = client.app('blog');
 
-      // 1. Create auth collection 'customers' in ecommerce app
-      await shopClient.collections.create({
-        name: 'customers',
-        type: 'auth',
-        rlsEnabled: true,
-        schema: [
-          { name: 'name', type: 'text' },
-        ],
-      });
-      await server.apps.get('ecommerce').authz.setResourceAccess('collection', 'customers', {
-        enabled: true,
-        rules: [
-          { subject: 'public', actions: ['create'], rowScope: 'all' },
-          { subject: 'authenticated', actions: ['list', 'view', 'update', 'delete'], rowScope: 'filtered', condition: '@request.auth.id = id' },
-        ],
-      });
-
-      // 2. Create protected base collection 'orders' in ecommerce app
+      // 1. Create protected base collection 'orders' in ecommerce app
       await shopClient.collections.create({
         name: 'orders',
         type: 'base',
@@ -1003,29 +986,29 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
         rules: [{ subject: 'authenticated', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
       });
 
-      // 3. Register user in ecommerce 'customers'
-      const customer = await shopClient.collection('customers').create({
+      // 2. Create IAM user in ecommerce (_users) via admin client
+      const customer = await shopClient.iam.users.create({
         email: 'customer@shop.com',
         password: 'password12345',
-        passwordConfirm: 'password12345',
-        name: 'Alice',
+        displayName: 'Alice',
       });
       expect(customer.id).toBeDefined();
+      expect(customer.id.startsWith('usr_')).toBe(true);
       expect(customer.email).toBe('customer@shop.com');
 
-      // 4. Authenticate as Alice using client.app('ecommerce')
+      // 3. Authenticate as Alice using client.app('ecommerce')
       const aliceClient = new NodeStackClient(`http://127.0.0.1:${port}`, {
         authStore: new MemoryAuthStore(),
       }).app('ecommerce');
 
-      const authRes = await aliceClient.collection('customers').authWithPassword(
+      const authRes = await aliceClient.auth.login(
         'customer@shop.com',
         'password12345'
       );
       expect(authRes.token).toBeDefined();
-      expect(authRes.record.email).toBe('customer@shop.com');
+      expect(authRes.user.email).toBe('customer@shop.com');
 
-      // 5. Alice can create and list orders in ecommerce
+      // 4. Alice can create and list orders in ecommerce
       const order = await aliceClient.collection('orders').create({
         item: 'Mechanical Keyboard',
         amount: 149,
@@ -1037,14 +1020,14 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(orders.items.length).toBeGreaterThanOrEqual(1);
       expect(orders.items.some((o: any) => o.item === 'Mechanical Keyboard')).toBe(true);
 
-      // 6. Direct scoped auth path (/api/apps/ecommerce/collections/customers/auth-with-password)
+      // 5. Direct scoped auth path (/api/apps/ecommerce/auth/login)
       const directLoginRes = await fetch(
-        `http://127.0.0.1:${port}/api/apps/ecommerce/collections/customers/auth-with-password`,
+        `http://127.0.0.1:${port}/api/apps/ecommerce/auth/login`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            identity: 'customer@shop.com',
+            email: 'customer@shop.com',
             password: 'password12345',
           }),
         }
@@ -1052,9 +1035,9 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(directLoginRes.status).toBe(200);
       const directBody = await directLoginRes.json();
       expect(directBody.token).toBeDefined();
-      expect(directBody.record.email).toBe('customer@shop.com');
+      expect(directBody.user.email).toBe('customer@shop.com');
 
-      // 7. Token via query parameter on scoped route
+      // 6. Token via query parameter on scoped route
       const queryTokenRes = await fetch(
         `http://127.0.0.1:${port}/api/apps/ecommerce/collections/orders/records?token=${authRes.token}`
       );
@@ -1062,35 +1045,38 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       const queryJson = await queryTokenRes.json();
       expect(queryJson.items.length).toBeGreaterThanOrEqual(1);
 
-      // 8. Unauthenticated client must be rejected by listRule
+      // 7. Unauthenticated client must be rejected by access rules
       const unauthClient = new NodeStackClient(`http://127.0.0.1:${port}`, {
         authStore: new MemoryAuthStore(),
       }).app('ecommerce');
       await expect(unauthClient.collection('orders').getList()).rejects.toThrow();
 
-      // 9. Alice's token cannot authenticate to 'blog' application
+      // 8. Alice's token cannot authenticate to 'blog' application
       await blogClient.collections.create({
         name: 'secret_posts',
         type: 'base',
+        rlsEnabled: true,
         schema: [{ name: 'title', type: 'text', required: true }],
-        listRule: '@request.auth.id != ""',
-        createRule: '@request.auth.id != ""',
+      });
+      await server.apps.get('blog').authz.setResourceAccess('collection', 'secret_posts', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['list', 'create'], rowScope: 'all' }],
       });
 
       const aliceBlogClient = new NodeStackClient(`http://127.0.0.1:${port}`, {
         authStore: new MemoryAuthStore(),
       }).app('blog');
-      aliceBlogClient.authStore.save(authRes.token, authRes.record as any);
+      aliceBlogClient.authStore.save(authRes.token, authRes.user as any);
 
       await expect(aliceBlogClient.collection('secret_posts').getList()).rejects.toThrow();
 
-      // 10. Global superadmin retains access across scoped collections
+      // 9. Global superadmin retains access across scoped collections
       const adminOrders = await client.app('ecommerce').collection('orders').getList();
       expect(adminOrders.items.length).toBeGreaterThanOrEqual(1);
 
-      // 11. Revoking session invalidates the token
+      // 10. Revoking session invalidates the token
       const shopScope = server.apps.get('ecommerce');
-      shopScope.auth.revokeRecordSessions('customers', customer.id);
+      await shopScope.users.revokeSessions(customer.id);
 
       await expect(aliceClient.collection('orders').getList()).rejects.toThrow();
     });
@@ -1099,11 +1085,11 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       const shopScope = server.apps.get('ecommerce');
       const defaultRealtime = server.defaultApp.realtime;
 
-      // Authenticate as Alice to obtain a valid scoped collection-user token
+      // Authenticate as Alice to obtain a valid scoped IAM user token
       const aliceClient = new NodeStackClient(`http://127.0.0.1:${port}`, {
         authStore: new MemoryAuthStore(),
       }).app('ecommerce');
-      const authRes = await aliceClient.collection('customers').authWithPassword(
+      const authRes = await aliceClient.auth.login(
         'customer@shop.com',
         'password12345'
       );

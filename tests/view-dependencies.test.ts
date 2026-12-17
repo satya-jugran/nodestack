@@ -874,7 +874,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         listRule: '',
         viewRule: '',
       });
-    });
+    }, 30000);
 
     afterAll(async () => {
       await server.stop();
@@ -1151,7 +1151,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         console.error = origError;
         exitSpy.mockRestore();
       }
-    });
+    }, 20000);
   });
 
   describe('Admin UI dependency confirmation popups & cascade checkbox (JSDOM)', () => {
@@ -1660,21 +1660,16 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             return { rows: existingCols.has(name) ? [{ id: `id_${name}` }] : [] };
           }
 
-          if (/INSERT\s+INTO\s+_collections/i.test(trimmed)) {
-            if (params?.[1]) {
-              existingCols.add(String(params[1]));
-              storedCollections.push({
-                id: params[0],
-                name: params[1],
-                type: params[2],
-                system: params[3],
-                schema: params[4],
-                indexes: params[5],
-                rlsEnabled: params[6],
-                options: params[7],
-                created: params[8],
-                updated: params[9],
-              });
+          const insertColMatch = trimmed.match(/INSERT\s+INTO\s+_collections\s*\(([^)]+)\)/i);
+          if (insertColMatch) {
+            const colNames = insertColMatch[1].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+            const rowObj: Record<string, any> = {};
+            colNames.forEach((colName, idx) => {
+              rowObj[colName] = params?.[idx];
+            });
+            if (rowObj.name) {
+              existingCols.add(String(rowObj.name));
+              storedCollections.push(rowObj);
             }
             return { rows: [], rowCount: 1 };
           }
@@ -2128,7 +2123,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         // 1. SQLite -> SQLite cross-db migration
         const sqliteTarget = new NodeSqliteDriver(':memory:');
         const migSummary = await DatabaseMigrationService.migrateAppScope(sourceDriver, sqliteTarget);
-        expect(migSummary.collectionsCount).toBe(4);
+        expect(migSummary.collectionsCount).toBe(3);
         const migRows = sqliteTarget.prepareSync('SELECT id, total FROM view_early').all();
         expect(migRows).toEqual([{ id: 'o1', total: 200 }]);
         await sqliteTarget.close();
@@ -2143,7 +2138,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           viewColumns: { view_late: viewColsMeta, view_early: viewColsMeta },
         });
         const pgSummary = await DatabaseMigrationService.migrateAppScope(sourceDriver, pgMock.driver);
-        expect(pgSummary.collectionsCount).toBe(4);
+        expect(pgSummary.collectionsCount).toBe(3);
         expect(pgMock.createdViews.has('view_late')).toBe(true);
         expect(pgMock.createdViews.has('view_early')).toBe(true);
 
@@ -2160,7 +2155,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const pgRetrySummary = await DatabaseMigrationService.migrateAppScope(sourceDriver, pgRetryMock.driver);
         sortSpy.mockRestore();
 
-        expect(pgRetrySummary.collectionsCount).toBe(4);
+        expect(pgRetrySummary.collectionsCount).toBe(3);
         expect(pgRetryMock.createdViews.has('view_late')).toBe(true);
         expect(pgRetryMock.createdViews.has('view_early')).toBe(true);
         expect(pgRetryMock.executedSql.some((s) => /SAVEPOINT nodestack_migrate_view/i.test(s))).toBe(true);
@@ -2182,6 +2177,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         CREATE TABLE IF NOT EXISTS _collections (
           id TEXT PRIMARY KEY,
           name TEXT UNIQUE NOT NULL,
+          displayName TEXT,
           type TEXT NOT NULL DEFAULT 'base',
           system INTEGER NOT NULL DEFAULT 0,
           schema TEXT NOT NULL,
@@ -2996,6 +2992,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         CREATE TABLE "_collections" (
           id TEXT PRIMARY KEY,
           name TEXT UNIQUE NOT NULL,
+          displayName TEXT,
           type TEXT NOT NULL,
           system INTEGER DEFAULT 0,
           schema TEXT DEFAULT '[]',

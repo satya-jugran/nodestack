@@ -7,10 +7,35 @@ export interface BaseSystemFields {
   updated: string;
 }
 
-export interface AuthSystemFields extends BaseSystemFields {
-  email: string;
-  emailVisibility: boolean;
+export type IamUserAuthSource = 'local' | 'oauth2' | 'external_oidc';
+
+export interface IamIdentityModel extends BaseSystemFields {
+  userId: string;
+  provider: string;
+  providerUserId: string;
+  issuer: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  lastSeenAt: string | null;
+}
+
+export interface IamUserModel extends BaseSystemFields {
+  email: string | null;
+  displayName: string | null;
+  avatar: string | null;
   verified: boolean;
+  disabled?: boolean;
+  authSource: IamUserAuthSource;
+  metadata: Record<string, any>;
+  hasPassword?: boolean;
+  lastLoginAt: string | null;
+  scopes?: string[];
+  roles?: LocalRoleModel[];
+  roleIds?: string[];
+  permissions?: string[];
+  effectivePermissions?: string[];
+  identities?: IamIdentityModel[];
+  identitiesCount?: number;
 }
 
 export interface RecordModel extends BaseSystemFields {
@@ -63,9 +88,60 @@ export interface QueryOptions {
   [key: string]: any;
 }
 
-export interface RecordAuthResponse<T = RecordModel> {
+export interface AuthResponse {
   token: string;
-  record: T;
+  user: IamUserModel;
+  roles?: string[];
+}
+
+export interface RegisterOptions {
+  email: string;
+  password: string;
+  displayName?: string;
+  avatar?: string;
+}
+
+export interface UpdateMeOptions {
+  displayName?: string;
+  avatar?: string | null;
+  oldPassword?: string;
+  password?: string;
+}
+
+export interface ListIamUsersOptions {
+  page?: number;
+  perPage?: number;
+  search?: string;
+  authSource?: IamUserAuthSource;
+  disabled?: boolean;
+  verified?: boolean;
+  roleId?: string;
+  sort?: string;
+}
+
+export interface CreateIamUserDto {
+  email?: string | null;
+  password?: string;
+  displayName?: string;
+  avatar?: string | null;
+  verified?: boolean;
+  disabled?: boolean;
+  authSource?: IamUserAuthSource;
+  metadata?: Record<string, any>;
+  roleIds?: string[];
+  permissions?: string[];
+}
+
+export interface UpdateIamUserDto {
+  email?: string | null;
+  password?: string;
+  displayName?: string;
+  avatar?: string | null;
+  verified?: boolean;
+  disabled?: boolean;
+  metadata?: Record<string, any>;
+  roleIds?: string[];
+  permissions?: string[];
 }
 
 export interface AdminAuthResponse {
@@ -120,6 +196,8 @@ export interface AuthProviderInfo {
 
 export interface AuthMethodsList {
   authMode?: AppAuthMode;
+  passwordEnabled?: boolean;
+  allowSelfRegistration?: boolean;
   authProviders: AuthProviderInfo[];
   oidc?: PublicAppAuthConfig['oidc'];
 }
@@ -130,31 +208,20 @@ export interface OAuth2AuthOptions {
   codeVerifier?: string;
   state?: string;
   redirectUrl?: string;
-  createData?: Record<string, any>;
   urlCallback?: (url: string) => Window | null | void;
   popup?: Window | null;
   user?: any;
   extraData?: any;
 }
 
-export interface RecordOAuthResponse<T = RecordModel> extends RecordAuthResponse<T> {
+export interface OAuthAuthResponse extends AuthResponse {
   meta: {
     provider: string;
     isNew: boolean;
+    linked: boolean;
     providerUserId: string;
     rawUser: Record<string, any>;
   };
-}
-
-export interface ExternalAuthModel {
-  id: string;
-  collection: string;
-  recordId: string;
-  provider: string;
-  providerUserId: string;
-  email?: string;
-  created: string;
-  updated: string;
 }
 
 export interface ApiKeyModel extends BaseSystemFields {
@@ -262,29 +329,37 @@ export interface ExternalOidcConfig {
   jwksCacheTtlSec?: number;
   requireDpop?: boolean;
   introspection?: ExternalOidcIntrospectionConfig;
-  profileCollection?: string;
 }
 
 export interface AppAuthConfig {
   oidc?: ExternalOidcConfig;
   allowSuperAdminBypass?: boolean;
+  allowSelfRegistration?: boolean;
+  autoLinkVerifiedEmail?: boolean;
+  requireVerifiedEmail?: boolean;
+  minPasswordLength?: number;
+  defaultRoleIds?: string[];
+}
+
+export interface UpdateAppAuthConfigDto {
+  allowSelfRegistration?: boolean;
+  autoLinkVerifiedEmail?: boolean;
+  requireVerifiedEmail?: boolean;
+  minPasswordLength?: number;
+  defaultRoleIds?: string[];
+  allowSuperAdminBypass?: boolean;
+  oidc?: ExternalOidcConfig;
 }
 
 export interface PublicAppAuthConfig {
   authMode: AppAuthMode;
+  allowSelfRegistration?: boolean;
+  requireVerifiedEmail?: boolean;
+  minPasswordLength?: number;
   oidc?: {
     issuer: string;
     audience: string | string[];
-    profileCollection?: string;
   };
-}
-
-export interface ExternalIdentityModel extends BaseSystemFields {
-  identityKey: string;
-  issuer: string;
-  subject: string;
-  email?: string;
-  lastSeenAt?: string;
 }
 
 export type AppEnvironment = 'development' | 'production';
@@ -638,15 +713,13 @@ export interface UpdateLocalRoleDto {
 }
 
 export interface UserRolesResult {
-  collection: string;
-  recordId: string;
+  userId: string;
   roleIds: string[];
   roles: LocalRoleModel[];
 }
 
 export interface UserAccessDetail {
-  collection: string;
-  recordId: string;
+  userId: string;
   roleIds: string[];
   roles: LocalRoleModel[];
   permissions: string[];
@@ -663,8 +736,6 @@ export interface SimulateAccessInput {
   scopes?: string[];
   apiKeyId?: string;
   userId?: string;
-  userCollection?: string;
-  identityId?: string;
   email?: string;
   resourceType: PolicyResourceType;
   resourceName: string;

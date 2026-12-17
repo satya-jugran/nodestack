@@ -221,17 +221,17 @@ describe('CSV & JSON Import / Export Integration Tests', () => {
       expect(list.totalItems).toBe(0);
     });
 
-    it('should import into auth collection and hash passwords', async () => {
+    it('should reject generic batch import into system _users and create IAM users via /api/auth/users with hashed passwords', async () => {
       const payload = {
         records: [
-          { email: 'bob@example.com', password: 'password123', name: 'Bob Smith' },
-          { email: 'carol@example.com', password: 'password456', name: 'Carol White' },
+          { email: 'bob@example.com', password: 'Password123!', displayName: 'Bob Smith' },
+          { email: 'carol@example.com', password: 'Password456!', displayName: 'Carol White' },
         ],
       };
 
-      const res = await app.server.app.inject({
+      const genericImportRes = await app.server.app.inject({
         method: 'POST',
-        url: '/api/collections/users/import',
+        url: '/api/collections/_users/import',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
@@ -239,15 +239,32 @@ describe('CSV & JSON Import / Export Integration Tests', () => {
         payload,
       });
 
-      expect(res.statusCode).toBe(200);
-      const data = JSON.parse(res.payload);
-      expect(data.imported).toBe(2);
+      expect(genericImportRes.statusCode).toBe(403);
+      expect(JSON.parse(genericImportRes.payload).message).toMatch(/cannot be modified via generic records API/i);
 
-      // Authenticate imported user
-      const login = await app.auth.authenticateRecord('users', 'bob@example.com', 'password123');
+      // Provision users via Unified IAM admin endpoint
+      for (const rec of payload.records) {
+        const createRes = await app.server.app.inject({
+          method: 'POST',
+          url: '/api/auth/users',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          payload: rec,
+        });
+        expect(createRes.statusCode).toBe(201);
+        const created = JSON.parse(createRes.payload);
+        expect(created.email).toBe(rec.email);
+        expect(created.passwordHash).toBeUndefined();
+        expect(created.tokenKey).toBeUndefined();
+      }
+
+      // Authenticate created user via Unified IAM AuthService
+      const login = await app.auth.loginWithPassword('bob@example.com', 'Password123!');
       expect(login.token).toBeDefined();
-      expect(login.record.email).toBe('bob@example.com');
-      expect(login.record.passwordHash).toBeUndefined();
+      expect(login.user.email).toBe('bob@example.com');
+      expect((login.user as any).passwordHash).toBeUndefined();
     });
   });
 
@@ -333,10 +350,10 @@ describe('CSV & JSON Import / Export Integration Tests', () => {
       }
     });
 
-    it('should not leak sensitive passwordHash or tokenKey when exporting auth collection', async () => {
+    it('should not leak sensitive passwordHash or tokenKey when exporting system _users collection', async () => {
       const res = await app.server.app.inject({
         method: 'GET',
-        url: '/api/collections/users/export?format=json',
+        url: '/api/collections/_users/export?format=json',
         headers: {
           Authorization: `Bearer ${adminToken}`,
         },

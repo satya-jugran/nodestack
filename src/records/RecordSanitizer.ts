@@ -1,4 +1,5 @@
 import { CollectionModel } from '../schema/models/Collection';
+import { SYSTEM_USERS_COLLECTION, UserService, ExpandedUserDto } from '../auth/UserService';
 
 const SENSITIVE_AUTH_FIELDS = new Set([
   'passwordHash',
@@ -27,14 +28,8 @@ const SENSITIVE_AUTH_FIELDS = new Set([
 ]);
 
 export class RecordSanitizer {
-  private static isTruthyVisibility(val: any): boolean {
-    if (typeof val === 'boolean') return val;
-    if (typeof val === 'number') return val === 1;
-    if (typeof val === 'string') {
-      const normalized = val.trim().toLowerCase();
-      return normalized === '1' || normalized === 'true';
-    }
-    return false;
+  public static projectExpandedUser(raw: Record<string, any>, auth?: any): ExpandedUserDto {
+    return UserService.toExpandedUser(raw as any, auth);
   }
 
   public static sanitize(
@@ -64,23 +59,18 @@ export class RecordSanitizer {
       }
     }
 
-    // Hide auth internal and sensitive fields
-    if (col.type === 'auth') {
+    // Hide auth internal and sensitive fields for system _users and SQL views
+    if (col.name === SYSTEM_USERS_COLLECTION) {
       for (const field of SENSITIVE_AUTH_FIELDS) {
         delete clean[field];
       }
-      clean.verified = Boolean(clean.verified);
-      clean.emailVisibility = Boolean(clean.emailVisibility);
+      if (clean.verified !== undefined) clean.verified = Boolean(clean.verified);
+      if (clean.disabled !== undefined) clean.disabled = Boolean(clean.disabled);
 
-      // If emailVisibility is false and not owner or admin, mask email
-      const isSameCollection =
-        !auth?.isApiKey &&
-        (!auth?.collection || String(auth.collection).toLowerCase() === col.name.toLowerCase());
       const isRecordOwner =
-        isOwner || Boolean(auth?.id && clean.id && auth.id === clean.id && isSameCollection);
+        isOwner || Boolean(auth?.id && clean.id && auth.id === clean.id && !auth?.isApiKey);
       const isAdmin = Boolean(auth?.isAdmin);
-
-      if (!clean.emailVisibility && !isRecordOwner && !isAdmin) {
+      if (!isRecordOwner && !isAdmin) {
         delete clean.email;
       }
     } else if (col.type === 'view') {
@@ -90,17 +80,10 @@ export class RecordSanitizer {
       const isAdmin = Boolean(auth?.isAdmin);
       for (const field of col.schema || []) {
         if (field.options?.authEmail) {
-          const visField = field.options.authEmailVisibilityField;
-          const isEmailVisible = visField ? this.isTruthyVisibility(clean[visField]) : false;
           const idField = field.options.authIdField;
-          const authCol = field.options.authCollection;
-          const isSameCollection =
-            !auth?.isApiKey &&
-            Boolean(authCol) &&
-            (!auth?.collection || String(auth.collection).toLowerCase() === String(authCol).toLowerCase());
           const isRecordOwner =
-            isOwner || Boolean(auth?.id && idField && clean[idField] === auth.id && isSameCollection);
-          if (!isEmailVisible && !isRecordOwner && !isAdmin) {
+            isOwner || Boolean(auth?.id && idField && clean[idField] === auth.id && !auth?.isApiKey);
+          if (!isRecordOwner && !isAdmin) {
             delete clean[field.name];
           }
         }

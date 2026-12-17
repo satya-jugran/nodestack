@@ -11,6 +11,8 @@ import { OpenApiGenerator } from './schema/OpenApiGenerator';
 import { DocsService } from './admin/DocsService';
 import { RuleEngine } from './rules/RuleEngine';
 import { AuthService } from './auth/AuthService';
+import { UserService } from './auth/UserService';
+import { IdentityService } from './auth/IdentityService';
 import { ApiKeyService } from './auth/ApiKeyService';
 import { AuthorizationService } from './authz/AuthorizationService';
 import { PolicyController } from './http/controllers/PolicyController';
@@ -26,6 +28,7 @@ import { AdminUIService } from './admin/AdminUIService';
 import { AuthMiddleware } from './http/middleware/AuthMiddleware';
 import { ChaosMiddleware } from './http/middleware/ChaosMiddleware';
 import { AuthController } from './http/controllers/AuthController';
+import { IamUserController } from './http/controllers/IamUserController';
 import { ApiKeyController } from './http/controllers/ApiKeyController';
 import { CollectionController } from './http/controllers/CollectionController';
 import { RecordController } from './http/controllers/RecordController';
@@ -87,8 +90,11 @@ export class NodeStack {
   public readonly mockData: MockDataService;
   public readonly templates: TemplateService;
   public readonly auth: AuthService;
+  public readonly users: UserService;
+  public readonly identities: IdentityService;
   public readonly authz: AuthorizationService;
   public readonly policyController: PolicyController;
+  public readonly iamUserController: IamUserController;
   public readonly apiKeys: ApiKeyService;
   public readonly apiKeyController: ApiKeyController;
   public readonly snapshots: SnapshotService;
@@ -193,8 +199,10 @@ export class NodeStack {
     const ruleEngine = this.defaultApp.ruleEngine;
     this.container.bindInstance(TOKENS.RuleEngine, ruleEngine);
 
-    // 8. Auth Service
+    // 8. Auth, Users & Identities Services
     this.auth = this.defaultApp.auth;
+    this.users = this.defaultApp.users;
+    this.identities = this.defaultApp.identities;
     this.container.bindInstance(TOKENS.AuthService, this.auth);
 
     // 9. File Storage Service
@@ -247,10 +255,11 @@ export class NodeStack {
     this.authz = this.defaultApp.authz;
     this.apiKeys = this.defaultApp.apiKeys;
     this.policyController = new PolicyController(this.authz, this.apiKeys);
+    this.iamUserController = new IamUserController(this.users, this.identities, this.auth);
     this.apiKeyController = new ApiKeyController(this.apiKeys);
     this.authMiddleware = new AuthMiddleware(this.auth, this.apiKeys, this.authz);
     this.container.bindInstance(TOKENS.AuthMiddleware, this.authMiddleware);
-    const authCtrl = new AuthController(this.auth, this.files);
+    const authCtrl = new AuthController(this.auth, this.files, this.apps);
     const collectionCtrl = new CollectionController(this.schema, this.schemaInference, this.files);
     const recordCtrl = new RecordController(this.records, this.schema, this.files, this.mockData);
     const fileCtrl = new FileController(this.files, this.schema, ruleEngine, this.db, this.authz);
@@ -350,7 +359,8 @@ export class NodeStack {
       this.queueController,
       this.databaseController,
       this.cronController,
-      this.policyController
+      this.policyController,
+      this.iamUserController
     );
     this.container.bindInstance(TOKENS.HttpServer, this.server);
 

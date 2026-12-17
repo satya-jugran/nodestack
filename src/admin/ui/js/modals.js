@@ -240,16 +240,6 @@
               <button class="btn btn-secondary btn-sm" onclick="closeModal()">✕</button>
             </div>
             <div class="modal-body">
-              ${col.type === 'auth' ? `
-                <div class="form-group">
-                  <label class="form-label">Email *</label>
-                  <input type="email" class="form-input" id="field-email" required>
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Password * (min 8 chars)</label>
-                  <input type="password" class="form-input" id="field-password" required>
-                </div>
-              ` : ''}
               ${col.schema.map(f => `
                 <div class="form-group">
                   ${f.type === 'json' ? `
@@ -314,10 +304,6 @@
       let body;
       if (hasFileInput) {
         const formData = new FormData();
-        if (col.type === 'auth') {
-          formData.append('email', document.getElementById('field-email').value);
-          formData.append('password', document.getElementById('field-password').value);
-        }
 
         for (const f of col.schema) {
           const el = document.getElementById(`field-${f.name}`);
@@ -347,10 +333,6 @@
         body = formData;
       } else {
         const data = {};
-        if (col.type === 'auth') {
-          data.email = document.getElementById('field-email').value;
-          data.password = document.getElementById('field-password').value;
-        }
 
         for (const f of col.schema) {
           const el = document.getElementById(`field-${f.name}`);
@@ -640,7 +622,6 @@
                 <label class="form-label">Type</label>
                 <select class="form-select" id="new-col-type" onchange="toggleNewCollectionViewQuery(this.value)">
                   <option value="base">Base Collection</option>
-                  <option value="auth">Auth Collection (Users, Members)</option>
                   <option value="view">SQL View (Read-Only)</option>
                 </select>
               </div>
@@ -1264,11 +1245,6 @@
       const clean = headerName.toLowerCase().replace(/[\s\-_]/g, '');
       if (!clean) return '';
 
-      if (col.type === 'auth') {
-        if (clean === 'email' || clean === 'mail') return 'email';
-        if (clean === 'password' || clean === 'pass') return 'password';
-      }
-
       // Exact or normalized match
       for (const f of col.schema) {
         const fClean = f.name.toLowerCase().replace(/[\s\-_]/g, '');
@@ -1297,12 +1273,6 @@
       const headers = [];
       const sampleRow1 = [];
       const sampleRow2 = [];
-
-      if (col.type === 'auth') {
-        headers.push('email', 'password');
-        sampleRow1.push('user1@example.com', 'password123');
-        sampleRow2.push('user2@example.com', 'password456');
-      }
 
       for (const f of col.schema) {
         headers.push(f.name);
@@ -1507,13 +1477,6 @@
       const fieldOptions = [
         { value: '', label: '-- Skip Field (Do not import) --' }
       ];
-
-      if (col.type === 'auth') {
-        fieldOptions.push(
-          { value: 'email', label: 'email (email) *' },
-          { value: 'password', label: 'password (text)' }
-        );
-      }
 
       for (const f of col.schema) {
         fieldOptions.push({
@@ -1920,7 +1883,7 @@
               <div>
                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.5rem;">
                   <label class="form-label" style="margin:0; font-weight:600;">Schema Field Inspection</label>
-                  <span style="font-size:11px; color:var(--text-muted);">${col.schema.length + (col.type === 'auth' ? 2 : 0)} fields detected</span>
+                  <span style="font-size:11px; color:var(--text-muted);">${col.schema.length} fields detected</span>
                 </div>
                 <div class="mapping-table-container" style="max-height:220px; overflow-y:auto; border:1px solid var(--border-subtle); border-radius:6px;">
                   <table class="mapping-table" style="width:100%; border-collapse:collapse; font-size:12px;">
@@ -1932,18 +1895,6 @@
                       </tr>
                     </thead>
                     <tbody>
-                      ${col.type === 'auth' ? `
-                        <tr style="border-bottom:1px solid var(--border-subtle);">
-                          <td style="padding:8px 12px; font-weight:600;">email</td>
-                          <td style="padding:8px 12px;"><span class="badge">auth</span></td>
-                          <td style="padding:8px 12px; color:var(--text-muted);">Unique realistic emails (e.g. sarah.jenkins@example.com)</td>
-                        </tr>
-                        <tr style="border-bottom:1px solid var(--border-subtle);">
-                          <td style="padding:8px 12px; font-weight:600;">password</td>
-                          <td style="padding:8px 12px;"><span class="badge">auth</span></td>
-                          <td style="padding:8px 12px; color:var(--text-muted);">Secure bcrypt-hashed credentials ("NodeStack2026!")</td>
-                        </tr>
-                      ` : ''}
                       ${col.schema.map(f => `
                         <tr style="border-bottom:1px solid var(--border-subtle);">
                           <td style="padding:8px 12px; font-weight:600;">
@@ -2153,7 +2104,7 @@
           description: 'Modern publishing engine featuring rich markdown posts, author profiles with avatars, categorization tags, and reader comments.',
           collections: [
             { name: 'posts', type: 'base', count: 8, desc: 'title, slug, content (Markdown), published, author, tags, cover' },
-            { name: 'authors', type: 'auth', count: 4, desc: 'name, bio, role, avatar (custom SVG)' },
+            { name: 'authors', type: 'base', count: 4, desc: 'name, bio, role, avatar (custom SVG)' },
             { name: 'tags', type: 'base', count: 6, desc: 'name, slug, color' },
             { name: 'comments', type: 'base', count: 12, desc: 'authorName, content, post, approved' },
           ],

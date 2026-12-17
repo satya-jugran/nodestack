@@ -611,12 +611,12 @@ describe('Schema Designer & Visual Rules Builder (schema.js & rules.js)', () => 
       expect(targetSelect).not.toBeNull();
       expect(targetSelect.value).toBe('col_users');
 
-      // Uses collection ID as option values and collection name as option labels
+      // Uses built-in Users (_users) first, then collection ID values and collection name labels
       const optionValues = Array.from(targetSelect.options).map((opt) => opt.value);
       const optionLabels = Array.from(targetSelect.options).map((opt) => opt.textContent);
-      expect(optionValues).toEqual(['col_posts', 'col_users', 'col_comments']);
-      expect(optionLabels).toEqual(['posts', 'users', 'comments']);
-      expect(targetSelect.options.length).toBe(3);
+      expect(optionValues).toEqual(['_users', 'col_posts', 'col_users', 'col_comments']);
+      expect(optionLabels).toEqual(['Users (_users)', 'posts', 'users', 'comments']);
+      expect(targetSelect.options.length).toBe(4);
     });
 
     it('should maintain relation resolution when a target collection is renamed', () => {
@@ -1935,8 +1935,9 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     await win.selectNav('auth', false);
     expect(doc.getElementById('page-view-auth')?.style.display).toBe('block');
     expect(doc.getElementById('auth-tab-identity')?.classList.contains('active')).toBe(true);
+    expect(doc.getElementById('auth-tab-users')).not.toBeNull();
     expect(doc.getElementById('auth-tab-policies')).not.toBeNull();
-    expect(doc.getElementById('page-view-auth')?.textContent).toContain('_identities');
+    expect(doc.getElementById('page-view-auth')?.textContent).toContain('_users');
     expect(doc.getElementById('page-view-auth')?.textContent).toContain('Access Control');
 
     expect((doc.getElementById('auth-page-auth-mode-external') as HTMLInputElement).checked).toBe(true);
@@ -1976,7 +1977,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(doc.getElementById('auth-policies-mount')).not.toBeNull();
     expect(doc.getElementById('btn-toggle-simulator')).not.toBeNull();
 
-    // Switch back to Identity and switch to Local -> sends authMode: 'local', authConfig: null
+    // Switch back to Identity and switch to Local -> sends authMode: 'local' with local policy config (no oidc)
     win.switchAuthSubTab('identity', false);
     patchedBody = null;
     (doc.getElementById('auth-page-auth-mode-local') as HTMLInputElement).checked = true;
@@ -1984,7 +1985,12 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     await win.handleAuthPageSave({ preventDefault: () => {} });
     expect(patchedBody).toEqual({
       authMode: 'local',
-      authConfig: null,
+      authConfig: {
+        allowSelfRegistration: true,
+        autoLinkVerifiedEmail: true,
+        minPasswordLength: 8,
+        requireVerifiedEmail: false,
+      },
     });
     expect(doc.getElementById('sidebar-auth-badge')?.textContent).toBe('Local');
 
@@ -2026,7 +2032,8 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(html).toContain('@request.auth.scopes');
     expect(html).toContain('@request.auth.roles');
     expect(html).toContain('@request.auth.actor.sub');
-    expect(html).toContain('@request.auth.identityId');
+    expect(html).toContain('@request.auth.id');
+    expect(html).toContain('@request.auth.authProvider');
   });
 });
 
@@ -2525,12 +2532,12 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     let resolveUserA!: (val: any) => void;
     let resolveUserB!: (val: any) => void;
     win.api = vi.fn().mockImplementation((url: string) => {
-      if (url.includes('/users/users/u_a/permissions')) {
+      if (url.includes('/users/u_a/permissions')) {
         return new Promise((res) => {
           resolveUserA = res;
         });
       }
-      if (url.includes('/users/users/u_b/permissions')) {
+      if (url.includes('/users/u_b/permissions')) {
         return new Promise((res) => {
           resolveUserB = res;
         });
@@ -2541,8 +2548,8 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
     });
 
     // Open for User A, then immediately switch to User B before User A resolves
-    win.openUserAccessDrawer('users', { id: 'u_a', email: 'alice@example.com' });
-    win.openUserAccessDrawer('users', { id: 'u_b', email: 'bob@example.com' });
+    win.openUserAccessDrawer({ id: 'u_a', email: 'alice@example.com' });
+    win.openUserAccessDrawer({ id: 'u_b', email: 'bob@example.com' });
 
     // Resolve User B first, then stale User A later
     resolveUserB({ permissions: ['collection:orders:create'], roleIds: [] });

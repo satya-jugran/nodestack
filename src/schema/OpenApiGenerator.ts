@@ -59,9 +59,9 @@ export class OpenApiGenerator {
     const isScoped = Boolean(options.appName && options.appName !== 'default');
     const apiPrefix = isScoped ? `/api/apps/${options.appName}` : '/api';
 
-    // Filter out internal system tables (prefixed with '_' or system: true, excluding public auth 'users')
+    // Filter out internal system tables (prefixed with '_' or system: true)
     const publicCollections = collections.filter(
-      (col) => !col.name?.startsWith('_') && !(col.system && col.name !== 'users')
+      (col) => !col.name?.startsWith('_') && !col.system
     );
 
     const tags: Array<{ name: string; description: string }> = [];
@@ -99,6 +99,9 @@ export class OpenApiGenerator {
           properties: {
             subject: { type: 'string' },
             email: { type: 'string' },
+            emailVerified: { type: 'string' },
+            name: { type: 'string' },
+            picture: { type: 'string' },
             scopes: { type: 'string' },
             roles: { type: 'string' },
             actor: { type: 'string' },
@@ -130,6 +133,11 @@ export class OpenApiGenerator {
       properties: {
         oidc: { $ref: '#/components/schemas/ExternalOidcConfig' },
         allowSuperAdminBypass: { type: 'boolean', default: true },
+        allowSelfRegistration: { type: 'boolean', default: true },
+        autoLinkVerifiedEmail: { type: 'boolean', default: true },
+        minPasswordLength: { type: 'integer', minimum: 8, maximum: 128, default: 8 },
+        requireVerifiedEmail: { type: 'boolean', default: false },
+        defaultRoleIds: { type: 'array', items: { type: 'string' } },
       },
     };
 
@@ -137,6 +145,9 @@ export class OpenApiGenerator {
       type: 'object',
       properties: {
         authMode: { type: 'string', enum: ['local', 'external_oidc', 'hybrid'], example: 'local' },
+        allowSelfRegistration: { type: 'boolean', default: true },
+        requireVerifiedEmail: { type: 'boolean', default: false },
+        minPasswordLength: { type: 'integer', default: 8 },
         oidc: {
           type: 'object',
           properties: {
@@ -154,7 +165,98 @@ export class OpenApiGenerator {
           required: ['issuer', 'audience'],
         },
       },
-      required: ['authMode'],
+      required: ['authMode', 'allowSelfRegistration', 'requireVerifiedEmail', 'minPasswordLength'],
+    };
+
+    schemas.UserModel = {
+      type: 'object',
+      properties: {
+        id: { type: 'string', readOnly: true, example: 'usr_01J...' },
+        email: { type: 'string', format: 'email', nullable: true, example: 'user@example.com' },
+        displayName: { type: 'string', nullable: true, example: 'Jane Doe' },
+        avatar: { type: 'string', nullable: true },
+        verified: { type: 'boolean', default: false },
+        disabled: { type: 'boolean', default: false },
+        authSource: { type: 'string', enum: ['local', 'oauth2', 'external_oidc'] },
+        metadata: { type: 'object', nullable: true, additionalProperties: true },
+        lastLoginAt: { type: 'string', format: 'date-time', nullable: true },
+        created: { type: 'string', format: 'date-time', readOnly: true },
+        updated: { type: 'string', format: 'date-time', readOnly: true },
+      },
+      required: ['id', 'verified', 'disabled', 'authSource', 'created', 'updated'],
+    };
+
+    schemas.ExpandedUser = {
+      type: 'object',
+      properties: {
+        id: { type: 'string', example: 'usr_01J...' },
+        displayName: { type: 'string', nullable: true },
+        avatar: { type: 'string', nullable: true },
+        verified: { type: 'boolean' },
+        created: { type: 'string', format: 'date-time' },
+        email: { type: 'string', format: 'email', nullable: true, description: 'Included only for admins or self.' },
+      },
+      required: ['id', 'verified', 'created'],
+    };
+
+    schemas.ExternalIdentity = {
+      type: 'object',
+      properties: {
+        id: { type: 'string', example: 'ext_01J...' },
+        userId: { type: 'string', example: 'usr_01J...' },
+        providerType: { type: 'string', enum: ['oauth2', 'external_oidc'] },
+        provider: { type: 'string', example: 'google' },
+        issuer: { type: 'string', nullable: true },
+        subject: { type: 'string' },
+        email: { type: 'string', format: 'email', nullable: true },
+        emailVerified: { type: 'boolean' },
+        lastSeenAt: { type: 'string', format: 'date-time' },
+        created: { type: 'string', format: 'date-time' },
+        updated: { type: 'string', format: 'date-time' },
+      },
+      required: ['id', 'userId', 'providerType', 'provider', 'subject'],
+    };
+
+    schemas.AuthResponse = {
+      type: 'object',
+      properties: {
+        token: { type: 'string', description: 'JWT authentication token' },
+        user: { $ref: '#/components/schemas/UserModel' },
+      },
+      required: ['token', 'user'],
+    };
+
+    schemas.RegisterRequest = {
+      type: 'object',
+      properties: {
+        email: { type: 'string', format: 'email', example: 'user@example.com' },
+        password: { type: 'string', format: 'password', minLength: 8 },
+        displayName: { type: 'string' },
+        avatar: { type: 'string' },
+      },
+      required: ['email', 'password'],
+    };
+
+    schemas.LoginRequest = {
+      type: 'object',
+      properties: {
+        email: { type: 'string', format: 'email', example: 'user@example.com' },
+        identity: { type: 'string', description: 'Alias for email' },
+        password: { type: 'string', format: 'password' },
+      },
+      required: ['password'],
+    };
+
+    schemas.UserListResult = {
+      type: 'object',
+      properties: {
+        page: { type: 'integer', example: 1 },
+        perPage: { type: 'integer', example: 30 },
+        totalItems: { type: 'integer', example: 1 },
+        totalPages: { type: 'integer', example: 1 },
+        items: { type: 'array', items: { $ref: '#/components/schemas/UserModel' } },
+      },
+      required: ['page', 'perPage', 'totalItems', 'totalPages', 'items'],
     };
 
     schemas.AdminModel = {
@@ -347,7 +449,7 @@ export class OpenApiGenerator {
       properties: {
         id: { type: 'string', readOnly: true },
         name: { type: 'string' },
-        type: { type: 'string', enum: ['base', 'auth', 'view'] },
+        type: { type: 'string', enum: ['base', 'view'] },
         system: { type: 'boolean' },
         schema: {
           type: 'array',
@@ -489,7 +591,6 @@ export class OpenApiGenerator {
       const createSchemaName = `${pascal}Create`;
       const updateSchemaName = `${pascal}Update`;
       const listSchemaName = `${pascal}ListResult`;
-      const authResponseSchemaName = `${pascal}AuthResponse`;
 
       tags.push({
         name: col.name,
@@ -515,32 +616,9 @@ export class OpenApiGenerator {
       const viewRequired: string[] = [];
       let hasFileFields = false;
 
-      if (col.type === 'auth') {
-        recordProps.email = { type: 'string', format: 'email', example: 'user@example.com' };
-        recordProps.emailVisibility = { type: 'boolean', default: false };
-        recordProps.verified = { type: 'boolean', readOnly: true, default: false };
-
-        createProps.email = { type: 'string', format: 'email', example: 'user@example.com' };
-        createProps.password = { type: 'string', format: 'password', writeOnly: true, minLength: 8 };
-        createProps.passwordConfirm = { type: 'string', format: 'password', writeOnly: true };
-        createRequired.push('email', 'password');
-
-        updateProps.email = { type: 'string', format: 'email' };
-        updateProps.password = { type: 'string', format: 'password', writeOnly: true, minLength: 8 };
-        updateProps.passwordConfirm = { type: 'string', format: 'password', writeOnly: true };
-        updateProps.emailVisibility = { type: 'boolean' };
-      }
-
       const systemFieldsToSkip = isView
         ? new Set<string>()
         : new Set(['id', 'created', 'updated']);
-      if (col.type === 'auth') {
-        systemFieldsToSkip.add('email');
-        systemFieldsToSkip.add('emailVisibility');
-        systemFieldsToSkip.add('verified');
-        systemFieldsToSkip.add('passwordHash');
-        systemFieldsToSkip.add('tokenKey');
-      }
 
       for (const field of col.schema) {
         if (systemFieldsToSkip.has(field.name)) continue;
@@ -609,17 +687,6 @@ export class OpenApiGenerator {
         },
         required: ['page', 'perPage', 'totalItems', 'totalPages', 'items'],
       };
-
-      if (col.type === 'auth') {
-        schemas[authResponseSchemaName] = {
-          type: 'object',
-          properties: {
-            token: { type: 'string', description: 'JWT authentication token' },
-            record: { $ref: `#/components/schemas/${recordSchemaName}` },
-          },
-          required: ['token', 'record'],
-        };
-      }
 
       // --- Paths for this collection ---
       const recordsPath = `${apiPrefix}/collections/${col.name}/records`;
@@ -945,100 +1012,11 @@ export class OpenApiGenerator {
         },
       };
       }
-
-      // 6. Auth collection login route
-      if (col.type === 'auth') {
-        const authPath = `${apiPrefix}/collections/${col.name}/auth-with-password`;
-        paths[authPath] = paths[authPath] || {};
-        paths[authPath].post = {
-          tags: ['Auth', col.name],
-          summary: `Authenticate ${col.name} record with password`,
-          description: `Authenticates an account in the **${col.name}** collection using email/identity and password. Returns a signed JWT token.`,
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': {
-                schema: { $ref: '#/components/schemas/AuthWithPasswordRequest' },
-              },
-            },
-          },
-          responses: {
-            '200': {
-              description: 'Authentication successful',
-              content: {
-                'application/json': {
-                  schema: { $ref: `#/components/schemas/${authResponseSchemaName}` },
-                },
-              },
-            },
-            '400': {
-              description: 'Invalid credentials or missing fields',
-              content: {
-                'application/json': {
-                  schema: { $ref: '#/components/schemas/ErrorResponse' },
-                },
-              },
-            },
-          },
-        };
-
-        const reqVerPath = `${apiPrefix}/collections/${col.name}/request-verification`;
-        paths[reqVerPath] = {
-          post: {
-            tags: ['Auth', col.name],
-            summary: `Request email verification for ${col.name}`,
-            description: `Generates and sends an email verification token for an account in the **${col.name}** collection.`,
-            requestBody: {
-              required: true,
-              content: {
-                'application/json': {
-                  schema: {
-                    type: 'object',
-                    properties: { email: { type: 'string', format: 'email' } },
-                    required: ['email'],
-                  },
-                },
-              },
-            },
-            responses: {
-              '200': { description: 'Verification email sent successfully' },
-              '400': { description: 'Invalid email' },
-              '404': { description: 'Account not found' },
-              '429': { description: 'Too many requests' },
-            },
-          },
-        };
-
-        const confVerPath = `${apiPrefix}/collections/${col.name}/confirm-verification`;
-        paths[confVerPath] = {
-          post: {
-            tags: ['Auth', col.name],
-            summary: `Confirm email verification for ${col.name}`,
-            description: `Confirms email verification for an account in the **${col.name}** collection using a signed token.`,
-            requestBody: {
-              required: true,
-              content: {
-                'application/json': {
-                  schema: {
-                    type: 'object',
-                    properties: { token: { type: 'string' } },
-                    required: ['token'],
-                  },
-                },
-              },
-            },
-            responses: {
-              '200': { description: 'Email successfully verified' },
-              '400': { description: 'Invalid or expired verification token' },
-              '429': { description: 'Too many requests' },
-            },
-          },
-        };
-      }
     }
 
     // 3. Auth Core Endpoints
-    tags.push({ name: 'Auth', description: 'Admin and user authentication endpoints' });
+    tags.push({ name: 'Auth', description: 'Unified end-user and admin authentication endpoints' });
+    tags.push({ name: 'IAM Users', description: 'Admin IAM user management endpoints' });
 
     paths['/api/admins/has-admins'] = {
       get: {
@@ -1192,12 +1170,12 @@ export class OpenApiGenerator {
     paths[`${apiPrefix}/auth/config`] = {
       get: {
         tags: ['Auth'],
-        summary: 'Get public authentication configuration',
+        summary: 'Get authentication configuration',
         description:
-          'Returns the active authentication mode (`local`, `external_oidc`, or `hybrid`) and safe public OIDC discovery metadata for this application.',
+          'Returns the active authentication mode (`local`, `external_oidc`, or `hybrid`), registration/password policy flags, and safe public OIDC metadata (extended policy fields when called by an Admin).',
         responses: {
           '200': {
-            description: 'Public authentication configuration',
+            description: 'Authentication configuration',
             content: {
               'application/json': {
                 schema: { $ref: '#/components/schemas/PublicAppAuthConfig' },
@@ -1205,6 +1183,385 @@ export class OpenApiGenerator {
             },
           },
         },
+      },
+      put: {
+        tags: ['Auth'],
+        summary: 'Update app auth policy settings (Admin)',
+        description:
+          'Updates registration, email-linking, password length, and default role settings for this application.',
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/AppAuthConfig' },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Updated auth configuration' },
+          '403': { description: 'Admin access required' },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/register`] = {
+      post: {
+        tags: ['Auth'],
+        summary: 'Register a new user account',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/RegisterRequest' },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Registered and authenticated user',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } },
+          },
+          '403': { description: 'Self-registration disabled or external_oidc enforced' },
+          '409': { description: 'Email already registered' },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/login`] = {
+      post: {
+        tags: ['Auth'],
+        summary: 'Authenticate user with email and password',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/LoginRequest' },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Authentication successful',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } },
+          },
+          '400': { description: 'Invalid credentials' },
+          '403': { description: 'Account disabled, unverified, or external_oidc enforced' },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/refresh`] = {
+      post: {
+        tags: ['Auth'],
+        summary: 'Refresh local user JWT token',
+        security: [{ BearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'Refreshed token and user profile',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } },
+          },
+          '401': { description: 'Unauthorized' },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/logout`] = {
+      post: {
+        tags: ['Auth'],
+        summary: 'Logout and revoke current user sessions',
+        security: [{ BearerAuth: [] }],
+        responses: { '204': { description: 'Logged out' }, '401': { description: 'Unauthorized' } },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/me`] = {
+      get: {
+        tags: ['Auth'],
+        summary: 'Get authenticated user profile',
+        security: [{ BearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'Current user profile',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/UserModel' } } },
+          },
+          '401': { description: 'Unauthorized' },
+        },
+      },
+      patch: {
+        tags: ['Auth'],
+        summary: 'Update authenticated user profile',
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  displayName: { type: 'string', nullable: true },
+                  avatar: { type: 'string', nullable: true },
+                  email: { type: 'string', format: 'email' },
+                  password: { type: 'string', format: 'password' },
+                  oldPassword: { type: 'string', format: 'password' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Updated user profile',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/UserModel' } } },
+          },
+          '401': { description: 'Unauthorized' },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/me/identities`] = {
+      get: {
+        tags: ['Auth'],
+        summary: 'List linked external identities for current user',
+        security: [{ BearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'Linked identities',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    items: { type: 'array', items: { $ref: '#/components/schemas/ExternalIdentity' } },
+                    totalItems: { type: 'integer' },
+                  },
+                  required: ['items', 'totalItems'],
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/me/identities/{id}`] = {
+      delete: {
+        tags: ['Auth'],
+        summary: 'Unlink an external identity from current user',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '204': { description: 'Identity unlinked' }, '400': { description: 'Cannot unlink sole sign-in method' } },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/methods`] = {
+      get: {
+        tags: ['Auth'],
+        summary: 'List available authentication methods and OAuth2 providers',
+        responses: { '200': { description: 'Available auth methods and OAuth2 PKCE initiation data' } },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/oauth2`] = {
+      post: {
+        tags: ['Auth'],
+        summary: 'Complete OAuth2 PKCE login and obtain JWT',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  provider: { type: 'string' },
+                  code: { type: 'string' },
+                  codeVerifier: { type: 'string' },
+                  redirectUri: { type: 'string' },
+                  state: { type: 'string' },
+                },
+                required: ['provider', 'code', 'codeVerifier', 'redirectUri', 'state'],
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Authenticated via OAuth2',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } },
+          },
+          '409': { description: 'Account linking required' },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/request-verification`] = {
+      post: {
+        tags: ['Auth'],
+        summary: 'Request email verification for user',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { type: 'object', properties: { email: { type: 'string', format: 'email' } }, required: ['email'] },
+            },
+          },
+        },
+        responses: { '200': { description: 'Verification token generated' } },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/confirm-verification`] = {
+      post: {
+        tags: ['Auth'],
+        summary: 'Confirm user email verification',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { type: 'object', properties: { token: { type: 'string' } }, required: ['token'] },
+            },
+          },
+        },
+        responses: { '200': { description: 'Email verified' } },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/users`] = {
+      get: {
+        tags: ['IAM Users'],
+        summary: 'List IAM users (Admin)',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
+          { name: 'perPage', in: 'query', schema: { type: 'integer', default: 30 } },
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'authSource', in: 'query', schema: { type: 'string', enum: ['local', 'oauth2', 'external_oidc'] } },
+          { name: 'disabled', in: 'query', schema: { type: 'boolean' } },
+          { name: 'verified', in: 'query', schema: { type: 'boolean' } },
+          { name: 'roleId', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Paginated IAM users list',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/UserListResult' } } },
+          },
+        },
+      },
+      post: {
+        tags: ['IAM Users'],
+        summary: 'Create IAM user (Admin)',
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  email: { type: 'string', format: 'email' },
+                  password: { type: 'string', format: 'password' },
+                  displayName: { type: 'string' },
+                  avatar: { type: 'string' },
+                  verified: { type: 'boolean' },
+                  disabled: { type: 'boolean' },
+                  metadata: { type: 'object', additionalProperties: true },
+                  roleIds: { type: 'array', items: { type: 'string' } },
+                  permissions: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['email', 'password'],
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'User created',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/UserModel' } } },
+          },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/users/{id}`] = {
+      get: {
+        tags: ['IAM Users'],
+        summary: 'Get IAM user details (Admin)',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '200': {
+            description: 'IAM user detail with roles, permissions, and identities',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/UserModel' } } },
+          },
+        },
+      },
+      patch: {
+        tags: ['IAM Users'],
+        summary: 'Update IAM user (Admin)',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '200': {
+            description: 'Updated IAM user',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/UserModel' } } },
+          },
+        },
+      },
+      delete: {
+        tags: ['IAM Users'],
+        summary: 'Delete IAM user (Admin)',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '204': { description: 'User deleted' } },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/users/{id}/revoke-sessions`] = {
+      post: {
+        tags: ['IAM Users'],
+        summary: 'Revoke all active sessions for a user (Admin)',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Sessions revoked' } },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/users/{id}/identities`] = {
+      get: {
+        tags: ['IAM Users'],
+        summary: 'List external identities linked to a user (Admin)',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '200': {
+            description: 'Linked identities',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    items: { type: 'array', items: { $ref: '#/components/schemas/ExternalIdentity' } },
+                    totalItems: { type: 'integer' },
+                  },
+                  required: ['items', 'totalItems'],
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    paths[`${apiPrefix}/auth/users/{id}/identities/{identityId}`] = {
+      delete: {
+        tags: ['IAM Users'],
+        summary: 'Unlink an external identity from a user (Admin)',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'identityId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: { '204': { description: 'Identity unlinked' } },
       },
     };
 

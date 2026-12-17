@@ -24,7 +24,7 @@ Building modern web and mobile apps often requires juggling separate database en
 
 NodeStack packages this entire backend architecture into a **single Node.js process**:
 
-- **External OIDC / JWKS Auth & `_identities` (v2.11.0)**: Configure per-application `local`, `external_oidc`, or `hybrid` authentication with stateless RFC 9068 JWT verification (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) and RFC 7662 token introspection, auto-provisioned `_identities` mapping (`@request.auth.identityId`) for native `relation`/`?expand=` support, exact membership rule operators (`?=` / `?!`), and a unified Admin UI **Authentication** console.
+- **Unified IAM Users (`_users`) & External OIDC / JWKS Auth**: Built-in IAM principal directory (`_users` + `_identities`, `usr_<ULID>` IDs) unifying Local email/password, OAuth2 PKCE, and per-application External OIDC / JWKS authentication (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) & RFC 7662 token introspection, native `relation -> _users` + safe `?expand=`, guarded SQL View joins, and a unified Admin UI **IAM** console.
 - **Zero-Config Global Default & Unified `.nodestack/` (v2.10.0)**: Run `npx @nodestackapp/server` out of the box using `~/.nodestack/data`, or isolate any project under `./.nodestack/` (`config.json`, `.gitignore`, and `data/`) with `nodestack init`.
 - **Observability Logging Platform (v2.9.0)**: Structured multi-category logging (`http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with cross-request trace context propagation, hot/archive retention policies, duration comparison filters, batch ingestion, live SSE tailing, `client.logs` SDK support, and a dedicated Admin UI **Logs Explorer**.
 - **Project Configuration & Modular CLI (v2.9.0)**: Declarative `.nodestack/config.json` project setup via `nodestack init` and `nodestack config` (`show`, `get`, `set`, `unset`, `path`) backed by a modularized CLI command architecture.
@@ -36,7 +36,7 @@ NodeStack packages this entire backend architecture into a **single Node.js proc
 - **Hardened Plugin Sandboxing (PoLP) (v2.6.0)**: Principle of Least Privilege plugin DI containers, safe service token allowlists, tenant configuration isolation, and fault-tolerant EventBus error boundaries.
 - **Multi-Database Support**: Native engine support for **PostgreSQL**, **Microsoft SQL Server**, and embedded **SQLite**, with zero-downtime live migrations, dynamic driver switching, per-schema storage tracking, and dual sync/async queue execution.
 - **Embedded SQLite with Zero Native Compilation**: Powered directly by Node.js (`node:sqlite`). No Python, C++ compilers, or external database daemon installations required.
-- **Multi-Application Platform**: Host multiple completely isolated application tenants within a single process—with separate database schemas, file storage directories, auth collections, and realtime SSE buses.
+- **Multi-Application Platform**: Host multiple completely isolated application tenants within a single process—with separate database schemas, file storage directories, IAM user directories, and realtime SSE buses.
 - **Instant REST CRUD & Server-Sent Events (SSE)**: Immediately exposes JSON endpoints and realtime change event streams for every collection.
 - **Embedded Web Admin Dashboard**: A responsive dashboard served directly from `http://localhost:8090/_/` without needing an external web server.
 - **Application Snapshots & Checkpoints**: Atomic transactional state checkpoints, non-destructive rollbacks, and live schema drift detection.
@@ -47,7 +47,7 @@ NodeStack packages this entire backend architecture into a **single Node.js proc
 - **NodeStack Queues Subsystem**: Transactional message queuing with atomic claiming, configurable retries, Dead-Letter Queues (DLQ), strict partition FIFO ordering, serverless function binding, and dual Sync/Async queue engines.
 - **Outbound Webhooks Subsystem**: Trigger-based HTTP dispatch with HMAC-SHA256 signature verification and automated retries.
 - **Immutable Audit Logging**: Field-level `{ old, new }` diff computation, actor attribution, sensitive field masking, and visual record timeline.
-- **Built-in Authentication & File Storage**: JWT tokens, bcrypt password hashing, auth collections (`users`), and multipart file uploads with MIME validation.
+- **Built-in Authentication & File Storage**: JWT tokens, bcrypt password hashing, unified IAM users (`_users`), and multipart file uploads with MIME validation.
 - **End-to-End TypeScript Type Safety**: One-command type generation (`nodestack typegen`) and live HTTP type exports (`GET /_/types.d.ts`).
 - **Interactive OpenAPI 3.0 Documentation**: Live Scalar and Swagger UI API documentation and dynamic spec generation at `/_/docs`.
 - **First-Party Client SDK (`nodestack-client`)**: Lightweight (`< 10KB`), zero-dependency TypeScript/JavaScript client for web, mobile, React, Next.js, Bun, and Node.js.

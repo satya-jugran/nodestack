@@ -4,6 +4,9 @@ export type AppEnvironment = 'development' | 'production';
 export interface ExternalOidcClaimsConfig {
   subject?: string;
   email?: string;
+  emailVerified?: string;
+  name?: string;
+  picture?: string;
   scopes?: string;
   actor?: string;
 }
@@ -48,15 +51,34 @@ export interface AppAuthConfig {
   oidc?: ExternalOidcConfig;
   /** In 'external_oidc' mode, whether host super-admin JWTs can still administer this app (default: true) */
   allowSuperAdminBypass?: boolean;
+  /** Whether end users can self-register via POST /api/auth/register in local/hybrid mode (default: true) */
+  allowSelfRegistration?: boolean;
+  /** Auto-link verified external OIDC/OAuth2 emails to verified _users accounts (default: true) */
+  autoLinkVerifiedEmail?: boolean;
+  /** Minimum password length for local users (default: 8, range: 8..128) */
+  minPasswordLength?: number;
+  /** Require verified email before local password login (default: false) */
+  requireVerifiedEmail?: boolean;
+  /** Optional local role IDs automatically assigned upon self-registration */
+  defaultRoleIds?: string[];
 }
 
 export interface PublicAppAuthConfig {
   authMode: AppAuthMode;
+  allowSelfRegistration: boolean;
+  minPasswordLength: number;
+  requireVerifiedEmail: boolean;
   oidc?: {
     issuer: string;
     audience: string | string[];
     profileCollection?: string;
   };
+}
+
+export interface AdminAppAuthConfig extends PublicAppAuthConfig {
+  autoLinkVerifiedEmail: boolean;
+  defaultRoleIds: string[];
+  allowSuperAdminBypass: boolean;
 }
 
 export const REDACTED_SECRET = '[REDACTED]';
@@ -82,17 +104,42 @@ export function redactAppModel(app: AppModel): AppModel {
 
 export function getPublicAppAuthConfig(app: Pick<AppModel, 'authMode' | 'authConfig'>): PublicAppAuthConfig {
   const authMode: AppAuthMode = app.authMode || 'local';
-  const oidc = app.authConfig?.oidc;
+  const cfg = app.authConfig || {};
+  const allowSelfRegistration =
+    authMode === 'external_oidc' ? false : cfg.allowSelfRegistration !== false;
+  const minPasswordLength =
+    typeof cfg.minPasswordLength === 'number' && Number.isFinite(cfg.minPasswordLength)
+      ? Math.max(8, Math.min(128, Math.floor(cfg.minPasswordLength)))
+      : 8;
+  const requireVerifiedEmail = Boolean(cfg.requireVerifiedEmail);
+  const oidc = cfg.oidc;
+  const base: PublicAppAuthConfig = {
+    authMode,
+    allowSelfRegistration,
+    minPasswordLength,
+    requireVerifiedEmail,
+  };
   if (!oidc) {
-    return { authMode };
+    return base;
   }
   return {
-    authMode,
+    ...base,
     oidc: {
       issuer: oidc.issuer,
       audience: oidc.audience,
       ...(oidc.profileCollection ? { profileCollection: oidc.profileCollection } : {}),
     },
+  };
+}
+
+export function getAdminAppAuthConfig(app: Pick<AppModel, 'authMode' | 'authConfig'>): AdminAppAuthConfig {
+  const pub = getPublicAppAuthConfig(app);
+  const cfg = app.authConfig || {};
+  return {
+    ...pub,
+    autoLinkVerifiedEmail: cfg.autoLinkVerifiedEmail !== false,
+    defaultRoleIds: Array.isArray(cfg.defaultRoleIds) ? [...cfg.defaultRoleIds] : [],
+    allowSuperAdminBypass: cfg.allowSuperAdminBypass !== false,
   };
 }
 

@@ -117,19 +117,37 @@ export {
   COMMON_AUTH_FIELDS,
 } from './rules/RuleBuilder';
 
-// Auth, API Keys & OAuth2
-export { AuthService, AuthClaims, AuthResult, OAuthAuthResult } from './auth/AuthService';
+// Auth, Users, Identities, API Keys & OAuth2
+export { AuthService, AuthClaims, AuthResult, UserAuthResult, OAuthAuthResult } from './auth/AuthService';
+export {
+  UserService,
+  SYSTEM_USERS_COLLECTION,
+  SYSTEM_USERS_COLLECTION_ID,
+  UserAuthSource,
+  RawUserRow,
+  UserIdentitySummary,
+  ExpandedUserDto,
+  SelfUserDto,
+  AdminUserDto,
+  UserAuthSnapshot,
+  ListUsersOptions,
+  ListUsersResult,
+  CreateUserDto,
+  UpdateUserDto,
+} from './auth/UserService';
+export {
+  IdentityService,
+  IdentityProviderType,
+  ResolveIdentityInput,
+  ResolvedIdentityResult,
+} from './auth/IdentityService';
+export { COMMON_WEAK_PASSWORDS, validatePasswordStrength } from './auth/passwordPolicy';
 export {
   ExternalOidcVerifier,
   ExternalOidcVerifierOptions,
   DEFAULT_ALLOWED_OIDC_ALGORITHMS,
   peekUnverifiedJwt,
 } from './auth/ExternalOidcVerifier';
-export {
-  ExternalIdentityService,
-  EXTERNAL_IDENTITIES_COLLECTION,
-  ExternalIdentityRecord,
-} from './auth/ExternalIdentityService';
 export {
   AuthorizationService,
 } from './authz/AuthorizationService';

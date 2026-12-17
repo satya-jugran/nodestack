@@ -96,29 +96,35 @@ describe('Starter Templates / Recipes Tests', () => {
       expect(app.templates.get('unknown_template')).toBeUndefined();
     });
 
-    it('should dynamically derive category/product access policies from STORE_MANAGER_EMAIL', () => {
-      const originalEnv = process.env.STORE_MANAGER_EMAIL;
-      try {
-        process.env.STORE_MANAGER_EMAIL = 'custom.admin@mystore.io';
-        const ecom = app.templates.get('ecommerce')!;
-        const catRule = ecom.access
-          ?.find((a) => a.resourceType === 'collection' && a.resourceName === 'categories')
-          ?.rules.find((r) => r.subject === 'authenticated');
-        const prodRule = ecom.access
-          ?.find((a) => a.resourceType === 'collection' && a.resourceName === 'products')
-          ?.rules.find((r) => r.subject === 'authenticated');
+    it('should define Unified IAM Store Manager & Shopper roles and permissioned category/product access policies', () => {
+      const ecom = app.templates.get('ecommerce')!;
+      const roleNames = (ecom.roles || []).map((r) => r.name);
+      expect(roleNames).toContain('Store Manager');
+      expect(roleNames).toContain('Shopper');
 
-        expect(catRule?.condition).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(catRule?.actions).toEqual(['create', 'update', 'delete']);
-        expect(prodRule?.condition).toBe('@request.auth.email = "custom.admin@mystore.io"');
-        expect(prodRule?.actions).toEqual(['create', 'update', 'delete']);
-      } finally {
-        if (originalEnv === undefined) {
-          delete process.env.STORE_MANAGER_EMAIL;
-        } else {
-          process.env.STORE_MANAGER_EMAIL = originalEnv;
-        }
-      }
+      const managerRole = ecom.roles?.find((r) => r.name === 'Store Manager');
+      expect(managerRole?.permissions).toEqual(
+        expect.arrayContaining([
+          'collection:categories:create',
+          'collection:categories:update',
+          'collection:categories:delete',
+          'collection:products:create',
+          'collection:products:update',
+          'collection:products:delete',
+        ]),
+      );
+
+      const catRule = ecom.access
+        ?.find((a) => a.resourceType === 'collection' && a.resourceName === 'categories')
+        ?.rules.find((r) => r.subject === 'permissioned');
+      const prodRule = ecom.access
+        ?.find((a) => a.resourceType === 'collection' && a.resourceName === 'products')
+        ?.rules.find((r) => r.subject === 'permissioned');
+
+      expect(catRule?.actions).toEqual(['create', 'update', 'delete']);
+      expect(catRule?.rowScope).toBe('all');
+      expect(prodRule?.actions).toEqual(['create', 'update', 'delete']);
+      expect(prodRule?.rowScope).toBe('all');
     });
   });
 

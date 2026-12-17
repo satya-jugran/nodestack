@@ -122,7 +122,7 @@ export class ViewQueryValidator {
 
     // Check FROM / JOIN / APPLY table references (including schema/catalog-qualified names and comma-joins)
     const cleanViewName = viewName ? viewName.trim().toLowerCase() : undefined;
-    const authNames = new Set<string>(['users']);
+    const authNames = new Set<string>(['_users']);
     if (authCollections) {
       for (const a of authCollections) {
         if (a) authNames.add(a.trim().toLowerCase());

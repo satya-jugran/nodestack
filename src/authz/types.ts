@@ -167,8 +167,7 @@ export interface UpdateLocalRoleDto {
 }
 
 export interface UserAccessDetail {
-  collection: string;
-  recordId: string;
+  userId: string;
   roleIds: string[];
   roles: LocalRoleModel[];
   permissions: string[];
@@ -180,8 +179,6 @@ export interface SimulateAccessInput {
   scopes?: string[];
   apiKeyId?: string;
   userId?: string;
-  userCollection?: string;
-  identityId?: string;
   email?: string;
   resourceType: PolicyResourceType;
   resourceName: string;

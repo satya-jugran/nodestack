@@ -212,13 +212,15 @@ async function parseUrlAndNavigate(initial = false) {
   } else if (root === 'auth') {
     if (typeof authState !== 'undefined') {
       authState.subTab =
-        parts[1] === 'api-keys'
-          ? 'api-keys'
-          : parts[1] === 'policies'
-            ? 'policies'
-            : parts[1] === 'roles'
-              ? 'roles'
-              : 'identity';
+        parts[1] === 'users'
+          ? 'users'
+          : parts[1] === 'api-keys'
+            ? 'api-keys'
+            : parts[1] === 'policies'
+              ? 'policies'
+              : parts[1] === 'roles'
+                ? 'roles'
+                : 'identity';
     }
     await selectNav('auth', false);
   } else if (root === 'api-keys') {
@@ -264,6 +266,8 @@ function initRouter() {
     if (typeof closeQueueDrawer === 'function') closeQueueDrawer();
     if (typeof closeApiKeyDrawer === 'function') closeApiKeyDrawer();
     if (typeof closeApiKeySecretModal === 'function') closeApiKeySecretModal();
+    if (typeof closeIamUserDrawer === 'function') closeIamUserDrawer();
+    if (typeof closeUserAccessDrawer === 'function') closeUserAccessDrawer();
     if (typeof closeCommandPalette === 'function') closeCommandPalette();
     if (typeof closeScheduleDrawer === 'function') closeScheduleDrawer();
 
@@ -359,6 +363,8 @@ async function selectNav(nav, pushState = true) {
     if (typeof closeQueueDrawer === 'function') closeQueueDrawer();
     if (typeof closeApiKeyDrawer === 'function') closeApiKeyDrawer();
     if (typeof closeApiKeySecretModal === 'function') closeApiKeySecretModal();
+    if (typeof closeIamUserDrawer === 'function') closeIamUserDrawer();
+    if (typeof closeUserAccessDrawer === 'function') closeUserAccessDrawer();
     if (typeof closeCommandPalette === 'function') closeCommandPalette();
     if (typeof closeScheduleDrawer === 'function') closeScheduleDrawer();
   }
@@ -511,12 +517,21 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('view-title').style.display = 'none';
     document.getElementById('view-actions').innerHTML = '';
     if (typeof renderAuthView === 'function') renderAuthView();
-    if (typeof authState !== 'undefined' && authState.subTab === 'api-keys' && typeof loadApiKeys === 'function') {
+    if (typeof authState !== 'undefined' && authState.subTab === 'users' && typeof loadIamUsers === 'function') {
+      loadIamUsers();
+    } else if (typeof authState !== 'undefined' && authState.subTab === 'api-keys' && typeof loadApiKeys === 'function') {
       loadApiKeys();
     } else if (typeof authState !== 'undefined' && authState.subTab === 'policies' && typeof loadPolicies === 'function') {
       loadPolicies();
     } else if (typeof authState !== 'undefined' && authState.subTab === 'roles' && typeof loadRoles === 'function') {
       loadRoles();
+    } else if (typeof authState !== 'undefined' && authState.subTab === 'identity') {
+      if ((state.activeApp?.authMode || 'local') !== 'external_oidc' && typeof loadRoles === 'function') {
+        loadRoles();
+      }
+      if (typeof loadIamUsers === 'function' && (typeof iamUsersState === 'undefined' || !iamUsersState.loaded)) {
+        loadIamUsers({ silent: true });
+      }
     }
   } else if (nav === 'snapshots') {
     state.activeCollection = null;
@@ -606,13 +621,15 @@ async function selectNav(nav, pushState = true) {
     } else if (nav === 'auth') {
       const subTab = typeof authState !== 'undefined' ? authState.subTab : 'identity';
       updateUrl(
-        subTab === 'api-keys'
-          ? '/_/auth/api-keys'
-          : subTab === 'policies'
-            ? '/_/auth/policies'
-            : subTab === 'roles'
-              ? '/_/auth/roles'
-              : '/_/auth'
+        subTab === 'users'
+          ? '/_/auth/users'
+          : subTab === 'api-keys'
+            ? '/_/auth/api-keys'
+            : subTab === 'policies'
+              ? '/_/auth/policies'
+              : subTab === 'roles'
+                ? '/_/auth/roles'
+                : '/_/auth'
       );
     } else if (nav === 'snapshots') {
       updateUrl('/_/snapshots');
@@ -678,6 +695,12 @@ window.addEventListener('keydown', (e) => {
       }
       if (typeof closeApiKeyDrawer === 'function') {
         closeApiKeyDrawer();
+      }
+      if (typeof closeIamUserDrawer === 'function') {
+        closeIamUserDrawer();
+      }
+      if (typeof closeUserAccessDrawer === 'function') {
+        closeUserAccessDrawer();
       }
       return;
     }

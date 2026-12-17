@@ -908,7 +908,7 @@ export class FlowService {
         isApiKey: Boolean(actor.isApiKey),
         scopes: Array.isArray(actor.scopes) ? actor.scopes : undefined,
         role: actor.role,
-        collection: actor.collection,
+        principalType: actor.principalType || (actor.isApiKey ? 'api_key' : actor.isAdmin && !actor.elevatedByPolicy ? 'admin' : 'user'),
       };
     } else if (typeof actor === 'string') {
       authContext = { id: actor };

@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as bcrypt from 'bcryptjs';
 import { NodeStack } from '../src/NodeStack';
 import { FakerEngine } from '../src/records/FakerEngine';
 import { NodeStackClient } from '../packages/client/src/Client';
@@ -30,13 +29,14 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
     const authRes = await app.auth.authenticateAdmin('admin@nodestack.io', 'supersecret123');
     adminToken = authRes.token;
 
-    // 1. Create 'authors' auth collection
+    // 1. Create 'authors' base collection with email, avatar, and bio
     app.schema.createCollection({
       name: 'authors',
-      type: 'auth',
+      type: 'base',
       rlsEnabled: true,
       schema: [
         { id: 'f_name', name: 'name', type: 'text', required: true },
+        { id: 'f_email', name: 'email', type: 'email', required: true },
         { id: 'f_avatar', name: 'avatar', type: 'file' },
         { id: 'f_bio', name: 'bio', type: 'text' },
       ],
@@ -193,15 +193,13 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
       expect(['draft', 'published', 'archived']).toContain(firstArticle.status);
       expect(Array.isArray(firstArticle.tags) || typeof firstArticle.tags === 'object').toBe(true);
 
-      // Verify authors collection was automatically seeded
+      // Verify authors collection was automatically seeded with realistic names & emails
       const authorsList = await app.records.getList('authors', { perPage: 50 });
       expect(authorsList.totalItems).toBeGreaterThanOrEqual(3);
 
-      // Verify authors have valid emails and bcrypt hashed passwords
       const rawAuthor = await app.db.get<any>('SELECT * FROM authors LIMIT 1');
+      expect(rawAuthor.name).toBeTruthy();
       expect(rawAuthor.email).toContain('@');
-      expect(rawAuthor.passwordHash).toBeTruthy();
-      expect(bcrypt.compareSync('NodeStack2026!', rawAuthor.passwordHash)).toBe(true);
     });
 
     it('should store file attachments for file fields in the storage directory', async () => {
@@ -226,22 +224,22 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
       expect(fileBuf.subarray(1, 4).toString('ascii')).toBe('PNG');
     });
 
-    it('should generate auth collection mock records with unique emails and verified flags', async () => {
+    it('should generate base collection mock records with valid emails and reject system _users mock generation', async () => {
       const result = await app.mockData.generate('authors', {
         count: 5,
         downloadFiles: false,
       });
 
       expect(result.count).toBe(5);
-      const emails = result.records.map((r) => r.email);
-      const uniqueEmails = new Set(emails);
-      expect(uniqueEmails.size).toBe(5);
-
       for (const author of result.records) {
-        expect(author.verified).toBe(true);
-        expect(author.emailVisibility).toBe(true);
-        expect(author.passwordHash).toBeUndefined(); // Sanitized from output
+        expect(author.name).toBeTruthy();
+        expect(author.email).toContain('@');
       }
+
+      // System _users collection cannot be seeded via generic MockDataService
+      await expect(app.mockData.generate('_users', { count: 3 })).rejects.toThrow(
+        /not allowed for system collection/i
+      );
     });
 
     it('should respect restricted mimeTypes on file fields (e.g. image/png only)', async () => {
@@ -287,7 +285,6 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
       // Create a test record with a mock avatar name that has not been written to disk yet
       const author = await app.records.create('authors', {
         email: 'heal.test@nodestack.io',
-        password: 'Password123!',
         name: 'Healing Test User',
         avatar: 'avatar_rec_r_710546350eb4_avatar_9.svg',
       });
@@ -307,7 +304,6 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
     it('should reject undeclared missing filenames with 404 and NOT write files to disk', async () => {
       const author = await app.records.create('authors', {
         email: 'attacker.test@nodestack.io',
-        password: 'Password123!',
         name: 'Attacker Test User',
         avatar: 'avatar_legit.svg',
       });

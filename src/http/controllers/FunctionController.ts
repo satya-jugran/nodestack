@@ -207,7 +207,7 @@ export class FunctionController extends BaseController {
         ...rest,
         id: auth.id,
         email: auth.email,
-        collection: auth.collection,
+        principalType: auth.principalType || (auth.isApiKey ? 'api_key' : auth.isAdmin && !auth.elevatedByPolicy ? 'admin' : 'user'),
         role: auth.isAdmin ? 'admin' : (auth.isApiKey ? 'apiKey' : (auth.role || 'user')),
       };
     }

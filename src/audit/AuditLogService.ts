@@ -167,7 +167,15 @@ export class AuditLogService {
       const authObj = ctx.auth as any;
       const authId = authObj?.id || null;
       const authEmail = authObj?.email || null;
-      const authCollection = authObj?.collection || null;
+      const authCollection =
+        authObj?.collection ||
+        (authObj?.isApiKey
+          ? '_api_keys'
+          : authObj?.isAdmin && !authObj?.elevatedByPolicy
+            ? '_admins'
+            : authObj
+              ? '_users'
+              : null);
       const actorId = authObj?.actor?.sub ?? null;
       const authProvider =
         authObj?.authProvider ?? (authObj?.isApiKey ? 'api_key' : authObj ? 'local' : null);

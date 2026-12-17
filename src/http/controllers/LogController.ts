@@ -351,7 +351,7 @@ export class LogController extends BaseController {
           appName,
           ip: reqIp || undefined,
           authId: auth?.id,
-          authCollection: auth?.collection,
+          authCollection: auth?.isApiKey ? '_api_keys' : auth?.isAdmin && !auth?.elevatedByPolicy ? '_admins' : auth ? '_users' : undefined,
           userAgent,
           data: item.metadata !== undefined ? item.metadata : item.data,
           created: typeof item.timestamp === 'string' && !Number.isNaN(Date.parse(item.timestamp))

@@ -25,37 +25,37 @@ describe('E-Commerce SQL View Collections', () => {
     });
 
     await server.start(port);
-    await server.apps.ensureDemoAppInitialized(true);
+    await server.apps.ensureDemoAppInitialized({ overwrite: true });
 
-    const shopperLoginRes = await fetch(`http://127.0.0.1:${port}/api/collections/users/auth-with-password`, {
+    const shopperLoginRes = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-NodeStack-App': 'ecommerce-demo',
       },
       body: JSON.stringify({
-        identity: 'alex.vance@nodestack.dev',
+        email: 'alex.vance@nodestack.dev',
         password: 'DemoPassword123!',
       }),
     });
     const shopperLogin = await shopperLoginRes.json();
     shopperToken = shopperLogin.token;
-    shopperId = shopperLogin.record.id;
+    shopperId = shopperLogin.user.id;
 
-    const managerLoginRes = await fetch(`http://127.0.0.1:${port}/api/collections/users/auth-with-password`, {
+    const managerLoginRes = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-NodeStack-App': 'ecommerce-demo',
       },
       body: JSON.stringify({
-        identity: getStoreManagerEmail(),
+        email: getStoreManagerEmail(),
         password: process.env.STORE_MANAGER_PASSWORD || 'StoreManagerSecret2026!',
       }),
     });
     const managerLogin = await managerLoginRes.json();
     managerToken = managerLogin.token;
-  });
+  }, 30000);
 
   afterAll(async () => {
     if (server) {
@@ -137,15 +137,17 @@ describe('E-Commerce SQL View Collections', () => {
   it('prevents multi-table CTE join row multiplication and reflects live mutations immediately', async () => {
     const scope = server.apps.get('ecommerce-demo');
 
-    // Create a second user so cartShoppersCount and favoriteCount can both be >= 2 on prod_01
-    const secondUser = await scope.records.create('users', {
-      id: 'usr_view_tester_2',
-      email: 'view.tester2@nodestack.dev',
-      password: 'Password123!',
-      emailVisibility: false,
-      verified: true,
-      name: 'Tester Two',
-    }, { isAdmin: true });
+    // Create a second user in _users so cartShoppersCount and favoriteCount can both be >= 2 on prod_01
+    const secondUser = await scope.users.createUser(
+      {
+        id: 'usr_view_tester_2',
+        email: 'view.tester2@nodestack.dev',
+        password: 'Password123!',
+        verified: true,
+        displayName: 'Tester Two',
+      },
+      { isAdmin: true }
+    );
 
     // Add 2 favorites, 2 cart items (2 shoppers, total 5 units), 1 new unverified review, and 1 new order
     const fav1 = await scope.records.create('favorites', { user: shopperId, product: 'prod_01' }, { isAdmin: true });
@@ -209,7 +211,7 @@ describe('E-Commerce SQL View Collections', () => {
     await scope.records.delete('cart_items', cart2.id, { isAdmin: true });
     await scope.records.delete('reviews', revNew.id, { isAdmin: true });
     await scope.records.delete('orders', ordNew.id, { isAdmin: true });
-    await scope.records.delete('users', secondUser.id, { isAdmin: true });
+    await scope.users.deleteUser(secondUser.id);
   });
 
   it('enforces access rules, read-only 405, and prevents PII leakage', async () => {
@@ -301,7 +303,7 @@ describe('E-Commerce SQL View Collections', () => {
       for (const dialect of ['sqlite', 'postgres', 'mssql'] as const) {
         const sql = viewQueries[dialect]!;
         expect(sql).toBeTruthy();
-        expect(() => ViewQueryValidator.validate(sql, dialect, viewName, new Set(['users']))).not.toThrow();
+        expect(() => ViewQueryValidator.validate(sql, dialect, viewName, new Set(['_users']))).not.toThrow();
 
         const preview = await scope.schema.previewViewQuery({
           name: viewName,

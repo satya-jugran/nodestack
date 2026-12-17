@@ -181,7 +181,20 @@ export class SchemaService {
 
       const id = (dto.id && String(dto.id).trim()) || generateId('col');
       const now = new Date().toISOString();
-      const type = dto.type || 'base';
+      const rawType = dto.type || 'base';
+      if ((rawType as string) === 'auth') {
+        throw new AppError(
+          "Collection type 'auth' has been removed. Users are managed via the unified IAM '_users' system table and /api/auth/* endpoints.",
+          400
+        );
+      }
+      if (rawType !== 'base' && rawType !== 'view') {
+        throw new AppError(
+          `Invalid collection type '${String(rawType)}'. Supported types are 'base' and 'view'.`,
+          400
+        );
+      }
+      const type = rawType;
       const indexes = dto.indexes || [];
       const options = dto.options || {};
 
@@ -190,7 +203,7 @@ export class SchemaService {
           throw new AppError('View collections cannot define physical indexes', 400);
         }
       } else if (dto.schema && Array.isArray(dto.schema)) {
-        this.validateSchemaFields(dto.schema, type);
+        this.validateSchemaFields(dto.schema);
       }
 
       const schema = (dto.schema || []).map((f) => ({
@@ -257,7 +270,7 @@ export class SchemaService {
           }) as SchemaField[];
         } else {
           // 1. Create SQL table
-          this.createSqlTable(cleanName, type, schema);
+          this.createSqlTable(cleanName, schema);
         }
 
         // 2. Insert into _collections
@@ -326,7 +339,7 @@ export class SchemaService {
           });
         } else {
           // 1. Create SQL table
-          await this.createSqlTable(cleanName, type, schema);
+          await this.createSqlTable(cleanName, schema);
         }
 
         // 2. Insert into _collections
@@ -558,7 +571,7 @@ export class SchemaService {
           }
 
           if (dto.schema) {
-            this.validateSchemaFields(dto.schema, current.type);
+            this.validateSchemaFields(dto.schema);
             this.syncTableColumns(targetName, current.schema, newSchema);
           }
         }
@@ -646,7 +659,7 @@ export class SchemaService {
 
       let newSchema = dto.schema !== undefined ? dto.schema : current.schema;
       if (dto.schema && current.type !== 'view') {
-        this.validateSchemaFields(dto.schema, current.type);
+        this.validateSchemaFields(dto.schema);
       }
 
       const rlsEnabled = dto.rlsEnabled !== undefined ? Boolean(dto.rlsEnabled) : current.rlsEnabled;
@@ -1090,14 +1103,8 @@ export class SchemaService {
     });
   }
 
-  private getAuthCollectionNames(collections: CollectionModel[]): Set<string> {
-    const authCols = new Set<string>(['users']);
-    for (const c of collections || []) {
-      if (c.type === 'auth' && c.name) {
-        authCols.add(c.name.toLowerCase());
-      }
-    }
-    return authCols;
+  private getAuthCollectionNames(_collections?: CollectionModel[]): Set<string> {
+    return new Set<string>(['_users']);
   }
 
   private validateViewQueriesForOptions(
@@ -1123,16 +1130,9 @@ export class SchemaService {
     return validatedActive;
   }
 
-  private validateSchemaFields(schema: SchemaField[], type?: string): void {
+  private validateSchemaFields(schema: SchemaField[]): void {
     const names = new Set<string>();
     const reservedNames = new Set(['id', 'created', 'updated']);
-    if (type === 'auth') {
-      reservedNames.add('email');
-      reservedNames.add('emailvisibility');
-      reservedNames.add('verified');
-      reservedNames.add('passwordhash');
-      reservedNames.add('tokenkey');
-    }
 
     for (const f of schema) {
       const clean = f.name?.trim().toLowerCase();
@@ -1303,23 +1303,12 @@ export class SchemaService {
     await this.db.exec(dialect.createViewSql(targetName, selectSql));
   }
 
-  private createSqlTable(name: string, type: string, schema: SchemaField[]): any {
+  private createSqlTable(name: string, schema: SchemaField[]): any {
     const dialect = this.db.dialect;
     const pkType = dialect.mapFieldType('text', { isPrimaryKey: true });
-    const txtType = dialect.mapFieldType('text');
-    const boolType = dialect.mapFieldType('bool');
     const dateType = dialect.mapFieldType('date');
 
     const columns: string[] = [`${dialect.quoteIdentifier('id')} ${pkType} PRIMARY KEY`];
-
-    if (type === 'auth') {
-      const emailType = dialect.mapFieldType('email', { isUnique: true });
-      columns.push(`${dialect.quoteIdentifier('email')} ${emailType} UNIQUE NOT NULL`);
-      columns.push(`${dialect.quoteIdentifier('emailVisibility')} ${boolType} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`);
-      columns.push(`${dialect.quoteIdentifier('verified')} ${boolType} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`);
-      columns.push(`${dialect.quoteIdentifier('passwordHash')} ${txtType} NOT NULL`);
-      columns.push(`${dialect.quoteIdentifier('tokenKey')} ${txtType} NOT NULL`);
-    }
 
     for (const field of schema) {
       const colDef = this.fieldToColumnDef(field);

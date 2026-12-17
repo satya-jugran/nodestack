@@ -17,7 +17,7 @@ export class LogicalSnapshotDriver implements ISnapshotDriver {
     };
 
     for (const col of collections) {
-      if (col.type === 'view') continue;
+      if (col.type === 'view' || col.name === '_users') continue;
       try {
         const rows = await this.db.all<any>(`SELECT * FROM ${this.db.dialect.quoteIdentifier(col.name)}`);
         dump[col.name] = rows;
@@ -29,11 +29,16 @@ export class LogicalSnapshotDriver implements ISnapshotDriver {
     // Capture standard system tables
     const systemTables = [
       '_admins',
+      '_users',
+      '_identities',
       '_params',
       '_webhooks',
       '_webhook_deliveries',
-      '_external_auths',
       '_api_keys',
+      '_resource_access',
+      '_roles',
+      '_user_roles',
+      '_user_permissions',
       '_audit_logs',
       '_logs',
       '_functions',
@@ -79,6 +84,9 @@ export class LogicalSnapshotDriver implements ISnapshotDriver {
           viewCols.push(col);
           continue;
         }
+        if (col.name === '_users') {
+          continue;
+        }
         try {
           await DatabaseMigrationService.ensurePhysicalCollectionTable(col, driver);
           await DatabaseMigrationService.ensureCollectionIndexes(col, driver);
@@ -91,12 +99,7 @@ export class LogicalSnapshotDriver implements ISnapshotDriver {
     const viewNames = new Set(viewCols.map((v: any) => v.name));
 
     // 2. Clear and restore tables and views inside a single transaction
-    const authColNames = new Set<string>(['users']);
-    if (Array.isArray(data._collections)) {
-      for (const c of data._collections) {
-        if (c.type === 'auth' && c.name) authColNames.add(String(c.name).toLowerCase());
-      }
-    }
+    const authColNames = new Set<string>(['_users']);
 
     await driver.transaction(async (tx) => {
       const dialect = tx.dialect || this.db.dialect;

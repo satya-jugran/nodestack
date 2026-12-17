@@ -113,10 +113,12 @@ export class SqliteDialect implements ISqlDialect {
     indexName: string,
     tableName: string,
     columnsSql: string,
-    isUnique = false
+    isUnique = false,
+    whereClause?: string
   ): string {
     const unique = isUnique ? 'UNIQUE ' : '';
-    return `CREATE ${unique}INDEX IF NOT EXISTS ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${columnsSql})`;
+    const whereSql = whereClause && whereClause.trim() ? ` WHERE ${whereClause.trim()}` : '';
+    return `CREATE ${unique}INDEX IF NOT EXISTS ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${columnsSql})${whereSql}`;
   }
 
   public dropTableIfExists(table: string, _cascade?: boolean): string {

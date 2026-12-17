@@ -5,18 +5,22 @@ import * as path from 'path';
 import { NodeStack } from '../src/NodeStack';
 import { RecordSanitizer } from '../src/records/RecordSanitizer';
 import { CollectionModel } from '../src/schema/models/Collection';
+import { SYSTEM_USERS_COLLECTION, SYSTEM_USERS_COLLECTION_ID } from '../src/auth/UserService';
 
 describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', () => {
   describe('Unit: RecordSanitizer & RealtimeService.sanitizeRecord', () => {
-    const authCol: CollectionModel = {
-      id: 'col_users',
-      name: 'users',
-      type: 'auth',
+    const usersCol: CollectionModel = {
+      id: SYSTEM_USERS_COLLECTION_ID,
+      name: SYSTEM_USERS_COLLECTION,
+      type: 'base',
       system: true,
       schema: [
-        { name: 'name', type: 'text', required: false },
-        { name: 'active', type: 'bool', required: false },
-        { name: 'settings', type: 'json', required: false },
+        { name: 'email', type: 'email', required: false },
+        { name: 'displayName', type: 'text', required: false },
+        { name: 'avatar', type: 'text', required: false },
+        { name: 'verified', type: 'bool', required: false },
+        { name: 'disabled', type: 'bool', required: false },
+        { name: 'metadata', type: 'json', required: false },
       ],
       indexes: [],
       rlsEnabled: true,
@@ -44,65 +48,68 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
     const rawUserRecord = {
       id: 'usr_victim_123',
       email: 'victim@example.com',
-      emailVisibility: false,
       verified: 1,
+      disabled: 0,
       passwordHash: '$2a$10$abcdefghijklmnopqrstuvwxyz123456',
       tokenKey: 'tok_secret_key_123',
       password: 'PlainPasswordShouldNeverLeak',
-      name: 'Victim User',
-      active: 1,
-      settings: '{"theme":"dark"}',
+      displayName: 'Victim User',
+      metadata: '{"theme":"dark"}',
     };
 
-    it('should strip passwordHash, tokenKey, and password unconditionally for auth collections', () => {
-      const sanitized = RecordSanitizer.sanitize(rawUserRecord, authCol, { isAdmin: true });
+    it('should strip passwordHash, tokenKey, and password unconditionally for _users', () => {
+      const sanitized = RecordSanitizer.sanitize(rawUserRecord, usersCol, { isAdmin: true });
       expect(sanitized.passwordHash).toBeUndefined();
       expect(sanitized.tokenKey).toBeUndefined();
       expect(sanitized.password).toBeUndefined();
       expect(sanitized.verified).toBe(true);
-      expect(sanitized.active).toBe(true);
-      expect(sanitized.settings).toEqual({ theme: 'dark' });
+      expect(sanitized.disabled).toBe(false);
+      expect(sanitized.metadata).toEqual({ theme: 'dark' });
     });
 
-    it('should mask email for anonymous/unauthenticated subscribers when emailVisibility is false', () => {
-      const sanitized = RecordSanitizer.sanitize(rawUserRecord, authCol, undefined);
+    it('should mask email for anonymous/unauthenticated subscribers on _users', () => {
+      const sanitized = RecordSanitizer.sanitize(rawUserRecord, usersCol, undefined);
       expect(sanitized.email).toBeUndefined();
       expect(sanitized.id).toBe('usr_victim_123');
-      expect(sanitized.name).toBe('Victim User');
+      expect(sanitized.displayName).toBe('Victim User');
     });
 
-    it('should mask email for third-party user subscribers when emailVisibility is false', () => {
+    it('should mask email for third-party user subscribers on _users', () => {
       const thirdPartyAuth = { id: 'usr_attacker_456', isAdmin: false };
-      const sanitized = RecordSanitizer.sanitize(rawUserRecord, authCol, thirdPartyAuth);
+      const sanitized = RecordSanitizer.sanitize(rawUserRecord, usersCol, thirdPartyAuth);
       expect(sanitized.email).toBeUndefined();
       expect(sanitized.id).toBe('usr_victim_123');
     });
 
-    it('should retain email for the record owner when emailVisibility is false', () => {
+    it('should retain email for the record owner on _users', () => {
       const ownerAuth = { id: 'usr_victim_123', isAdmin: false };
-      const sanitized = RecordSanitizer.sanitize(rawUserRecord, authCol, ownerAuth);
+      const sanitized = RecordSanitizer.sanitize(rawUserRecord, usersCol, ownerAuth);
       expect(sanitized.email).toBe('victim@example.com');
     });
 
-    it('should retain email for admin subscribers when emailVisibility is false', () => {
+    it('should retain email for admin subscribers on _users', () => {
       const adminAuth = { id: 'adm_admin_999', isAdmin: true };
-      const sanitized = RecordSanitizer.sanitize(rawUserRecord, authCol, adminAuth);
+      const sanitized = RecordSanitizer.sanitize(rawUserRecord, usersCol, adminAuth);
       expect(sanitized.email).toBe('victim@example.com');
     });
 
-    it('should retain email for all subscribers when emailVisibility is true', () => {
-      const publicUserRecord = {
-        ...rawUserRecord,
-        emailVisibility: true,
-      };
-      const anonymousSanitized = RecordSanitizer.sanitize(publicUserRecord, authCol, undefined);
-      expect(anonymousSanitized.email).toBe('victim@example.com');
-
-      const thirdPartySanitized = RecordSanitizer.sanitize(publicUserRecord, authCol, { id: 'usr_thirdparty', isAdmin: false });
-      expect(thirdPartySanitized.email).toBe('victim@example.com');
+    it('should enforce email privacy on projectExpandedUser (relation -> _users expansion)', () => {
+      expect(RecordSanitizer.projectExpandedUser(rawUserRecord, undefined).email).toBeUndefined();
+      expect(
+        RecordSanitizer.projectExpandedUser(rawUserRecord, { id: 'usr_thirdparty', isAdmin: false }).email
+      ).toBeUndefined();
+      expect(
+        RecordSanitizer.projectExpandedUser(rawUserRecord, { id: 'usr_victim_123', isApiKey: true, isAdmin: false }).email
+      ).toBeUndefined();
+      expect(
+        RecordSanitizer.projectExpandedUser(rawUserRecord, { id: 'usr_victim_123', isAdmin: false }).email
+      ).toBe('victim@example.com');
+      expect(
+        RecordSanitizer.projectExpandedUser(rawUserRecord, { id: 'adm_1', isAdmin: true }).email
+      ).toBe('victim@example.com');
     });
 
-    it('should not mask email in base collections', () => {
+    it('should not mask email in regular base collections', () => {
       const postRecord = {
         id: 'post_123',
         title: 'Hello World',
@@ -113,12 +120,9 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
       expect(sanitized.title).toBe('Hello World');
     });
 
-    it('should prevent cross-collection ID collisions and non-admin API keys from unmasking auth or view emails', () => {
-      const wrongCollectionAuth = { id: 'usr_victim_123', collection: 'staff', isAdmin: false };
-      const apiKeyNonAdminAuth = { id: 'usr_victim_123', collection: '_api_keys', isApiKey: true, isAdmin: false };
-
-      expect(RecordSanitizer.sanitize(rawUserRecord, authCol, wrongCollectionAuth).email).toBeUndefined();
-      expect(RecordSanitizer.sanitize(rawUserRecord, authCol, apiKeyNonAdminAuth).email).toBeUndefined();
+    it('should prevent non-admin API keys and other users from unmasking _users or view emails', () => {
+      const apiKeyNonAdminAuth = { id: 'usr_victim_123', isApiKey: true, isAdmin: false };
+      expect(RecordSanitizer.sanitize(rawUserRecord, usersCol, apiKeyNonAdminAuth).email).toBeUndefined();
 
       const viewCol: CollectionModel = {
         id: 'col_view_deals',
@@ -132,24 +136,18 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
             type: 'email',
             options: {
               authEmail: true,
-              authCollection: 'users',
               authIdField: 'buyer_id',
-              authEmailVisibilityField: 'buyer_vis',
             },
           },
-          { name: 'buyer_vis', type: 'bool' },
           { name: 'seller_id', type: 'text' },
           {
             name: 'seller_email',
             type: 'email',
             options: {
               authEmail: true,
-              authCollection: 'users',
               authIdField: 'seller_id',
-              authEmailVisibilityField: 'seller_vis',
             },
           },
-          { name: 'seller_vis', type: 'bool' },
         ],
         indexes: [],
         rlsEnabled: true,
@@ -161,50 +159,28 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
       const rawViewRow = {
         buyer_id: 'usr_victim_123',
         buyer_email: 'buyer@example.com',
-        buyer_vis: 0,
         seller_id: 'usr_seller_999',
         seller_email: 'seller@example.com',
-        seller_vis: 0,
       };
 
-      // Wrong collection & non-admin API key cannot unmask buyer_email even with matching ID
-      expect(RecordSanitizer.sanitize(rawViewRow, viewCol, wrongCollectionAuth).buyer_email).toBeUndefined();
+      // Anonymous & non-admin API key cannot unmask buyer_email even with matching ID
+      expect(RecordSanitizer.sanitize(rawViewRow, viewCol, undefined).buyer_email).toBeUndefined();
       expect(RecordSanitizer.sanitize(rawViewRow, viewCol, apiKeyNonAdminAuth).buyer_email).toBeUndefined();
 
-      // Matching collection owner unmasks ONLY buyer_email, never seller_email
-      const buyerAuth = { id: 'usr_victim_123', collection: 'users', isAdmin: false };
+      // Matching user owner unmasks ONLY buyer_email, never seller_email
+      const buyerAuth = { id: 'usr_victim_123', isAdmin: false };
       const buyerClean = RecordSanitizer.sanitize(rawViewRow, viewCol, buyerAuth);
       expect(buyerClean.buyer_email).toBe('buyer@example.com');
       expect(buyerClean.seller_email).toBeUndefined();
 
-      // String '0' / 'false' visibility values must not unmask
-      const stringVisCol: CollectionModel = {
-        ...viewCol,
-        schema: [
-          { name: 'buyer_id', type: 'text' },
-          {
-            name: 'buyer_email',
-            type: 'email',
-            options: {
-              authEmail: true,
-              authCollection: 'users',
-              authIdField: 'buyer_id',
-              authEmailVisibilityField: 'buyer_vis',
-            },
-          },
-          { name: 'buyer_vis', type: 'text' },
-        ],
-      };
-      expect(
-        RecordSanitizer.sanitize({ buyer_id: 'usr_victim_123', buyer_email: 'buyer@example.com', buyer_vis: '0' }, stringVisCol, undefined).buyer_email
-      ).toBeUndefined();
-      expect(
-        RecordSanitizer.sanitize({ buyer_id: 'usr_victim_123', buyer_email: 'buyer@example.com', buyer_vis: 'false' }, stringVisCol, undefined).buyer_email
-      ).toBeUndefined();
+      // Admin sees both emails
+      const adminClean = RecordSanitizer.sanitize(rawViewRow, viewCol, { id: 'adm_1', isAdmin: true });
+      expect(adminClean.buyer_email).toBe('buyer@example.com');
+      expect(adminClean.seller_email).toBe('seller@example.com');
     });
   });
 
-  describe('Integration: Realtime SSE Broadcast to Subscribers', () => {
+  describe('Integration: Realtime SSE Broadcast & Relation Expand Email Privacy', () => {
     const testDir = path.resolve(__dirname, '../.test_realtime_email_privacy');
     const port = 8189;
     let app: NodeStack;
@@ -225,14 +201,14 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
       const adminAuth = await app.auth.authenticateAdmin('admin@realtime-privacy.test', 'AdminPassword123!');
       adminToken = adminAuth.token;
 
-      // Enable RLS and allow public read/create on users for this SSE privacy test
-      await app.schema.updateCollection('users', {
+      // Enable RLS and allow public read on _users ONLY for this SSE sanitization verification test
+      await app.schema.updateCollection(SYSTEM_USERS_COLLECTION, {
         rlsEnabled: true,
       });
-      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
+      await app.defaultApp.authz.setResourceAccess('collection', SYSTEM_USERS_COLLECTION, {
         enabled: true,
-        rules: [{ subject: 'public', actions: ['list', 'view', 'create'], rowScope: 'all' }],
-      });
+        rules: [{ subject: 'public', actions: ['list', 'view'], rowScope: 'all' }],
+      }, { allowSystem: true });
     });
 
     afterAll(async () => {
@@ -281,7 +257,7 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
                     },
                   });
                 }
-              } else if (block.includes('event: users')) {
+              } else if (block.includes(`event: ${SYSTEM_USERS_COLLECTION}`)) {
                 const dataMatch = block.match(/data: (\{.*\})/);
                 if (dataMatch) {
                   try {
@@ -296,129 +272,162 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
       });
     }
 
-    it('should not leak email of newly registered user with emailVisibility=false to third-party SSE subscriber', async () => {
-      // 1. Connect third-party guest subscriber (no auth)
+    it('should not leak email or credentials of _users to guest or third-party SSE subscribers, while retaining email for self and admin', async () => {
+      // Create a third-party user and a target user
+      const thirdParty = await app.users.createUser({
+        email: 'thirdparty@nodestack.test',
+        password: 'ThirdPartyPassword123!',
+        displayName: 'Third Party',
+      }, { isAdmin: true });
+      const thirdPartyAuth = await app.auth.loginWithPassword('thirdparty@nodestack.test', 'ThirdPartyPassword123!');
+
+      const targetReg = await app.auth.register({
+        email: 'private_user@nodestack.test',
+        password: 'UserSecretPassword123!',
+        displayName: 'Private User',
+      });
+      expect(thirdParty.id).not.toBe(targetReg.user.id);
+
       const guestSSE = await connectSSE();
-      // 2. Connect admin subscriber
+      const thirdPartySSE = await connectSSE(thirdPartyAuth.token);
+      const ownerSSE = await connectSSE(targetReg.token);
       const adminSSE = await connectSSE(adminToken);
 
       try {
-        // Subscribe both to 'users'
-        const guestSubRes = await fetch(`http://127.0.0.1:${port}/api/realtime`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            clientId: guestSSE.clientId,
-            clientSecret: guestSSE.clientSecret,
-            subscriptions: ['users'],
-          }),
-        });
-        expect(guestSubRes.status).toBe(204);
+        for (const [sse, tok] of [
+          [guestSSE, undefined],
+          [thirdPartySSE, thirdPartyAuth.token],
+          [ownerSSE, targetReg.token],
+          [adminSSE, adminToken],
+        ] as const) {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (tok) headers.Authorization = `Bearer ${tok}`;
+          const subRes = await fetch(`http://127.0.0.1:${port}/api/realtime`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              clientId: sse.clientId,
+              clientSecret: sse.clientSecret,
+              subscriptions: [SYSTEM_USERS_COLLECTION],
+            }),
+          });
+          expect(subRes.status).toBe(204);
+        }
 
-        const adminSubRes = await fetch(`http://127.0.0.1:${port}/api/realtime`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${adminToken}`,
-          },
-          body: JSON.stringify({
-            clientId: adminSSE.clientId,
-            clientSecret: adminSSE.clientSecret,
-            subscriptions: ['users'],
-          }),
-        });
-        expect(adminSubRes.status).toBe(204);
+        const rawUser = await app.users.getRawById(targetReg.user.id);
+        expect(rawUser).toBeDefined();
 
-        // 3. Register a new user with emailVisibility: false
-        const registerRes = await fetch(`http://127.0.0.1:${port}/api/collections/users/records`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: 'private_user@nodestack.test',
-            password: 'UserSecretPassword123!',
-            passwordConfirm: 'UserSecretPassword123!',
-            emailVisibility: false,
-            name: 'Private User',
-          }),
-        });
-        expect(registerRes.status).toBe(201);
-        const registeredUser = await registerRes.json();
-        expect(registeredUser.email).toBe('private_user@nodestack.test');
-
-        // Wait for SSE propagation
+        // Broadcast create event containing raw _users row (with email, passwordHash, tokenKey)
+        await app.realtime.broadcast('create', SYSTEM_USERS_COLLECTION, rawUser as any);
         await new Promise((r) => setTimeout(r, 150));
 
-        // Guest subscriber MUST receive the create event, but WITHOUT the email field
-        const guestEvent = guestSSE.events.find((e) => e.record?.id === registeredUser.id);
+        // Guest subscriber MUST receive the event WITHOUT email, passwordHash, or tokenKey
+        const guestEvent = guestSSE.events.find((e) => e.record?.id === targetReg.user.id);
         expect(guestEvent).toBeDefined();
         expect(guestEvent.action).toBe('create');
         expect(guestEvent.record.email).toBeUndefined();
-        expect(guestEvent.record.name).toBe('Private User');
-        expect(guestEvent.record.emailVisibility).toBe(false);
+        expect(guestEvent.record.passwordHash).toBeUndefined();
+        expect(guestEvent.record.tokenKey).toBeUndefined();
+        expect(guestEvent.record.displayName).toBe('Private User');
 
-        // Admin subscriber MUST receive the create event WITH the email field
-        const adminEvent = adminSSE.events.find((e) => e.record?.id === registeredUser.id);
+        // Third-party authenticated user MUST NOT receive email
+        const thirdPartyEvent = thirdPartySSE.events.find((e) => e.record?.id === targetReg.user.id);
+        expect(thirdPartyEvent).toBeDefined();
+        expect(thirdPartyEvent.record.email).toBeUndefined();
+        expect(thirdPartyEvent.record.passwordHash).toBeUndefined();
+
+        // Owner subscriber MUST receive their own email (without passwordHash/tokenKey)
+        const ownerEvent = ownerSSE.events.find((e) => e.record?.id === targetReg.user.id);
+        expect(ownerEvent).toBeDefined();
+        expect(ownerEvent.record.email).toBe('private_user@nodestack.test');
+        expect(ownerEvent.record.passwordHash).toBeUndefined();
+        expect(ownerEvent.record.tokenKey).toBeUndefined();
+
+        // Admin subscriber MUST receive the event WITH email (without passwordHash/tokenKey)
+        const adminEvent = adminSSE.events.find((e) => e.record?.id === targetReg.user.id);
         expect(adminEvent).toBeDefined();
-        expect(adminEvent.action).toBe('create');
         expect(adminEvent.record.email).toBe('private_user@nodestack.test');
+        expect(adminEvent.record.passwordHash).toBeUndefined();
+        expect(adminEvent.record.tokenKey).toBeUndefined();
       } finally {
         guestSSE.close();
+        thirdPartySSE.close();
+        ownerSSE.close();
         adminSSE.close();
       }
     });
 
-    it('should include email when emailVisibility=true for third-party SSE subscribers', async () => {
-      const guestSSE = await connectSSE();
-      try {
-        const subRes = await fetch(`http://127.0.0.1:${port}/api/realtime`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            clientId: guestSSE.clientId,
-            clientSecret: guestSSE.clientSecret,
-            subscriptions: ['users'],
-          }),
-        });
-        expect(subRes.status).toBe(204);
+    it('should mask email on expanded relation -> _users for guests and third-party users, while exposing to self and admin', async () => {
+      await app.schema.createCollection({
+        name: 'public_articles',
+        type: 'base',
+        rlsEnabled: true,
+        schema: [
+          { name: 'title', type: 'text', required: true },
+          { name: 'author', type: 'relation', required: true, options: { collectionId: SYSTEM_USERS_COLLECTION } },
+        ],
+      });
+      await app.defaultApp.authz.setResourceAccess('collection', 'public_articles', {
+        enabled: true,
+        rules: [{ subject: 'public', actions: ['list', 'view'], rowScope: 'all' }],
+      });
 
-        const registerRes = await fetch(`http://127.0.0.1:${port}/api/collections/users/records`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: 'public_user@nodestack.test',
-            password: 'UserSecretPassword123!',
-            passwordConfirm: 'UserSecretPassword123!',
-            emailVisibility: true,
-            name: 'Public User',
-          }),
-        });
-        expect(registerRes.status).toBe(201);
-        const registeredUser = await registerRes.json();
+      const authorReg = await app.auth.register({
+        email: 'author_privacy@nodestack.test',
+        password: 'AuthorPassword123!',
+        displayName: 'Article Author',
+      });
+      const readerReg = await app.auth.register({
+        email: 'reader_privacy@nodestack.test',
+        password: 'ReaderPassword123!',
+        displayName: 'Reader User',
+      });
 
-        await new Promise((r) => setTimeout(r, 150));
+      const article = await app.records.create(
+        'public_articles',
+        { title: 'Privacy Guide', author: authorReg.user.id },
+        { isAdmin: true }
+      );
 
-        const guestEvent = guestSSE.events.find((e) => e.record?.id === registeredUser.id);
-        expect(guestEvent).toBeDefined();
-        expect(guestEvent.record.email).toBe('public_user@nodestack.test');
-      } finally {
-        guestSSE.close();
-      }
+      // Guest expand -> email omitted
+      const guestRes = await fetch(`http://127.0.0.1:${port}/api/collections/public_articles/records/${article.id}?expand=author`);
+      expect(guestRes.status).toBe(200);
+      const guestData = await guestRes.json();
+      expect(guestData.expand?.author?.id).toBe(authorReg.user.id);
+      expect(guestData.expand?.author?.displayName).toBe('Article Author');
+      expect(guestData.expand?.author?.email).toBeUndefined();
+
+      // Third-party user expand -> email omitted
+      const readerRes = await fetch(`http://127.0.0.1:${port}/api/collections/public_articles/records/${article.id}?expand=author`, {
+        headers: { Authorization: `Bearer ${readerReg.token}` },
+      });
+      expect(readerRes.status).toBe(200);
+      const readerData = await readerRes.json();
+      expect(readerData.expand?.author?.email).toBeUndefined();
+
+      // Self (author) expand -> email retained
+      const selfRes = await fetch(`http://127.0.0.1:${port}/api/collections/public_articles/records/${article.id}?expand=author`, {
+        headers: { Authorization: `Bearer ${authorReg.token}` },
+      });
+      expect(selfRes.status).toBe(200);
+      const selfData = await selfRes.json();
+      expect(selfData.expand?.author?.email).toBe('author_privacy@nodestack.test');
+
+      // Admin expand -> email retained
+      const adminRes = await fetch(`http://127.0.0.1:${port}/api/collections/public_articles/records/${article.id}?expand=author`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(adminRes.status).toBe(200);
+      const adminData = await adminRes.json();
+      expect(adminData.expand?.author?.email).toBe('author_privacy@nodestack.test');
     });
 
-    it('should re-sanitize and mask email on update and delete events for private users', async () => {
-      // Create private user
-      const userRes = await fetch(`http://127.0.0.1:${port}/api/collections/users/records`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: 'update_delete_victim@nodestack.test',
-          password: 'SecretPassword123!',
-          passwordConfirm: 'SecretPassword123!',
-          emailVisibility: false,
-          name: 'Before Update',
-        }),
-      });
-      const user = await userRes.json();
+    it('should re-sanitize and mask email on update and delete events for _users', async () => {
+      const user = await app.users.createUser({
+        email: 'update_delete_victim@nodestack.test',
+        password: 'SecretPassword123!',
+        displayName: 'Before Update',
+      }, { isAdmin: true });
 
       const guestSSE = await connectSSE();
       const adminSSE = await connectSSE(adminToken);
@@ -430,7 +439,7 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
           body: JSON.stringify({
             clientId: guestSSE.clientId,
             clientSecret: guestSSE.clientSecret,
-            subscriptions: ['users'],
+            subscriptions: [SYSTEM_USERS_COLLECTION],
           }),
         });
         expect(subRes.status).toBe(204);
@@ -438,48 +447,37 @@ describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', (
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${adminToken}`,
+            Authorization: `Bearer ${adminToken}`,
           },
           body: JSON.stringify({
             clientId: adminSSE.clientId,
             clientSecret: adminSSE.clientSecret,
-            subscriptions: ['users'],
+            subscriptions: [SYSTEM_USERS_COLLECTION],
           }),
         });
         expect(adminSubRes.status).toBe(204);
 
-        // 1. Update user
-        const updateRes = await fetch(`http://127.0.0.1:${port}/api/collections/users/records/${user.id}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${adminToken}`,
-          },
-          body: JSON.stringify({
-            name: 'After Update',
-          }),
-        });
-        expect(updateRes.status).toBe(200);
+        // 1. Update user & broadcast
+        await app.users.updateUser(user.id, { displayName: 'After Update' }, { isAdmin: true });
+        const updatedRaw = await app.users.getRawById(user.id);
+        await app.realtime.broadcast('update', SYSTEM_USERS_COLLECTION, updatedRaw as any);
 
         await new Promise((r) => setTimeout(r, 150));
 
         const guestUpdateEvent = guestSSE.events.find((e) => e.action === 'update' && e.record?.id === user.id);
         expect(guestUpdateEvent).toBeDefined();
-        expect(guestUpdateEvent.record.name).toBe('After Update');
+        expect(guestUpdateEvent.record.displayName).toBe('After Update');
         expect(guestUpdateEvent.record.email).toBeUndefined();
+        expect(guestUpdateEvent.record.passwordHash).toBeUndefined();
 
         const adminUpdateEvent = adminSSE.events.find((e) => e.action === 'update' && e.record?.id === user.id);
         expect(adminUpdateEvent).toBeDefined();
         expect(adminUpdateEvent.record.email).toBe('update_delete_victim@nodestack.test');
+        expect(adminUpdateEvent.record.passwordHash).toBeUndefined();
 
-        // 2. Delete user
-        const deleteRes = await fetch(`http://127.0.0.1:${port}/api/collections/users/records/${user.id}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${adminToken}`,
-          },
-        });
-        expect(deleteRes.status).toBe(204);
+        // 2. Delete user & broadcast
+        await app.users.deleteUser(user.id);
+        await app.realtime.broadcast('delete', SYSTEM_USERS_COLLECTION, updatedRaw as any);
 
         await new Promise((r) => setTimeout(r, 150));
 

@@ -48,10 +48,24 @@ export class TypeGenerator {
       '  updated: string;',
       '}',
       '',
-      'export interface AuthSystemFields extends BaseSystemFields {',
-      '  email: string;',
-      '  emailVisibility: boolean;',
+      'export interface UserModel extends BaseSystemFields {',
+      '  email: string | null;',
+      '  displayName: string | null;',
+      '  avatar: string | null;',
       '  verified: boolean;',
+      '  disabled: boolean;',
+      "  authSource: 'local' | 'oauth2' | 'external_oidc';",
+      '  metadata: Record<string, any> | null;',
+      '  lastLoginAt: string | null;',
+      '}',
+      '',
+      'export interface ExpandedUser {',
+      '  id: string;',
+      '  displayName: string | null;',
+      '  avatar: string | null;',
+      '  verified: boolean;',
+      '  created: string;',
+      '  email?: string | null;',
       '}',
       '',
       'export interface RecordModel extends BaseSystemFields {',
@@ -84,7 +98,7 @@ export class TypeGenerator {
 
     // Map each collection (excluding system tables)
     const publicCollections = collections.filter(
-      (col) => !col.name?.startsWith('_') && !(col.system && col.name !== 'users')
+      (col) => !col.name?.startsWith('_') && !col.system
     );
     for (const col of publicCollections) {
       const pascalName = this.toPascalCase(col.name);
@@ -106,13 +120,6 @@ export class TypeGenerator {
       const systemFieldsToSkip = col.type === 'view'
         ? new Set<string>()
         : new Set(['id', 'created', 'updated']);
-      if (col.type === 'auth') {
-        systemFieldsToSkip.add('email');
-        systemFieldsToSkip.add('emailVisibility');
-        systemFieldsToSkip.add('verified');
-        systemFieldsToSkip.add('passwordHash');
-        systemFieldsToSkip.add('tokenKey');
-      }
 
       for (const field of col.schema) {
         if (systemFieldsToSkip.has(field.name)) {
@@ -123,12 +130,17 @@ export class TypeGenerator {
 
         // Collect relations for Expand type
         if (field.type === 'relation') {
-          const targetCol = collections.find(
-            (c) => c.id === field.options?.collectionId || c.name === field.options?.collectionId
-          );
+          const targetIdOrName = field.options?.collectionId;
+          const isSystemUsers =
+            targetIdOrName === '_users' || targetIdOrName === 'c_users_system';
+          const targetCol = isSystemUsers
+            ? undefined
+            : collections.find(
+                (c) => c.id === targetIdOrName || c.name === targetIdOrName
+              );
           relationFields.push({
             name: field.name,
-            targetColName: targetCol?.name,
+            targetColName: isSystemUsers || targetCol?.name === '_users' ? '_users' : targetCol?.name,
             isMulti,
           });
         }
@@ -150,8 +162,7 @@ export class TypeGenerator {
       if (col.type === 'view') {
         lines.push(`export interface ${recordName} {`);
       } else {
-        const baseInterface = col.type === 'auth' ? 'AuthSystemFields' : 'BaseSystemFields';
-        lines.push(`export interface ${recordName} extends ${baseInterface} {`);
+        lines.push(`export interface ${recordName} extends BaseSystemFields {`);
       }
       for (const f of fieldsToRender) {
         const formattedName = this.formatPropertyName(f.name);
@@ -166,7 +177,9 @@ export class TypeGenerator {
         for (const rel of relationFields) {
           const formattedName = this.formatPropertyName(rel.name);
           let targetType = 'Record<string, any>';
-          if (rel.targetColName) {
+          if (rel.targetColName === '_users') {
+            targetType = 'ExpandedUser';
+          } else if (rel.targetColName) {
             const targetPascal = this.toPascalCase(rel.targetColName);
             targetType = `${targetPascal}Response`;
           }

@@ -69,6 +69,14 @@ export class AuthorizationService {
     this.userPermCache.clear();
   }
 
+  public invalidateUserPermissionsCache(userId?: string): void {
+    if (!userId) {
+      this.userPermCache.clear();
+      return;
+    }
+    this.userPermCache.delete(String(userId).trim());
+  }
+
   private notifyChange(): void {
     this.clearCache();
     try {
@@ -174,12 +182,6 @@ export class AuthorizationService {
   private buildAllowedFields(collection?: CollectionModel): Set<string> {
     const allowed = new Set<string>(['id', 'created', 'updated']);
     if (!collection) return allowed;
-    if (collection.type === 'auth') {
-      allowed.add('email');
-      allowed.add('username');
-      allowed.add('verified');
-      allowed.add('emailVisibility');
-    }
     if (Array.isArray(collection.schema)) {
       for (const f of collection.schema) {
         if (f && f.name) allowed.add(f.name);
@@ -562,14 +564,6 @@ export class AuthorizationService {
       this.db
         .prepareSync('DELETE FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
         .run(resourceType, resourceName);
-      if (resourceType === 'collection') {
-        try {
-          this.db.prepareSync('DELETE FROM _user_permissions WHERE LOWER(collection) = LOWER(?)').run(resourceName);
-          this.db.prepareSync('DELETE FROM _user_roles WHERE LOWER(collection) = LOWER(?)').run(resourceName);
-        } catch {
-          // ignore if tables not initialized
-        }
-      }
       this.notifyChange();
     } catch {
       // ignore if table not initialized
@@ -585,14 +579,6 @@ export class AuthorizationService {
       await this.db
         .prepare('DELETE FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
         .run(resourceType, resourceName);
-      if (resourceType === 'collection') {
-        try {
-          await this.db.prepare('DELETE FROM _user_permissions WHERE LOWER(collection) = LOWER(?)').run(resourceName);
-          await this.db.prepare('DELETE FROM _user_roles WHERE LOWER(collection) = LOWER(?)').run(resourceName);
-        } catch {
-          // ignore if tables not initialized
-        }
-      }
       this.notifyChange();
     } catch {
       // ignore if table not initialized
@@ -673,18 +659,6 @@ export class AuthorizationService {
         }
       } catch {
         // ignore if _api_keys not initialized
-      }
-      if (resourceType === 'collection') {
-        try {
-          this.db
-            .prepareSync('UPDATE _user_permissions SET collection = ? WHERE LOWER(collection) = LOWER(?)')
-            .run(newName, oldName);
-          this.db
-            .prepareSync('UPDATE _user_roles SET collection = ? WHERE LOWER(collection) = LOWER(?)')
-            .run(newName, oldName);
-        } catch {
-          // ignore if tables not initialized
-        }
       }
       this.notifyChange();
     } catch {
@@ -770,18 +744,6 @@ export class AuthorizationService {
         }
       } catch {
         // ignore if _api_keys not initialized
-      }
-      if (resourceType === 'collection') {
-        try {
-          await this.db
-            .prepare('UPDATE _user_permissions SET collection = ? WHERE LOWER(collection) = LOWER(?)')
-            .run(newName, oldName);
-          await this.db
-            .prepare('UPDATE _user_roles SET collection = ? WHERE LOWER(collection) = LOWER(?)')
-            .run(newName, oldName);
-        } catch {
-          // ignore if tables not initialized
-        }
       }
       this.notifyChange();
     } catch {
@@ -1000,8 +962,33 @@ export class AuthorizationService {
   // Local Auth Roles (_roles, _user_roles) & Direct Permissions (_user_permissions)
   // ==========================================
 
-  private makeUserPermKey(collection: string, recordId: string): string {
-    return `${String(collection || '').trim().toLowerCase()}:${String(recordId || '').trim()}`;
+  private makeUserPermKey(userId: string): string {
+    return String(userId || '').trim();
+  }
+
+  public validateCanonicalPermissions(permissions: string[]): string[] {
+    return this.normalizeCanonicalPermissions(permissions);
+  }
+
+  public async resolveRoleIdsOrThrow(roleIds: string[]): Promise<LocalRoleModel[]> {
+    if (!Array.isArray(roleIds)) {
+      throw new AppError('roleIds must be an array of role IDs or names', 400);
+    }
+    const resolved: LocalRoleModel[] = [];
+    const seen = new Set<string>();
+    for (const raw of roleIds) {
+      const ref = String(raw || '').trim();
+      if (!ref) continue;
+      const role = await this.getRole(ref);
+      if (!role) {
+        throw new NotFoundError(`Role '${ref}' not found`);
+      }
+      if (!seen.has(role.id)) {
+        seen.add(role.id);
+        resolved.push(role);
+      }
+    }
+    return resolved;
   }
 
   private normalizeCanonicalPermissions(permissions: string[]): string[] {
@@ -1196,16 +1183,15 @@ export class AuthorizationService {
     this.notifyChange();
   }
 
-  public async getUserRoles(collection: string, recordId: string): Promise<LocalRoleModel[]> {
+  public async getUserRoles(userId: string): Promise<LocalRoleModel[]> {
     try {
       const rows = await this.db.all<any>(
         `SELECT r.*
          FROM _user_roles ur
          INNER JOIN _roles r ON r.id = ur.roleId
-         WHERE LOWER(ur.collection) = LOWER(?) AND ur.recordId = ?
+         WHERE ur.userId = ?
          ORDER BY LOWER(r.name) ASC`,
-        collection,
-        recordId
+        userId
       );
       return (rows || []).map((r) => this.mapRoleRow(r));
     } catch (err: any) {
@@ -1218,25 +1204,17 @@ export class AuthorizationService {
   }
 
   public async setUserAccess(
-    collection: string,
-    recordId: string,
+    userId: string,
     dto: { permissions?: string[]; roleIds?: string[] }
   ): Promise<UserAccessDetail> {
-    const cleanCol = String(collection || '').trim();
-    const cleanId = String(recordId || '').trim();
-    if (!cleanCol || !cleanId) {
-      throw new AppError('collection and recordId are required', 400);
+    const cleanId = String(userId || '').trim();
+    if (!cleanId) {
+      throw new AppError('userId is required', 400);
     }
 
-    const col = await Promise.resolve(this.schema.getCollection(cleanCol));
-    if (!col || col.type !== 'auth') {
-      throw new NotFoundError(`Auth collection '${cleanCol}' not found`);
-    }
-
-    const qTable = this.db.dialect.quoteIdentifier(col.name);
-    const userRow = await this.db.get<any>(`SELECT id FROM ${qTable} WHERE id = ?`, cleanId);
+    const userRow = await this.db.get<any>('SELECT id FROM _users WHERE id = ?', cleanId);
     if (!userRow) {
-      throw new NotFoundError(`User '${cleanId}' not found in collection '${col.name}'`);
+      throw new NotFoundError(`User '${cleanId}' not found`);
     }
 
     // Validate BOTH permissions and roleIds completely BEFORE any DB writes
@@ -1247,75 +1225,46 @@ export class AuthorizationService {
 
     let resolvedRoles: LocalRoleModel[] | undefined;
     if (dto.roleIds !== undefined) {
-      if (!Array.isArray(dto.roleIds)) {
-        throw new AppError('roleIds must be an array of role IDs or names', 400);
-      }
-      resolvedRoles = [];
-      const seen = new Set<string>();
-      for (const raw of dto.roleIds) {
-        const ref = String(raw || '').trim();
-        if (!ref) continue;
-        const role = await this.getRole(ref);
-        if (!role) {
-          throw new NotFoundError(`Role '${ref}' not found`);
-        }
-        if (!seen.has(role.id)) {
-          seen.add(role.id);
-          resolvedRoles.push(role);
-        }
-      }
+      resolvedRoles = await this.resolveRoleIdsOrThrow(dto.roleIds);
     }
 
     const now = new Date().toISOString();
-    await this.db.transaction(async () => {
+    await this.db.transaction(async (tx) => {
       if (resolvedRoles !== undefined) {
-        await this.db
-          .prepare('DELETE FROM _user_roles WHERE LOWER(collection) = LOWER(?) AND recordId = ?')
-          .run(col.name, cleanId);
+        await tx.prepare('DELETE FROM _user_roles WHERE userId = ?').run(cleanId);
         for (const role of resolvedRoles) {
           const id = generateId('uro');
-          await this.db
-            .prepare(
-              'INSERT INTO _user_roles (id, collection, recordId, roleId, created) VALUES (?, ?, ?, ?, ?)'
-            )
-            .run(id, col.name, cleanId, role.id, now);
+          await tx
+            .prepare('INSERT INTO _user_roles (id, userId, roleId, created) VALUES (?, ?, ?, ?)')
+            .run(id, cleanId, role.id, now);
         }
       }
 
       if (cleanPerms !== undefined) {
-        await this.db
-          .prepare('DELETE FROM _user_permissions WHERE LOWER(collection) = LOWER(?) AND recordId = ?')
-          .run(col.name, cleanId);
+        await tx.prepare('DELETE FROM _user_permissions WHERE userId = ?').run(cleanId);
         for (const perm of cleanPerms) {
           const id = generateId('upr');
-          await this.db
-            .prepare(
-              'INSERT INTO _user_permissions (id, collection, recordId, permission, created) VALUES (?, ?, ?, ?, ?)'
-            )
-            .run(id, col.name, cleanId, perm, now);
+          await tx
+            .prepare('INSERT INTO _user_permissions (id, userId, permission, created) VALUES (?, ?, ?, ?)')
+            .run(id, cleanId, perm, now);
         }
       }
     });
 
     this.notifyChange();
-    return this.getUserAccessDetail(col.name, cleanId);
+    return this.getUserAccessDetail(cleanId);
   }
 
-  public async setUserRoles(
-    collection: string,
-    recordId: string,
-    roleIds: string[]
-  ): Promise<LocalRoleModel[]> {
-    const detail = await this.setUserAccess(collection, recordId, { roleIds });
+  public async setUserRoles(userId: string, roleIds: string[]): Promise<LocalRoleModel[]> {
+    const detail = await this.setUserAccess(userId, { roleIds });
     return detail.roles;
   }
 
-  public async getUserDirectPermissions(collection: string, recordId: string): Promise<string[]> {
+  public async getUserDirectPermissions(userId: string): Promise<string[]> {
     try {
       const rows = await this.db.all<{ permission: string }>(
-        'SELECT permission FROM _user_permissions WHERE LOWER(collection) = LOWER(?) AND recordId = ? ORDER BY permission ASC',
-        collection,
-        recordId
+        'SELECT permission FROM _user_permissions WHERE userId = ? ORDER BY permission ASC',
+        userId
       );
       return (rows || []).map((r) => String(r.permission).trim()).filter(Boolean);
     } catch (err: any) {
@@ -1327,10 +1276,10 @@ export class AuthorizationService {
     }
   }
 
-  public async getUserAccessDetail(collection: string, recordId: string): Promise<UserAccessDetail> {
+  public async getUserAccessDetail(userId: string): Promise<UserAccessDetail> {
     const [roles, directPermissions] = await Promise.all([
-      this.getUserRoles(collection, recordId),
-      this.getUserDirectPermissions(collection, recordId),
+      this.getUserRoles(userId),
+      this.getUserDirectPermissions(userId),
     ]);
     const effectiveSet = new Set<string>(directPermissions);
     for (const role of roles) {
@@ -1339,8 +1288,7 @@ export class AuthorizationService {
       }
     }
     return {
-      collection,
-      recordId,
+      userId,
       roleIds: roles.map((r) => r.id),
       roles,
       permissions: directPermissions,
@@ -1352,8 +1300,8 @@ export class AuthorizationService {
    * Returns effective canonical scopes for a local user:
    * union(direct _user_permissions, permissions of assigned _roles via _user_roles).
    */
-  public getUserPermissionsSync(collection: string, recordId: string): string[] {
-    const key = this.makeUserPermKey(collection, recordId);
+  public getUserPermissionsSync(userId: string): string[] {
+    const key = this.makeUserPermKey(userId);
     const cached = this.userPermCache.get(key);
     if (cached !== undefined) {
       return [...cached];
@@ -1361,10 +1309,8 @@ export class AuthorizationService {
     const merged = new Set<string>();
     try {
       const rows = this.db
-        .prepareSync(
-          'SELECT permission FROM _user_permissions WHERE LOWER(collection) = LOWER(?) AND recordId = ? ORDER BY permission ASC'
-        )
-        .all(collection, recordId) as Array<{ permission: string }>;
+        .prepareSync('SELECT permission FROM _user_permissions WHERE userId = ? ORDER BY permission ASC')
+        .all(userId) as Array<{ permission: string }>;
       for (const r of rows || []) {
         const p = String(r.permission || '').trim();
         if (p) merged.add(p);
@@ -1378,9 +1324,9 @@ export class AuthorizationService {
           `SELECT r.permissions
            FROM _user_roles ur
            INNER JOIN _roles r ON r.id = ur.roleId
-           WHERE LOWER(ur.collection) = LOWER(?) AND ur.recordId = ?`
+           WHERE ur.userId = ?`
         )
-        .all(collection, recordId) as Array<{ permissions: string }>;
+        .all(userId) as Array<{ permissions: string }>;
       for (const row of roleRows || []) {
         const mapped = this.mapRoleRow(row);
         for (const p of mapped.permissions) {
@@ -1399,8 +1345,8 @@ export class AuthorizationService {
    * Async version returning effective canonical scopes for a local user:
    * union(direct _user_permissions, permissions of assigned _roles via _user_roles).
    */
-  public async getUserPermissions(collection: string, recordId: string): Promise<string[]> {
-    const key = this.makeUserPermKey(collection, recordId);
+  public async getUserPermissions(userId: string): Promise<string[]> {
+    const key = this.makeUserPermKey(userId);
     const cached = this.userPermCache.get(key);
     if (cached !== undefined) {
       return [...cached];
@@ -1409,9 +1355,8 @@ export class AuthorizationService {
     const merged = new Set<string>();
     try {
       const rows = await this.db.all<{ permission: string }>(
-        'SELECT permission FROM _user_permissions WHERE LOWER(collection) = LOWER(?) AND recordId = ? ORDER BY permission ASC',
-        collection,
-        recordId
+        'SELECT permission FROM _user_permissions WHERE userId = ? ORDER BY permission ASC',
+        userId
       );
       for (const r of rows || []) {
         const p = String(r.permission || '').trim();
@@ -1428,9 +1373,8 @@ export class AuthorizationService {
         `SELECT r.permissions
          FROM _user_roles ur
          INNER JOIN _roles r ON r.id = ur.roleId
-         WHERE LOWER(ur.collection) = LOWER(?) AND ur.recordId = ?`,
-        collection,
-        recordId
+         WHERE ur.userId = ?`,
+        userId
       );
       for (const row of roleRows || []) {
         const mapped = this.mapRoleRow(row);
@@ -1451,49 +1395,41 @@ export class AuthorizationService {
     return [...perms];
   }
 
-  public async setUserPermissions(
-    collection: string,
-    recordId: string,
-    permissions: string[]
-  ): Promise<string[]> {
-    const detail = await this.setUserAccess(collection, recordId, { permissions });
+  public async getEffectiveUserPermissions(userId: string): Promise<string[]> {
+    return this.getUserPermissions(userId);
+  }
+
+  public async setUserPermissions(userId: string, permissions: string[]): Promise<string[]> {
+    const detail = await this.setUserAccess(userId, { permissions });
     return detail.permissions;
   }
 
-  public deleteUserPermissionsSync(collection: string, recordId: string): void {
+  public deleteUserPermissionsSync(userId: string): void {
     try {
-      this.db
-        .prepareSync('DELETE FROM _user_permissions WHERE LOWER(collection) = LOWER(?) AND recordId = ?')
-        .run(collection, recordId);
+      this.db.prepareSync('DELETE FROM _user_permissions WHERE userId = ?').run(userId);
     } catch {
       // ignore if table not initialized
     }
     try {
-      this.db
-        .prepareSync('DELETE FROM _user_roles WHERE LOWER(collection) = LOWER(?) AND recordId = ?')
-        .run(collection, recordId);
+      this.db.prepareSync('DELETE FROM _user_roles WHERE userId = ?').run(userId);
     } catch {
       // ignore if table not initialized
     }
     this.notifyChange();
   }
 
-  public async deleteUserPermissions(collection: string, recordId: string): Promise<void> {
+  public async deleteUserPermissions(userId: string): Promise<void> {
     if (this.hasSyncDriver()) {
-      this.deleteUserPermissionsSync(collection, recordId);
+      this.deleteUserPermissionsSync(userId);
       return;
     }
     try {
-      await this.db
-        .prepare('DELETE FROM _user_permissions WHERE LOWER(collection) = LOWER(?) AND recordId = ?')
-        .run(collection, recordId);
+      await this.db.prepare('DELETE FROM _user_permissions WHERE userId = ?').run(userId);
     } catch {
       // ignore if table not initialized
     }
     try {
-      await this.db
-        .prepare('DELETE FROM _user_roles WHERE LOWER(collection) = LOWER(?) AND recordId = ?')
-        .run(collection, recordId);
+      await this.db.prepare('DELETE FROM _user_roles WHERE userId = ?').run(userId);
     } catch {
       // ignore if table not initialized
     }
@@ -1783,7 +1719,7 @@ export class AuthorizationService {
       simulatedAuth = {
         id: 'sim_admin',
         email: input.email || 'admin@simulator.local',
-        collection: '_admins',
+        principalType: 'admin',
         tokenKey: 'sim',
         isAdmin: true,
         isSuperAdmin: true,
@@ -1794,12 +1730,11 @@ export class AuthorizationService {
         throw new NotFoundError(`API key '${input.apiKeyId}' not found`);
       }
     } else if (input.subjectType === 'localUser' && input.userId) {
-      const colName = input.userCollection || 'users';
-      const perms = await this.getUserPermissions(colName, input.userId);
+      const perms = await this.getUserPermissions(input.userId);
       simulatedAuth = {
         id: input.userId,
         email: input.email || 'user@simulator.local',
-        collection: colName,
+        principalType: 'user',
         tokenKey: 'sim',
         isAdmin: false,
         isSuperAdmin: false,
@@ -1810,11 +1745,10 @@ export class AuthorizationService {
       simulatedAuth = null;
     } else {
       simulatedAuth = {
-        id: input.userId || 'sim_user',
+        id: input.userId || 'usr_sim_user',
         subject: input.userId || 'sim_user',
-        identityId: input.identityId || input.userId || 'id_sim_user',
         email: input.email || 'user@simulator.local',
-        collection: '_external_oidc',
+        principalType: 'user',
         tokenKey: 'sim',
         isAdmin: false,
         isSuperAdmin: false,

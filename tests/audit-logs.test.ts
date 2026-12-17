@@ -194,35 +194,56 @@ describe('Audit Log & Change History System', () => {
       expect(deleteEntry?.authEmail).toBe('audit_admin@nodestack.io');
     });
 
-    it('should record an audit entry when an auth user updates ONLY their password', async () => {
-      // 1. Create a user
-      const userRes = await app.server.inject({
+    it('should record an audit entry with redacted sensitive fields and IAM user attribution', async () => {
+      // 1. Create a base collection with a sensitive password field
+      await app.schema.createCollection({
+        name: 'service_credentials',
+        type: 'base',
+        rlsEnabled: true,
+        schema: [
+          { id: 'f_cred_label', name: 'label', type: 'text', required: true },
+          { id: 'f_cred_pw', name: 'password', type: 'text', required: true },
+        ],
+      });
+      await app.authz.setResourceAccess('collection', 'service_credentials', {
+        enabled: true,
+        rules: [{ subject: 'authenticated', actions: ['create', 'update', 'view', 'list'], rowScope: 'all' }],
+      });
+
+      // 2. Create a Unified IAM user and authenticate via /api/auth/login
+      const iamUser = await app.users.createUser({
+        email: 'pw_test@nodestack.io',
+        password: 'initialpassword123',
+        displayName: 'Password Test User',
+      }, { isAdmin: true });
+      const userLogin = await app.auth.loginWithPassword('pw_test@nodestack.io', 'initialpassword123');
+
+      const createRes = await app.server.inject({
         method: 'POST',
-        url: '/api/collections/users/records',
-        headers: { Authorization: `Bearer ${adminToken}` },
+        url: '/api/collections/service_credentials/records',
+        headers: { Authorization: `Bearer ${userLogin.token}` },
         payload: {
-          email: 'pw_test@nodestack.io',
+          label: 'SMTP Relay',
           password: 'initialpassword123',
-          name: 'Password Test User',
         },
       });
-      expect(userRes.statusCode).toBe(201);
-      const user = JSON.parse(userRes.body);
-      const userId = user.id;
+      expect(createRes.statusCode).toBe(201);
+      const cred = JSON.parse(createRes.body);
+      const credId = cred.id;
 
-      // 2. Update ONLY the password
+      // 3. Update ONLY the sensitive password field
       const updateRes = await app.server.inject({
         method: 'PATCH',
-        url: `/api/collections/users/records/${userId}`,
-        headers: { Authorization: `Bearer ${adminToken}` },
+        url: `/api/collections/service_credentials/records/${credId}`,
+        headers: { Authorization: `Bearer ${userLogin.token}` },
         payload: {
           password: 'newpassword45678',
         },
       });
       expect(updateRes.statusCode).toBe(200);
 
-      // 3. Verify audit history captures the password change
-      const history = await app.auditLogs.getRecordHistory('users', userId);
+      // 4. Verify audit history captures the password change, redacts values, and attributes the IAM user
+      const history = await app.auditLogs.getRecordHistory('service_credentials', credId);
       const pwUpdate = history.items.find((i) => i.action === 'update');
 
       expect(pwUpdate).toBeDefined();
@@ -234,6 +255,10 @@ describe('Audit Log & Change History System', () => {
       // Raw hash or tokenKey must NEVER be present in the diff
       expect(pwUpdate?.diff.passwordHash).toBeUndefined();
       expect(pwUpdate?.diff.tokenKey).toBeUndefined();
+      expect(pwUpdate?.authId).toBe(iamUser.id);
+      expect(pwUpdate?.authEmail).toBe('pw_test@nodestack.io');
+      expect(pwUpdate?.authCollection).toBe('_users');
+      expect(pwUpdate?.isAdmin).toBe(false);
     });
   });
 

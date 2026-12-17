@@ -6,7 +6,7 @@
     '_api_keys',
     '_db_configs',
     '_plugin_settings',
-    '_external_auths',
+    '_identities',
     '_cron_schedules',
     '_cron_runs',
   ]);
@@ -187,12 +187,18 @@
       return cols;
     }
     const cols = [{ name: 'id', type: 'text' }];
-    if (col.type === 'auth') {
+    if (col.name === '_users') {
       cols.push(
         { name: 'email', type: 'email' },
-        { name: 'emailVisibility', type: 'bool' },
-        { name: 'verified', type: 'bool' }
+        { name: 'displayName', type: 'text' },
+        { name: 'avatar', type: 'url' },
+        { name: 'verified', type: 'bool' },
+        { name: 'disabled', type: 'bool' },
+        { name: 'authSource', type: 'text' },
+        { name: 'lastLoginAt', type: 'date' }
       );
+      cols.push({ name: 'created', type: 'date' }, { name: 'updated', type: 'date' });
+      return cols;
     }
     for (const f of col.schema || []) {
       if (f && f.name && !cols.some((c) => c.name === f.name)) {
@@ -204,9 +210,12 @@
   }
 
   function getReferenceCollections() {
-    const allCols = Array.isArray(state.collections) ? state.collections : [];
+    const rawCols = Array.isArray(state.collections) ? [...state.collections] : [];
+    if (!rawCols.some((c) => c && c.name === '_users')) {
+      rawCols.push({ id: 'c_users_system', name: '_users', type: 'base', system: true, schema: [] });
+    }
     const term = (viewDesignerState.tableFilter || '').trim().toLowerCase();
-    return allCols
+    return rawCols
       .filter((c) => {
         if (!c || RESTRICTED_TABLES.has((c.name || '').toLowerCase())) return false;
         if (viewDesignerState.mode === 'edit' && c.name === viewDesignerState.originalName) return false;
@@ -472,7 +481,7 @@
           <div onclick="insertSqlToken('${safeTable}')" title="Click to insert '${safeTable}' into query" style="display:flex; align-items:center; justify-content:space-between; padding:0.45rem 0.55rem; cursor:pointer; gap:6px;">
             <div style="display:flex; align-items:center; gap:6px; min-width:0;">
               <span style="font-size:12px; font-weight:600; color:var(--text-heading); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${safeTable}</span>
-              <span class="badge ${col.type === 'auth' ? 'badge-post' : (col.type === 'view' ? 'badge-warning' : 'badge-get')}" style="font-size:9px; padding:1px 4px;">${escapeHtml(col.type)}</span>
+              <span class="badge ${col.name === '_users' ? 'badge-post' : (col.type === 'view' ? 'badge-warning' : 'badge-get')}" style="font-size:9px; padding:1px 4px;">${escapeHtml(col.name === '_users' ? 'iam' : col.type)}</span>
             </div>
             <button type="button" class="btn btn-secondary btn-sm vd-expand-table-btn" data-table="${safeTable}" onclick="event.stopPropagation(); toggleViewDesignerTable('${safeTable}')" title="${isExpanded ? 'Collapse columns' : 'Expand columns'}" aria-expanded="${isExpanded}" style="padding:2px 5px; font-size:11px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
               ${isExpanded ? minusIconSvg : plusIconSvg}

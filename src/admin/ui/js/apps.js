@@ -222,9 +222,11 @@ async function selectApp(nameOrId) {
     rolesState.editing = null;
     if (typeof updateRolesTabBadge === 'function') updateRolesTabBadge();
   }
+  if (typeof resetIamUsersState === 'function') resetIamUsersState();
   if (typeof closePolicyModal === 'function') closePolicyModal();
   if (typeof closeAccessSimulatorDrawer === 'function') closeAccessSimulatorDrawer();
   if (typeof closeRoleDrawer === 'function') closeRoleDrawer();
+  if (typeof closeIamUserDrawer === 'function') closeIamUserDrawer();
   if (typeof closeUserAccessDrawer === 'function') closeUserAccessDrawer();
   if (typeof authState !== 'undefined' && authState.subTab === 'roles' && (app.authMode || 'local') === 'external_oidc') {
     authState.subTab = 'identity';
@@ -352,6 +354,9 @@ async function selectApp(nameOrId) {
     } else if (state.activeNav === 'auth') {
       if (typeof renderAuthView === 'function') renderAuthView();
       if (typeof updateBreadcrumbs === 'function') updateBreadcrumbs();
+      if (typeof loadIamUsers === 'function') {
+        await loadIamUsers({ silent: authState?.subTab !== 'users' });
+      }
       if (typeof loadPolicies === 'function') {
         await loadPolicies();
       }
@@ -495,7 +500,7 @@ function openCreateAppModal() {
                 id="new-app-template" 
                 class="form-select"
               >
-                <option value="">Blank / Clean (Standard users collection only)</option>
+                <option value="">Blank / Clean (Unified IAM Users ready)</option>
                 <option value="ecommerce">E-Commerce (categories, products, orders, reviews, favorites, cart)</option>
                 <option value="crm">CRM (contacts, deals, companies, activities)</option>
                 <option value="blog">Blog / Editorial (articles, authors, tags, comments)</option>

@@ -7,7 +7,7 @@ import { NodeStackClient, MemoryAuthStore } from '../packages/client/src';
 
 describe('Realtime Subscription Ownership & Session Binding Security', { timeout: 20000 }, () => {
   const testDir = path.resolve(__dirname, '../.test_realtime_subscription_security');
-  const port = 8296;
+  const port = 8299;
   let app: NodeStack;
   let adminToken: string;
   let aliceToken: string;
@@ -42,24 +42,18 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
     });
 
-    await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.setResourceAccess('collection', 'users', {
-      enabled: true,
-      rules: [{ subject: 'authenticated', actions: ['update'], rowScope: 'filtered', condition: 'id = @request.auth.id' }],
-    });
-
-    // Create two users: Alice and Bob
-    await app.records.create('users', {
+    // Create two IAM users: Alice and Bob
+    await app.users.createUser({
       email: 'alice@nodestack.test',
       password: 'AlicePassword123!',
     }, { isAdmin: true });
-    await app.records.create('users', {
+    await app.users.createUser({
       email: 'bob@nodestack.test',
       password: 'BobPassword123!',
     }, { isAdmin: true });
 
-    aliceToken = (await app.auth.authenticateRecord('users', 'alice@nodestack.test', 'AlicePassword123!')).token;
-    bobToken = (await app.auth.authenticateRecord('users', 'bob@nodestack.test', 'BobPassword123!')).token;
+    aliceToken = (await app.auth.loginWithPassword('alice@nodestack.test', 'AlicePassword123!')).token;
+    bobToken = (await app.auth.loginWithPassword('bob@nodestack.test', 'BobPassword123!')).token;
 
     // Create two API keys
     apiKey1Secret = (
@@ -414,14 +408,14 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     }
 
     // Revoked JWT session cannot manage subscriptions
-    await app.records.create('users', {
+    const revokedUser = await app.users.createUser({
       email: 'revoked@nodestack.test',
       password: 'RevokedPassword123!',
     }, { isAdmin: true });
-    const revokedAuth = await app.auth.authenticateRecord('users', 'revoked@nodestack.test', 'RevokedPassword123!');
+    const revokedAuth = await app.auth.loginWithPassword('revoked@nodestack.test', 'RevokedPassword123!');
     const revokedSSE = await connectSSE({ token: revokedAuth.token });
     try {
-      await app.auth.revokeRecordSessions('users', revokedAuth.record.id);
+      await app.auth.revokeUserSessions(revokedUser.id);
 
       const postWithRevoked = await fetch(`http://127.0.0.1:${port}/api/realtime`, {
         method: 'POST',
@@ -539,7 +533,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       authStore: new MemoryAuthStore(),
       EventSource: HttpEventSource,
     });
-    await aliceClient.collection('users').authWithPassword('alice@nodestack.test', 'AlicePassword123!');
+    await aliceClient.auth.login('alice@nodestack.test', 'AlicePassword123!');
     const aliceEvents: any[] = [];
     const aliceUnsub = await aliceClient.collection('posts').subscribe('*', (e) => aliceEvents.push(e));
 
@@ -579,11 +573,11 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     });
 
     // 1. User session revocation stops further protected events
-    await app.records.create('users', {
+    const user1 = await app.users.createUser({
       email: 'sse-revoke@nodestack.test',
       password: 'OldPassword123!',
     }, { isAdmin: true });
-    const auth1 = await app.auth.authenticateRecord('users', 'sse-revoke@nodestack.test', 'OldPassword123!');
+    const auth1 = await app.auth.loginWithPassword('sse-revoke@nodestack.test', 'OldPassword123!');
     const sse1 = await connectSSE({ token: auth1.token });
 
     try {
@@ -605,7 +599,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       await new Promise((r) => setTimeout(r, 120));
       expect(sse1.events.some((e) => e.data?.record?.id === beforeNote.id)).toBe(true);
 
-      await app.auth.revokeRecordSessions('users', auth1.record.id);
+      await app.auth.revokeUserSessions(user1.id);
       await new Promise((r) => setTimeout(r, 50));
       expect(sse1.isClosed()).toBe(true);
 
@@ -616,12 +610,12 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       sse1.close();
     }
 
-    // 2. Password update on auth user invalidates existing SSE stream
-    const user2 = await app.records.create('users', {
+    // 2. Password update on IAM user invalidates existing SSE stream
+    const user2 = await app.users.createUser({
       email: 'sse-pw@nodestack.test',
       password: 'StartPassword123!',
     }, { isAdmin: true });
-    const auth2 = await app.auth.authenticateRecord('users', 'sse-pw@nodestack.test', 'StartPassword123!');
+    const auth2 = await app.auth.loginWithPassword('sse-pw@nodestack.test', 'StartPassword123!');
     const claims2 = await app.auth.verifyToken(auth2.token);
     const sse2 = await connectSSE({ token: auth2.token });
 
@@ -642,7 +636,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       await new Promise((r) => setTimeout(r, 120));
       expect(sse2.events.some((e) => e.data?.record?.id === prePwNote.id)).toBe(true);
 
-      await app.records.update('users', user2.id, { password: 'BrandNewPassword123!' }, claims2);
+      await app.auth.updateMe(claims2, { oldPassword: 'StartPassword123!', password: 'BrandNewPassword123!' });
       await new Promise((r) => setTimeout(r, 50));
       expect(sse2.isClosed()).toBe(true);
 
@@ -653,12 +647,12 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       sse2.close();
     }
 
-    // 3. Deleting the authenticated user record stops further protected events
-    const user3 = await app.records.create('users', {
+    // 3. Deleting the authenticated IAM user stops further protected events
+    const user3 = await app.users.createUser({
       email: 'sse-del@nodestack.test',
       password: 'DeletePassword123!',
     }, { isAdmin: true });
-    const auth3 = await app.auth.authenticateRecord('users', 'sse-del@nodestack.test', 'DeletePassword123!');
+    const auth3 = await app.auth.loginWithPassword('sse-del@nodestack.test', 'DeletePassword123!');
     const sse3 = await connectSSE({ token: auth3.token });
 
     try {
@@ -674,7 +668,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
         }),
       });
 
-      await app.records.delete('users', user3.id, { isAdmin: true });
+      await app.users.deleteUser(user3.id);
       await new Promise((r) => setTimeout(r, 50));
       expect(sse3.isClosed()).toBe(true);
 
@@ -704,17 +698,17 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     });
 
     // 1. Short-lived JWT expiring while SSE stream remains open
-    await app.records.create('users', {
+    const expUser = await app.users.createUser({
       email: 'sse-exp@nodestack.test',
       password: 'ExpPassword123!',
     }, { isAdmin: true });
-    const expAuth = await app.auth.authenticateRecord('users', 'sse-exp@nodestack.test', 'ExpPassword123!');
+    const expAuth = await app.auth.loginWithPassword('sse-exp@nodestack.test', 'ExpPassword123!');
     const claims = await app.auth.verifyToken(expAuth.token);
     const shortToken = app.auth.generateToken(
       {
         id: claims.id,
         email: claims.email,
-        collection: claims.collection,
+        principalType: 'user',
         tokenKey: claims.tokenKey,
         isAdmin: false,
       },
@@ -750,7 +744,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     }
 
     // 2. Out-of-band DB tokenKey rotation + cache invalidation caught on broadcast() revalidation
-    const oobAuth = await app.auth.authenticateRecord('users', 'sse-exp@nodestack.test', 'ExpPassword123!');
+    const oobAuth = await app.auth.loginWithPassword('sse-exp@nodestack.test', 'ExpPassword123!');
     const oobSSE = await connectSSE({ token: oobAuth.token });
 
     try {
@@ -766,8 +760,8 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
         }),
       });
 
-      app.db.run('UPDATE users SET tokenKey = ? WHERE id = ?', 'rotated_out_of_band_key', oobAuth.record.id);
-      app.auth.invalidateTokenCache('users', oobAuth.record.id);
+      await app.db.run('UPDATE _users SET tokenKey = ? WHERE id = ?', 'rotated_out_of_band_key', expUser.id);
+      app.auth.invalidateTokenCache('_users', expUser.id);
 
       const n3 = await app.records.create('private_notes', { body: 'Blocked By Broadcast Revalidate' }, { isAdmin: true });
       await new Promise((r) => setTimeout(r, 150));
@@ -1088,6 +1082,72 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       writeKeySSE.close();
       viewKeySSE.close();
       allReadSSE.close();
+    }
+  });
+
+  it('does NOT disconnect an Admin SSE client sharing the same email when an end-user is revoked, disabled, or deleted', async () => {
+    const sharedEmail = 'shared.principal@nodestack.dev';
+    await app.auth.createAdmin(sharedEmail, 'SharedAdminPass123!');
+    const sharedAdminAuth = await app.auth.authenticateAdmin(sharedEmail, 'SharedAdminPass123!');
+
+    const sharedUser = await app.users.createUser(
+      {
+        email: sharedEmail,
+        password: 'SharedUserPass123!',
+        displayName: 'Shared End User',
+        verified: true,
+      },
+      { isAdmin: true }
+    );
+    const sharedUserAuth = await app.auth.loginWithPassword(sharedEmail, 'SharedUserPass123!');
+
+    const adminSSE = await connectSSE({ token: sharedAdminAuth.token });
+    const userSSE = await connectSSE({ token: sharedUserAuth.token });
+    try {
+      await fetch(`http://127.0.0.1:${port}/api/realtime`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sharedAdminAuth.token}`,
+        },
+        body: JSON.stringify({
+          clientId: adminSSE.clientId,
+          clientSecret: adminSSE.clientSecret,
+          subscriptions: ['posts'],
+        }),
+      });
+      await fetch(`http://127.0.0.1:${port}/api/realtime`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sharedUserAuth.token}`,
+        },
+        body: JSON.stringify({
+          clientId: userSSE.clientId,
+          clientSecret: userSSE.clientSecret,
+          subscriptions: ['posts'],
+        }),
+      });
+
+      // Revoking/disabling/deleting the end-user must disconnect userSSE ONLY, keeping adminSSE alive
+      await app.users.revokeSessions(sharedUser.id);
+      await new Promise((r) => setTimeout(r, 100));
+
+      expect((app.realtime as any).clients.size).toBeGreaterThanOrEqual(1);
+      expect((app.realtime as any).clients.has(userSSE.clientId)).toBe(false);
+      expect((app.realtime as any).clients.has(adminSSE.clientId)).toBe(true);
+
+      // Admin SSE still receives events after end-user is deleted
+      await app.users.deleteUser(sharedUser.id);
+      await new Promise((r) => setTimeout(r, 80));
+      expect((app.realtime as any).clients.has(adminSSE.clientId)).toBe(true);
+
+      const post = await app.records.create('posts', { title: 'Admin Still Connected' }, { isAdmin: true });
+      await new Promise((r) => setTimeout(r, 120));
+      expect(adminSSE.events.some((e) => e.event === 'posts' && e.data?.record?.id === post.id)).toBe(true);
+    } finally {
+      adminSSE.close();
+      userSSE.close();
     }
   });
 });

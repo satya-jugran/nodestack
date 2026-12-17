@@ -18,8 +18,10 @@ import { AppRegistry } from '../src/apps/AppRegistry';
 import { DatabaseController } from '../src/http/controllers/DatabaseController';
 import { AdminUIBundler } from '../src/admin/AdminUIBundler';
 import { AuthService } from '../src/auth/AuthService';
+import { UserService } from '../src/auth/UserService';
+import { IdentityService } from '../src/auth/IdentityService';
 import { AuthMiddleware } from '../src/http/middleware/AuthMiddleware';
-import { UnauthorizedError, NotFoundError, ConflictError } from '../src/core/errors/AppError';
+import { AppError, UnauthorizedError, NotFoundError, ConflictError } from '../src/core/errors/AppError';
 import { MssqlDialect } from '../src/database/dialects/MssqlDialect';
 import { MssqlFtsDriver } from '../src/records/fts/MssqlFtsDriver';
 import { PostgresFtsDriver } from '../src/records/fts/PostgresFtsDriver';
@@ -1110,23 +1112,46 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     // 8. DatabaseService.reconnect() preserves active remote driver instead of reverting to SQLite
     it('Review finding: reconnect() preserves and recreates active remote driver type instead of reverting to SQLite', async () => {
       const config = new ConfigService({ dataDir: testDir });
+      const mockCollectionsByKey = new Map<string, any>();
+      const handleMockQuery = async (sql: string, params: any[] = []) => {
+        if (sql.includes('SELECT 1')) {
+          return { rows: [{ ok: 1 }] };
+        }
+        if (sql.includes('INSERT INTO _collections') && params.length >= 11) {
+          const row = {
+            id: params[0],
+            name: params[1],
+            displayName: params[2],
+            type: params[3],
+            system: params[4],
+            schema: params[5],
+            indexes: params[6],
+            rlsEnabled: params[7],
+            options: params[8],
+            created: params[9],
+            updated: params[10],
+          };
+          mockCollectionsByKey.set(row.id, row);
+          mockCollectionsByKey.set(row.name, row);
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('FROM _collections WHERE id =')) {
+          const found = mockCollectionsByKey.get(params[0]) || mockCollectionsByKey.get(params[1]);
+          return { rows: found ? [found] : [] };
+        }
+        if (sql.includes('SELECT * FROM _collections')) {
+          const unique = Array.from(new Map(Array.from(mockCollectionsByKey.values()).map((r) => [r.id, r])).values());
+          return { rows: unique };
+        }
+        return { rows: [] };
+      };
       const mockConn = {
-        query: async (sql: string) => {
-          if (sql.includes('SELECT 1')) {
-            return { rows: [{ ok: 1 }] };
-          }
-          return { rows: [] };
-        },
+        query: handleMockQuery,
         release: () => {},
       };
       const mockPool = {
         connect: async () => mockConn,
-        query: async (sql: string) => {
-          if (sql.includes('SELECT 1')) {
-            return { rows: [{ ok: 1 }] };
-          }
-          return { rows: [] };
-        },
+        query: handleMockQuery,
         end: async () => {},
       };
 
@@ -1557,13 +1582,28 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const config = new ConfigService({ dataDir: testDir, jwtSecret: 'test-secret-key-12345' });
 
       // Mock database service with async Promise returns for PostgreSQL/MSSQL
+      const nowIso = new Date().toISOString();
       const mockDb: any = {
         dialect: { quoteIdentifier: (col: string) => `"${col}"` },
         get: async (sql: string, ...params: any[]) => {
-          if (sql.includes('FROM "users"')) {
+          if (sql.includes('FROM _users')) {
             const id = params[0];
             if (id === 'usr_valid') {
-              return { id: 'usr_valid', tokenKey: 'valid_user_tk' };
+              return {
+                id: 'usr_valid',
+                email: 'user@example.com',
+                displayName: 'Valid User',
+                avatar: null,
+                passwordHash: null,
+                tokenKey: 'valid_user_tk',
+                verified: 1,
+                disabled: 0,
+                authSource: 'local',
+                metadata: '{}',
+                lastLoginAt: null,
+                created: nowIso,
+                updated: nowIso,
+              };
             }
           }
           if (sql.includes('FROM _admins')) {
@@ -1579,27 +1619,30 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       // Mock schema service with async Promise returns
       const mockSchemaService: any = {
         getCollection: async (nameOrId: string) => {
-          if (nameOrId === 'users' || nameOrId === 'col_users') {
-            return { id: 'col_users', name: 'users', type: 'auth' };
+          if (nameOrId === '_users' || nameOrId === 'c_users_system') {
+            return { id: 'c_users_system', name: '_users', type: 'base', system: true };
           }
           return undefined;
         },
       };
 
-      const authService = new AuthService(mockDb, config, mockSchemaService);
+      const userService = new UserService(mockDb, mockSchemaService);
+      const identityService = new IdentityService(mockDb, userService);
+      const authService = new AuthService(mockDb, config, userService, identityService);
 
       // 1. Verify valid user token on async driver
       const userToken = authService.generateToken({
         id: 'usr_valid',
         email: 'user@example.com',
-        collection: 'users',
+        principalType: 'user',
         tokenKey: 'valid_user_tk',
+        isAdmin: false,
       });
 
       const userClaims = await authService.verifyToken(userToken);
       expect(userClaims).toBeDefined();
       expect(userClaims.id).toBe('usr_valid');
-      expect(userClaims.collection).toBe('users');
+      expect(userClaims.principalType).toBe('user');
 
       // 2. Verify AuthMiddleware sets req.auth asynchronously
       const middleware = new AuthMiddleware(authService);
@@ -1615,7 +1658,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const adminToken = authService.generateToken({
         id: 'adm_valid',
         email: 'admin@nodestack.dev',
-        collection: '_admins',
+        principalType: 'admin',
         tokenKey: 'valid_admin_tk',
         isAdmin: true,
       });
@@ -1636,8 +1679,9 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const revokedToken = authService.generateToken({
         id: 'usr_valid',
         email: 'user@example.com',
-        collection: 'users',
+        principalType: 'user',
         tokenKey: 'rotated_old_tk',
+        isAdmin: false,
       });
 
       await expect(authService.verifyToken(revokedToken)).rejects.toThrow(UnauthorizedError);
@@ -2285,29 +2329,38 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(executedSql.some((s) => s.includes("to_tsvector('english'"))).toBe(false);
     });
 
-    it('Round 2 Item 9: should reject auth-reserved camelCase fields passwordHash, tokenKey, emailVisibility in auth collections', () => {
+    it('Round 2 Item 9: should reject reserved system fields case-insensitively and reject removed auth collection type', async () => {
       const fakeDb: any = {
         dialect: new NodeSqliteDriver(':memory:').dialect,
       };
       const schemaService = new SchemaService(fakeDb as any);
 
-      const reservedFields = ['passwordHash', 'tokenKey', 'emailVisibility', 'PASSWORDHASH', 'TokenKey'];
+      const reservedFields = ['id', 'ID', 'created', 'Created', 'updated', 'UPDATED'];
       for (const fieldName of reservedFields) {
         expect(() => {
-          (schemaService as any).validateSchemaFields(
-            [{ id: 'f1', name: fieldName, type: 'text', required: false }],
-            'auth'
-          );
+          (schemaService as any).validateSchemaFields([
+            { id: 'f1', name: fieldName, type: 'text', required: false },
+          ]);
         }).toThrow(ConflictError);
       }
 
-      // Base collection should allow them without collision
+      // Base collection allows custom fields like passwordHash without collision
       expect(() => {
-        (schemaService as any).validateSchemaFields(
-          [{ id: 'f1', name: 'passwordHash', type: 'text', required: false }],
-          'base'
-        );
+        (schemaService as any).validateSchemaFields([
+          { id: 'f1', name: 'passwordHash', type: 'text', required: false },
+        ]);
       }).not.toThrow();
+
+      // Legacy 'auth' collection type is rejected in Unified IAM architecture
+      await expect(
+        Promise.resolve().then(() =>
+          schemaService.createCollection({
+            name: 'legacy_auth_users',
+            type: 'auth' as any,
+            schema: [],
+          })
+        )
+      ).rejects.toThrow(AppError);
     });
   });
 
@@ -2941,7 +2994,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
           if (sql.startsWith('SET ') || sql.startsWith('DISCARD ') || sql === 'BEGIN;' || sql === 'COMMIT;' || sql === 'ROLLBACK;') {
             return { rows: [], rowCount: 0 };
           }
-          if (sql.startsWith('INSERT INTO "users"')) {
+          if (sql.startsWith('INSERT INTO "profiles"')) {
             // Simulate PostgreSQL strict BOOLEAN type check: reject integers 0/1 for boolean columns
             for (const p of params) {
               if (p === 0 || p === 1) {
@@ -2955,20 +3008,18 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
               email: params[3],
               emailVisibility: params[4],
               verified: params[5],
-              passwordHash: params[6],
-              tokenKey: params[7],
-              active: params[8],
-              newsletter: params[9],
+              active: params[6],
+              newsletter: params[7],
             };
             return { rows: [], rowCount: 1 };
           }
-          if (sql.startsWith('SELECT "id" FROM "users"') || sql.startsWith('SELECT id FROM "users"')) {
+          if (sql.startsWith('SELECT "id" FROM "profiles"') || sql.startsWith('SELECT id FROM "profiles"')) {
             return { rows: [], rowCount: 0 };
           }
-          if (sql.startsWith('SELECT * FROM "users"')) {
+          if (sql.startsWith('SELECT * FROM "profiles"')) {
             return { rows: storedRow ? [storedRow] : [], rowCount: storedRow ? 1 : 0 };
           }
-          if (sql.startsWith('UPDATE "users"')) {
+          if (sql.startsWith('UPDATE "profiles"')) {
             for (const p of params) {
               if (p === 0 || p === 1) {
                 throw new Error('column "active" is of type boolean but expression is of type integer');
@@ -2977,10 +3028,11 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
             if (storedRow) {
               storedRow = {
                 ...storedRow,
-                emailVisibility: params[1],
-                verified: params[2],
-                active: params[3],
-                newsletter: params[4],
+                email: params[1],
+                emailVisibility: params[2],
+                verified: params[3],
+                active: params[4],
+                newsletter: params[5],
               };
             }
             return { rows: [], rowCount: 1 };
@@ -3000,14 +3052,17 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const db = new DatabaseService(config, pgDriver);
 
       const schema: SchemaField[] = [
+        { id: 'f_email', name: 'email', type: 'email', required: false },
+        { id: 'f_email_vis', name: 'emailVisibility', type: 'bool', defaultValue: false },
+        { id: 'f_verified', name: 'verified', type: 'bool', defaultValue: false },
         { id: 'f_active', name: 'active', type: 'bool', required: true },
         { id: 'f_news', name: 'newsletter', type: 'bool', defaultValue: false },
       ];
       const mockSchemaService: any = {
         getCollectionOrThrow: async () => ({
-          id: 'col_users',
-          name: 'users',
-          type: 'auth',
+          id: 'col_profiles',
+          name: 'profiles',
+          type: 'base',
           createRule: '',
           updateRule: '',
           listRule: '',
@@ -3021,10 +3076,9 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       // 1. create() with string/numeric boolean inputs
       const created = await recordService.create(
-        'users',
+        'profiles',
         {
           email: 'pg@example.com',
-          password: 'password123',
           emailVisibility: 'true',
           verified: 1,
           active: '1',
@@ -3038,16 +3092,16 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(created.emailVisibility).toBe(true);
       expect(created.verified).toBe(true);
 
-      const insertCall = queries.find((q) => q.sql.startsWith('INSERT INTO "users"'));
+      const insertCall = queries.find((q) => q.sql.startsWith('INSERT INTO "profiles"'));
       expect(insertCall).toBeDefined();
       expect(insertCall!.params[4]).toBe(true);
       expect(insertCall!.params[5]).toBe(true);
-      expect(insertCall!.params[8]).toBe(true);
-      expect(insertCall!.params[9]).toBe(false);
+      expect(insertCall!.params[6]).toBe(true);
+      expect(insertCall!.params[7]).toBe(false);
 
       // 2. update() toggling boolean values
       const updated = await recordService.update(
-        'users',
+        'profiles',
         created.id,
         {
           emailVisibility: false,
@@ -3063,16 +3117,16 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(updated.active).toBe(false);
       expect(updated.newsletter).toBe(true);
 
-      const updateCall = queries.find((q) => q.sql.startsWith('UPDATE "users"'));
+      const updateCall = queries.find((q) => q.sql.startsWith('UPDATE "profiles"'));
       expect(updateCall).toBeDefined();
-      expect(updateCall!.params[1]).toBe(false);
       expect(updateCall!.params[2]).toBe(false);
       expect(updateCall!.params[3]).toBe(false);
-      expect(updateCall!.params[4]).toBe(true);
+      expect(updateCall!.params[4]).toBe(false);
+      expect(updateCall!.params[5]).toBe(true);
 
       // 3. importRecords() on PostgresDriver
       queries.length = 0;
-      const importResult = await recordService.importRecords('users', [
+      const importResult = await recordService.importRecords('profiles', [
         {
           email: 'imp1@example.com',
           emailVisibility: 'false',
@@ -3084,12 +3138,12 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       expect(importResult.success).toBe(true);
       expect(importResult.imported).toBe(1);
-      const importInsertCall = queries.find((q) => q.sql.startsWith('INSERT INTO "users"'));
+      const importInsertCall = queries.find((q) => q.sql.startsWith('INSERT INTO "profiles"'));
       expect(importInsertCall).toBeDefined();
       expect(importInsertCall!.params[4]).toBe(false);
       expect(importInsertCall!.params[5]).toBe(true);
-      expect(importInsertCall!.params[8]).toBe(true);
-      expect(importInsertCall!.params[9]).toBe(false);
+      expect(importInsertCall!.params[6]).toBe(true);
+      expect(importInsertCall!.params[7]).toBe(false);
     });
 
     it('should continue working with SQLite via NodeSqliteDriver when native booleans are normalized and filtered', async () => {
@@ -3417,12 +3471,14 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       `);
       const dbService = new DatabaseService(config, appDb);
       const schemaService = new SchemaService(dbService);
+      const userService = new UserService(dbService, schemaService);
+      const identityService = new IdentityService(dbService, userService);
       const authService = new AuthService(
         dbService,
         config,
-        schemaService,
+        userService,
+        identityService,
         mockRegistry,
-        undefined,
         undefined,
         undefined,
         undefined,
@@ -3507,12 +3563,14 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       `);
       const dbService = new DatabaseService(config, appDb);
       const schemaService = new SchemaService(dbService);
+      const userService = new UserService(dbService, schemaService);
+      const identityService = new IdentityService(dbService, userService);
       const authService = new AuthService(
         dbService,
         config,
-        schemaService,
+        userService,
+        identityService,
         mockRegistry,
-        undefined,
         undefined,
         undefined,
         undefined,
@@ -3585,12 +3643,14 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       `);
       const dbService = new DatabaseService(config, appDb);
       const schemaService = new SchemaService(dbService);
+      const userService = new UserService(dbService, schemaService);
+      const identityService = new IdentityService(dbService, userService);
       const authService = new AuthService(
         dbService,
         config,
-        schemaService,
+        userService,
+        identityService,
         registry,
-        undefined,
         undefined,
         undefined,
         undefined,

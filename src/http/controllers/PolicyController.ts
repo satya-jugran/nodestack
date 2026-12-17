@@ -120,7 +120,7 @@ export class PolicyController extends BaseController {
       return {
         id: key.id,
         email: `${key.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}@service.nodestack.local`,
-        collection: '_api_keys',
+        principalType: 'api_key',
         tokenKey: key.id,
         isAdmin,
         isSuperAdmin: false,
@@ -195,14 +195,13 @@ export class PolicyController extends BaseController {
   }
 
   public async getUserRoles(
-    req: FastifyRequest<{ Params: { collection: string; recordId: string } }>,
+    req: FastifyRequest<{ Params: { userId: string } }>,
     reply: FastifyReply
   ): Promise<void> {
     const authz = this.getAuthz(req);
-    const roles = await authz.getUserRoles(req.params.collection, req.params.recordId);
+    const roles = await authz.getUserRoles(req.params.userId);
     this.ok(reply, {
-      collection: req.params.collection,
-      recordId: req.params.recordId,
+      userId: req.params.userId,
       roleIds: roles.map((r) => r.id),
       roles,
     });
@@ -210,30 +209,30 @@ export class PolicyController extends BaseController {
 
   public async setUserRoles(
     req: FastifyRequest<{
-      Params: { collection: string; recordId: string };
+      Params: { userId: string };
       Body: { roleIds: string[] };
     }>,
     reply: FastifyReply
   ): Promise<void> {
     this.assertLocalRolesAllowed(req);
     const authz = this.getAuthz(req);
-    await authz.setUserRoles(req.params.collection, req.params.recordId, req.body?.roleIds);
-    const detail = await authz.getUserAccessDetail(req.params.collection, req.params.recordId);
+    await authz.setUserRoles(req.params.userId, req.body?.roleIds);
+    const detail = await authz.getUserAccessDetail(req.params.userId);
     this.ok(reply, detail);
   }
 
   public async getUserPermissions(
-    req: FastifyRequest<{ Params: { collection: string; recordId: string } }>,
+    req: FastifyRequest<{ Params: { userId: string } }>,
     reply: FastifyReply
   ): Promise<void> {
     const authz = this.getAuthz(req);
-    const detail = await authz.getUserAccessDetail(req.params.collection, req.params.recordId);
+    const detail = await authz.getUserAccessDetail(req.params.userId);
     this.ok(reply, detail);
   }
 
   public async setUserPermissions(
     req: FastifyRequest<{
-      Params: { collection: string; recordId: string };
+      Params: { userId: string };
       Body: { permissions?: string[]; roleIds?: string[] };
     }>,
     reply: FastifyReply
@@ -242,7 +241,7 @@ export class PolicyController extends BaseController {
     if (req.body?.roleIds !== undefined) {
       this.assertLocalRolesAllowed(req);
     }
-    const detail = await authz.setUserAccess(req.params.collection, req.params.recordId, {
+    const detail = await authz.setUserAccess(req.params.userId, {
       permissions: req.body?.permissions,
       roleIds: req.body?.roleIds,
     });

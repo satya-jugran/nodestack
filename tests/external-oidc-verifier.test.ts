@@ -78,9 +78,6 @@ describe('ExternalOidcVerifier (RFC 9068, ML-DSA-65, DPoP, Introspection)', () =
       {
         issuer,
         audience,
-        adminRoles: ['app_admin'],
-        adminScopes: ['app:admin'],
-        profileCollection: 'profiles',
       },
       { config: makeConfig(), customFetch: customFetch as any }
     );
@@ -106,7 +103,8 @@ describe('ExternalOidcVerifier (RFC 9068, ML-DSA-65, DPoP, Introspection)', () =
     expect(claims.id).toBe('usr_rs_1');
     expect(claims.subject).toBe('usr_rs_1');
     expect(claims.email).toBe('alice@example.com');
-    expect(claims.collection).toBe('profiles');
+    expect(claims.principalType).toBe('user');
+    expect((claims as any).collection).toBeUndefined();
     expect(claims.authProvider).toBe('external_oidc');
     expect(claims.issuer).toBe(issuer);
     expect(claims.clientId).toBe('spa_client_1');

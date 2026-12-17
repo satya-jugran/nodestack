@@ -443,7 +443,7 @@ export function algoliaPlugin(options: AlgoliaPluginOptions = {}): INodeStackPlu
       ctx.bindService(Symbol.for('AlgoliaSyncService'), algoliaService);
 
       const handleIndex = async (action: 'save' | 'delete', e: any) => {
-        if (!targetCollections.includes(e.collection)) return;
+        if (!targetCollections.includes(e.collection) || e.collection === '_users') return;
         const indexName = algoliaService.getIndexName(e.collection);
         const objectId = e.record?.id || '';
 
@@ -557,7 +557,7 @@ export function algoliaPlugin(options: AlgoliaPluginOptions = {}): INodeStackPlu
           const col = body.collection;
           const rawAllCols = ((req as any).appScope?.schema || ctx.app.schema).getAllCollections();
           const allCols = rawAllCols && typeof rawAllCols.then === 'function' ? await rawAllCols : rawAllCols;
-          const allowedCollections =
+          const rawAllowedCollections =
             (activeAlgolia.options as any)?.collections?.length > 0
               ? (activeAlgolia.options as any).collections
               : targetCollections.length > 0
@@ -565,6 +565,7 @@ export function algoliaPlugin(options: AlgoliaPluginOptions = {}): INodeStackPlu
               : (allCols || [])
                   .map((c: any) => c.name)
                   .filter((name: string) => !name.startsWith('_'));
+          const allowedCollections = rawAllowedCollections.filter((name: string) => name !== '_users');
 
           if (!col || !allowedCollections.includes(col)) {
             return reply.status(400).send({

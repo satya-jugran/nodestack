@@ -3,9 +3,10 @@
 function renderCollectionsHubView() {
   const target = document.getElementById('collections-detail-pane') || document.getElementById('main-body');
   if (!target) return;
-  const allCols = Array.isArray(state.collections)
+  const rawList = Array.isArray(state.collections)
     ? state.collections
     : (state.collections && Array.isArray(state.collections.items) ? state.collections.items : []);
+  const allCols = rawList.filter(c => c && c.name !== '_users');
   const userCols = allCols.filter(c => !isSystemCollection(c));
   const systemCols = allCols.filter(c => isSystemCollection(c));
 
@@ -59,7 +60,7 @@ function renderCollectionsHubView() {
                 <span>${escapeHtml(col.name)}</span>
               </div>
               <div style="display:flex; align-items:center; gap:4px;">
-                <span class="badge ${col.type === 'auth' ? 'badge-post' : (col.type === 'view' ? 'badge-warning' : 'badge-get')}" style="font-size:10px;">${escapeHtml(col.type)}</span>
+                <span class="badge ${col.type === 'view' ? 'badge-warning' : 'badge-get'}" style="font-size:10px;">${escapeHtml(col.type)}</span>
                 ${isSys ? `<span class="badge badge-warning" style="font-size:9.5px;">SYSTEM</span>` : ''}
               </div>
             </div>
@@ -153,9 +154,10 @@ function renderCollectionsList() {
   if (!container) return;
 
   const rawCols = state.collections;
-  const allCols = Array.isArray(rawCols)
+  const rawList = Array.isArray(rawCols)
     ? rawCols
     : (rawCols && Array.isArray(rawCols.items) ? rawCols.items : []);
+  const allCols = rawList.filter(c => c && c.name !== '_users');
 
   const filterTerm = (state.collectionFilterTerm || '').toLowerCase();
   const userCols = allCols.filter(c => !isSystemCollection(c));
@@ -282,7 +284,7 @@ async function selectCollection(name, pushState = true, initialTab) {
   if (badge && state.activeCollection) {
     badge.style.display = 'inline-flex';
     badge.textContent = state.activeCollection.type.toUpperCase();
-    badge.className = 'badge ' + (state.activeCollection.type === 'auth' ? 'badge-post' : (state.activeCollection.type === 'view' ? 'badge-warning' : 'badge-get'));
+    badge.className = 'badge ' + (state.activeCollection.type === 'view' ? 'badge-warning' : 'badge-get');
   }
 
   updateBreadcrumbs();
@@ -433,13 +435,15 @@ function updateBreadcrumbs() {
       }
     });
     const authSubLabel =
-      subTab === 'api-keys'
-        ? 'API Keys'
-        : subTab === 'policies'
-          ? 'Access Control'
-          : subTab === 'roles'
-            ? 'Roles'
-            : 'Identity';
+      subTab === 'users'
+        ? 'Users'
+        : subTab === 'api-keys'
+          ? 'API Keys'
+          : subTab === 'policies'
+            ? 'Access Control'
+            : subTab === 'roles'
+              ? 'Roles'
+              : 'Identity';
     crumbs.push({ label: authSubLabel, active: true });
   } else if (state.activeNav === 'home') {
     crumbs.push({ label: 'Overview', active: true });

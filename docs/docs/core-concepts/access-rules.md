@@ -40,14 +40,14 @@ Access rules can reference both the authenticated user (`@request.auth.*`) and t
 | :--- | :--- |
 | `@request.auth.id != ""` | Must be logged in as any authenticated user. |
 | `@request.auth.id = author` | Only the user who created the record can view/edit it. |
-| `owner = @request.auth.identityId` | Match a `relation` field pointing to the auto-provisioned `_identities` record for an External OIDC user (v2.11.0). |
+| `owner = @request.auth.id` | Match a `relation` field pointing to the unified `_users` IAM principal across Local, OAuth2, and External OIDC logins. |
 | `@request.auth.role = 'admin'` | Only users with `role == 'admin'` in their token. |
 | `@request.auth.roles ?= "editor"` | Exact element match on an array or whitespace-delimited token list (v2.11.0). |
 | `@request.auth.scopes ?= "orders:write"` | Require a specific OAuth2/OIDC or API key scope using exact membership (v2.11.0). |
 | `@request.auth.roles ?! "banned"` | Negated exact membership match (v2.11.0). |
 | `@request.auth.actor.sub != ""` | Nested path access for delegated actor claims (v2.11.0). |
 | `status = 'published'` | Only records where `status` is 'published' can be read. |
-| `@request.auth.id = id` | Users can only modify their own user profile in `users`. |
+| `@request.auth.id = user` | Users can only access records linked to their own IAM user ID (`usr_...`). |
 
 ### Exact Membership Operators (`?=` / `?!`) & Nested Paths (v2.11.0)
 

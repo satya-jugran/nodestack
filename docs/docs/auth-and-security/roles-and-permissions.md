@@ -68,20 +68,20 @@ Follow this simple architectural rule:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│ Separate AUTH COLLECTIONS are for different ACTOR PERSONAS      │
-│ (Customers vs. Sellers vs. Couriers vs. Internal Staff)         │
+│ Unified IAM Directory (_users) is the SINGLE IDENTITY SOURCE    │
+│ (Stable usr_ IDs across Local Password, OAuth2, and OIDC)       │
 └─────────────────────────────────────────────────────────────────┘
                                 ▲
-                                │ DIFFERENT PURPOSES
+                                │ COMPOSES CLEANLY WITH
                                 ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ Separate FIELDS / RELATIONS are for TIERS, ROLES & RANKS         │
-│ (Standard vs. Gold, Free vs. Pro, Viewer vs. Editor)            │
+│ IAM Roles, Canonical Scopes & Domain Profile Collections        │
+│ (Local Roles, Direct Scopes, or profile collections -> _users)  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-* **Use separate Auth Collections** when actors have completely different life-cycles, schemas, credentials, and portals (e.g., a buyer does not "upgrade" into a courier).
-* **Use Fields or Relations** within the **same collection** when a user upgrades, downgrades, or shifts roles (e.g., standard customer upgrades to Gold/Prime).
+* **Keep all principals in `_users`** via the IAM Users console (`/_/auth/users`) or `/api/auth/users`.
+* **Assign Local Roles & Direct Canonical Scopes** via the Access Switchboard (`/_/auth/roles` and `/api/auth/users/:userId/permissions`) or store rich domain-specific attributes (billing tier, bio, seller storefront metadata) in a `base` collection with a `relation` field targeting `_users`.
 
 ---
 
@@ -228,7 +228,7 @@ Authorization in NodeStack is deeply woven into all runtime components:
 ### 1. Realtime SSE Streams
 Unlike platforms that broadcast all database changes to every connected subscriber, NodeStack evaluates `collection.viewRule` **per connected client for every database change**:
 * If client Alice does not have permission to view Bob's order, Alice's SSE stream never receives the event frame.
-* Sensitive fields (such as hidden emails when `emailVisibility = false`) are dynamically sanitized according to the recipient's privileges.
+* Sensitive fields (such as `_users.email` in expanded relations or SQL Views) are dynamically sanitized according to the recipient's privileges.
 * When a user changes their password or an admin revokes their token, `revokeClientsByIdentity` terminates their live SSE connection immediately.
 
 ### 2. Outbound Webhooks

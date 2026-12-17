@@ -25,8 +25,8 @@ export type IdPrefix =
   | 'upr' // User Direct Permission
   | 'key' // API Key
   | 'adm' // Admin
+  | 'usr' // IAM User (_users)
   | 'ext' // External Identity (_identities)
-  | 'eal' // External Auth Link (_external_auths)
   | 'whk' // Webhook
   | 'whd' // Webhook Delivery
   | 'snp' // Snapshot
@@ -56,8 +56,8 @@ export const ID_PREFIXES: readonly IdPrefix[] = [
   'upr',
   'key',
   'adm',
+  'usr',
   'ext',
-  'eal',
   'whk',
   'whd',
   'snp',

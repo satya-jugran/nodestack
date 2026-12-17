@@ -2,9 +2,6 @@
     function getSearchableFields(col) {
       if (!col) return [];
       const fields = [];
-      if (col.type === 'auth') {
-        fields.push({ name: 'email', type: 'email' });
-      }
       for (const f of col.schema) {
         if (['text', 'email', 'url', 'select'].includes(f.type)) {
           if (!fields.some(existing => existing.name === f.name)) {
@@ -177,7 +174,7 @@
           <div>
             <h2 style="font-size: 16px; font-weight: 800; color: var(--text-heading); margin: 0; display: flex; align-items: center; gap: 8px;">
               <span>${escapeHtml(col.name)}</span>
-              <span class="badge ${col.type === 'auth' ? 'badge-post' : 'badge-get'}" style="font-size: 10px; font-weight: 700;">${col.type.toUpperCase()}</span>
+              <span class="badge ${col.type === 'view' ? 'badge-warning' : 'badge-get'}" style="font-size: 10px; font-weight: 700;">${col.type.toUpperCase()}</span>
               ${col.system ? `<span class="badge" style="font-size: 10px; background: rgba(148, 163, 184, 0.2); color: var(--text-muted);">SYSTEM</span>` : ''}
             </h2>
             <p style="font-size: 12px; color: var(--text-muted); margin: 3px 0 0 0;">
@@ -353,11 +350,7 @@
 
       // Columns to display
       const isView = col.type === 'view';
-      const displayFields = [];
-      if (col.type === 'auth' && !col.schema.some(f => f.name === 'email')) {
-        displayFields.push('email');
-      }
-      displayFields.push(...col.schema.map(f => f.name));
+      const displayFields = col.schema.map(f => f.name);
 
       thContainer.innerHTML = isView
         ? `
@@ -480,9 +473,6 @@
           <td style="color:var(--text-muted);font-size:12px;">${new Date(rec.created).toLocaleString()}</td>
           <td>
             <div style="display:flex; align-items:center; gap:4px;">
-              ${col.type === 'auth' && (state.activeApp?.authMode || 'local') !== 'external_oidc' ? `
-                <button class="btn btn-secondary btn-sm" data-id="${safeRecId}" onclick="handleTableUserAccess(event, this)" title="Manage user permissions">Access</button>
-              ` : ''}
               <button class="btn btn-secondary btn-sm" data-id="${safeRecId}" onclick="handleTableEditRecord(event, this)" title="Edit record">Edit</button>
               <button class="btn btn-danger btn-sm" data-id="${safeRecId}" onclick="handleTableDeleteRecord(event, this)" title="Delete record">Delete</button>
             </div>
@@ -805,37 +795,6 @@
                   </div>
                 </div>
               ` : ''}
-
-              ${col.type === 'auth' ? `
-                <div class="drawer-field-item">
-                  <div class="drawer-field-header">
-                    <span class="drawer-field-name">email</span>
-                    <span class="badge badge-get">auth</span>
-                  </div>
-                  <div class="drawer-field-value" style="display:flex; align-items:center; justify-content:space-between;">
-                    <span style="font-family:var(--font-mono); color: var(--accent-primary);">${escapeHtml(rec.email || '—')}</span>
-                    <button class="btn btn-secondary btn-sm" style="padding:2px 6px; font-size:11px;" data-email="${escapeHtml(rec.email || '')}" onclick="handleDrawerCopyEmail(this)">Copy</button>
-                  </div>
-                </div>
-                <div class="drawer-field-item">
-                  <div class="drawer-field-header">
-                    <span class="drawer-field-name">verified</span>
-                    <span class="badge" style="background:var(--bg-hover-subtle); color:var(--text-muted);">auth</span>
-                  </div>
-                  <div class="drawer-field-value">
-                    <span class="badge ${rec.verified ? 'badge-get' : 'badge-delete'}">${rec.verified ? 'Verified' : 'Unverified'}</span>
-                  </div>
-                </div>
-                <div class="drawer-field-item">
-                  <div class="drawer-field-header">
-                    <span class="drawer-field-name">emailVisibility</span>
-                    <span class="badge" style="background:var(--bg-hover-subtle); color:var(--text-muted);">auth</span>
-                  </div>
-                  <div class="drawer-field-value">
-                    <span class="badge ${rec.emailVisibility ? 'badge-get' : 'badge-delete'}">${rec.emailVisibility ? 'Public' : 'Hidden'}</span>
-                  </div>
-                </div>
-              ` : ''}
             </div>
           </div>
 
@@ -941,21 +900,6 @@
 
     function drawerDeleteRecord(id) {
       deleteRecord(id);
-    }
-
-    function handleTableUserAccess(e, btnEl) {
-      if (e) e.stopPropagation();
-      if (!btnEl) return;
-      const id = btnEl.getAttribute('data-id');
-      const col = state.activeCollection;
-      if (!id || !col) return;
-      const rec = (state.records || []).find(r => r.id === id) || { id };
-      if (state.selectedRecordId && typeof closeRecordDrawer === 'function') {
-        closeRecordDrawer();
-      }
-      if (typeof openUserAccessDrawer === 'function') {
-        openUserAccessDrawer(col.name, rec);
-      }
     }
 
     function handleTableEditRecord(e, btnEl) {

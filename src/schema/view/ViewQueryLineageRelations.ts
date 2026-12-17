@@ -98,7 +98,7 @@ export function buildBaseRelations(existingCollections: CollectionModel[]): Map<
         sourceField: { id: 'updated', name: 'updated', type: 'date', required: true },
       });
 
-      if (col.type === 'auth') {
+      if (col.name.toLowerCase() === '_users') {
         pushCol({
           outputName: 'email',
           rawExpr: 'email',
@@ -106,23 +106,37 @@ export function buildBaseRelations(existingCollections: CollectionModel[]): Map<
             id: 'email',
             name: 'email',
             type: 'email',
-            required: true,
-            options: { authEmail: true, authCollection: col.name },
+            required: false,
+            options: { authEmail: true, authCollection: '_users' },
           },
           authEmail: true,
-          authCollection: col.name,
+          authCollection: '_users',
           authIdField: 'id',
-          authEmailVisibilityField: 'emailVisibility',
         });
         pushCol({
-          outputName: 'emailVisibility',
-          rawExpr: 'emailVisibility',
-          sourceField: { id: 'emailVisibility', name: 'emailVisibility', type: 'bool', required: true },
+          outputName: 'displayName',
+          rawExpr: 'displayName',
+          sourceField: { id: 'displayName', name: 'displayName', type: 'text', required: false },
+        });
+        pushCol({
+          outputName: 'avatar',
+          rawExpr: 'avatar',
+          sourceField: { id: 'avatar', name: 'avatar', type: 'text', required: false },
         });
         pushCol({
           outputName: 'verified',
           rawExpr: 'verified',
           sourceField: { id: 'verified', name: 'verified', type: 'bool', required: true },
+        });
+        pushCol({
+          outputName: 'disabled',
+          rawExpr: 'disabled',
+          sourceField: { id: 'disabled', name: 'disabled', type: 'bool', required: true },
+        });
+        pushCol({
+          outputName: 'authSource',
+          rawExpr: 'authSource',
+          sourceField: { id: 'authSource', name: 'authSource', type: 'text', required: true },
         });
       }
 
@@ -137,6 +151,38 @@ export function buildBaseRelations(existingCollections: CollectionModel[]): Map<
     }
 
     map.set(col.name.toLowerCase(), buildAnalyzedRelation(cols));
+  }
+
+  if (!map.has('_users')) {
+    map.set(
+      '_users',
+      buildAnalyzedRelation([
+        { outputName: 'id', rawExpr: 'id', sourceField: { id: 'id', name: 'id', type: 'text', required: true } },
+        {
+          outputName: 'email',
+          rawExpr: 'email',
+          sourceField: {
+            id: 'email',
+            name: 'email',
+            type: 'email',
+            required: false,
+            options: { authEmail: true, authCollection: '_users' },
+          },
+          authEmail: true,
+          authCollection: '_users',
+          authIdField: 'id',
+        },
+        { outputName: 'displayName', rawExpr: 'displayName', sourceField: { id: 'displayName', name: 'displayName', type: 'text', required: false } },
+        { outputName: 'avatar', rawExpr: 'avatar', sourceField: { id: 'avatar', name: 'avatar', type: 'text', required: false } },
+        { outputName: 'verified', rawExpr: 'verified', sourceField: { id: 'verified', name: 'verified', type: 'bool', required: true } },
+        { outputName: 'disabled', rawExpr: 'disabled', sourceField: { id: 'disabled', name: 'disabled', type: 'bool', required: true } },
+        { outputName: 'authSource', rawExpr: 'authSource', sourceField: { id: 'authSource', name: 'authSource', type: 'text', required: true } },
+        { outputName: 'metadata', rawExpr: 'metadata', sourceField: { id: 'metadata', name: 'metadata', type: 'json', required: false } },
+        { outputName: 'lastLoginAt', rawExpr: 'lastLoginAt', sourceField: { id: 'lastLoginAt', name: 'lastLoginAt', type: 'date', required: false } },
+        { outputName: 'created', rawExpr: 'created', sourceField: { id: 'created', name: 'created', type: 'date', required: true } },
+        { outputName: 'updated', rawExpr: 'updated', sourceField: { id: 'updated', name: 'updated', type: 'date', required: true } },
+      ])
+    );
   }
   return map;
 }

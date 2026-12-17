@@ -1,6 +1,11 @@
 import { TemplateDefinition } from '../types';
 import {
   ecommerceTemplate,
+  ECOMMERCE_ROLES,
+  SHOPPER_PERMISSIONS,
+  SHOPPER_ROLE_NAME,
+  STORE_MANAGER_PERMISSIONS,
+  STORE_MANAGER_ROLE_NAME,
   getStoreManagerEmail,
   getStoreManagerRule,
   SEEDED_PRODUCT_VARIANTS,
@@ -10,6 +15,11 @@ import { crmTemplate } from './crm';
 
 export {
   ecommerceTemplate,
+  ECOMMERCE_ROLES,
+  SHOPPER_PERMISSIONS,
+  SHOPPER_ROLE_NAME,
+  STORE_MANAGER_PERMISSIONS,
+  STORE_MANAGER_ROLE_NAME,
   blogTemplate,
   crmTemplate,
   getStoreManagerEmail,

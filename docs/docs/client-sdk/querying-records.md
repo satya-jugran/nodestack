@@ -84,10 +84,10 @@ const newPost = await client.collection('posts').create({
 ### Multipart File Upload
 ```typescript
 const formData = new FormData();
-formData.append('title', 'Avatar Update');
-formData.append('avatar', fileInput.files[0]);
+formData.append('title', 'Product Banner');
+formData.append('image', fileInput.files[0]);
 
-const updatedUser = await client.collection('users').create(formData);
+const createdPost = await client.collection('posts').create(formData);
 ```
 
 ---

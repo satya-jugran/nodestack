@@ -48,7 +48,8 @@ export interface ISqlDialect {
     indexName: string,
     tableName: string,
     columnsSql: string,
-    isUnique?: boolean
+    isUnique?: boolean,
+    whereClause?: string
   ): string;
   dropTableIfExists(table: string, cascade?: boolean): string;
   dropIndexIfExists(indexName: string, tableName?: string): string;

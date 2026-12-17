@@ -21,17 +21,36 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function normalizeUser(raw: any): User | null {
+  if (!raw || !raw.id) return null;
+  return {
+    ...raw,
+    displayName: raw.displayName ?? raw.name ?? null,
+    name: raw.displayName || raw.name || raw.email || '',
+  };
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(
-    (client.authStore.model as unknown as User) || null
+    normalizeUser(client.authStore.model)
   );
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   useEffect(() => {
     // Sync React state with NodeStack AuthStore
-    const unbind = client.authStore.onChange((token, model) => {
-      setUser((model as unknown as User) || null);
+    const unbind = client.authStore.onChange((_token, model) => {
+      setUser(normalizeUser(model));
     });
+
+    // Hydrate fresh profile & effective IAM scopes on mount so role changes take effect immediately
+    if (client.authStore.isValid) {
+      client.auth
+        .me()
+        .then((me) => setUser(normalizeUser(me)))
+        .catch(() => {
+          // Leave existing state or clear if revoked
+        });
+    }
 
     return () => {
       unbind();
@@ -41,8 +60,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (identity: string, password: string) => {
     setIsLoading(true);
     try {
-      const res = await client.collection('users').authWithPassword(identity, password);
-      setUser(res.record as unknown as User);
+      const res = await client.auth.login(identity, password);
+      setUser(normalizeUser(res.user));
     } finally {
       setIsLoading(false);
     }
@@ -51,17 +70,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const register = async (email: string, password: string, name: string) => {
     setIsLoading(true);
     try {
-      // 1. Create record in users auth collection
-      await client.collection('users').create({
+      const res = await client.auth.register({
         email,
         password,
-        passwordConfirm: password,
-        name,
+        displayName: name,
       });
-
-      // 2. Immediately authenticate
-      const res = await client.collection('users').authWithPassword(email, password);
-      setUser(res.record as unknown as User);
+      setUser(normalizeUser(res.user));
     } finally {
       setIsLoading(false);
     }
@@ -71,46 +85,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     const demoEmail = 'alex.vance@nodestack.dev';
     const demoPass = 'DemoPassword123!';
-    const legacyPass = 'demoPassword123';
     const demoName = 'Alex Vance';
 
     try {
-      // 1. Try login with primary demo password
       try {
-        const res = await client.collection('users').authWithPassword(demoEmail, demoPass);
-        setUser(res.record as unknown as User);
+        const res = await client.auth.login(demoEmail, demoPass);
+        setUser(normalizeUser(res.user));
         return;
       } catch {
-        // 2. Try legacy password in case the app was seeded with the earlier version
-        try {
-          const res = await client.collection('users').authWithPassword(demoEmail, legacyPass);
-          setUser(res.record as unknown as User);
-          return;
-        } catch {
-          // Fall through to account creation
-        }
+        // Fall through to self-registration if not yet seeded
       }
 
-      // 3. User does not exist or credentials changed; attempt registration
       try {
-        await client.collection('users').create({
+        const res = await client.auth.register({
           email: demoEmail,
           password: demoPass,
-          passwordConfirm: demoPass,
-          name: demoName,
+          displayName: demoName,
         });
+        setUser(normalizeUser(res.user));
       } catch (err: any) {
-        // Ignore 409 conflict if already registered
         console.warn('Demo user register notice:', err?.message || err);
-      }
-
-      // 4. Authenticate after registration or sync
-      try {
-        const res = await client.collection('users').authWithPassword(demoEmail, demoPass);
-        setUser(res.record as unknown as User);
-      } catch {
-        const res = await client.collection('users').authWithPassword(demoEmail, legacyPass);
-        setUser(res.record as unknown as User);
+        const res = await client.auth.login(demoEmail, demoPass);
+        setUser(normalizeUser(res.user));
       }
     } finally {
       setIsLoading(false);
@@ -120,17 +116,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const managerDemoLogin = async () => {
     setIsLoading(true);
     try {
-      const res = await client
-        .collection('users')
-        .authWithPassword(STORE_MANAGER_EMAIL, STORE_MANAGER_PASSWORD);
-      setUser(res.record as unknown as User);
+      const res = await client.auth.login(STORE_MANAGER_EMAIL, STORE_MANAGER_PASSWORD);
+      setUser(normalizeUser(res.user));
     } finally {
       setIsLoading(false);
     }
   };
 
   const logout = () => {
-    client.authStore.clear();
+    client.auth.logout().catch(() => {
+      client.authStore.clear();
+    });
     setUser(null);
     try {
       localStorage.removeItem('nodestack_ecommerce_cart');
@@ -140,7 +136,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const isStoreManager = Boolean(
-    user && user.email?.toLowerCase() === STORE_MANAGER_EMAIL
+    user &&
+      Array.isArray(user.scopes) &&
+      (user.scopes.includes('collection:manager_order_insights:list') ||
+        user.scopes.includes('collection:products:update') ||
+        user.scopes.includes('app:admin'))
   );
 
   return (

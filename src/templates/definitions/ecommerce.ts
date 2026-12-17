@@ -1,6 +1,14 @@
 import { TemplateDefinition } from '../types';
 import { ResourceAccessSeed } from '../../authz/types';
-import { getStoreManagerEmail, getStoreManagerRule } from './ecommerce/access';
+import {
+  ECOMMERCE_ROLES,
+  SHOPPER_PERMISSIONS,
+  SHOPPER_ROLE_NAME,
+  STORE_MANAGER_PERMISSIONS,
+  STORE_MANAGER_ROLE_NAME,
+  getStoreManagerEmail,
+  getStoreManagerRule,
+} from './ecommerce/access';
 import {
   SEEDED_PRODUCT_VARIANTS,
   SeedVariantOptionGroup,
@@ -26,6 +34,11 @@ import { upvoteReviewFunction } from './ecommerce/functions/engagementFunctions'
 import { ecommerceFlows } from './ecommerce/flows';
 
 export {
+  ECOMMERCE_ROLES,
+  SHOPPER_PERMISSIONS,
+  SHOPPER_ROLE_NAME,
+  STORE_MANAGER_PERMISSIONS,
+  STORE_MANAGER_ROLE_NAME,
   getStoreManagerEmail,
   getStoreManagerRule,
   SEEDED_PRODUCT_VARIANTS,
@@ -70,8 +83,8 @@ export const ecommerceTemplate: TemplateDefinition = {
     upvoteReviewFunction,
   ],
   flows: ecommerceFlows,
+  roles: ECOMMERCE_ROLES,
   get access(): ResourceAccessSeed[] {
-    const managerRule = getStoreManagerRule();
     return [
       {
         resourceType: 'collection',
@@ -79,7 +92,7 @@ export const ecommerceTemplate: TemplateDefinition = {
         enabled: true,
         rules: [
           { id: 'ecom_categories_read', subject: 'public', actions: ['list', 'view'], rowScope: 'all' },
-          { id: 'ecom_categories_manager', subject: 'authenticated', actions: ['create', 'update', 'delete'], rowScope: 'filtered', condition: managerRule },
+          { id: 'ecom_categories_manager', subject: 'permissioned', actions: ['create', 'update', 'delete'], rowScope: 'all' },
         ],
       },
       {
@@ -88,7 +101,7 @@ export const ecommerceTemplate: TemplateDefinition = {
         enabled: true,
         rules: [
           { id: 'ecom_products_read', subject: 'public', actions: ['list', 'view'], rowScope: 'all' },
-          { id: 'ecom_products_manager', subject: 'authenticated', actions: ['create', 'update', 'delete'], rowScope: 'filtered', condition: managerRule },
+          { id: 'ecom_products_manager', subject: 'permissioned', actions: ['create', 'update', 'delete'], rowScope: 'all' },
         ],
       },
       {
@@ -104,7 +117,7 @@ export const ecommerceTemplate: TemplateDefinition = {
         resourceName: 'manager_order_insights',
         enabled: true,
         rules: [
-          { id: 'ecom_manager_order_insights', subject: 'authenticated', actions: ['list', 'view'], rowScope: 'filtered', condition: managerRule },
+          { id: 'ecom_manager_order_insights', subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' },
         ],
       },
       {
@@ -112,7 +125,7 @@ export const ecommerceTemplate: TemplateDefinition = {
         resourceName: 'manager_catalog_insights',
         enabled: true,
         rules: [
-          { id: 'ecom_manager_catalog_insights', subject: 'authenticated', actions: ['list', 'view'], rowScope: 'filtered', condition: managerRule },
+          { id: 'ecom_manager_catalog_insights', subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' },
         ],
       },
       {
@@ -120,7 +133,8 @@ export const ecommerceTemplate: TemplateDefinition = {
         resourceName: 'orders',
         enabled: true,
         rules: [
-          { id: 'ecom_orders_owner', subject: 'authenticated', actions: ['list', 'view', 'create', 'update'], rowScope: 'filtered', condition: `user = @request.auth.id || ${managerRule}` },
+          { id: 'ecom_orders_owner', subject: 'authenticated', actions: ['list', 'view', 'create', 'update'], rowScope: 'filtered', condition: 'user = @request.auth.id' },
+          { id: 'ecom_orders_manager', subject: 'permissioned', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' },
         ],
       },
       {
@@ -129,7 +143,8 @@ export const ecommerceTemplate: TemplateDefinition = {
         enabled: true,
         rules: [
           { id: 'ecom_reviews_read', subject: 'public', actions: ['list', 'view'], rowScope: 'all' },
-          { id: 'ecom_reviews_owner', subject: 'authenticated', actions: ['create', 'update', 'delete'], rowScope: 'filtered', condition: `user = @request.auth.id || ${managerRule}` },
+          { id: 'ecom_reviews_owner', subject: 'authenticated', actions: ['create', 'update', 'delete'], rowScope: 'filtered', condition: 'user = @request.auth.id' },
+          { id: 'ecom_reviews_manager', subject: 'permissioned', actions: ['update', 'delete'], rowScope: 'all' },
         ],
       },
       {

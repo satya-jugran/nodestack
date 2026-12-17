@@ -932,11 +932,11 @@ function renderPolicyModal() {
                           class="form-input"
                           style="font-family: var(--font-mono);"
                           required
-                          placeholder="e.g. owner = @request.auth.identityId"
+                          placeholder="e.g. owner = @request.auth.id"
                           value="${escapeHtml(rule.condition || '')}"
                         />
                         <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;">
-                          ${['owner = @request.auth.identityId', 'owner = @request.auth.id', 'id = @request.auth.id', 'status = "published"'].map((preset) => `
+                          ${['owner = @request.auth.id', 'user = @request.auth.id', 'id = @request.auth.id', 'status = "published"'].map((preset) => `
                             <button type="button" class="btn btn-secondary btn-sm" style="font-size: 11px; padding: 2px 8px; font-family: var(--font-mono);" onclick="document.getElementById('access-rule-condition-${idx}').value=${escapeHtml(JSON.stringify(preset))}">${escapeHtml(preset)}</button>
                           `).join('')}
                         </div>
@@ -1054,13 +1054,13 @@ function copyTextToClipboard(text) {
 }
 
 // ==========================================
-// Local Auth User Permissions Editor (for auth collection drawers)
+// IAM User Permissions Editor (for IAM → Users drawers)
 // ==========================================
 
 const drawerUserPermState = {
-  collectionName: '',
-  recordId: '',
+  userId: '',
   userLabel: '',
+  authSource: 'local',
   loading: false,
   error: '',
   requestSeq: 0,
@@ -1203,13 +1203,16 @@ function closeUserAccessDrawer() {
   }
 }
 
-function openUserAccessDrawer(collectionName, rec) {
-  const recordId = typeof rec === 'string' ? rec : (rec?.id || '');
-  const userLabel = typeof rec === 'object' && rec ? (rec.email || rec.name || rec.username || rec.id || '') : recordId;
+function openUserAccessDrawer(userOrId) {
+  const userId = typeof userOrId === 'string' ? userOrId : (userOrId?.id || '');
+  const userLabel = typeof userOrId === 'object' && userOrId
+    ? (userOrId.email || userOrId.displayName || userOrId.id || '')
+    : userId;
+  const authSource = (typeof userOrId === 'object' && userOrId?.authSource) ? userOrId.authSource : 'local';
 
-  drawerUserPermState.collectionName = collectionName;
-  drawerUserPermState.recordId = recordId;
+  drawerUserPermState.userId = userId;
   drawerUserPermState.userLabel = userLabel;
+  drawerUserPermState.authSource = authSource;
   drawerUserPermState.loading = true;
   drawerUserPermState.error = '';
   drawerUserPermState.availableRoles = [];
@@ -1228,7 +1231,7 @@ function openUserAccessDrawer(collectionName, rec) {
     window.addEventListener('keydown', handleUserAccessDrawerKeyDown);
   }
 
-  loadDrawerUserPermissions(collectionName, recordId);
+  loadDrawerUserPermissions(userId);
 }
 
 function parseCanonicalScopeMeta(scope) {
@@ -1276,7 +1279,9 @@ function renderUserAccessDrawer() {
   const totalEffective = effectiveSet.size;
   const totalDirect = drawerUserPermState.selected.size;
   const totalRoles = drawerUserPermState.selectedRoleIds.size;
-  const dirty = !drawerUserPermState.loading && isDrawerUserPermDirty();
+  const activeMode = (typeof state !== 'undefined' && state.activeApp?.authMode) || 'local';
+  const isOidcManaged = drawerUserPermState.authSource === 'external_oidc' || activeMode === 'external_oidc';
+  const dirty = !drawerUserPermState.loading && !isOidcManaged && isDrawerUserPermDirty();
 
   // Group effective permissions by resource
   const effectiveGrouped = new Map();
@@ -1324,14 +1329,12 @@ function renderUserAccessDrawer() {
           </div>
           <div style="min-width: 0;">
             <h2 id="user-access-drawer-title" class="drawer-title" style="margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-              ${escapeHtml(drawerUserPermState.userLabel || drawerUserPermState.recordId)}
+              ${escapeHtml(drawerUserPermState.userLabel || drawerUserPermState.userId)}
             </h2>
             <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px; display: flex; align-items: center; gap: 6px;">
               <span>User Access</span>
               <span aria-hidden="true">&middot;</span>
-              <span style="font-family: var(--font-mono); font-size: 11.5px;">${escapeHtml(drawerUserPermState.collectionName)}</span>
-              <span aria-hidden="true">&middot;</span>
-              <span style="font-family: var(--font-mono); font-size: 11.5px;">${escapeHtml(drawerUserPermState.recordId)}</span>
+              <span style="font-family: var(--font-mono); font-size: 11.5px;">${escapeHtml(drawerUserPermState.userId)}</span>
             </div>
           </div>
         </div>
@@ -1344,6 +1347,11 @@ function renderUserAccessDrawer() {
         ` : drawerUserPermState.error ? `
           <div style="padding: 0.9rem 1rem; border-radius: 8px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); color: #dc2626; font-size: 12.5px;">
             Failed to load permissions: ${escapeHtml(drawerUserPermState.error)}
+          </div>
+        ` : isOidcManaged ? `
+          <div style="padding: 1rem 1.1rem; border-radius: 8px; background: rgba(59, 130, 246, 0.07); border: 1px solid rgba(59, 130, 246, 0.28); font-size: 13px; color: var(--text-main); line-height: 1.5;">
+            <strong style="color: var(--text-heading); display: block; margin-bottom: 4px;">External OIDC Authorization Active</strong>
+            This user's authorization is governed by canonical scopes present in their verified upstream OIDC JWT (e.g. WitsAuth / Auth0 / Keycloak) rather than local NodeStack roles or direct permissions.
           </div>
         ` : `
           <!-- Section 1: Assigned Roles (Local Auth) -->
@@ -1543,8 +1551,8 @@ function renderUserAccessDrawer() {
             type="button"
             class="btn btn-primary btn-sm"
             style="font-weight: 600;"
-            ${drawerUserPermState.loading || !dirty ? 'disabled' : ''}
-            onclick="saveDrawerUserPermissions(${escapeHtml(JSON.stringify(drawerUserPermState.collectionName))}, ${escapeHtml(JSON.stringify(drawerUserPermState.recordId))})"
+            ${drawerUserPermState.loading || isOidcManaged || !dirty ? 'disabled' : ''}
+            onclick="saveDrawerUserPermissions(${escapeHtml(JSON.stringify(drawerUserPermState.userId))})"
           >Save Access</button>
         </div>
       </div>
@@ -1610,13 +1618,13 @@ function toggleDrawerUserPermScope(scope, checked) {
   renderUserAccessDrawer();
 }
 
-async function loadDrawerUserPermissions(collectionName, recordId) {
+async function loadDrawerUserPermissions(userId) {
   const seq = ++drawerUserPermState.requestSeq;
   drawerUserPermState.loading = true;
   drawerUserPermState.error = '';
   try {
     const [userRes, rolesRes, catRes] = await Promise.all([
-      api(`${getPoliciesApiPrefix()}/users/${encodeURIComponent(collectionName)}/${encodeURIComponent(recordId)}/permissions`),
+      api(`${getPoliciesApiPrefix()}/users/${encodeURIComponent(userId)}/permissions`),
       api(`${getPoliciesApiPrefix()}/roles`).catch(() => ({ items: [] })),
       api(`${getPoliciesApiPrefix()}/permissions`).catch(() => ({ scopes: [], resources: [] })),
     ]);
@@ -1624,8 +1632,7 @@ async function loadDrawerUserPermissions(collectionName, recordId) {
     // Guard against stale async responses after switching users or closing the drawer
     if (
       seq !== drawerUserPermState.requestSeq ||
-      drawerUserPermState.collectionName !== collectionName ||
-      drawerUserPermState.recordId !== recordId ||
+      drawerUserPermState.userId !== userId ||
       !document.getElementById('user-access-drawer-panel')
     ) {
       return;
@@ -1642,8 +1649,7 @@ async function loadDrawerUserPermissions(collectionName, recordId) {
     const resourceTypes = ['collection', 'function', 'flow', 'queue', 'cron', 'app'];
     const firstNonEmpty = resourceTypes.find((rt) => grouped[rt].length > 0) || 'collection';
 
-    drawerUserPermState.collectionName = collectionName;
-    drawerUserPermState.recordId = recordId;
+    drawerUserPermState.userId = userId;
     drawerUserPermState.availableRoles = availableRoles;
     drawerUserPermState.selectedRoleIds = new Set(assignedRoleIds);
     drawerUserPermState.initialRoleIds = new Set(assignedRoleIds);
@@ -1658,8 +1664,7 @@ async function loadDrawerUserPermissions(collectionName, recordId) {
   } catch (err) {
     if (
       seq !== drawerUserPermState.requestSeq ||
-      drawerUserPermState.collectionName !== collectionName ||
-      drawerUserPermState.recordId !== recordId ||
+      drawerUserPermState.userId !== userId ||
       !document.getElementById('user-access-drawer-panel')
     ) {
       return;
@@ -1670,13 +1675,13 @@ async function loadDrawerUserPermissions(collectionName, recordId) {
   }
 }
 
-async function saveDrawerUserPermissions(collectionName, recordId) {
+async function saveDrawerUserPermissions(userId) {
   const permissions = Array.from(drawerUserPermState.selected);
   const roleIds = Array.from(drawerUserPermState.selectedRoleIds);
 
   try {
     await api(
-      `${getPoliciesApiPrefix()}/users/${encodeURIComponent(collectionName)}/${encodeURIComponent(recordId)}/permissions`,
+      `${getPoliciesApiPrefix()}/users/${encodeURIComponent(userId)}/permissions`,
       {
         method: 'PUT',
         body: JSON.stringify({ permissions, roleIds }),
@@ -1684,6 +1689,9 @@ async function saveDrawerUserPermissions(collectionName, recordId) {
     );
     if (typeof toast === 'function') toast('User access updated', 'success');
     closeUserAccessDrawer();
+    if (typeof loadIamUsers === 'function' && typeof authState !== 'undefined' && authState.subTab === 'users') {
+      await loadIamUsers();
+    }
   } catch (err) {
     if (typeof toast === 'function') {
       toast('Failed to save user access: ' + (err.message || String(err)), 'error');

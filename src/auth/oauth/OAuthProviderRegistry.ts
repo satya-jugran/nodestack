@@ -179,7 +179,7 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
    * Generates PKCE challenge and state for each active provider,
    * securely binding the state to a short-lived PKCE transaction session.
    */
-  public listAuthMethods(redirectUri?: string, collectionName = 'users'): AuthMethodProviderInfo[] {
+  public listAuthMethods(redirectUri?: string): AuthMethodProviderInfo[] {
     this.cleanExpiredSessions();
     const methods: AuthMethodProviderInfo[] = [];
 
@@ -197,7 +197,6 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
       const sessionData: PkceSession = {
         state,
         provider: provider.name.toLowerCase(),
-        collection: collectionName.toLowerCase(),
         appId: this.appId,
         codeChallenge,
         codeVerifier,
@@ -236,11 +235,10 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
   /**
    * Registers a PKCE transaction session (useful for custom flows or test suites).
    */
-  public registerSession(session: Partial<PkceSession> & { state: string; provider: string; collection: string; appId?: string }): void {
+  public registerSession(session: Partial<PkceSession> & { state: string; provider: string; appId?: string }): void {
     const fullSession: PkceSession = {
       state: session.state,
       provider: session.provider.toLowerCase(),
-      collection: session.collection.toLowerCase(),
       appId: session.appId || this.appId,
       codeChallenge: session.codeChallenge || '',
       codeVerifier: session.codeVerifier,
@@ -270,7 +268,6 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
   public validateAndConsumeState(
     state: string,
     providerName: string,
-    collectionName: string,
     codeVerifier?: string,
     redirectUri?: string,
     appId?: string
@@ -294,7 +291,6 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
           session = {
             state: globalSession.state,
             provider: globalSession.provider,
-            collection: globalSession.collection || collectionName.toLowerCase(),
             appId: globalSession.appId,
             codeChallenge: globalSession.codeChallenge || '',
             codeVerifier: globalSession.codeVerifier,
@@ -334,13 +330,6 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
     if (session.provider !== providerName.toLowerCase()) {
       throw new AppError(
         `OAuth state provider mismatch: expected '${session.provider}', got '${providerName.toLowerCase()}'`,
-        400
-      );
-    }
-
-    if (session.collection !== collectionName.toLowerCase()) {
-      throw new AppError(
-        `OAuth state collection mismatch: expected '${session.collection}', got '${collectionName.toLowerCase()}'`,
         400
       );
     }

@@ -61,13 +61,10 @@ describe('NodeStack End-to-End System Tests', () => {
         { id: 'f_published', name: 'published', type: 'bool', defaultValue: false },
       ],
     });
-    await app.schema.updateCollection('users', { rlsEnabled: true });
-    for (const colName of ['posts', 'users']) {
-      await app.defaultApp.authz.setResourceAccess('collection', colName, {
-        enabled: true,
-        rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
-      });
-    }
+    await app.defaultApp.authz.setResourceAccess('collection', 'posts', {
+      enabled: true,
+      rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
+    });
 
     expect(col.name).toBe('posts');
     expect(col.schema.length).toBe(3);
@@ -168,28 +165,32 @@ describe('NodeStack End-to-End System Tests', () => {
     expect(body.message).toBe('pong');
   });
 
-  it('should handle auth collections (users) with password hashing and auth', async () => {
-    // Create user in default 'users' collection
-    const user = await app.records.create('users', {
-      email: 'alice@example.com',
-      password: 'password1234',
-      name: 'Alice Cooper',
-    });
+  it('should handle Unified IAM users (_users) with password hashing and auth', async () => {
+    // Create user in Unified IAM (_users)
+    const user = await app.users.createUser(
+      {
+        email: 'alice@example.com',
+        password: 'password1234',
+        displayName: 'Alice Cooper',
+      },
+      { isAdmin: true }
+    );
 
     expect(user.id).toBeDefined();
+    expect(user.id.startsWith('usr_')).toBe(true);
     expect(user.email).toBe('alice@example.com');
     // Ensure sensitive fields are not leaked
-    expect(user.passwordHash).toBeUndefined();
-    expect(user.tokenKey).toBeUndefined();
+    expect((user as any).passwordHash).toBeUndefined();
+    expect((user as any).tokenKey).toBeUndefined();
 
     // Authenticate user
-    const loginRes = await app.auth.authenticateRecord('users', 'alice@example.com', 'password1234');
+    const loginRes = await app.auth.loginWithPassword('alice@example.com', 'password1234');
     expect(loginRes.token).toBeDefined();
-    expect(loginRes.record.name).toBe('Alice Cooper');
+    expect(loginRes.user.displayName).toBe('Alice Cooper');
 
     // Wrong password should fail
     await expect(
-      app.auth.authenticateRecord('users', 'alice@example.com', 'wrongpassword')
+      app.auth.loginWithPassword('alice@example.com', 'wrongpassword')
     ).rejects.toThrow();
   });
 

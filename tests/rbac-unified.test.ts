@@ -29,7 +29,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
     await app.auth.createAdmin('admin@nodestack.local', 'AdminSecretPass123!');
     const adminAuth = await app.auth.authenticateAdmin('admin@nodestack.local', 'AdminSecretPass123!');
     adminToken = adminAuth.token;
-  });
+  }, 30000);
 
   afterEach(async () => {
     await app.stop();
@@ -38,60 +38,43 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
     }
   });
 
-  describe('1. End-User Attribute Hydration, Cache Invalidation & Protected (adminOnly) Fields', () => {
-    it('enforces adminOnly protected fields and hydrates updated roles onto existing JWTs without re-login', async () => {
-      const usersCol = await app.schema.getCollectionOrThrow('users');
-      await app.schema.updateCollection('users', {
-        rlsEnabled: true,
-        schema: [
-          ...usersCol.schema,
-          {
-            id: 'f_role',
-            name: 'role',
-            type: 'select',
-            required: true,
-            unique: false,
-            adminOnly: true,
-            defaultValue: 'user',
-            options: { values: ['user', 'editor', 'moderator'] },
-          },
-        ],
-      });
-      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
-        enabled: true,
-        rules: [
-          { subject: 'public', actions: ['create'], rowScope: 'all' },
-          { subject: 'authenticated', actions: ['update'], rowScope: 'filtered', condition: 'id = @request.auth.id' },
-        ],
-      });
-
+  describe('1. End-User Role Hydration, Cache Invalidation & Protected (adminOnly) Fields', () => {
+    it('enforces adminOnly protected fields and hydrates updated Local Roles onto existing JWTs without re-login', async () => {
       await app.schema.createCollection({
-        name: 'vendors',
-        type: 'auth',
+        name: 'profiles',
+        type: 'base',
         rlsEnabled: true,
         schema: [
           {
-            id: 'f_vname',
+            id: 'f_owner',
+            name: 'owner',
+            type: 'relation',
+            required: true,
+            options: { collectionId: '_users' },
+          },
+          {
+            id: 'f_name',
             name: 'name',
             type: 'text',
             required: false,
           },
           {
-            id: 'f_vrole',
-            name: 'role',
+            id: 'f_tier',
+            name: 'tier',
             type: 'select',
             required: true,
+            unique: false,
             adminOnly: true,
-            defaultValue: 'pending',
-            options: { values: ['pending', 'verified_seller'] },
+            defaultValue: 'free',
+            options: { values: ['free', 'pro', 'enterprise'] },
           },
         ],
       });
-      await app.defaultApp.authz.setResourceAccess('collection', 'vendors', {
+      await app.defaultApp.authz.setResourceAccess('collection', 'profiles', {
         enabled: true,
         rules: [
-          { subject: 'public', actions: ['list', 'view', 'create'], rowScope: 'all' },
-          { subject: 'authenticated', actions: ['update', 'delete'], rowScope: 'filtered', condition: 'id = @request.auth.id' },
+          { subject: 'authenticated', actions: ['create'], rowScope: 'all' },
+          { subject: 'authenticated', actions: ['view', 'update'], rowScope: 'filtered', condition: 'owner = @request.auth.id' },
         ],
       });
 
@@ -105,7 +88,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         enabled: true,
         rules: [
           { subject: 'authenticated', actions: ['list', 'view'], rowScope: 'all' },
-          { subject: 'authenticated', actions: ['create', 'update', 'delete'], rowScope: 'filtered', condition: '@request.auth.role = "moderator"' },
+          { subject: 'permissioned', actions: ['create', 'update', 'delete'], rowScope: 'all' },
         ],
       });
 
@@ -119,70 +102,108 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         enabled: true,
         rules: [
           { subject: 'authenticated', actions: ['list', 'view'], rowScope: 'all' },
-          { subject: 'authenticated', actions: ['create'], rowScope: 'filtered', condition: '@request.auth.collection = "vendors" && @request.auth.role = "verified_seller"' },
+          { subject: 'permissioned', actions: ['create'], rowScope: 'all' },
         ],
       });
 
-      // (a) Public signup omitting role -> assigns defaultValue 'user' and exposes it in response
-      const signupRes = await fetch(`${serverUrl}/api/collections/users/records`, {
+      const moderatorRole = await app.defaultApp.authz.createRole({
+        name: 'moderator',
+        permissions: [
+          'collection:editorial_posts:create',
+          'collection:editorial_posts:update',
+          'collection:editorial_posts:delete',
+        ],
+      });
+      const verifiedSellerRole = await app.defaultApp.authz.createRole({
+        name: 'verified_seller',
+        permissions: ['collection:vendor_listings:create'],
+      });
+
+      // (a) Public registration via /api/auth/register creates a Unified IAM user
+      const signupRes = await fetch(`${serverUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'alice@example.com',
           password: 'UserPass123!',
-          name: 'Alice',
+          displayName: 'Alice',
         }),
       });
       expect(signupRes.status).toBe(201);
-      const alice = await signupRes.json();
-      expect(alice.role).toBe('user');
+      const { token: aliceToken, user: alice } = await signupRes.json();
+      expect(alice.id.startsWith('usr_')).toBe(true);
 
-      // (b) Public signup attempting to self-assign protected role -> 403 Forbidden
-      const escalateSignupRes = await fetch(`${serverUrl}/api/collections/users/records`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: 'attacker@example.com',
-          password: 'UserPass123!',
-          name: 'Attacker',
-          role: 'moderator',
-        }),
-      });
-      expect(escalateSignupRes.status).toBe(403);
-      const escalateErr = await escalateSignupRes.json();
-      expect(escalateErr.message).toContain("Field 'role' is protected");
-
-      // Log Alice in
-      const loginRes = await fetch(`${serverUrl}/api/collections/users/auth-with-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identity: 'alice@example.com', password: 'UserPass123!' }),
-      });
-      expect(loginRes.status).toBe(200);
-      const { token: aliceToken } = await loginRes.json();
-
-      // (c) Self-update passing unchanged role succeeds (200), modifying role is rejected (403)
-      const sameRolePatch = await fetch(`${serverUrl}/api/collections/users/records/${alice.id}`, {
+      // (b) Self-service /api/auth/me rejects protected IAM attributes (verified, roleIds) with 403
+      const selfEscalateIam = await fetch(`${serverUrl}/api/auth/me`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${aliceToken}`,
         },
-        body: JSON.stringify({ name: 'Alice Updated', role: 'user' }),
+        body: JSON.stringify({ verified: true, roleIds: [moderatorRole.id] }),
       });
-      expect(sameRolePatch.status).toBe(200);
+      expect(selfEscalateIam.status).toBe(403);
 
-      const escalatePatch = await fetch(`${serverUrl}/api/collections/users/records/${alice.id}`, {
+      // (c) Creating a profile omitting adminOnly 'tier' assigns defaultValue 'free'
+      const createProfileRes = await fetch(`${serverUrl}/api/collections/profiles/records`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aliceToken}`,
+        },
+        body: JSON.stringify({ owner: alice.id, name: 'Alice' }),
+      });
+      expect(createProfileRes.status).toBe(201);
+      const aliceProfile = await createProfileRes.json();
+      expect(aliceProfile.tier).toBe('free');
+
+      // (d) Attempting to self-assign protected 'tier' on create -> 403 Forbidden
+      const escalateCreateRes = await fetch(`${serverUrl}/api/collections/profiles/records`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aliceToken}`,
+        },
+        body: JSON.stringify({ owner: alice.id, name: 'Attacker', tier: 'enterprise' }),
+      });
+      expect(escalateCreateRes.status).toBe(403);
+      const escalateErr = await escalateCreateRes.json();
+      expect(escalateErr.message).toContain("Field 'tier' is protected");
+
+      // (e) Self-update passing unchanged protected field succeeds (200), modifying it is rejected (403)
+      const sameTierPatch = await fetch(`${serverUrl}/api/collections/profiles/records/${aliceProfile.id}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${aliceToken}`,
         },
-        body: JSON.stringify({ role: 'moderator' }),
+        body: JSON.stringify({ name: 'Alice Updated', tier: 'free' }),
+      });
+      expect(sameTierPatch.status).toBe(200);
+
+      const escalatePatch = await fetch(`${serverUrl}/api/collections/profiles/records/${aliceProfile.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aliceToken}`,
+        },
+        body: JSON.stringify({ tier: 'enterprise' }),
       });
       expect(escalatePatch.status).toBe(403);
 
-      // (d) Alice ('user') is forbidden from creating editorial_posts
+      // Admin can modify protected 'tier' field
+      const adminTierPatch = await fetch(`${serverUrl}/api/collections/profiles/records/${aliceProfile.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ tier: 'pro' }),
+      });
+      expect(adminTierPatch.status).toBe(200);
+      expect((await adminTierPatch.json()).tier).toBe('pro');
+
+      // (f) Alice without 'moderator' role is forbidden from creating editorial_posts
       const deniedPost = await fetch(`${serverUrl}/api/collections/editorial_posts/records`, {
         method: 'POST',
         headers: {
@@ -193,14 +214,14 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       });
       expect(deniedPost.status).toBe(403);
 
-      // (e) Admin promotes Alice to 'moderator' -> cache invalidates -> existing JWT works immediately!
-      const adminPromote = await fetch(`${serverUrl}/api/collections/users/records/${alice.id}`, {
-        method: 'PATCH',
+      // (g) Admin assigns Local Role 'moderator' to Alice -> cache invalidates -> existing JWT works immediately!
+      const adminPromote = await fetch(`${serverUrl}/api/auth/users/${alice.id}/roles`, {
+        method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({ role: 'moderator' }),
+        body: JSON.stringify({ roleIds: [moderatorRole.id] }),
       });
       expect(adminPromote.status).toBe(200);
 
@@ -214,42 +235,34 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       });
       expect(allowedPost.status).toBe(201);
 
-      // (f) Cross-collection boundary: Alice ('users', 'moderator') cannot create vendor_listings
-      const crossColDenied = await fetch(`${serverUrl}/api/collections/vendor_listings/records`, {
+      // (h) Cross-role boundary: Alice ('moderator') cannot create vendor_listings
+      const crossRoleDenied = await fetch(`${serverUrl}/api/collections/vendor_listings/records`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${aliceToken}`,
         },
-        body: JSON.stringify({ sku: 'SKU-WRONG-COL' }),
+        body: JSON.stringify({ sku: 'SKU-WRONG-ROLE' }),
       });
-      expect(crossColDenied.status).toBe(403);
+      expect(crossRoleDenied.status).toBe(403);
 
-      // Vendor signup & promotion to verified_seller succeeds on vendor_listings
-      const vendorSignup = await fetch(`${serverUrl}/api/collections/vendors/records`, {
+      // Vendor signup & role assignment to 'verified_seller' succeeds on vendor_listings
+      const vendorSignup = await fetch(`${serverUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'shop@vendor.com', password: 'VendorPass123!', name: 'Shop Co' }),
+        body: JSON.stringify({ email: 'shop@vendor.com', password: 'VendorPass123!', displayName: 'Shop Co' }),
       });
       expect(vendorSignup.status).toBe(201);
-      const vendorRec = await vendorSignup.json();
-      expect(vendorRec.role).toBe('pending');
+      const { token: vendorToken, user: vendorUser } = await vendorSignup.json();
 
-      const vendorLogin = await fetch(`${serverUrl}/api/collections/vendors/auth-with-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identity: 'shop@vendor.com', password: 'VendorPass123!' }),
-      });
-      const { token: vendorToken } = await vendorLogin.json();
-
-      // Admin promotes vendor to verified_seller
-      const promoteVendor = await fetch(`${serverUrl}/api/collections/vendors/records/${vendorRec.id}`, {
-        method: 'PATCH',
+      // Admin assigns verified_seller role
+      const promoteVendor = await fetch(`${serverUrl}/api/auth/users/${vendorUser.id}/roles`, {
+        method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({ role: 'verified_seller' }),
+        body: JSON.stringify({ roleIds: [verifiedSellerRole.id] }),
       });
       expect(promoteVendor.status).toBe(200);
 
@@ -262,70 +275,44 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         body: JSON.stringify({ sku: 'SKU-VALID-001' }),
       });
       expect(vendorAllowed.status).toBe(201);
+
+      // Vendor cannot create editorial_posts
+      const vendorCrossDenied = await fetch(`${serverUrl}/api/collections/editorial_posts/records`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${vendorToken}`,
+        },
+        body: JSON.stringify({ title: 'Vendor Unauthorized' }),
+      });
+      expect(vendorCrossDenied.status).toBe(403);
     });
   });
 
   describe('2. Dual-Track authPolicy: custom on Functions & HTTP Flows + Execution Polling Isolation', () => {
     it('enforces invokeRule and scoped API keys on both Functions and HTTP Flows with actor isolation', async () => {
-      const usersCol = await app.schema.getCollectionOrThrow('users');
-      await app.schema.updateCollection('users', {
-        rlsEnabled: true,
-        schema: [
-          ...usersCol.schema,
-          {
-            id: 'f_role',
-            name: 'role',
-            type: 'select',
-            defaultValue: 'user',
-            adminOnly: true,
-            options: { values: ['user', 'moderator'] },
-          },
-        ],
-      });
-      await app.defaultApp.authz.setResourceAccess('collection', 'users', {
-        enabled: true,
-        rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
-      });
-
-      // Create userA (promoted to moderator) and userB (stays user)
-      const uARes = await fetch(`${serverUrl}/api/collections/users/records`, {
+      // Create userA (granted canonical scopes) and userB (no scopes) via /api/auth/register
+      const uARes = await fetch(`${serverUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'mod@example.com', password: 'ModUserPass123!', name: 'Mod User' }),
+        body: JSON.stringify({ email: 'mod@example.com', password: 'ModUserPass123!', displayName: 'Mod User' }),
       });
-      const userA = await uARes.json();
+      expect(uARes.status).toBe(201);
+      const { user: userA, token: modToken } = await uARes.json();
 
-      const uBRes = await fetch(`${serverUrl}/api/collections/users/records`, {
+      const uBRes = await fetch(`${serverUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'regular@example.com', password: 'RegUserPass123!', name: 'Reg User' }),
+        body: JSON.stringify({ email: 'regular@example.com', password: 'RegUserPass123!', displayName: 'Reg User' }),
       });
-      const userB = await uBRes.json();
+      expect(uBRes.status).toBe(201);
+      const { token: regToken } = await uBRes.json();
 
-      // Promote userA to moderator and assign canonical permissions via Admin-only _user_permissions
-      await fetch(`${serverUrl}/api/collections/users/records/${userA.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ role: 'moderator' }),
-      });
-      await app.defaultApp.authz.setUserPermissions('users', userA.id, [
+      // Assign canonical permissions to userA via Admin-only _user_permissions
+      await app.defaultApp.authz.setUserPermissions(userA.id, [
         'function:mod-audit-fn:invoke',
         'flow:mod-approval-flow:execute',
       ]);
-
-      const modLogin = await fetch(`${serverUrl}/api/collections/users/auth-with-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identity: 'mod@example.com', password: 'ModUserPass123!' }),
-      });
-      const { token: modToken } = await modLogin.json();
-
-      const regLogin = await fetch(`${serverUrl}/api/collections/users/auth-with-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identity: 'regular@example.com', password: 'RegUserPass123!' }),
-      });
-      const { token: regToken } = await regLogin.json();
 
       // Provision Function governed by centralized _access_policies
       await app.functions.createFunction({
@@ -377,8 +364,9 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       });
       expect(fnMod.status).toBe(200);
       const fnModBody = await fnMod.json();
-      expect(fnModBody.auth.role).toBe('moderator');
-      expect(fnModBody.auth.collection).toBe('users');
+      expect(fnModBody.auth.id).toBe(userA.id);
+      expect(fnModBody.auth.email).toBe('mod@example.com');
+      expect(fnModBody.auth.scopes).toEqual(expect.arrayContaining(['function:mod-audit-fn:invoke']));
       expect(fnModBody.auth.tokenKey).toBeUndefined();
 
       const fnKeyAllowed = await fetch(`${serverUrl}/api/functions/mod-audit-fn/invoke`, {
@@ -695,7 +683,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
           return [];
         });
         win.state.collections = [
-          { id: 'c_users', name: 'users', type: 'auth', system: false, schema: [{ id: 'f1', name: 'name', type: 'text' }] },
+          { id: 'c_customers', name: 'customers', type: 'base', system: false, schema: [{ id: 'f1', name: 'name', type: 'text' }] },
           { id: 'c_orders', name: 'orders', type: 'base', system: false, schema: [{ id: 'f2', name: 'title', type: 'text' }] },
         ];
 
@@ -706,49 +694,51 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         expect(doc.getElementById('page-view-auth')?.style.display).toBe('block');
         expect(doc.getElementById('auth-tab-api-keys')?.classList.contains('active')).toBe(true);
 
-        // 2. Open API Key Drawer & check 4 <fieldset> scope legends
+        // 2. Open API Key Drawer & check Dropdown-Driven Canonical Scope Picker across subsystems
         await win.openApiKeyDrawer();
         const drawerText = doc.getElementById('drawer-root')?.textContent || '';
-        expect(drawerText).toContain('Collections Scopes');
-        expect(drawerText).toContain('Serverless Functions Scopes');
-        expect(drawerText).toContain('HTTP Flows Scopes');
-        expect(drawerText).toContain('Message Queues Scopes');
-        expect(drawerText).toContain('email-jobs');
+        expect(drawerText).toContain('Scoped Permissions (Canonical)');
+        const typeSelect = doc.getElementById('apikey-perm-type') as HTMLSelectElement;
+        expect(typeSelect).not.toBeNull();
+        expect(typeSelect.textContent).toContain('Collection (2)');
+        expect(typeSelect.textContent).toContain('Function (1)');
+        expect(typeSelect.textContent).toContain('Flow (1)');
+        expect(typeSelect.textContent).toContain('Queue (1)');
 
         // 2a. Canonical scope values & per-collection wildcard (*) mutual exclusion
-        const colAll0 = doc.getElementById('scope-col-all-0') as HTMLInputElement;
-        const colR0 = doc.getElementById('scope-col-r-0') as HTMLInputElement;
-        const colW0 = doc.getElementById('scope-col-w-0') as HTMLInputElement;
-        const colR1 = doc.getElementById('scope-col-r-1') as HTMLInputElement;
-        expect(colR0.value).toBe('collection:users:list');
-        expect(colAll0.value).toBe('collection:users:*');
+        const getScopeCb = (val: string) =>
+          doc.querySelector(`input.apikey-scope-cb[value="${val}"]`) as HTMLInputElement;
+
+        expect(getScopeCb('collection:customers:list')).not.toBeNull();
+        expect(getScopeCb('collection:customers:*')).not.toBeNull();
 
         // Checking collection '*' disables specific actions on that collection only
-        colAll0.checked = true;
-        colAll0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(colR0.disabled).toBe(true);
-        expect(colW0.disabled).toBe(true);
-        expect(colR1.disabled).toBe(false);
+        win.toggleApiKeyPickerScope('collection:customers:*', true, true);
+        expect(getScopeCb('collection:customers:list').disabled).toBe(true);
+        expect(getScopeCb('collection:customers:create').disabled).toBe(true);
 
-        colAll0.checked = false;
-        colAll0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(colR0.disabled).toBe(false);
-        expect(colW0.disabled).toBe(false);
+        win.toggleApiKeyPickerScope('collection:customers:*', false, true);
+        expect(getScopeCb('collection:customers:list').disabled).toBe(false);
+        expect(getScopeCb('collection:customers:create').disabled).toBe(false);
 
         // Checking specific action disables '*' for that collection
-        colR0.checked = true;
-        colR0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(colAll0.disabled).toBe(true);
-        colR0.checked = false;
-        colR0.dispatchEvent(new win.Event('change', { bubbles: true }));
-        expect(colAll0.disabled).toBe(false);
+        win.toggleApiKeyPickerScope('collection:customers:list', true, false);
+        expect(getScopeCb('collection:customers:*').disabled).toBe(true);
+        win.toggleApiKeyPickerScope('collection:customers:list', false, false);
+        expect(getScopeCb('collection:customers:*').disabled).toBe(false);
 
-        // Canonical scopes on Functions, Flows, and Queues checkboxes
-        expect((doc.getElementById('scope-fn-0') as HTMLInputElement).value).toBe('function:my-fn:invoke');
-        expect((doc.getElementById('scope-flow-0') as HTMLInputElement).value).toBe('flow:my-flow:execute');
-        expect((doc.getElementById('scope-q-s-0') as HTMLInputElement).value).toBe('queue:email-jobs:send');
-        expect((doc.getElementById('scope-q-r-0') as HTMLInputElement).value).toBe('queue:email-jobs:read');
-        expect((doc.getElementById('scope-q-d-0') as HTMLInputElement).value).toBe('queue:email-jobs:delete');
+        // Canonical scopes on Functions, Flows, and Queues via Resource Type selector
+        win.onApiKeyPermTypeChange('function');
+        expect(getScopeCb('function:my-fn:invoke')).not.toBeNull();
+
+        win.onApiKeyPermTypeChange('flow');
+        expect(getScopeCb('flow:my-flow:execute')).not.toBeNull();
+
+        win.onApiKeyPermTypeChange('queue');
+        expect(doc.getElementById('drawer-root')?.textContent || '').toContain('email-jobs');
+        expect(getScopeCb('queue:email-jobs:send')).not.toBeNull();
+        expect(getScopeCb('queue:email-jobs:read')).not.toBeNull();
+        expect(getScopeCb('queue:email-jobs:delete')).not.toBeNull();
         win.closeApiKeyDrawer();
 
         // 2b. Initial drawer sync when editing an existing key with canonical scopes
@@ -756,9 +746,13 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
           { id: 'k_existing', name: 'Order Writer', role: 'service', scopes: ['collection:orders:update', 'function:my-fn:invoke'] },
         ];
         await win.openApiKeyDrawer('k_existing');
-        expect((doc.getElementById('scope-col-w-1') as HTMLInputElement).checked).toBe(true);
-        expect((doc.getElementById('scope-col-all-1') as HTMLInputElement).disabled).toBe(true);
-        expect((doc.getElementById('scope-fn-0') as HTMLInputElement).checked).toBe(true);
+        expect(win.apiKeysState.scopePicker.selectedScopes.has('collection:orders:update')).toBe(true);
+        expect(win.apiKeysState.scopePicker.selectedScopes.has('function:my-fn:invoke')).toBe(true);
+        win.onApiKeyPermResourceChange('orders');
+        expect(getScopeCb('collection:orders:update').checked).toBe(true);
+        expect(getScopeCb('collection:orders:*').disabled).toBe(true);
+        win.onApiKeyPermTypeChange('function');
+        expect(getScopeCb('function:my-fn:invoke').checked).toBe(true);
         win.closeApiKeyDrawer();
 
         // 2c. API Key Permissions Tester Modal
@@ -804,17 +798,17 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
         expect(doc.getElementById('new-flow-auth-policy')).toBeNull();
         win.closeFlowModal();
 
-        // 5. Schema UI renders '+ Add Role Field' preset and Protected checkbox on auth collection
+        // 5. Schema UI renders Protected (adminOnly) checkbox and _users relation target on base collections
         win.state.activeCollection = JSON.parse(JSON.stringify(win.state.collections[0]));
         win.renderSchemaView();
-        expect(doc.getElementById('btn-add-role-field')).not.toBeNull();
         expect(doc.querySelectorAll('.field-admin-only-cb').length).toBeGreaterThan(0);
 
-        win.addRoleFieldPreset();
-        const addedRoleField = win.state.activeCollection.schema.find((f: any) => f.name === 'role');
-        expect(addedRoleField).toBeDefined();
-        expect(addedRoleField.adminOnly).toBe(true);
-        expect(addedRoleField.defaultValue).toBe('user');
+        win.addFieldToSchema();
+        const newIdx = win.state.activeCollection.schema.length - 1;
+        win.updateField(newIdx, 'type', 'relation');
+        const relSelect = doc.querySelector('.field-relation-select') as HTMLSelectElement;
+        expect(relSelect).not.toBeNull();
+        expect(relSelect.innerHTML).toContain('value="_users"');
       } finally {
         dom.window.close();
       }

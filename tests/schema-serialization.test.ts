@@ -306,6 +306,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
       CREATE TABLE _collections (
         id TEXT PRIMARY KEY,
         name TEXT UNIQUE NOT NULL,
+        displayName TEXT,
         type TEXT NOT NULL,
         system INTEGER NOT NULL DEFAULT 0,
         schema TEXT NOT NULL,

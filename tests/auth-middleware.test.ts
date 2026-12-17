@@ -3,6 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { NodeStack } from '../src/NodeStack';
 import { AuthMiddleware } from '../src/http/middleware/AuthMiddleware';
+import { RecordSanitizer } from '../src/records/RecordSanitizer';
+import { UserService } from '../src/auth/UserService';
 
 describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
   const testDir = path.resolve(__dirname, '../.test_auth_middleware_data');
@@ -58,11 +60,11 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
 
   describe('1. Unit Tests for AuthMiddleware.handle', () => {
     it('should authenticate valid user token and not send reply', async () => {
-      const user = await app.records.create('users', {
+      const user = await app.users.createUser({
         email: 'user1@nodestack.test',
         password: 'UserPass123!',
-      }, { id: 'adm', isAdmin: true });
-      const auth = await app.auth.authenticateRecord('users', 'user1@nodestack.test', 'UserPass123!');
+      }, { isAdmin: true });
+      const auth = await app.auth.loginWithPassword('user1@nodestack.test', 'UserPass123!');
 
       const middleware = new AuthMiddleware(app.auth);
       const req: any = {
@@ -123,7 +125,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
         {
           id: claims.id,
           email: claims.email,
-          collection: claims.collection,
+          principalType: claims.principalType,
           tokenKey: claims.tokenKey,
           isAdmin: true,
         },
@@ -235,7 +237,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
         {
           id: claims.id,
           email: claims.email,
-          collection: claims.collection,
+          principalType: claims.principalType,
           tokenKey: claims.tokenKey,
           isAdmin: true,
         },
@@ -286,7 +288,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       expect(Array.isArray(body.items)).toBe(true);
     });
 
-    it('should sanitize sensitive internal fields from admin and auth record responses', async () => {
+    it('should sanitize sensitive internal fields from admin and IAM user responses', async () => {
       // 1. Check admin login record output
       const adminAuth = await app.auth.authenticateAdmin('admin@nodestack.test', 'AdminPassword123!');
       expect(adminAuth.record).toBeDefined();
@@ -295,7 +297,8 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       expect((adminAuth.record as any).passwordHash).toBeUndefined();
       expect((adminAuth.record as any).tokenKey).toBeUndefined();
 
-      // 2. Check sanitizeAuthRecord strips future sensitive columns
+      // 2. Check RecordSanitizer strips sensitive columns on _users
+      const usersCol = await app.schema.getCollectionOrThrow('_users');
       const rawUserRecord = {
         id: 'usr_sensitive_test',
         email: 'user@nodestack.test',
@@ -306,13 +309,13 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
         backupCodes: '["code1", "code2"]',
         internalNotes: 'VIP high-risk account',
         failedLoginAttempts: 3,
-        name: 'Safe User',
+        displayName: 'Safe User',
       };
 
-      const sanitized = app.auth.sanitizeAuthRecord(rawUserRecord);
+      const sanitized = RecordSanitizer.sanitize(rawUserRecord, usersCol, { id: 'usr_sensitive_test', isAdmin: false });
       expect(sanitized.id).toBe('usr_sensitive_test');
       expect(sanitized.email).toBe('user@nodestack.test');
-      expect(sanitized.name).toBe('Safe User');
+      expect(sanitized.displayName).toBe('Safe User');
       expect((sanitized as any).passwordHash).toBeUndefined();
       expect((sanitized as any).tokenKey).toBeUndefined();
       expect((sanitized as any).resetToken).toBeUndefined();
@@ -321,20 +324,35 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       expect((sanitized as any).internalNotes).toBeUndefined();
       expect((sanitized as any).failedLoginAttempts).toBeUndefined();
 
-      // 3. Check isOwner flag on sanitizeAuthRecord
+      // 3. Check email privacy for owner vs non-owner in RecordSanitizer & UserService.toExpandedUser
       const privateRecord = {
         id: 'usr_priv_test',
         email: 'secret@nodestack.test',
-        emailVisibility: false,
+        displayName: 'Private User',
+        avatar: null,
+        verified: true,
+        created: new Date().toISOString(),
         passwordHash: 'hash123',
+        tokenKey: 'secret_tk',
       };
-      const ownerSanitized = app.auth.sanitizeAuthRecord(privateRecord, undefined, true);
+      const ownerSanitized = RecordSanitizer.sanitize(privateRecord, usersCol, undefined, true);
       expect(ownerSanitized.email).toBe('secret@nodestack.test'); // Owner retains email
       expect((ownerSanitized as any).passwordHash).toBeUndefined();
 
-      const nonOwnerSanitized = app.auth.sanitizeAuthRecord(privateRecord, undefined, false);
+      const nonOwnerSanitized = RecordSanitizer.sanitize(privateRecord, usersCol, { id: 'usr_other', isAdmin: false }, false);
       expect(nonOwnerSanitized.email).toBeUndefined(); // Non-owner has email masked
       expect((nonOwnerSanitized as any).passwordHash).toBeUndefined();
+
+      const expandedNonOwner = UserService.toExpandedUser(privateRecord, { id: 'usr_other', isAdmin: false });
+      expect(expandedNonOwner.email).toBeUndefined();
+      expect((expandedNonOwner as any).passwordHash).toBeUndefined();
+      expect((expandedNonOwner as any).tokenKey).toBeUndefined();
+
+      const expandedOwner = UserService.toExpandedUser(privateRecord, { id: 'usr_priv_test', isAdmin: false });
+      expect(expandedOwner.email).toBe('secret@nodestack.test');
+
+      const expandedAdmin = UserService.toExpandedUser(privateRecord, { id: 'adm_1', isAdmin: true });
+      expect(expandedAdmin.email).toBe('secret@nodestack.test');
     });
 
     it('should not set isSuperAdmin when registry.getAdminById resolves to undefined and preserve it on cache hit', async () => {

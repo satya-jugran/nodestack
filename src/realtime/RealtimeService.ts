@@ -12,6 +12,7 @@ import type { AuthorizationService } from '../authz/AuthorizationService';
 export type RealtimeAuthRevalidator = (auth: any) => boolean | Promise<boolean>;
 
 export interface RealtimeIdentityFilter {
+  principalType?: 'user' | 'admin' | 'api_key';
   collection?: string;
   id?: string;
   email?: string;
@@ -245,7 +246,9 @@ export class RealtimeService {
     if (!clientAuth.id || !callerAuth.id || clientAuth.id !== callerAuth.id) {
       return false;
     }
-    if ((clientAuth.collection ?? null) !== (callerAuth.collection ?? null)) {
+    const clientPrincipal = clientAuth.principalType || (clientAuth.isAdmin && !clientAuth.elevatedByPolicy ? 'admin' : 'user');
+    const callerPrincipal = callerAuth.principalType || (callerAuth.isAdmin && !callerAuth.elevatedByPolicy ? 'admin' : 'user');
+    if (clientPrincipal !== callerPrincipal) {
       return false;
     }
     if (Boolean(clientAuth.isAdmin) !== Boolean(callerAuth.isAdmin)) {
@@ -413,7 +416,7 @@ export class RealtimeService {
     }
 
     const cleanEmail = filter.email?.trim().toLowerCase();
-    if (filter.isApiKey || filter.collection === '_api_keys') {
+    if (filter.isApiKey || filter.principalType === 'api_key' || filter.collection === '_api_keys') {
       if (!client.auth.isApiKey) return false;
       if (filter.id) {
         return (client.auth.apiKeyId || client.auth.id) === filter.id;
@@ -423,8 +426,14 @@ export class RealtimeService {
 
     if (client.auth.isApiKey) return false;
 
-    if (filter.collection === '_admins') {
-      if (!client.auth.isAdmin && client.auth.collection !== '_admins') return false;
+    const clientPrincipal =
+      client.auth.principalType ||
+      (client.auth.isAdmin && !client.auth.elevatedByPolicy ? 'admin' : 'user');
+
+    if (filter.principalType === 'admin' || filter.collection === '_admins') {
+      if (clientPrincipal !== 'admin' && !client.auth.isAdmin) return false;
+    } else if (filter.principalType === 'user' || filter.collection === '_users') {
+      if (clientPrincipal !== 'user') return false;
     } else if (filter.collection && client.auth.collection !== filter.collection) {
       return false;
     }

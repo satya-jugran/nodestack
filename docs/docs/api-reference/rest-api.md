@@ -64,19 +64,25 @@ GET /_/openapi.json
 | `PATCH` | `/api/collections/:collection/records/:id` | Update record fields. |
 | `DELETE` | `/api/collections/:collection/records/:id` | Delete record. |
 
-### Authentication, External OIDC & OAuth2
+### Authentication, IAM Users, External OIDC & OAuth2
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/auth/config` | Retrieve public auth mode (`local` \| `external_oidc` \| `hybrid`) and safe OIDC metadata for the default app (v2.11.0). |
-| `GET` | `/api/apps/:appId/auth/config` | Retrieve public auth mode and safe OIDC metadata for a specific tenant application (v2.11.0). |
-| `POST` | `/api/collections/:collection/auth-with-password` | Authenticate user with identity & password (blocked with `EXTERNAL_AUTH_ENFORCED` in `external_oidc` mode). |
-| `GET` | `/api/collections/:collection/auth-methods` | List active OAuth2 providers with PKCE challenge and auth URLs. |
-| `POST` | `/api/collections/:collection/auth-with-oauth2` | Exchange OAuth2 code and PKCE codeVerifier for session JWT. |
-| `GET` | `/api/collections/:collection/records/:id/external-auths` | List linked social identities for an authenticated user. |
-| `DELETE` | `/api/collections/:collection/records/:id/external-auths/:provider` | Unlink an external social identity. |
-| `POST` | `/api/collections/users/request-password-reset` | Send password reset email. |
-| `POST` | `/api/collections/users/confirm-password-reset` | Complete password reset with token. |
-| `POST` | `/api/collections/users/auth-refresh` | Refresh an active JWT session. |
+| `GET` | `/api/auth/config` | Retrieve public auth mode (`local` \| `external_oidc` \| `hybrid`), registration policy, and safe OIDC metadata. |
+| `PUT` | `/api/auth/config` | Update app authentication policy (`allowSelfRegistration`, `autoLinkVerifiedEmail`, `requireVerifiedEmail`, `minPasswordLength`, `defaultRoleIds`). |
+| `POST` | `/api/auth/register` | Register a new local IAM user in `_users` and receive a session JWT. |
+| `POST` | `/api/auth/login` | Authenticate an IAM user with email & password (blocked with `EXTERNAL_AUTH_ENFORCED` in `external_oidc` mode). |
+| `POST` | `/api/auth/refresh` | Refresh an active IAM user JWT session. |
+| `POST` | `/api/auth/logout` | Rotate the caller's `tokenKey` to revoke active sessions immediately. |
+| `GET` / `PATCH` | `/api/auth/me` | Fetch or update the authenticated user's profile (`displayName`, `avatar`, password). |
+| `GET` / `DELETE` | `/api/auth/me/identities[/:id]` | List or unlink external OAuth2/OIDC identities for the authenticated user. |
+| `GET` | `/api/auth/methods` | List enabled auth methods and active OAuth2 providers with PKCE challenge and auth URLs. |
+| `POST` | `/api/auth/oauth2` | Exchange OAuth2 code and PKCE `codeVerifier` for a unified IAM session JWT. |
+| `POST` | `/api/auth/request-verification` | Request an email verification token. |
+| `POST` | `/api/auth/confirm-verification` | Confirm email verification with a token. |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/auth/users[/:userId]` | Admin IAM user directory CRUD, disable/enable, session revocation, and identity management. |
+| `GET` / `PUT` | `/api/auth/users/:userId/{permissions,roles}` | Inspect or update Local Roles and direct canonical scopes for an IAM user. |
+
+All auth and IAM endpoints are also mounted under `/api/apps/:appId/auth/*` for tenant applications.
 
 ### API Keys & Machine-to-Machine (M2M) Tokens (Superuser)
 | Method | Endpoint | Description |

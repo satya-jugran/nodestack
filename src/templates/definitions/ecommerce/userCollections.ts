@@ -14,7 +14,7 @@ export const favoritesCollection: TemplateCollectionDef = {
         name: 'user',
         type: 'relation',
         required: true,
-        options: { collectionId: 'users' },
+        options: { collectionId: '_users' },
       },
       {
         id: 'f_fav_prod',
@@ -40,7 +40,7 @@ export const cartItemsCollection: TemplateCollectionDef = {
         name: 'user',
         type: 'relation',
         required: true,
-        options: { collectionId: 'users' },
+        options: { collectionId: '_users' },
       },
       {
         id: 'f_cart_prod',

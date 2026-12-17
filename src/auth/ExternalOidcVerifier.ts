@@ -338,6 +338,21 @@ export class ExternalOidcVerifier {
     const emailKey = claimsCfg.email || 'email';
     const email = payload[emailKey] ? String(payload[emailKey]) : '';
 
+    const emailVerifiedKey = claimsCfg.emailVerified || 'email_verified';
+    const emailVerified = payload[emailVerifiedKey] === true;
+
+    const nameKey = claimsCfg.name || 'name';
+    const displayName =
+      typeof payload[nameKey] === 'string' && payload[nameKey].trim()
+        ? payload[nameKey].trim()
+        : undefined;
+
+    const pictureKey = claimsCfg.picture || 'picture';
+    const avatar =
+      typeof payload[pictureKey] === 'string' && payload[pictureKey].trim()
+        ? payload[pictureKey].trim()
+        : undefined;
+
     const actorKey = claimsCfg.actor || 'act';
     const actor =
       payload[actorKey] && typeof payload[actorKey] === 'object' && payload[actorKey].sub
@@ -348,7 +363,11 @@ export class ExternalOidcVerifier {
       id: subject,
       subject,
       email,
-      collection: this.oidcConfig.profileCollection || '_external_oidc',
+      verified: emailVerified,
+      emailVerified,
+      displayName,
+      avatar,
+      principalType: 'user',
       tokenKey: payload.jti ? String(payload.jti) : '',
       isAdmin: false, // App-level admin elevation is evaluated centrally via _resource_access (app:admin)
       isSuperAdmin: false, // External tenant IdPs can NEVER escalate to host super-admin

@@ -641,18 +641,16 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
   });
 
   it('deduplicates _user_permissions collisions on rename without aborting _roles and _api_keys cascade (B5)', async () => {
-    const user = await ns.records.create(
-      'users',
+    const user = await ns.users.createUser(
       {
         email: 'ops@example.com',
         password: 'Password123!',
-        passwordConfirm: 'Password123!',
       },
-      { id: 'adm_test', isAdmin: true }
+      { isAdmin: true }
     );
 
     // User already holds BOTH old-slug and new-slug permissions (causes UNIQUE collision on UPDATE)
-    await ns.authz.setUserPermissions('users', user.id, [
+    await ns.authz.setUserPermissions(user.id, [
       'cron:old-slug:trigger',
       'cron:new-slug:trigger',
       'cron:old-slug:read',
@@ -676,7 +674,7 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     await ns.authz.renameResourceAccess('cron', 'old-slug', 'new-slug');
 
     // _user_permissions must cleanly deduplicate without throwing
-    const userPerms = await ns.authz.getUserPermissions('users', user.id);
+    const userPerms = await ns.authz.getUserPermissions(user.id);
     expect(userPerms.sort()).toEqual(['cron:new-slug:read', 'cron:new-slug:trigger']);
 
     // _roles and _api_keys must still be cascaded and deduplicated
@@ -854,16 +852,15 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     });
     expect(tenantAdminAttempt.statusCode).toBe(403);
 
-    const localUser = await scope.records.create(
-      'users',
-      { email: 'tenantadmin@shop.test', password: 'Password123!', passwordConfirm: 'Password123!' },
-      { id: 'adm', isAdmin: true }
+    const localUser = await scope.users.createUser(
+      { email: 'tenantadmin@shop.test', password: 'Password123!' },
+      { isAdmin: true }
     );
-    await scope.authz.setUserPermissions('users', localUser.id, ['app:admin']);
+    await scope.authz.setUserPermissions(localUser.id, ['app:admin']);
     const localLoginRes = await ns.server.app.inject({
       method: 'POST',
-      url: '/api/apps/shop-app/collections/users/auth-with-password',
-      payload: { identity: 'tenantadmin@shop.test', password: 'Password123!' },
+      url: '/api/apps/shop-app/auth/login',
+      payload: { email: 'tenantadmin@shop.test', password: 'Password123!' },
     });
     expect(localLoginRes.statusCode).toBe(200);
     const localLogin = localLoginRes.json();

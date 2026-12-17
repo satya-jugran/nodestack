@@ -1,5 +1,3 @@
-import * as crypto from 'crypto';
-import * as bcrypt from 'bcryptjs';
 import { DatabaseService } from '../database/DatabaseService';
 import { SchemaService } from '../schema/SchemaService';
 import { RuleEngine } from '../rules/RuleEngine';
@@ -14,7 +12,7 @@ import { generateId } from '../core/id';
 import { CollectionModel } from '../schema/models/Collection';
 import { SchemaField } from '../schema/models/Field';
 import { AuthorizationService } from '../authz/AuthorizationService';
-import { validatePasswordStrength } from '../auth/AuthService';
+import { SYSTEM_USERS_COLLECTION, SYSTEM_USERS_COLLECTION_ID } from '../auth/UserService';
 import { RecordValidator } from './RecordValidator';
 import { RecordSanitizer } from './RecordSanitizer';
 import { ISqlDialect } from '../database/dialects/ISqlDialect';
@@ -347,6 +345,11 @@ export class RecordService {
     if (col.type === 'view') {
       throw new AppError(`Collection '${col.name}' is a read-only view`, 405);
     }
+    if (col.name === SYSTEM_USERS_COLLECTION) {
+      throw new ForbiddenError(
+        `System collection '${SYSTEM_USERS_COLLECTION}' cannot be modified via generic records API; use /api/auth or /api/auth/users`
+      );
+    }
     const dialect = this.db.dialect;
 
     // Central PoLP & RLS policy check
@@ -384,33 +387,6 @@ export class RecordService {
       created: now,
       updated: now,
     };
-
-    // Auth collection specific fields
-    if (col.type === 'auth') {
-      if (!processedData.email) {
-        throw new ValidationError('Email is required for auth records');
-      }
-      if (!processedData.password) {
-        throw new ValidationError('Password is required for auth records');
-      }
-      validatePasswordStrength(processedData.password);
-
-      // Check unique email
-      const existing = await this.db.get<any>(
-        `SELECT id FROM ${dialect.quoteIdentifier(col.name)} WHERE ${dialect.quoteIdentifier('email')} = ?`,
-        processedData.email.trim().toLowerCase()
-      );
-      if (existing) {
-        throw new ConflictError(`Email '${processedData.email}' is already registered`);
-      }
-
-      recordToInsert.email = processedData.email.trim().toLowerCase();
-      recordToInsert.emailVisibility = RecordValidator.toBoolean(processedData.emailVisibility);
-      // Public / non-admin callers cannot self-assert verified: true during registration
-      recordToInsert.verified = auth?.isAdmin ? RecordValidator.toBoolean(processedData.verified) : false;
-      recordToInsert.passwordHash = await bcrypt.hash(processedData.password, 10);
-      recordToInsert.tokenKey = crypto.randomBytes(16).toString('hex');
-    }
 
     // Validate and map schema fields
     for (const field of col.schema) {
@@ -475,22 +451,15 @@ export class RecordService {
             if (checkErr instanceof ConflictError) throw checkErr;
           }
         }
-        throw new ConflictError(
-          col.type === 'auth' && recordToInsert.email
-            ? `Email '${recordToInsert.email}' is already registered`
-            : `Record with unique value already exists in '${col.name}'`
-        );
+        throw new ConflictError(`Record with unique value already exists in '${col.name}'`);
       }
       throw err;
     }
 
     const insertedRecord = this.sanitizeRecord(recordToInsert, col, auth, true);
-    const hookRecord = (col.type === 'auth' && recordToInsert.passwordHash)
-      ? { ...insertedRecord, password: '[SET]' }
-      : insertedRecord;
 
     // Lifecycle hook: onRecordAfterCreate
-    await this.eventBus.triggerRecordAfterCreate(col.name, hookRecord, auth, httpContext);
+    await this.eventBus.triggerRecordAfterCreate(col.name, insertedRecord, auth, httpContext);
 
     // Broadcast realtime event
     this.realtimeService?.broadcast('create', col.name, insertedRecord);
@@ -508,6 +477,11 @@ export class RecordService {
     const col = await this.schemaService.getCollectionOrThrow(collectionName);
     if (col.type === 'view') {
       throw new AppError(`Collection '${col.name}' is a read-only view`, 405);
+    }
+    if (col.name === SYSTEM_USERS_COLLECTION) {
+      throw new ForbiddenError(
+        `System collection '${SYSTEM_USERS_COLLECTION}' cannot be modified via generic records API; use /api/auth or /api/auth/users`
+      );
     }
     const dialect = this.db.dialect;
     const current = await this.db.get<any>(
@@ -547,39 +521,6 @@ export class RecordService {
       updated: now,
     };
 
-    // Auth fields update
-    if (col.type === 'auth') {
-      if (processedData.password) {
-        validatePasswordStrength(processedData.password);
-        updates.passwordHash = await bcrypt.hash(processedData.password, 10);
-        updates.tokenKey = crypto.randomBytes(16).toString('hex');
-      }
-      if (processedData.email && processedData.email !== current.email) {
-        const cleanEmail = processedData.email.trim().toLowerCase();
-        const existing = await this.db.get<any>(
-          `SELECT id FROM ${dialect.quoteIdentifier(col.name)} WHERE ${dialect.quoteIdentifier('email')} = ? AND ${dialect.quoteIdentifier('id')} != ?`,
-          cleanEmail,
-          id
-        );
-        if (existing) {
-          throw new ConflictError(`Email '${cleanEmail}' is already registered`);
-        }
-        updates.email = cleanEmail;
-        // Invalidate in-flight tokens and reset verification when email address changes
-        updates.tokenKey = crypto.randomBytes(16).toString('hex');
-        updates.verified = false;
-      }
-      if (processedData.emailVisibility !== undefined) {
-        updates.emailVisibility = RecordValidator.toBoolean(processedData.emailVisibility);
-      }
-      if (processedData.verified !== undefined) {
-        // Disallow non-admin callers from self-asserting verified during update
-        if (auth?.isAdmin) {
-          updates.verified = RecordValidator.toBoolean(processedData.verified);
-        }
-      }
-    }
-
     // Schema fields update
     for (const field of col.schema) {
       if (Object.prototype.hasOwnProperty.call(processedData, field.name)) {
@@ -602,19 +543,8 @@ export class RecordService {
     const updatedRecord = this.sanitizeRecord(updatedRaw, col, auth);
     const sanitizedCurrent = this.sanitizeRecord(current, col, auth);
 
-    const passwordChanged = Boolean(
-      updates.passwordHash ||
-      (current.passwordHash && updatedRaw.passwordHash && current.passwordHash !== updatedRaw.passwordHash)
-    );
-    const hookRecord = passwordChanged
-      ? { ...updatedRecord, password: '[UPDATED]' }
-      : updatedRecord;
-    const hookOriginalRecord = passwordChanged
-      ? { ...sanitizedCurrent, password: '[ORIGINAL]' }
-      : sanitizedCurrent;
-
     // Lifecycle hook: onRecordAfterUpdate
-    await this.eventBus.triggerRecordAfterUpdate(col.name, hookRecord, auth, httpContext, hookOriginalRecord);
+    await this.eventBus.triggerRecordAfterUpdate(col.name, updatedRecord, auth, httpContext, sanitizedCurrent);
 
     // Broadcast realtime event
     this.realtimeService?.broadcast('update', col.name, updatedRecord);
@@ -631,6 +561,11 @@ export class RecordService {
     const col = await this.schemaService.getCollectionOrThrow(collectionName);
     if (col.type === 'view') {
       throw new AppError(`Collection '${col.name}' is a read-only view`, 405);
+    }
+    if (col.name === SYSTEM_USERS_COLLECTION) {
+      throw new ForbiddenError(
+        `System collection '${SYSTEM_USERS_COLLECTION}' cannot be modified via generic records API; use /api/auth/users`
+      );
     }
     const dialect = this.db.dialect;
     const current = await this.db.get<any>(
@@ -661,17 +596,10 @@ export class RecordService {
       id
     );
 
-    if (col.type === 'auth') {
-      await this.authz.deleteUserPermissions(col.name, id);
-    }
-
     const deletedRecord = this.sanitizeRecord(current, col, auth);
-    const hookRecord = (col.type === 'auth' && current.passwordHash)
-      ? { ...deletedRecord, password: '[REDACTED]' }
-      : deletedRecord;
 
     // Lifecycle hook: onRecordAfterDelete
-    await this.eventBus.triggerRecordAfterDelete(col.name, hookRecord, auth, httpContext);
+    await this.eventBus.triggerRecordAfterDelete(col.name, deletedRecord, auth, httpContext);
 
     // Broadcast realtime event
     this.realtimeService?.broadcast('delete', col.name, deletedRecord);
@@ -810,9 +738,6 @@ export class RecordService {
         headers = col.schema.map((f) => f.name);
       } else {
         headers = ['id'];
-        if (col.type === 'auth') {
-          headers.push('email', 'verified', 'emailVisibility');
-        }
         for (const field of col.schema) {
           headers.push(field.name);
         }
@@ -845,6 +770,11 @@ export class RecordService {
     const col = await this.schemaService.getCollectionOrThrow(collectionName);
     if (col.type === 'view') {
       throw new AppError(`Collection '${col.name}' is a read-only view`, 405);
+    }
+    if (col.name === SYSTEM_USERS_COLLECTION) {
+      throw new ForbiddenError(
+        `System collection '${SYSTEM_USERS_COLLECTION}' cannot be modified via generic records API; use /api/auth/users`
+      );
     }
     const dialect = this.db.dialect;
 
@@ -902,34 +832,6 @@ export class RecordService {
           created,
           updated,
         };
-
-        if (col.type === 'auth') {
-          if (!data.email || !String(data.email).trim()) {
-            throw new ValidationError('Email is required for auth records');
-          }
-          const email = String(data.email).trim().toLowerCase();
-          // Check unique email in DB
-          const existing = await this.db.get<any>(
-            `SELECT id FROM ${dialect.quoteIdentifier(col.name)} WHERE ${dialect.quoteIdentifier('email')} = ?`,
-            email
-          );
-          if (existing && existing.id !== id) {
-            throw new ConflictError(`Email '${email}' is already registered`);
-          }
-
-          // Check duplicate in the current import batch
-          const alreadyInBatch = validPreparedRecords.some((r) => r.insertData.email === email);
-          if (alreadyInBatch) {
-            throw new ConflictError(`Duplicate email '${email}' in import batch`);
-          }
-
-          recordToInsert.email = email;
-          recordToInsert.emailVisibility = RecordValidator.toBoolean(data.emailVisibility);
-          recordToInsert.verified = RecordValidator.toBoolean(data.verified);
-          const password = data.password ? String(data.password) : crypto.randomBytes(8).toString('hex');
-          recordToInsert.passwordHash = await bcrypt.hash(password, 10);
-          recordToInsert.tokenKey = crypto.randomBytes(16).toString('hex');
-        }
 
         // Validate and normalize schema fields
         RecordValidator.assertProtectedFieldsOnCreate(col.schema, data, Boolean(auth?.isAdmin));
@@ -1003,17 +905,12 @@ export class RecordService {
     allowedFields.add('id');
     allowedFields.add('created');
     allowedFields.add('updated');
-    if (col.type === 'auth') {
-      allowedFields.add('email');
-      allowedFields.add('emailVisibility');
-      allowedFields.add('verified');
-    }
     return allowedFields;
   }
 
   /**
    * Builds the field allowlist for client-supplied query filters and sorts,
-   * excluding authEmail / auth email columns for non-admins to prevent email enumeration.
+   * excluding authEmail columns for non-admins to prevent email enumeration.
    */
   private buildClientFilterAllowedFields(col: CollectionModel, auth?: any): Set<string> {
     const allowedFields = new Set<string>();
@@ -1029,13 +926,6 @@ export class RecordService {
     allowedFields.add('id');
     allowedFields.add('created');
     allowedFields.add('updated');
-    if (col.type === 'auth') {
-      if (auth?.isAdmin) {
-        allowedFields.add('email');
-      }
-      allowedFields.add('emailVisibility');
-      allowedFields.add('verified');
-    }
     return allowedFields;
   }
 
@@ -1120,8 +1010,18 @@ export class RecordService {
         continue;
       }
 
-      const relatedCol = await this.schemaService.getCollection(field.options.collectionId);
-      if (!relatedCol) {
+      const targetColId = field.options.collectionId;
+      const isSystemUsersTarget =
+        targetColId === SYSTEM_USERS_COLLECTION || targetColId === SYSTEM_USERS_COLLECTION_ID;
+      const relatedCol = isSystemUsersTarget
+        ? undefined
+        : await this.schemaService.getCollection(targetColId);
+      const resolvesToSystemUsers =
+        isSystemUsersTarget ||
+        relatedCol?.name === SYSTEM_USERS_COLLECTION ||
+        relatedCol?.id === SYSTEM_USERS_COLLECTION_ID;
+
+      if (!resolvesToSystemUsers && !relatedCol) {
         continue;
       }
 
@@ -1131,11 +1031,37 @@ export class RecordService {
       }
 
       const isMulti = isArray || Boolean(field.options.maxSelect && field.options.maxSelect > 1);
+      if (resolvesToSystemUsers) {
+        const dialect = this.db.dialect;
+        const usersTable = dialect.quoteIdentifier(SYSTEM_USERS_COLLECTION);
+        const fetchProjectedUser = async (userId: string): Promise<Record<string, any> | null> => {
+          const row = await this.db.get<any>(
+            `SELECT id, email, displayName, avatar, verified, created FROM ${usersTable} WHERE ${dialect.quoteIdentifier('id')} = ?`,
+            userId
+          );
+          if (!row) return null;
+          return RecordSanitizer.projectExpandedUser(row, auth);
+        };
+        if (isMulti) {
+          const results = await Promise.all(ids.map((id) => fetchProjectedUser(id)));
+          const relUsers = results.filter((r): r is Record<string, any> => r !== null);
+          if (relUsers.length > 0) {
+            expandMap[fieldName] = relUsers;
+          }
+        } else {
+          const relUser = await fetchProjectedUser(ids[0]);
+          if (relUser) {
+            expandMap[fieldName] = relUser;
+          }
+        }
+        continue;
+      }
+
       if (isMulti) {
         const results = await Promise.all(
           ids.map(async (id) => {
             try {
-              return await this.getOne(relatedCol.name, id, {}, auth);
+              return await this.getOne(relatedCol!.name, id, {}, auth);
             } catch {
               // ignore if relation is inaccessible or missing
               return null;
@@ -1148,7 +1074,7 @@ export class RecordService {
         }
       } else {
         try {
-          const relRecord = await this.getOne(relatedCol.name, ids[0], {}, auth);
+          const relRecord = await this.getOne(relatedCol!.name, ids[0], {}, auth);
           expandMap[fieldName] = relRecord;
         } catch {
           // ignore if relation is inaccessible

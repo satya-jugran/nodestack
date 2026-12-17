@@ -59,11 +59,11 @@ console.log(`Found ${result.totalItems} posts:`, result.items);
 
 ## 🔐 Authentication
 
-### Authenticate as an Auth Collection User (e.g. `users`)
+### Authenticate as an IAM User
 ```typescript
-const authData = await client.collection('users').authWithPassword('alice@example.com', 'password123');
+const authData = await client.auth.login('alice@example.com', 'password123');
 
-console.log('Logged in user:', client.authStore.model);
+console.log('Logged in user:', authData.user);
 console.log('JWT Token:', client.authStore.token);
 console.log('Is valid:', client.authStore.isValid);
 ```
@@ -73,7 +73,7 @@ NodeStack supports native PKCE code exchange for Google, GitHub, Apple, Discord,
 
 ```typescript
 // 1. Fetch available providers and precomputed PKCE challenge & state
-const { authProviders } = await client.collection('users').listAuthMethods('http://localhost:3000/callback');
+const { authProviders } = await client.auth.listMethods('http://localhost:3000/callback');
 const google = authProviders.find((p) => p.name === 'google');
 
 // 2. Redirect user or open popup with google.authUrl
@@ -83,7 +83,7 @@ const google = authProviders.find((p) => p.name === 'google');
 const urlParams = new URLSearchParams(window.location.search);
 const code = urlParams.get('code');
 
-const authData = await client.collection('users').authWithOAuth2({
+const authData = await client.auth.authWithOAuth2({
   provider: 'google',
   code: code!,
   codeVerifier: google.codeVerifier,
@@ -91,14 +91,14 @@ const authData = await client.collection('users').authWithOAuth2({
   redirectUrl: 'http://localhost:3000/callback',
 });
 
-console.log('Logged in via Google:', authData.record);
+console.log('Logged in via Google:', authData.user);
 console.log('Is newly registered user:', authData.meta.isNew);
 ```
 
 #### One-Step Popup Authentication (Single-Page Apps)
 ```typescript
 // nodestack-client verifies popup origin, window source, and binds CSRF state automatically:
-const authData = await client.collection('users').authWithOAuth2({
+const authData = await client.auth.authWithOAuth2({
   provider: 'google',
   urlCallback: (url) => window.open(url, '_blank', 'width=500,height=650'),
   redirectUrl: 'http://localhost:3000/callback',

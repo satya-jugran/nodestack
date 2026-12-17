@@ -478,7 +478,8 @@ export class PostgresDialect implements ISqlDialect {
     indexName: string,
     tableName: string,
     columnsSql: string,
-    isUnique = false
+    isUnique = false,
+    whereClause?: string
   ): string {
     const unique = isUnique ? 'UNIQUE ' : '';
     const parts = splitTopLevel(columnsSql, ',');
@@ -491,7 +492,8 @@ export class PostgresDialect implements ISqlDialect {
         return this.quoteIdentifier(match);
       });
     }).join(', ');
-    return `CREATE ${unique}INDEX IF NOT EXISTS ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${quotedCols})`;
+    const whereSql = whereClause && whereClause.trim() ? ` WHERE ${whereClause.trim()}` : '';
+    return `CREATE ${unique}INDEX IF NOT EXISTS ${this.quoteIdentifier(indexName)} ON ${this.quoteIdentifier(tableName)}(${quotedCols})${whereSql}`;
   }
 
   public dropTableIfExists(table: string, cascade = false): string {

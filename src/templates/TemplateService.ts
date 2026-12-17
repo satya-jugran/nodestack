@@ -127,6 +127,15 @@ export class TemplateService {
             } catch {}
           }
         }
+        if (this.authzService && template.roles) {
+          for (const roleDto of template.roles) {
+            try {
+              if (!(await this.authzService.getRole(roleDto.name))) {
+                await this.authzService.createRole(roleDto);
+              }
+            } catch {}
+          }
+        }
         return {
           success: true,
           skipped: true,
@@ -410,10 +419,34 @@ export class TemplateService {
       if (this.authzService && template.access && template.access.length > 0) {
         for (const seed of template.access) {
           try {
-            await this.authzService.ensureSystemResourceAccess(seed);
+            await this.authzService.ensureSystemResourceAccess(seed, {
+              syncIfChanged: Boolean(options.overwrite),
+            });
           } catch (err: any) {
             console.warn(
               `[TemplateService] Could not register access for '${seed.resourceType}:${seed.resourceName}':`,
+              err?.message
+            );
+          }
+        }
+      }
+
+      // 8. Seed Local IAM Roles (if declared by template)
+      if (this.authzService && template.roles && template.roles.length > 0) {
+        for (const roleDto of template.roles) {
+          try {
+            const existing = await this.authzService.getRole(roleDto.name);
+            if (!existing) {
+              await this.authzService.createRole(roleDto);
+            } else if (options.overwrite) {
+              await this.authzService.updateRole(existing.id, {
+                description: roleDto.description,
+                permissions: roleDto.permissions,
+              });
+            }
+          } catch (err: any) {
+            console.warn(
+              `[TemplateService] Could not register role '${roleDto.name}':`,
               err?.message
             );
           }

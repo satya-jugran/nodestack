@@ -12,9 +12,10 @@ import { OpenApiGenerator } from '../schema/OpenApiGenerator';
 import { RuleEngine } from '../rules/RuleEngine';
 import { AuthorizationService } from '../authz/AuthorizationService';
 import { AuthService } from '../auth/AuthService';
+import { UserService } from '../auth/UserService';
+import { IdentityService } from '../auth/IdentityService';
 import { ApiKeyService } from '../auth/ApiKeyService';
 import { ExternalOidcVerifier } from '../auth/ExternalOidcVerifier';
-import { ExternalIdentityService, EXTERNAL_IDENTITIES_COLLECTION } from '../auth/ExternalIdentityService';
 import { FileStorageService } from '../files/FileStorageService';
 import { RealtimeService } from '../realtime/RealtimeService';
 import { LogService } from '../logger/LogService';
@@ -48,8 +49,9 @@ export class AppScope {
   public readonly ruleEngine: RuleEngine;
   public readonly authz: AuthorizationService;
   public readonly auth: AuthService;
+  public readonly users: UserService;
   public readonly apiKeys: ApiKeyService;
-  public readonly identities: ExternalIdentityService;
+  public readonly identities: IdentityService;
   public externalAuth?: ExternalOidcVerifier;
   public readonly files: FileStorageService;
   public readonly realtime: RealtimeService;
@@ -97,7 +99,14 @@ export class AppScope {
       onCollectionRlsChangedSync: (name, rlsEnabled) => this.authz.syncCollectionRlsStateSync(name, rlsEnabled),
       onCollectionRlsChanged: (name, rlsEnabled) => this.authz.syncCollectionRlsState(name, rlsEnabled),
     });
-    this.identities = new ExternalIdentityService(this.db, this.schema, this.authz);
+    const appStorageDir = config.getAppStorageDir(app.name);
+    if (!fs.existsSync(appStorageDir)) {
+      fs.mkdirSync(appStorageDir, { recursive: true });
+    }
+    this.files = new FileStorageService(this.config, appStorageDir);
+
+    this.users = new UserService(this.db, this.schema, this.authz, this.files);
+    this.identities = new IdentityService(this.db, this.users, this.authz);
     this.initPromise = this.doInit();
     this.initPromise.catch(() => {});
 
@@ -115,10 +124,10 @@ export class AppScope {
     this.auth = new AuthService(
       this.db,
       this.config,
-      this.schema,
+      this.users,
+      this.identities,
       isControlPlane ? registry : undefined,
       undefined,
-      this.ruleEngine,
       this.eventBus,
       undefined,
       {
@@ -130,13 +139,8 @@ export class AppScope {
     this.apiKeys = new ApiKeyService(this.db, this.config);
     this.apiKeys.setAuthorizationService(this.authz);
 
-    const appStorageDir = config.getAppStorageDir(app.name);
-    if (!fs.existsSync(appStorageDir)) {
-      fs.mkdirSync(appStorageDir, { recursive: true });
-    }
-    this.files = new FileStorageService(this.config, appStorageDir);
-
     this.realtime = new RealtimeService(this.ruleEngine, this.schema, this.authz);
+    this.users.setRealtimeService(this.realtime);
     this.auth.setRealtimeService(this.realtime);
     this.apiKeys.setRealtimeService(this.realtime);
     this.realtime.setAuthValidator(async (auth) => {
@@ -149,14 +153,18 @@ export class AppScope {
           return false;
         }
         valid = this.externalAuth ? await this.externalAuth.revalidateClaims(auth) : false;
+        if (valid && auth.id) {
+          const snap = await this.users.getAuthSnapshot(auth.id);
+          if (!snap || snap.disabled) return false;
+        }
       } else {
         valid = await this.auth.verifyClaims(auth);
       }
       if (!valid) return false;
       // Refresh local user canonical permissions on open SSE streams so revocations take effect immediately
       let effectiveAuth = auth;
-      if (!auth.isApiKey && auth.authProvider !== 'external_oidc' && auth.collection && auth.collection !== '_admins' && auth.id) {
-        const freshScopes = await this.authz.getUserPermissions(auth.collection, auth.id);
+      if (!auth.isApiKey && auth.authProvider !== 'external_oidc' && auth.principalType === 'user' && auth.id) {
+        const freshScopes = await this.authz.getUserPermissions(auth.id);
         auth.scopes = freshScopes;
         effectiveAuth = auth;
       }
@@ -180,6 +188,7 @@ export class AppScope {
     this.auth.setAuthorizationService(this.authz);
     this.authz.setOnChangeCallback(() => {
       this.auth.invalidateTokenCache();
+      this.users.invalidateCache();
       this.apiKeys.clearCache();
     });
 
@@ -282,14 +291,13 @@ export class AppScope {
       this.authz
     );
 
-    // Resync queues, cron, flow queues, policies, and external identities after a snapshot restore / demo reset
+    // Resync queues, cron, flow queues, policies, and IAM caches after a snapshot restore / demo reset
     this.eventBus.on('snapshot:restore', async () => {
       try {
         this.authz.clearCache();
+        this.users.invalidateCache();
         this.identities.clearCache();
-        if (this.app.authMode !== 'local') {
-          await this.identities.ensureCollection();
-        }
+        await this.users.ensureSystemCollection();
         this.flows.initTables();
         await this.queue.resetAfterRestore();
         this.flows.syncAllFlowQueues();
@@ -304,15 +312,9 @@ export class AppScope {
       await this.auditLogs.handleRecordEvent('create', ctx);
     });
     this.eventBus.onRecordAfterUpdate(async (ctx) => {
-      if (ctx.collection === EXTERNAL_IDENTITIES_COLLECTION) {
-        this.identities.invalidateByRecord(ctx.record);
-      }
       await this.auditLogs.handleRecordEvent('update', ctx);
     });
     this.eventBus.onRecordAfterDelete(async (ctx) => {
-      if (ctx.collection === EXTERNAL_IDENTITIES_COLLECTION) {
-        this.identities.invalidateByRecord(ctx.record);
-      }
       await this.auditLogs.handleRecordEvent('delete', ctx);
     });
 
@@ -368,13 +370,9 @@ export class AppScope {
     this.externalAuth = this.createExternalAuthVerifier(updatedApp);
 
     if (prevAuthMode !== nextAuthMode || prevOidcJson !== nextOidcJson) {
+      this.users.invalidateCache();
       this.identities.clearCache();
       this.realtime.revokeClientsByIdentity({ authProvider: 'external_oidc' });
-    }
-
-    if (nextAuthMode !== 'local') {
-      await this.ensureInitialized();
-      await this.identities.ensureCollection();
     }
   }
 
@@ -403,10 +401,9 @@ export class AppScope {
     this.fts.refreshDriver();
     this.cron?.onDriverSwitched(this.db);
     this.authz.clearCache();
+    this.users.invalidateCache();
     this.identities.clearCache();
-    if (this.app.authMode !== 'local') {
-      await this.identities.ensureCollection();
-    }
+    await this.users.ensureSystemCollection();
     await this.logs.getRetentionService()?.ensurePoliciesLoaded(true);
     const cols = await this.schema.getAllCollections();
     await this.fts.syncAll(cols);
@@ -599,6 +596,7 @@ export class AppScope {
     try {
       this.externalAuth?.dispose();
       this.externalAuth = undefined;
+      this.users.invalidateCache();
       this.identities.clearCache();
     } catch {
       // ignore

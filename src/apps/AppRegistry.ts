@@ -528,6 +528,31 @@ export class AppRegistry {
     if (authConfig.allowSuperAdminBypass !== undefined) {
       sanitized.allowSuperAdminBypass = Boolean(authConfig.allowSuperAdminBypass);
     }
+    if (authConfig.allowSelfRegistration !== undefined) {
+      sanitized.allowSelfRegistration = Boolean(authConfig.allowSelfRegistration);
+    }
+    if (authConfig.autoLinkVerifiedEmail !== undefined) {
+      sanitized.autoLinkVerifiedEmail = Boolean(authConfig.autoLinkVerifiedEmail);
+    }
+    if (authConfig.minPasswordLength !== undefined) {
+      const len = Number(authConfig.minPasswordLength);
+      if (!Number.isFinite(len) || len < 8 || len > 128) {
+        throw new AppError('authConfig.minPasswordLength must be a number between 8 and 128', 400);
+      }
+      sanitized.minPasswordLength = Math.floor(len);
+    }
+    if (authConfig.requireVerifiedEmail !== undefined) {
+      sanitized.requireVerifiedEmail = Boolean(authConfig.requireVerifiedEmail);
+    }
+    if (authConfig.defaultRoleIds !== undefined) {
+      if (!Array.isArray(authConfig.defaultRoleIds)) {
+        throw new AppError('authConfig.defaultRoleIds must be an array of role IDs', 400);
+      }
+      const cleanRoles = Array.from(
+        new Set(authConfig.defaultRoleIds.map((r) => String(r || '').trim()).filter(Boolean))
+      );
+      sanitized.defaultRoleIds = cleanRoles;
+    }
 
     if (authMode !== 'local' && !authConfig.oidc) {
       throw new AppError(`authConfig.oidc (issuer and audience) is required when authMode is '${authMode}'`, 400);

@@ -95,7 +95,7 @@ export class CollectionService extends BaseService {
     name: string,
     data: any,
     options: {
-      type?: 'base' | 'auth';
+      type?: 'base';
       schemaOverrides?: any[];
       rlsEnabled?: boolean;
     } = {}

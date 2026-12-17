@@ -427,15 +427,16 @@ export class DatabaseMigrationService {
     const allCollections = await sourceDriver
       .prepare('SELECT * FROM _collections ORDER BY created ASC')
       .all<any>();
-    const collections = allCollections.filter((c: any) => c.type !== 'view');
+    const collections = allCollections.filter((c: any) => c.type !== 'view' && c.name !== '_users');
     const viewCollections = allCollections.filter((c: any) => c.type === 'view');
 
     const systemTables = [
       '_admins',
+      '_users',
+      '_identities',
       '_params',
       '_webhooks',
       '_webhook_deliveries',
-      '_external_auths',
       '_api_keys',
       '_resource_access',
       '_user_permissions',
@@ -663,10 +664,7 @@ export class DatabaseMigrationService {
           all: <T = any>(sql: string, ...params: any[]) => txDriver.prepare(sql).all<T>(...params),
         };
 
-        const authColNames = new Set<string>(['users']);
-        for (const kc of knownCols) {
-          if (kc.type === 'auth' && kc.name) authColNames.add(kc.name.toLowerCase());
-        }
+        const authColNames = new Set<string>(['_users']);
 
         const sortedViews = SchemaService.sortViewsTopologically(viewCollections, txDriver.dialect.name);
         const preparedViews = sortedViews.map((col) => {
@@ -1018,18 +1016,8 @@ export class DatabaseMigrationService {
       `${dialect.quoteIdentifier('id')} ${dialect.mapFieldType('text', { isPrimaryKey: true })} PRIMARY KEY`,
     ];
 
-    if (col.type === 'auth') {
-      columnDefs.push(
-        `${dialect.quoteIdentifier('email')} ${dialect.mapFieldType('email', { isUnique: true })} UNIQUE NOT NULL`,
-        `${dialect.quoteIdentifier('emailVisibility')} ${dialect.mapFieldType('bool')} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`,
-        `${dialect.quoteIdentifier('verified')} ${dialect.mapFieldType('bool')} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`,
-        `${dialect.quoteIdentifier('passwordHash')} ${dialect.mapFieldType('text')} NOT NULL`,
-        `${dialect.quoteIdentifier('tokenKey')} ${dialect.mapFieldType('text')} NOT NULL`
-      );
-    }
-
     for (const f of fields) {
-      if (['id', 'email', 'emailVisibility', 'verified', 'passwordHash', 'tokenKey', 'created', 'updated'].includes(f.name)) {
+      if (['id', 'created', 'updated'].includes(f.name)) {
         continue;
       }
       const colType = dialect.mapFieldType(f.type, { isUnique: f.unique });
@@ -1064,13 +1052,6 @@ export class DatabaseMigrationService {
     }
 
     const definedCols = new Set<string>(['id', 'created', 'updated']);
-    if (col.type === 'auth') {
-      definedCols.add('email');
-      definedCols.add('emailVisibility');
-      definedCols.add('verified');
-      definedCols.add('passwordHash');
-      definedCols.add('tokenKey');
-    }
     for (const f of fields) {
       definedCols.add(f.name);
     }

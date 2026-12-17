@@ -84,20 +84,14 @@ describe('Auth Token Revocation & Password Reset Session Invalidation', () => {
     expect(resRevoked.status).toBe(401);
   });
 
-  it('should invalidate existing user collection JWTs immediately upon password change', async () => {
-    await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.setResourceAccess('collection', 'users', {
-      enabled: true,
-      rules: [{ subject: 'authenticated', actions: ['update'], rowScope: 'filtered', condition: 'id = @request.auth.id' }],
-    });
-
-    // 1. Create a user in auth collection
-    const user = await app.records.create('users', {
+  it('should invalidate existing IAM user JWTs immediately upon password change', async () => {
+    // 1. Create a user in _users via UserService
+    const user = await app.users.createUser({
       email: 'member@nodestack.io',
       password: 'UserPassword123!',
     }, { isAdmin: true });
 
-    const userAuth1 = await app.auth.authenticateRecord('users', 'member@nodestack.io', 'UserPassword123!');
+    const userAuth1 = await app.auth.loginWithPassword('member@nodestack.io', 'UserPassword123!');
     const userToken1 = userAuth1.token;
 
     // verifyToken succeeds
@@ -105,22 +99,23 @@ describe('Auth Token Revocation & Password Reset Session Invalidation', () => {
     expect(userClaims1.email).toBe('member@nodestack.io');
     expect(userClaims1.isAdmin).toBe(false);
 
-    // 2. Update user's password in the record (passing authenticated user claims)
-    await app.records.update('users', user.id, {
+    // 2. Update user's password via self-service updateMe (passing authenticated user claims)
+    await app.auth.updateMe(userClaims1, {
+      oldPassword: 'UserPassword123!',
       password: 'UpdatedPassword789!',
-    }, userClaims1);
+    });
 
     // 3. Old user token MUST now be revoked
     await expect(app.auth.verifyToken(userToken1)).rejects.toThrow(UnauthorizedError);
 
     // 4. Authenticate with new password
-    const userAuth2 = await app.auth.authenticateRecord('users', 'member@nodestack.io', 'UpdatedPassword789!');
+    const userAuth2 = await app.auth.loginWithPassword('member@nodestack.io', 'UpdatedPassword789!');
     const userToken2 = userAuth2.token;
     expect(userToken2).toBeDefined();
     expect((await app.auth.verifyToken(userToken2)).email).toBe('member@nodestack.io');
 
     // 5. Explicit user session revocation
-    await app.auth.revokeRecordSessions('users', user.id);
+    await app.auth.revokeUserSessions(user.id);
     await expect(app.auth.verifyToken(userToken2)).rejects.toThrow(UnauthorizedError);
   });
 });

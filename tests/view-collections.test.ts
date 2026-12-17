@@ -25,6 +25,7 @@ import { MockDataService } from '../src/records/MockDataService';
 import { FileStorageService } from '../src/files/FileStorageService';
 import { ForbiddenError } from '../src/core/errors/AppError';
 import { AuthorizationService } from '../src/authz/AuthorizationService';
+import { UserService } from '../src/auth/UserService';
 
 describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
   const testDir = path.resolve(__dirname, `../.test_view_collections_${Date.now()}`);
@@ -36,6 +37,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
   let eventBus: EventBus;
   let realtime: RealtimeService;
   let authz: AuthorizationService;
+  let users: UserService;
 
   beforeEach(async () => {
     if (fs.existsSync(testDir)) {
@@ -78,6 +80,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
     });
     realtime = new RealtimeService(ruleEngine, schema, authz);
     records = new RecordService(db, schema, ruleEngine, eventBus, realtime, undefined, fts, authz);
+    users = new UserService(db, schema, authz, undefined, realtime);
+    await users.ensureSystemCollection();
   });
 
   afterEach(async () => {
@@ -112,22 +116,24 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(() => ViewQueryValidator.validate('SELECT * FROM users FOR UPDATE', 'postgres')).toThrow();
     });
 
-    it('blocks sensitive system tables, auth secrets, wildcard auth projections, and self-references', () => {
+    it('blocks sensitive system tables, auth secrets, wildcard _users projections, and self-references while allowing explicit _users columns', () => {
       expect(() => ViewQueryValidator.validate('SELECT id, email FROM _admins', 'sqlite')).toThrow(/restricted system table/i);
       expect(() => ViewQueryValidator.validate('SELECT id, email FROM main._admins', 'sqlite')).toThrow(/restricted system table/i);
       expect(() => ViewQueryValidator.validate('SELECT id, email FROM [dbo].[_admins]', 'mssql')).toThrow(/restricted system table/i);
       expect(() => ViewQueryValidator.validate('SELECT id FROM orders, main._admins', 'sqlite')).toThrow(/restricted system table/i);
       expect(() => ViewQueryValidator.validate('SELECT id FROM _api_keys', 'sqlite')).toThrow(/restricted system table/i);
-      expect(() => ViewQueryValidator.validate('SELECT id, passwordHash FROM users', 'sqlite')).toThrow(/restricted column/i);
-      expect(() => ViewQueryValidator.validate('SELECT id, "passwordHash" FROM users', 'sqlite')).toThrow(/restricted column/i);
-      expect(() => ViewQueryValidator.validate('SELECT id, [passwordHash] FROM users', 'mssql')).toThrow(/restricted column/i);
-      expect(() => ViewQueryValidator.validate('SELECT id, u."tokenKey" FROM users u', 'postgres')).toThrow(/restricted column/i);
-      expect(() => ViewQueryValidator.validate("SELECT id, 'passwordHash' AS label FROM users", 'sqlite')).not.toThrow();
-      expect(() => ViewQueryValidator.validate('SELECT id, tokenKey FROM users', 'sqlite')).toThrow(/restricted column/i);
-      expect(() => ViewQueryValidator.validate('SELECT * FROM users', 'sqlite')).toThrow(/wildcard/i);
-      expect(() => ViewQueryValidator.validate('SELECT u.* FROM orders o JOIN public.users u ON u.id = o.user_id', 'postgres')).toThrow(/wildcard/i);
-      expect(() => ViewQueryValidator.validate('SELECT u.* FROM orders o JOIN users u ON u.id = o.user_id', 'sqlite')).toThrow(/wildcard/i);
-      expect(() => ViewQueryValidator.validate('SELECT COUNT(*) AS total FROM users', 'sqlite')).not.toThrow();
+      expect(() => ViewQueryValidator.validate('SELECT id FROM _identities', 'sqlite')).toThrow(/restricted system table/i);
+      expect(() => ViewQueryValidator.validate('SELECT id, displayName, email FROM _users', 'sqlite')).not.toThrow();
+      expect(() => ViewQueryValidator.validate('SELECT id, passwordHash FROM _users', 'sqlite')).toThrow(/restricted column/i);
+      expect(() => ViewQueryValidator.validate('SELECT id, "passwordHash" FROM _users', 'sqlite')).toThrow(/restricted column/i);
+      expect(() => ViewQueryValidator.validate('SELECT id, [passwordHash] FROM _users', 'mssql')).toThrow(/restricted column/i);
+      expect(() => ViewQueryValidator.validate('SELECT id, u."tokenKey" FROM _users u', 'postgres')).toThrow(/restricted column/i);
+      expect(() => ViewQueryValidator.validate("SELECT id, 'passwordHash' AS label FROM _users", 'sqlite')).not.toThrow();
+      expect(() => ViewQueryValidator.validate('SELECT id, tokenKey FROM _users', 'sqlite')).toThrow(/restricted column/i);
+      expect(() => ViewQueryValidator.validate('SELECT * FROM _users', 'sqlite')).toThrow(/wildcard/i);
+      expect(() => ViewQueryValidator.validate('SELECT u.* FROM orders o JOIN public._users u ON u.id = o.user_id', 'postgres')).toThrow(/wildcard/i);
+      expect(() => ViewQueryValidator.validate('SELECT u.* FROM orders o JOIN _users u ON u.id = o.user_id', 'sqlite')).toThrow(/wildcard/i);
+      expect(() => ViewQueryValidator.validate('SELECT COUNT(*) AS total FROM _users', 'sqlite')).not.toThrow();
       expect(() => ViewQueryValidator.validate('SELECT * FROM my_view', 'sqlite', 'my_view')).toThrow(/cannot reference itself/i);
       expect(() => ViewQueryValidator.validate('SELECT * FROM "public"."my_view"', 'postgres', 'my_view')).toThrow(/cannot reference itself/i);
     });
@@ -169,7 +175,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         ViewQueryValidator.validate('SELECT k.secretHash FROM (SELECT 1 AS x) t, _api_keys k', 'sqlite')
       ).toThrow(/restricted system table/i);
       expect(() =>
-        ViewQueryValidator.validate('SELECT u.* FROM (SELECT 1 AS x) t, users u', 'sqlite')
+        ViewQueryValidator.validate('SELECT u.* FROM (SELECT 1 AS x) t, _users u', 'sqlite')
       ).toThrow(/wildcard/i);
       expect(() =>
         ViewQueryValidator.validate('SELECT * FROM (SELECT 1 AS x) t, my_view', 'sqlite', 'my_view')
@@ -180,7 +186,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         ViewQueryValidator.validate("SELECT * FROM json_each('[]') j, _db_configs s", 'sqlite')
       ).toThrow(/restricted system table/i);
       expect(() =>
-        ViewQueryValidator.validate("SELECT u.* FROM json_each('[]') j, users u", 'sqlite')
+        ViewQueryValidator.validate("SELECT u.* FROM json_each('[]') j, _users u", 'sqlite')
       ).toThrow(/wildcard/i);
       expect(() =>
         ViewQueryValidator.validate(
@@ -197,7 +203,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
       // Parenthesized table lists, comma-joins after JOIN ... ON, table hints, LATERAL/ONLY, APPLY, DISTINCT ON, TOP (N)
       expect(() =>
-        ViewQueryValidator.validate('SELECT u.* FROM (users) u', 'sqlite')
+        ViewQueryValidator.validate('SELECT u.* FROM (_users) u', 'sqlite')
       ).toThrow(/wildcard/i);
       expect(() =>
         ViewQueryValidator.validate('SELECT k.id FROM (orders o, _api_keys k)', 'sqlite')
@@ -206,10 +212,10 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         ViewQueryValidator.validate('SELECT * FROM orders o JOIN customers c ON c.id = o.customer, _db_configs s', 'sqlite')
       ).toThrow(/restricted system table/i);
       expect(() =>
-        ViewQueryValidator.validate('SELECT u.* FROM orders o WITH (NOLOCK) JOIN users u WITH (NOLOCK) ON u.id = o.customer', 'mssql')
+        ViewQueryValidator.validate('SELECT u.* FROM orders o WITH (NOLOCK) JOIN _users u WITH (NOLOCK) ON u.id = o.customer', 'mssql')
       ).toThrow(/wildcard/i);
       expect(() =>
-        ViewQueryValidator.validate('SELECT u.* FROM orders o CROSS APPLY users u', 'mssql')
+        ViewQueryValidator.validate('SELECT u.* FROM orders o CROSS APPLY _users u', 'mssql')
       ).toThrow(/wildcard/i);
       expect(() =>
         ViewQueryValidator.validate('SELECT k.id FROM orders o OUTER APPLY _api_keys k', 'mssql')
@@ -221,10 +227,10 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         ViewQueryValidator.validate('SELECT * FROM LATERAL (SELECT 1) t, ONLY _api_keys k', 'postgres')
       ).toThrow(/restricted system table/i);
       expect(() =>
-        ViewQueryValidator.validate('SELECT DISTINCT ON (id) * FROM users', 'postgres')
+        ViewQueryValidator.validate('SELECT DISTINCT ON (id) * FROM _users', 'postgres')
       ).toThrow(/wildcard/i);
       expect(() =>
-        ViewQueryValidator.validate('SELECT TOP (10) PERCENT WITH TIES * FROM users', 'mssql')
+        ViewQueryValidator.validate('SELECT TOP (10) PERCENT WITH TIES * FROM _users', 'mssql')
       ).toThrow(/wildcard/i);
     });
 
@@ -711,38 +717,36 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(leftover).toHaveLength(0);
     });
 
-    it('masks auth email projections unless emailVisibility is true, caller is owner, or caller is admin, and blocks non-admin filter probing', async () => {
-      await schema.createCollection({
-        name: 'members',
-        type: 'auth',
-        schema: [{ id: 'f_nick', name: 'nickname', type: 'text' }],
-        rlsEnabled: true,
-        viewRule: '',
-      });
+    it('masks _users auth email projections unless caller is owner or caller is admin, and blocks non-admin filter probing', async () => {
+      const hiddenMember = await users.createUser(
+        {
+          id: 'mem_hidden',
+          email: 'secret@example.com',
+          password: 'Password123!',
+          displayName: 'SecretUser',
+          verified: true,
+        },
+        { isAdmin: true }
+      );
 
-      const hiddenMember = await records.create('members', {
-        id: 'mem_hidden',
-        email: 'secret@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-        nickname: 'SecretUser',
-      }, { isAdmin: true });
+      const otherMember = await users.createUser(
+        {
+          id: 'mem_other',
+          email: 'other@example.com',
+          password: 'Password123!',
+          displayName: 'OtherUser',
+          verified: true,
+        },
+        { isAdmin: true }
+      );
 
-      const publicMember = await records.create('members', {
-        id: 'mem_public',
-        email: 'public@example.com',
-        password: 'Password123!',
-        emailVisibility: true,
-        nickname: 'PublicUser',
-      }, { isAdmin: true });
-
-      // 1. View projecting aliased auth email + expression without emailVisibility or id
+      // 1. View projecting aliased _users email + expression
       await schema.createCollection({
         name: 'member_contacts_masked',
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT id AS row_id, nickname, email AS member_email, LOWER(email) AS lower_email FROM members',
+            sqlite: 'SELECT id AS row_id, displayName AS nickname, email AS member_email, LOWER(email) AS lower_email FROM _users',
           },
         },
         rlsEnabled: true,
@@ -765,37 +769,35 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
       // Admin sees projected emails
       const adminList = await records.getList('member_contacts_masked', { sort: 'nickname' }, { isAdmin: true });
-      expect(adminList.items.map((r) => r.member_email)).toEqual(['public@example.com', 'secret@example.com']);
+      expect(adminList.items.map((r) => r.member_email)).toEqual(['other@example.com', 'secret@example.com']);
 
-      // 2. View projecting auth id and emailVisibility preserves per-row visibility & owner access
+      // 2. View projecting _users id preserves owner access while masking non-owner rows
       await schema.createCollection({
-        name: 'member_contacts_with_vis',
+        name: 'member_contacts_with_id',
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT m.id AS uid, m.nickname, m.email AS contact_email, m.emailVisibility AS vis FROM members m',
+            sqlite: 'SELECT u.id AS uid, u.displayName AS nickname, u.email AS contact_email FROM _users u',
           },
         },
         rlsEnabled: true,
       });
 
-      const anonVisList = await records.getList('member_contacts_with_vis', { sort: 'nickname' });
-      const pubRow = anonVisList.items.find((r) => r.uid === publicMember.id);
-      const hidRow = anonVisList.items.find((r) => r.uid === hiddenMember.id);
-      expect(pubRow?.contact_email).toBe('public@example.com');
-      expect(hidRow?.contact_email).toBeUndefined();
+      const anonIdList = await records.getList('member_contacts_with_id', { sort: 'nickname' });
+      expect(anonIdList.items.find((r) => r.uid === otherMember.id)?.contact_email).toBeUndefined();
+      expect(anonIdList.items.find((r) => r.uid === hiddenMember.id)?.contact_email).toBeUndefined();
 
-      // Owner sees their own hidden email
-      const ownerList = await records.getList('member_contacts_with_vis', {}, { id: hiddenMember.id });
-      const ownerRow = ownerList.items.find((r) => r.uid === hiddenMember.id);
-      expect(ownerRow?.contact_email).toBe('secret@example.com');
+      // Owner sees ONLY their own email, never another user's email
+      const ownerList = await records.getList('member_contacts_with_id', {}, { id: hiddenMember.id });
+      expect(ownerList.items.find((r) => r.uid === hiddenMember.id)?.contact_email).toBe('secret@example.com');
+      expect(ownerList.items.find((r) => r.uid === otherMember.id)?.contact_email).toBeUndefined();
 
-      // 3. Rejects wildcard projections over custom auth collections (direct, aliased, and CTE)
+      // 3. Rejects wildcard projections over _users (direct, aliased, and preview)
       expect(() =>
         schema.createCollection({
           name: 'leaky_members_1',
           type: 'view',
-          options: { viewQueries: { sqlite: 'SELECT * FROM members' } },
+          options: { viewQueries: { sqlite: 'SELECT * FROM _users' } },
         })
       ).toThrow(/wildcard/i);
 
@@ -803,53 +805,51 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         schema.createCollection({
           name: 'leaky_members_2',
           type: 'view',
-          options: { viewQueries: { sqlite: 'SELECT m.* FROM members m' } },
+          options: { viewQueries: { sqlite: 'SELECT u.* FROM _users u' } },
         })
       ).toThrow(/wildcard/i);
 
       const previewLeak = await schema.previewViewQuery({
-        viewQueries: { sqlite: 'SELECT m.* FROM members m' },
+        viewQueries: { sqlite: 'SELECT u.* FROM _users u' },
         dialect: 'sqlite',
       });
       expect(previewLeak.valid).toBe(false);
       expect(previewLeak.error).toMatch(/wildcard/i);
     });
 
-    it('enforces row-level policies on authEmail view columns and auth email columns while still blocking client filter probing', async () => {
-      await schema.createCollection({
-        name: 'auth_customers',
-        type: 'auth',
-        rlsEnabled: true,
-        schema: [{ id: 'f_nick', name: 'nickname', type: 'text' }],
-      });
-      const authColPol = await authz.setResourceAccess('collection', 'auth_customers', {
-        enabled: true,
-        rules: [{ subject: 'authenticated', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'email = @request.auth.email' }],
-      });
+    it('enforces row-level policies on authEmail view columns while still blocking client filter probing', async () => {
+      const alice = await users.createUser(
+        {
+          id: 'cust_alice',
+          email: 'alice@example.com',
+          password: 'Password123!',
+          displayName: 'Alice',
+          verified: true,
+        },
+        { isAdmin: true }
+      );
 
-      const alice = await records.create('auth_customers', {
-        id: 'cust_alice',
-        email: 'alice@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-        nickname: 'Alice',
-      }, { isAdmin: true });
+      const bob = await users.createUser(
+        {
+          id: 'cust_bob',
+          email: 'bob@example.com',
+          password: 'Password123!',
+          displayName: 'Bob',
+          verified: true,
+        },
+        { isAdmin: true }
+      );
 
-      const bob = await records.create('auth_customers', {
-        id: 'cust_bob',
-        email: 'bob@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-        nickname: 'Bob',
-      }, { isAdmin: true });
-
-      const banned = await records.create('auth_customers', {
-        id: 'cust_banned',
-        email: 'banned@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-        nickname: 'Banned',
-      }, { isAdmin: true });
+      const banned = await users.createUser(
+        {
+          id: 'cust_banned',
+          email: 'banned@example.com',
+          password: 'Password123!',
+          displayName: 'Banned',
+          verified: true,
+        },
+        { isAdmin: true }
+      );
 
       await schema.createCollection({
         name: 'auth_customer_orders_view',
@@ -857,11 +857,11 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         rlsEnabled: true,
         options: {
           viewQueries: {
-            sqlite: 'SELECT id AS uid, nickname, email AS customer_email FROM auth_customers',
+            sqlite: 'SELECT id AS uid, displayName AS nickname, email AS customer_email FROM _users',
           },
         },
       });
-      const viewPol = await authz.setResourceAccess('collection', 'auth_customer_orders_view', {
+      await authz.setResourceAccess('collection', 'auth_customer_orders_view', {
         enabled: true,
         rules: [{ subject: 'authenticated', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'customer_email = @request.auth.email' }],
       });
@@ -917,40 +917,13 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         records.getList('auth_customer_orders_view', { filter: "customer_email = 'banned@example.com'" }, aliceAuth)
       ).rejects.toThrow(/Invalid filter field/i);
 
-      // 3. Auth collection policies on 'email' (ownership + negative) work for non-admins while blocking ?filter=email
-      const aliceAuthList = await records.getList('auth_customers', {}, aliceAuth);
-      expect(aliceAuthList.items.map((r) => r.id)).toEqual([alice.id]);
-
-      const aliceAuthExport = await records.exportRecords('auth_customers', 'json', {}, aliceAuth);
-      expect(JSON.parse(aliceAuthExport.data).map((r: any) => r.id)).toEqual([alice.id]);
-
-      await expect(
-        records.getList('auth_customers', { filter: "email = 'bob@example.com'" }, aliceAuth)
-      ).rejects.toThrow(/Invalid filter field 'email'/i);
-
-      await authz.setResourceAccess('collection', 'auth_customers', {
-        enabled: true,
-        rules: [{ subject: 'authenticated', actions: ['list', 'view', 'export'], rowScope: 'filtered', condition: 'email != "banned@example.com"' }],
-      });
-
-      const nonAdminNegAuth = await records.getList('auth_customers', { sort: 'nickname' }, aliceAuth);
-      expect(nonAdminNegAuth.items.map((r) => r.id)).toEqual([alice.id, bob.id]);
-
-      const nonAdminNegAuthExport = await records.exportRecords('auth_customers', 'json', { sort: 'nickname' }, aliceAuth);
-      expect(JSON.parse(nonAdminNegAuthExport.data).map((r: any) => r.id)).toEqual([alice.id, bob.id]);
-
-      await expect(
-        records.getList('auth_customers', { filter: "email = 'banned@example.com'" }, aliceAuth)
-      ).rejects.toThrow(/Invalid filter field 'email'/i);
+      // 3. Direct non-admin access to system _users is denied with ForbiddenError (PoLP Admin-only)
+      await expect(records.getList('_users', {}, aliceAuth)).rejects.toThrow(ForbiddenError);
+      const adminDirectUsers = await records.getList('_users', { sort: 'email' }, { isAdmin: true });
+      expect(adminDirectUsers.totalItems).toBe(3);
     });
 
     it('prevents cross-alias email leaks in self-join / multi-alias views', async () => {
-      await schema.createCollection({
-        name: 'market_users',
-        type: 'auth',
-        schema: [{ id: 'f_handle', name: 'handle', type: 'text' }],
-        rlsEnabled: true,
-      });
       await schema.createCollection({
         name: 'market_deals',
         type: 'base',
@@ -961,34 +934,29 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         rlsEnabled: true,
       });
 
-      const buyer = await records.create('market_users', {
-        id: 'usr_buyer',
-        email: 'buyer@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-        handle: 'buyer',
-      }, { isAdmin: true });
+      const buyer = await users.createUser(
+        {
+          id: 'usr_buyer',
+          email: 'buyer@example.com',
+          password: 'Password123!',
+          displayName: 'buyer',
+        },
+        { isAdmin: true }
+      );
 
-      const seller = await records.create('market_users', {
-        id: 'usr_seller',
-        email: 'seller@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-        handle: 'seller',
-      }, { isAdmin: true });
-
-      const pubBuyer = await records.create('market_users', {
-        id: 'usr_pub_buyer',
-        email: 'pub_buyer@example.com',
-        password: 'Password123!',
-        emailVisibility: true,
-        handle: 'pub_buyer',
-      }, { isAdmin: true });
+      const seller = await users.createUser(
+        {
+          id: 'usr_seller',
+          email: 'seller@example.com',
+          password: 'Password123!',
+          displayName: 'seller',
+        },
+        { isAdmin: true }
+      );
 
       await records.create('market_deals', { id: 'deal_priv', buyer_id: buyer.id, seller_id: seller.id }, { isAdmin: true });
-      await records.create('market_deals', { id: 'deal_mix', buyer_id: pubBuyer.id, seller_id: seller.id }, { isAdmin: true });
 
-      // 1. Self-join projecting both buyer & seller id/email/emailVisibility
+      // 1. Self-join projecting both buyer & seller id/email from _users
       const dealView = await schema.createCollection({
         name: 'deal_participants',
         type: 'view',
@@ -996,11 +964,11 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           viewQueries: {
             sqlite: `
               SELECT d.id AS deal_id,
-                     buyer.id AS buyer_id, buyer.email AS buyer_email, buyer.emailVisibility AS buyer_vis,
-                     seller.id AS seller_id, seller.email AS seller_email, seller.emailVisibility AS seller_vis
+                     buyer.id AS buyer_id, buyer.email AS buyer_email,
+                     seller.id AS seller_id, seller.email AS seller_email
               FROM market_deals d
-              JOIN market_users buyer ON buyer.id = d.buyer_id
-              JOIN market_users seller ON seller.id = d.seller_id
+              JOIN _users buyer ON buyer.id = d.buyer_id
+              JOIN _users seller ON seller.id = d.seller_id
             `,
           },
         },
@@ -1011,28 +979,26 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const sellerEmailField = dealView.schema.find((f) => f.name === 'seller_email');
       expect(buyerEmailField?.options?.authEmail).toBe(true);
       expect(buyerEmailField?.options?.authIdField).toBe('buyer_id');
-      expect(buyerEmailField?.options?.authEmailVisibilityField).toBe('buyer_vis');
       expect(sellerEmailField?.options?.authEmail).toBe(true);
       expect(sellerEmailField?.options?.authIdField).toBe('seller_id');
-      expect(sellerEmailField?.options?.authEmailVisibilityField).toBe('seller_vis');
 
       // Buyer sees ONLY buyer_email, never private seller_email
-      const buyerView = await records.getList('deal_participants', {}, { id: buyer.id, collection: 'market_users' });
+      const buyerView = await records.getList('deal_participants', {}, { id: buyer.id });
       const buyerPrivRow = buyerView.items.find((r) => r.deal_id === 'deal_priv');
       expect(buyerPrivRow?.buyer_email).toBe('buyer@example.com');
       expect(buyerPrivRow?.seller_email).toBeUndefined();
 
       // Seller sees ONLY seller_email, never private buyer_email
-      const sellerView = await records.getList('deal_participants', {}, { id: seller.id, collection: 'market_users' });
+      const sellerView = await records.getList('deal_participants', {}, { id: seller.id });
       const sellerPrivRow = sellerView.items.find((r) => r.deal_id === 'deal_priv');
       expect(sellerPrivRow?.seller_email).toBe('seller@example.com');
       expect(sellerPrivRow?.buyer_email).toBeUndefined();
 
-      // Anonymous sees public buyer_email on deal_mix, never private seller_email
+      // Anonymous sees neither
       const anonView = await records.getList('deal_participants', {});
-      const anonMixRow = anonView.items.find((r) => r.deal_id === 'deal_mix');
-      expect(anonMixRow?.buyer_email).toBe('pub_buyer@example.com');
-      expect(anonMixRow?.seller_email).toBeUndefined();
+      const anonPrivRow = anonView.items.find((r) => r.deal_id === 'deal_priv');
+      expect(anonPrivRow?.buyer_email).toBeUndefined();
+      expect(anonPrivRow?.seller_email).toBeUndefined();
 
       // Admin sees both
       const adminView = await records.getList('deal_participants', {}, { isAdmin: true });
@@ -1040,7 +1006,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(adminPrivRow?.buyer_email).toBe('buyer@example.com');
       expect(adminPrivRow?.seller_email).toBe('seller@example.com');
 
-      // 2. Self-join omitting seller_id & seller_vis: seller_email must NOT link to buyer_id / buyer_vis
+      // 2. Self-join omitting seller_id: seller_email must NOT link to buyer_id
       const partialView = await schema.createCollection({
         name: 'deal_partial_participants',
         type: 'view',
@@ -1048,11 +1014,11 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           viewQueries: {
             sqlite: `
               SELECT d.id AS deal_id,
-                     buyer.id AS buyer_id, buyer.email AS buyer_email, buyer.emailVisibility AS buyer_vis,
+                     buyer.id AS buyer_id, buyer.email AS buyer_email,
                      seller.email AS seller_email
               FROM market_deals d
-              JOIN market_users buyer ON buyer.id = d.buyer_id
-              JOIN market_users seller ON seller.id = d.seller_id
+              JOIN _users buyer ON buyer.id = d.buyer_id
+              JOIN _users seller ON seller.id = d.seller_id
             `,
           },
         },
@@ -1061,13 +1027,12 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const partialSellerField = partialView.schema.find((f) => f.name === 'seller_email');
       expect(partialSellerField?.options?.authEmail).toBe(true);
       expect(partialSellerField?.options?.authIdField).toBeUndefined();
-      expect(partialSellerField?.options?.authEmailVisibilityField).toBeUndefined();
 
-      const buyerPartial = await records.getList('deal_partial_participants', {}, { id: buyer.id, collection: 'market_users' });
+      const buyerPartial = await records.getList('deal_partial_participants', {}, { id: buyer.id });
+      expect(buyerPartial.items.find((r) => r.deal_id === 'deal_priv')?.buyer_email).toBe('buyer@example.com');
       expect(buyerPartial.items.find((r) => r.deal_id === 'deal_priv')?.seller_email).toBeUndefined();
-      expect(buyerPartial.items.find((r) => r.deal_id === 'deal_mix')?.seller_email).toBeUndefined();
 
-      // 3. Cross-alias expression COALESCE(buyer.email, seller.email) fails closed (no authIdField/vis)
+      // 3. Cross-alias expression COALESCE(buyer.email, seller.email) fails closed (no authIdField)
       const coalescedView = await schema.createCollection({
         name: 'deal_coalesced_contact',
         type: 'view',
@@ -1075,12 +1040,12 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
           viewQueries: {
             sqlite: `
               SELECT d.id AS deal_id,
-                     buyer.id AS buyer_id, buyer.emailVisibility AS buyer_vis,
-                     seller.id AS seller_id, seller.emailVisibility AS seller_vis,
+                     buyer.id AS buyer_id,
+                     seller.id AS seller_id,
                      COALESCE(buyer.email, seller.email) AS contact
               FROM market_deals d
-              JOIN market_users buyer ON buyer.id = d.buyer_id
-              JOIN market_users seller ON seller.id = d.seller_id
+              JOIN _users buyer ON buyer.id = d.buyer_id
+              JOIN _users seller ON seller.id = d.seller_id
             `,
           },
         },
@@ -1089,9 +1054,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const coalescedField = coalescedView.schema.find((f) => f.name === 'contact');
       expect(coalescedField?.options?.authEmail).toBe(true);
       expect(coalescedField?.options?.authIdField).toBeUndefined();
-      expect(coalescedField?.options?.authEmailVisibilityField).toBeUndefined();
 
-      const buyerCoal = await records.getList('deal_coalesced_contact', {}, { id: buyer.id, collection: 'market_users' });
+      const buyerCoal = await records.getList('deal_coalesced_contact', {}, { id: buyer.id });
       expect(buyerCoal.items.find((r) => r.deal_id === 'deal_priv')?.contact).toBeUndefined();
       const adminCoal = await records.getList('deal_coalesced_contact', {}, { isAdmin: true });
       expect(adminCoal.items.find((r) => r.deal_id === 'deal_priv')?.contact).toBe('buyer@example.com');
@@ -1102,12 +1066,6 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
     it('tracks authEmail provenance through CTEs, derived tables, scalar subqueries, and nested views', async () => {
       await schema.createCollection({
-        name: 'cte_users',
-        type: 'auth',
-        schema: [{ id: 'f_nick', name: 'nick', type: 'text' }],
-        rlsEnabled: true,
-      });
-      await schema.createCollection({
         name: 'cte_orders',
         type: 'base',
         schema: [
@@ -1117,20 +1075,24 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         rlsEnabled: true,
       });
 
-      const u1 = await records.create('cte_users', {
-        id: 'cte_u1',
-        email: 'cte1@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-        nick: 'U1',
-      }, { isAdmin: true });
-      const u2 = await records.create('cte_users', {
-        id: 'cte_u2',
-        email: 'cte2@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-        nick: 'U2',
-      }, { isAdmin: true });
+      const u1 = await users.createUser(
+        {
+          id: 'cte_u1',
+          email: 'cte1@example.com',
+          password: 'Password123!',
+          displayName: 'U1',
+        },
+        { isAdmin: true }
+      );
+      const u2 = await users.createUser(
+        {
+          id: 'cte_u2',
+          email: 'cte2@example.com',
+          password: 'Password123!',
+          displayName: 'U2',
+        },
+        { isAdmin: true }
+      );
       await records.create('cte_orders', { id: 'co_1', buyer_id: u1.id, seller_id: u2.id }, { isAdmin: true });
 
       // 1. Basic CTE
@@ -1139,7 +1101,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'WITH u AS (SELECT id, email AS contact FROM cte_users) SELECT id, contact FROM u',
+            sqlite: 'WITH u AS (SELECT id, email AS contact FROM _users) SELECT id, contact FROM u',
           },
         },
         rlsEnabled: true,
@@ -1148,8 +1110,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(cteContact?.options?.authEmail).toBe(true);
       expect(cteContact?.options?.authIdField).toBe('id');
       expect((await records.getList('v_cte_basic', {})).items.every((r) => r.contact === undefined)).toBe(true);
-      expect((await records.getList('v_cte_basic', {}, { id: u1.id, collection: 'cte_users' })).items.find((r) => r.id === u1.id)?.contact).toBe('cte1@example.com');
-      expect((await records.getList('v_cte_basic', {}, { id: u1.id, collection: 'cte_users' })).items.find((r) => r.id === u2.id)?.contact).toBeUndefined();
+      expect((await records.getList('v_cte_basic', {}, { id: u1.id })).items.find((r) => r.id === u1.id)?.contact).toBe('cte1@example.com');
+      expect((await records.getList('v_cte_basic', {}, { id: u1.id })).items.find((r) => r.id === u2.id)?.contact).toBeUndefined();
       await expect(records.getList('v_cte_basic', { filter: "contact = 'cte1@example.com'" })).rejects.toThrow(/Invalid filter field/i);
       expect((await records.getList('v_cte_basic', { search: 'cte1@example.com' })).totalItems).toBe(0);
 
@@ -1160,7 +1122,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         options: {
           viewQueries: {
             sqlite: `
-              WITH u(uid, contact, vis) AS (SELECT id, email, emailVisibility FROM cte_users),
+              WITH u(uid, contact) AS (SELECT id, email FROM _users),
                    u2 AS (SELECT u.* FROM u)
               SELECT o.id AS oid, b.uid AS b_id, b.contact AS b_mail, s.uid AS s_id, s.contact AS s_mail
               FROM cte_orders o
@@ -1173,7 +1135,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       });
       expect(cteSelfJoin.schema.find((f) => f.name === 'b_mail')?.options?.authIdField).toBe('b_id');
       expect(cteSelfJoin.schema.find((f) => f.name === 's_mail')?.options?.authIdField).toBe('s_id');
-      const u1Self = await records.getList('v_cte_selfjoin', {}, { id: u1.id, collection: 'cte_users' });
+      const u1Self = await records.getList('v_cte_selfjoin', {}, { id: u1.id });
       expect(u1Self.items[0].b_mail).toBe('cte1@example.com');
       expect(u1Self.items[0].s_mail).toBeUndefined();
 
@@ -1183,7 +1145,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT sub.id, sub.contact FROM (SELECT id, email AS contact FROM cte_users) sub',
+            sqlite: 'SELECT sub.id, sub.contact FROM (SELECT id, email AS contact FROM _users) sub',
           },
         },
         rlsEnabled: true,
@@ -1197,7 +1159,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT o.id, (SELECT u.email FROM cte_users u WHERE u.id = o.buyer_id) AS buyer_email FROM cte_orders o',
+            sqlite: 'SELECT o.id, (SELECT u.email FROM _users u WHERE u.id = o.buyer_id) AS buyer_email FROM cte_orders o',
           },
         },
         rlsEnabled: true,
@@ -1205,7 +1167,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const scalarEmailField = scalarView.schema.find((f) => f.name === 'buyer_email');
       expect(scalarEmailField?.options?.authEmail).toBe(true);
       expect(scalarEmailField?.options?.authIdField).toBeUndefined();
-      expect((await records.getList('v_scalar_subquery', {}, { id: u1.id, collection: 'cte_users' })).items[0].buyer_email).toBeUndefined();
+      expect((await records.getList('v_scalar_subquery', {}, { id: u1.id })).items[0].buyer_email).toBeUndefined();
       expect((await records.getList('v_scalar_subquery', {}, { isAdmin: true })).items[0].buyer_email).toBe('cte1@example.com');
       await expect(records.getList('v_scalar_subquery', { filter: "buyer_email = 'cte1@example.com'" })).rejects.toThrow(/Invalid filter field/i);
 
@@ -1223,22 +1185,10 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const nestedMail = nestedView.schema.find((f) => f.name === 'mail');
       expect(nestedMail?.options?.authEmail).toBe(true);
       expect(nestedMail?.options?.authIdField).toBeUndefined();
-      expect((await records.getList('v_nested_from_cte', {}, { id: 'co_1', collection: 'cte_users' })).items[0].mail).toBeUndefined();
+      expect((await records.getList('v_nested_from_cte', {}, { id: 'co_1' })).items[0].mail).toBeUndefined();
     });
 
-    it('propagates authEmail across UNION / UNION ALL branches and resists literal/override spoofing', async () => {
-      await schema.createCollection({
-        name: 'union_users',
-        type: 'auth',
-        schema: [],
-        rlsEnabled: true,
-      });
-      await schema.createCollection({
-        name: 'union_members',
-        type: 'auth',
-        schema: [],
-        rlsEnabled: true,
-      });
+    it('propagates authEmail across UNION / UNION ALL branches and resists override spoofing', async () => {
       await schema.createCollection({
         name: 'union_guests',
         type: 'base',
@@ -1246,34 +1196,31 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         rlsEnabled: true,
       });
 
-      const uu = await records.create('union_users', {
-        id: 'uu_1',
-        email: 'uu_secret@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
-      const um = await records.create('union_members', {
-        id: 'um_1',
-        email: 'um_secret@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
+      const uu = await users.createUser(
+        {
+          id: 'uu_1',
+          email: 'uu_secret@example.com',
+          password: 'Password123!',
+          displayName: 'UnionUser',
+        },
+        { isAdmin: true }
+      );
       await records.create('union_guests', { id: 'ug_1', name: 'Guest One' }, { isAdmin: true });
 
-      // 1. Base collection UNION ALL auth collection
+      // 1. Base collection UNION ALL _users
       const unionView = await schema.createCollection({
         name: 'v_union_contacts',
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT id, name FROM union_guests UNION ALL SELECT id, email FROM union_users',
+            sqlite: 'SELECT id, name FROM union_guests UNION ALL SELECT id, email FROM _users',
           },
         },
         rlsEnabled: true,
       });
       const nameField = unionView.schema.find((f) => f.name === 'name');
       expect(nameField?.options?.authEmail).toBe(true);
-      expect(nameField?.options?.authCollection).toBe('union_users');
+      expect(nameField?.options?.authCollection).toBe('_users');
 
       const anonUnion = await records.getList('v_union_contacts', {});
       expect(anonUnion.items.find((r) => r.id === uu.id)?.name).toBeUndefined();
@@ -1282,58 +1229,13 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const adminUnion = await records.getList('v_union_contacts', {}, { isAdmin: true });
       expect(adminUnion.items.find((r) => r.id === uu.id)?.name).toBe('uu_secret@example.com');
 
-      // 2. Multi-auth-collection UNION clears authCollection & authIdField (prevents cross-collection unmasking)
-      const multiAuthUnion = await schema.createCollection({
-        name: 'v_union_two_auths',
-        type: 'view',
-        options: {
-          viewQueries: {
-            sqlite: 'SELECT id, email FROM union_users UNION ALL SELECT id, email FROM union_members',
-          },
-        },
-        rlsEnabled: true,
-      });
-      const multiEmailField = multiAuthUnion.schema.find((f) => f.name === 'email');
-      expect(multiEmailField?.options?.authEmail).toBe(true);
-      expect(multiEmailField?.options?.authCollection).toBeUndefined();
-      expect(multiEmailField?.options?.authIdField).toBeUndefined();
-      expect((await records.getList('v_union_two_auths', {}, { id: um.id, collection: 'union_members' })).items.every((r) => r.email === undefined)).toBe(true);
-
-      // 3. Adversarial UNION spoofing 1 AS vis in one branch must fail closed on authEmailVisibilityField
-      const spoofVisUnion = await schema.createCollection({
-        name: 'v_union_spoof_vis',
-        type: 'view',
-        options: {
-          viewQueries: {
-            sqlite: 'SELECT id, email, 1 AS vis FROM union_users UNION ALL SELECT id, email, emailVisibility AS vis FROM union_users',
-          },
-        },
-        rlsEnabled: true,
-      });
-      expect(spoofVisUnion.schema.find((f) => f.name === 'email')?.options?.authEmailVisibilityField).toBeUndefined();
-      expect((await records.getList('v_union_spoof_vis', {})).items.every((r) => r.email === undefined)).toBe(true);
-
-      // 4. Literal 1 AS emailVisibility in single SELECT must NOT link as authEmailVisibilityField
-      const spoofSingleVis = await schema.createCollection({
-        name: 'v_literal_vis',
-        type: 'view',
-        options: {
-          viewQueries: {
-            sqlite: 'SELECT id, 1 AS emailVisibility, email FROM union_users',
-          },
-        },
-        rlsEnabled: true,
-      });
-      expect(spoofSingleVis.schema.find((f) => f.name === 'email')?.options?.authEmailVisibilityField).toBeUndefined();
-      expect((await records.getList('v_literal_vis', {})).items[0].email).toBeUndefined();
-
-      // 5. Overrides cannot strip authEmail or forge authIdField / authEmailVisibilityField
+      // 2. Overrides cannot strip authEmail or forge authIdField / authEmailVisibilityField
       const overrideAttempt = await schema.createCollection({
         name: 'v_override_hardened',
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT id, 1 AS always_vis, email AS contact FROM union_users',
+            sqlite: 'SELECT id, 1 AS always_vis, email AS contact FROM _users',
           },
         },
         schema: [
@@ -1355,13 +1257,13 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(contactOverride?.options?.authEmailVisibilityField).toBeUndefined();
       expect(contactOverride?.options?.authIdField).toBe('id');
 
-      // 6. Unaliased expression LOWER(email) still receives authEmail: true
+      // 3. Unaliased expression LOWER(email) still receives authEmail: true
       const unaliasedExpr = await schema.createCollection({
         name: 'v_unaliased_expr',
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT id, LOWER(email) FROM union_users',
+            sqlite: 'SELECT id, LOWER(email) FROM _users',
           },
         },
         rlsEnabled: true,
@@ -1443,27 +1345,28 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       };
 
       const usersCol: any = {
-        id: 'col_users',
-        name: 'users',
-        type: 'auth',
+        id: 'c_users_system',
+        name: '_users',
+        type: 'base',
+        system: true,
         schema: [],
       };
 
       const fields = await ViewSchemaInferrer.infer({
         db: fakeDb,
         viewName: 'pg_user_emails',
-        selectSql: "SELECT $$it's$$ AS note, LOWER(u.email) AS mail FROM users u",
+        selectSql: "SELECT $$it's$$ AS note, LOWER(u.email) AS mail FROM _users u",
         existingCollections: [usersCol],
       });
 
       const mailField = fields.find((f) => f.name === 'mail');
       expect(mailField?.options?.authEmail).toBe(true);
-      expect(mailField?.options?.authCollection).toBe('users');
+      expect(mailField?.options?.authCollection).toBe('_users');
     });
 
     it('preserves authEmail tagging and per-alias linkage in simulated Postgres CTE, UNION, and self-join views', async () => {
       const pgDialect = new PostgresDialect();
-      const usersCol: any = { id: 'col_users', name: 'users', type: 'auth', schema: [] };
+      const usersCol: any = { id: 'c_users_system', name: '_users', type: 'base', system: true, schema: [] };
       const guestsCol: any = {
         id: 'col_guests',
         name: 'guests',
@@ -1483,7 +1386,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         db: unionDb,
         viewName: 'pg_cte_union',
         selectSql: `
-          WITH u AS (SELECT "id", "email" AS "contact" FROM "users")
+          WITH u AS (SELECT "id", "email" AS "contact" FROM "_users")
           SELECT id, name AS contact FROM guests
           UNION ALL
           SELECT id, contact FROM u
@@ -1493,7 +1396,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
       const contactField = unionFields.find((f) => f.name === 'contact');
       expect(contactField?.options?.authEmail).toBe(true);
-      expect(contactField?.options?.authCollection).toBe('users');
+      expect(contactField?.options?.authCollection).toBe('_users');
 
       const mssqlDialect = new MssqlDialect();
       const selfJoinDb: any = {
@@ -1510,7 +1413,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         db: selfJoinDb,
         viewName: 'mssql_self_join',
         selectSql:
-          'SELECT [buyer].[id] AS [buyer_id], [buyer].[email] AS [buyer_email], [seller].[id] AS [seller_id], [seller].[email] AS [seller_email] FROM [users] [buyer] JOIN [users] [seller] ON [buyer].[id] <> [seller].[id]',
+          'SELECT [buyer].[id] AS [buyer_id], [buyer].[email] AS [buyer_email], [seller].[id] AS [seller_id], [seller].[email] AS [seller_email] FROM [_users] [buyer] JOIN [_users] [seller] ON [buyer].[id] <> [seller].[id]',
         existingCollections: [usersCol],
       });
 
@@ -1527,27 +1430,26 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
   // 4b. Auth Email Lineage Privacy (Self-Joins, CTEs, Subqueries, UNIONs)
   // ------------------------------------------------------------------
   describe('Auth Email Lineage Privacy (Self-Joins, CTEs, Subqueries, UNIONs)', () => {
-    it('isolates authIdField and authEmailVisibilityField per SQL alias in self-joins and multi-alias views', async () => {
-      const buyer = await records.create('users', {
-        id: 'usr_buyer_1',
-        email: 'buyer@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
+    it('isolates authIdField per SQL alias in self-joins and multi-alias views over _users', async () => {
+      const buyer = await users.createUser(
+        {
+          id: 'usr_buyer_1',
+          email: 'buyer@example.com',
+          password: 'Password123!',
+          displayName: 'Buyer One',
+        },
+        { isAdmin: true }
+      );
 
-      const seller = await records.create('users', {
-        id: 'usr_seller_1',
-        email: 'seller@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
-
-      const publicSeller = await records.create('users', {
-        id: 'usr_seller_pub',
-        email: 'public-seller@example.com',
-        password: 'Password123!',
-        emailVisibility: true,
-      }, { isAdmin: true });
+      const seller = await users.createUser(
+        {
+          id: 'usr_seller_1',
+          email: 'seller@example.com',
+          password: 'Password123!',
+          displayName: 'Seller One',
+        },
+        { isAdmin: true }
+      );
 
       await schema.createCollection({
         name: 'deals',
@@ -1559,9 +1461,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       });
 
       await records.create('deals', { id: 'deal_priv', buyer_ref: buyer.id, seller_ref: seller.id }, { isAdmin: true });
-      await records.create('deals', { id: 'deal_pub_seller', buyer_ref: buyer.id, seller_ref: publicSeller.id }, { isAdmin: true });
 
-      // 1. Full self-join with buyer + seller id and emailVisibility columns
+      // 1. Full self-join with buyer + seller id and email columns
       const dealsView = await schema.createCollection({
         name: 'deal_contacts_view',
         type: 'view',
@@ -1572,13 +1473,11 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
                 d.id AS deal_id,
                 buyer.id AS buyer_id,
                 buyer.email AS buyer_email,
-                buyer.emailVisibility AS buyer_vis,
                 seller.id AS seller_id,
-                seller.email AS seller_email,
-                seller.emailVisibility AS seller_vis
+                seller.email AS seller_email
               FROM deals d
-              JOIN users buyer ON buyer.id = d.buyer_ref
-              JOIN users seller ON seller.id = d.seller_ref
+              JOIN _users buyer ON buyer.id = d.buyer_ref
+              JOIN _users seller ON seller.id = d.seller_ref
             `,
           },
         },
@@ -1589,34 +1488,27 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const sellerEmailSchema = dealsView.schema.find((f) => f.name === 'seller_email');
       expect(buyerEmailSchema?.options?.authEmail).toBe(true);
       expect(buyerEmailSchema?.options?.authIdField).toBe('buyer_id');
-      expect(buyerEmailSchema?.options?.authEmailVisibilityField).toBe('buyer_vis');
       expect(sellerEmailSchema?.options?.authEmail).toBe(true);
       expect(sellerEmailSchema?.options?.authIdField).toBe('seller_id');
-      expect(sellerEmailSchema?.options?.authEmailVisibilityField).toBe('seller_vis');
 
       // Buyer sees only buyer_email on deal_priv, NEVER private seller_email
-      const buyerRows = await records.getList('deal_contacts_view', {}, { id: buyer.id, collection: 'users' });
+      const buyerRows = await records.getList('deal_contacts_view', {}, { id: buyer.id });
       const buyerPriv = buyerRows.items.find((r) => r.deal_id === 'deal_priv');
-      const buyerPubSeller = buyerRows.items.find((r) => r.deal_id === 'deal_pub_seller');
       expect(buyerPriv?.buyer_email).toBe('buyer@example.com');
       expect(buyerPriv?.seller_email).toBeUndefined();
-      expect(buyerPubSeller?.buyer_email).toBe('buyer@example.com');
-      expect(buyerPubSeller?.seller_email).toBe('public-seller@example.com');
 
       // Seller sees only seller_email, NEVER private buyer_email
-      const sellerRows = await records.getList('deal_contacts_view', {}, { id: seller.id, collection: 'users' });
+      const sellerRows = await records.getList('deal_contacts_view', {}, { id: seller.id });
       const sellerPriv = sellerRows.items.find((r) => r.deal_id === 'deal_priv');
       expect(sellerPriv?.seller_email).toBe('seller@example.com');
       expect(sellerPriv?.buyer_email).toBeUndefined();
 
-      // Anonymous sees only public seller email
+      // Anonymous sees neither
       const anonRows = await records.getList('deal_contacts_view', {});
       expect(anonRows.items.find((r) => r.deal_id === 'deal_priv')?.buyer_email).toBeUndefined();
       expect(anonRows.items.find((r) => r.deal_id === 'deal_priv')?.seller_email).toBeUndefined();
-      expect(anonRows.items.find((r) => r.deal_id === 'deal_pub_seller')?.buyer_email).toBeUndefined();
-      expect(anonRows.items.find((r) => r.deal_id === 'deal_pub_seller')?.seller_email).toBe('public-seller@example.com');
 
-      // 2. Self-join omitting seller_id & seller_vis must fail closed on seller_email even when buyer fetches
+      // 2. Self-join omitting seller_id must fail closed on seller_email even when buyer fetches
       const partialView = await schema.createCollection({
         name: 'deal_partial_contacts_view',
         type: 'view',
@@ -1627,12 +1519,11 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
                 d.id AS deal_id,
                 buyer.id AS buyer_id,
                 buyer.email AS buyer_email,
-                buyer.emailVisibility AS buyer_vis,
                 seller.email AS seller_email,
                 COALESCE(buyer.email, seller.email) AS either_email
               FROM deals d
-              JOIN users buyer ON buyer.id = d.buyer_ref
-              JOIN users seller ON seller.id = d.seller_ref
+              JOIN _users buyer ON buyer.id = d.buyer_ref
+              JOIN _users seller ON seller.id = d.seller_ref
             `,
           },
         },
@@ -1643,35 +1534,39 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const eitherField = partialView.schema.find((f) => f.name === 'either_email');
       expect(partialSellerField?.options?.authEmail).toBe(true);
       expect(partialSellerField?.options?.authIdField).toBeUndefined();
-      expect(partialSellerField?.options?.authEmailVisibilityField).toBeUndefined();
       expect(eitherField?.options?.authEmail).toBe(true);
       expect(eitherField?.options?.authIdField).toBeUndefined();
-      expect(eitherField?.options?.authEmailVisibilityField).toBeUndefined();
 
-      const buyerPartial = await records.getList('deal_partial_contacts_view', {}, { id: buyer.id, collection: 'users' });
+      const buyerPartial = await records.getList('deal_partial_contacts_view', {}, { id: buyer.id });
       const row = buyerPartial.items.find((r) => r.deal_id === 'deal_priv');
       expect(row?.buyer_email).toBe('buyer@example.com');
       expect(row?.seller_email).toBeUndefined();
       expect(row?.either_email).toBeUndefined();
 
       await expect(
-        records.getList('deal_partial_contacts_view', { filter: "either_email = 'seller@example.com'" }, { id: buyer.id, collection: 'users' })
+        records.getList('deal_partial_contacts_view', { filter: "either_email = 'seller@example.com'" }, { id: buyer.id })
       ).rejects.toThrow(/Invalid filter field/i);
     });
 
     it('propagates authEmail masking and filter protection through CTEs, column-aliased CTEs, self-joined CTEs, and CTE wildcards', async () => {
-      const u1 = await records.create('users', {
-        id: 'usr_cte_1',
-        email: 'cte1@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
-      const u2 = await records.create('users', {
-        id: 'usr_cte_2',
-        email: 'cte2@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
+      const u1 = await users.createUser(
+        {
+          id: 'usr_cte_1',
+          email: 'cte1@example.com',
+          password: 'Password123!',
+          displayName: 'CTE 1',
+        },
+        { isAdmin: true }
+      );
+      const u2 = await users.createUser(
+        {
+          id: 'usr_cte_2',
+          email: 'cte2@example.com',
+          password: 'Password123!',
+          displayName: 'CTE 2',
+        },
+        { isAdmin: true }
+      );
 
       // 1. Basic CTE renaming email -> contact
       const cteView = await schema.createCollection({
@@ -1679,7 +1574,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'WITH u AS (SELECT id, email AS contact FROM users) SELECT id, contact FROM u',
+            sqlite: 'WITH u AS (SELECT id, email AS contact FROM _users) SELECT id, contact FROM u',
           },
         },
         rlsEnabled: true,
@@ -1687,20 +1582,20 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
       const cteField = cteView.schema.find((f) => f.name === 'contact');
       expect(cteField?.options?.authEmail).toBe(true);
-      expect(cteField?.options?.authCollection).toBe('users');
+      expect(cteField?.options?.authCollection).toBe('_users');
       expect(cteField?.options?.authIdField).toBe('id');
 
       const anonCte = await records.getList('cte_contacts', {});
       expect(anonCte.items.every((r) => r.contact === undefined)).toBe(true);
 
-      const u1Cte = await records.getList('cte_contacts', {}, { id: u1.id, collection: 'users' });
+      const u1Cte = await records.getList('cte_contacts', {}, { id: u1.id });
       expect(u1Cte.items.find((r) => r.id === u1.id)?.contact).toBe('cte1@example.com');
       expect(u1Cte.items.find((r) => r.id === u2.id)?.contact).toBeUndefined();
 
       await expect(
-        records.getList('cte_contacts', { filter: "contact = 'cte2@example.com'" }, { id: u1.id, collection: 'users' })
+        records.getList('cte_contacts', { filter: "contact = 'cte2@example.com'" }, { id: u1.id })
       ).rejects.toThrow(/Invalid filter field/i);
-      const searchCte = await records.getList('cte_contacts', { search: 'cte2@example.com' }, { id: u1.id, collection: 'users' });
+      const searchCte = await records.getList('cte_contacts', { search: 'cte2@example.com' }, { id: u1.id });
       expect(searchCte.totalItems).toBe(0);
 
       // 2. Chained CTE with explicit column alias list + self-join + qualified wildcard
@@ -1710,7 +1605,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         options: {
           viewQueries: {
             sqlite: `
-              WITH base_u(uid, mail, vis) AS (SELECT id, email, emailVisibility FROM users),
+              WITH base_u(uid, mail) AS (SELECT id, email FROM _users),
                    wrapped AS (SELECT base_u.* FROM base_u)
               SELECT
                 b.uid AS buyer_id,
@@ -1732,19 +1627,22 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(sMail?.options?.authEmail).toBe(true);
       expect(sMail?.options?.authIdField).toBe('seller_id');
 
-      const u1Self = await records.getList('cte_self_join_and_wildcard', {}, { id: u1.id, collection: 'users' });
+      const u1Self = await records.getList('cte_self_join_and_wildcard', {}, { id: u1.id });
       const pair = u1Self.items.find((r) => r.buyer_id === u1.id && r.seller_id === u2.id);
       expect(pair?.buyer_mail).toBe('cte1@example.com');
       expect(pair?.seller_mail).toBeUndefined();
     });
 
     it('propagates authEmail masking through derived tables and scalar subqueries', async () => {
-      const u1 = await records.create('users', {
-        id: 'usr_sub_1',
-        email: 'sub1@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
+      const u1 = await users.createUser(
+        {
+          id: 'usr_sub_1',
+          email: 'sub1@example.com',
+          password: 'Password123!',
+          displayName: 'Sub 1',
+        },
+        { isAdmin: true }
+      );
 
       await schema.createCollection({
         name: 'tickets',
@@ -1762,8 +1660,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
               SELECT
                 sub.uid,
                 sub.contact,
-                (SELECT u.email FROM users u WHERE u.id = t.owner_id) AS ticket_owner_email
-              FROM (SELECT id AS uid, email AS contact FROM users) sub
+                (SELECT u.email FROM _users u WHERE u.id = t.owner_id) AS ticket_owner_email
+              FROM (SELECT id AS uid, email AS contact FROM _users) sub
               JOIN tickets t ON t.owner_id = sub.uid
             `,
           },
@@ -1777,7 +1675,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(anonRes.items[0].ticket_owner_email).toBeUndefined();
 
       // Scalar subquery has no unambiguous authIdField so stays masked even for u1; derived sub.contact links to sub.uid
-      const u1Res = await records.getList('derived_and_scalar_view', {}, { id: u1.id, collection: 'users' });
+      const u1Res = await records.getList('derived_and_scalar_view', {}, { id: u1.id });
       expect(u1Res.items[0].contact).toBe('sub1@example.com');
       expect(u1Res.items[0].ticket_owner_email).toBeUndefined();
 
@@ -1791,39 +1689,31 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       ).rejects.toThrow(/Invalid filter field/i);
     });
 
-    it('tags UNION / UNION ALL columns with authEmail and blocks spoofed visibility or multi-auth ID linking', async () => {
+    it('tags UNION / UNION ALL columns with authEmail and resists mismatched-branch ID linking', async () => {
       await schema.createCollection({
         name: 'guests',
         type: 'base',
         schema: [{ id: 'f_name', name: 'name', type: 'text', required: true }],
       });
-      await schema.createCollection({
-        name: 'partners',
-        type: 'auth',
-        schema: [],
-      });
 
       await records.create('guests', { id: 'g_1', name: 'Guest Name' }, { isAdmin: true });
-      const u1 = await records.create('users', {
-        id: 'usr_uni_1',
-        email: 'union-user@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
-      const p1 = await records.create('partners', {
-        id: 'prt_uni_1',
-        email: 'union-partner@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
+      const u1 = await users.createUser(
+        {
+          id: 'usr_uni_1',
+          email: 'union-user@example.com',
+          password: 'Password123!',
+          displayName: 'Union User',
+        },
+        { isAdmin: true }
+      );
 
-      // 1. Base table UNION ALL auth users
+      // 1. Base table UNION ALL _users
       const unionView = await schema.createCollection({
         name: 'guests_and_users',
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT id, name FROM guests UNION ALL SELECT id, email FROM users',
+            sqlite: 'SELECT id, name FROM guests UNION ALL SELECT id, email FROM _users',
           },
         },
         rlsEnabled: true,
@@ -1831,7 +1721,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
       const nameField = unionView.schema.find((f) => f.name === 'name');
       expect(nameField?.options?.authEmail).toBe(true);
-      expect(nameField?.options?.authCollection).toBe('users');
+      expect(nameField?.options?.authCollection).toBe('_users');
 
       const anonUnion = await records.getList('guests_and_users', {});
       const userRow = anonUnion.items.find((r) => r.id === u1.id);
@@ -1843,16 +1733,16 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       const searchUnion = await records.getList('guests_and_users', { search: 'union-user@example.com' });
       expect(searchUnion.totalItems).toBe(0);
 
-      // 2. Spoofed literal visibility in one UNION branch must fail closed (no authEmailVisibilityField)
+      // 2. Spoofed literal visibility in UNION branch must not unmask _users email
       const spoofedUnion = await schema.createCollection({
         name: 'spoofed_vis_union',
         type: 'view',
         options: {
           viewQueries: {
             sqlite: `
-              SELECT id, email, 1 AS vis FROM users
+              SELECT id, email, 1 AS vis FROM _users
               UNION ALL
-              SELECT id, email, emailVisibility AS vis FROM users
+              SELECT id, email, 0 AS vis FROM _users
             `,
           },
         },
@@ -1865,42 +1755,28 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
       const anonSpoof = await records.getList('spoofed_vis_union', {});
       expect(anonSpoof.items.every((r) => r.email === undefined)).toBe(true);
-
-      // 3. Multi-auth-collection UNION drops authCollection & authIdField (never unmasks other auth collection)
-      const multiAuthUnion = await schema.createCollection({
-        name: 'multi_auth_union',
-        type: 'view',
-        options: {
-          viewQueries: {
-            sqlite: 'SELECT id, email FROM users UNION ALL SELECT id, email FROM partners',
-          },
-        },
-        rlsEnabled: true,
-      });
-
-      const multiMail = multiAuthUnion.schema.find((f) => f.name === 'email');
-      expect(multiMail?.options?.authEmail).toBe(true);
-      expect(multiMail?.options?.authCollection).toBeUndefined();
-      expect(multiMail?.options?.authIdField).toBeUndefined();
-
-      const userFetchingMulti = await records.getList('multi_auth_union', {}, { id: p1.id, collection: 'partners' });
-      expect(userFetchingMulti.items.every((r) => r.email === undefined)).toBe(true);
     });
 
     it('blocks literal emailVisibility spoofing, override tampering, and stale nested-view authIdField inheritance', async () => {
-      const victim = await records.create('users', {
-        id: 'usr_spoof_v',
-        email: 'spoof-victim@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
+      const victim = await users.createUser(
+        {
+          id: 'usr_spoof_v',
+          email: 'spoof-victim@example.com',
+          password: 'Password123!',
+          displayName: 'Victim',
+        },
+        { isAdmin: true }
+      );
 
-      const attacker = await records.create('users', {
-        id: 'usr_spoof_a',
-        email: 'spoof-attacker@example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
+      const attacker = await users.createUser(
+        {
+          id: 'usr_spoof_a',
+          email: 'spoof-attacker@example.com',
+          password: 'Password123!',
+          displayName: 'Attacker',
+        },
+        { isAdmin: true }
+      );
 
       await schema.createCollection({
         name: 'spoof_notes',
@@ -1915,7 +1791,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT id, email, 1 AS emailVisibility FROM users',
+            sqlite: 'SELECT id, email, 1 AS emailVisibility FROM _users',
           },
         },
         schema: [
@@ -1947,7 +1823,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT id, email AS mail FROM users',
+            sqlite: 'SELECT id, email AS mail FROM _users',
           },
         },
         rlsEnabled: true,
@@ -1969,25 +1845,28 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(outerMailField?.options?.authIdField).toBeUndefined();
 
       // Attacker whose id matches sn.target_id ('id' column) MUST NOT unmask victim's mail
-      const attackerOuter = await records.getList('outer_nested_view', {}, { id: attacker.id, collection: 'users' });
+      const attackerOuter = await records.getList('outer_nested_view', {}, { id: attacker.id });
       expect(attackerOuter.totalItems).toBe(1);
       expect(attackerOuter.items[0].mail).toBeUndefined();
     });
 
     it('tags unaliased expressions like LOWER(email) with authEmail', async () => {
-      await records.create('users', {
-        id: 'usr_unaliased',
-        email: 'UnAliased@Example.com',
-        password: 'Password123!',
-        emailVisibility: false,
-      }, { isAdmin: true });
+      await users.createUser(
+        {
+          id: 'usr_unaliased',
+          email: 'UnAliased@Example.com',
+          password: 'Password123!',
+          displayName: 'Unaliased',
+        },
+        { isAdmin: true }
+      );
 
       const unaliasedView = await schema.createCollection({
         name: 'unaliased_expr_view',
         type: 'view',
         options: {
           viewQueries: {
-            sqlite: 'SELECT id, LOWER(email) FROM users',
+            sqlite: 'SELECT id, LOWER(email) FROM _users',
           },
         },
         rlsEnabled: true,

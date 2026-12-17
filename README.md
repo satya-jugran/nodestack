@@ -41,7 +41,7 @@ NodeStack delivers an instant, complete backend stack in a **single Node.js proc
   <img width="850" alt="NodeStack Single-Process Architecture & Solution Map" src="./assets/nodestack-infographic.png" />
 </p>
 
-* **External OIDC / JWKS Auth & `_identities` System Collection (v2.11.0)**: Configure per-app `local`, `external_oidc`, or `hybrid` authentication with stateless RFC 9068 JWT verification (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) & RFC 7662 token introspection, encrypted secret storage, auto-provisioned `_identities` mapping (`@request.auth.identityId`) for native `relation`/`?expand=` support, exact membership rule operators (`?=` / `?!`), and a unified Admin UI **Authentication** console.
+* **Unified IAM Users (`_users`) & External OIDC / JWKS Auth**: Built-in IAM principal directory (`_users` + `_identities`, `usr_<ULID>` IDs) unifying Local email/password, OAuth2 PKCE, and per-app `local` / `external_oidc` / `hybrid` JWKS verification (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) & RFC 7662 token introspection, native `relation -> _users` + safe `?expand=`, guarded SQL View joins, and a unified Admin UI **IAM** console.
 * **Zero-Config Global Default & Unified `.nodestack/` (v2.10.0)**: Run `npx @nodestackapp/server` anywhere with automatic `~/.nodestack/data` storage, or use `nodestack init` to isolate a project under a single `./.nodestack/` folder (`config.json`, auto-generated `.gitignore`, and `data/`).
 * **Observability Logging Platform (v2.9.0)**: Structured multi-category logging (`http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with trace context propagation, hot/archive retention policies, duration comparison filters, batch ingestion, live SSE log tailing, `client.logs` SDK support, and a dedicated Admin UI **Logs Explorer**.
 * **Project Configuration & Modular CLI (v2.9.0)**: Declarative `.nodestack/config.json` project setup via `nodestack init` and `nodestack config` (`show`, `get`, `set`, `unset`, `path`) alongside a modularized CLI command architecture.
@@ -52,7 +52,7 @@ NodeStack delivers an instant, complete backend stack in a **single Node.js proc
 * **Zero-Compilation Embedded SQLite & Multi-Database Engine**: Powered natively by Node.js (`node:sqlite`) with first-class multi-database support for PostgreSQL and Microsoft SQL Server, zero-downtime migrations, and storage analytics.
 * **Unified RBAC Engine & API Key Tester (v2.6.0)**: Granular role-based and scope-based authorization across collections, records, flows, and serverless functions with automatic wildcard stripping on role downgrades, atomic quota enforcement, and built-in interactive permission testing tools in Admin UI, CLI, and client SDK.
 * **Hardened Plugin Sandboxing (PoLP) (v2.6.0)**: Principle of Least Privilege plugin DI containers, safe service token allowlists, tenant configuration isolation, and fault-tolerant EventBus error boundaries.
-* **Multi-Application Platform**: Host multiple completely isolated application tenants within a single process—with separate SQLite databases, file storage directories, auth collections, realtime SSE buses, and 1-click app deletion.
+* **Multi-Application Platform**: Host multiple completely isolated application tenants within a single process—with separate SQLite databases, file storage directories, IAM user directories, realtime SSE buses, and 1-click app deletion.
 * **Instant CRUD & Realtime SSE**: Automatically exposes REST endpoints and Server-Sent Events change streams for every collection.
 * **Embedded Web Admin Dashboard**: A sleek, reactive dashboard served directly from `http://localhost:8090/_/` without needing an external web server.
 * **Native SQLite FTS5 Full-Text Search**: High-performance BM25 relevance scoring, prefix queries, and highlighted snippet excerpts without external search services.
@@ -61,7 +61,7 @@ NodeStack delivers an instant, complete backend stack in a **single Node.js proc
 * **NodeStack Queues Subsystem (v2.4)**: Transactional SQLite-backed message queuing with atomic claiming, configurable retries, dead-letter queues (DLQ), strict partition FIFO ordering, serverless function binding, and dedicated Admin UI queues manager.
 * **Outbound Webhooks Engine**: Event-driven HTTP callbacks with HMAC-SHA256 signature verification and automated retries.
 * **Immutable Audit Logs**: Field-level `{ old, new }` diff computation, actor attribution, sensitive field masking, and visual record timeline.
-* **Built-in Auth & File Storage**: JWT tokens, bcrypt password hashing, auth collections (`users`), and multipart file uploads with MIME validation.
+* **Built-in Auth & File Storage**: JWT tokens, bcrypt password hashing, unified IAM users (`_users`), and multipart file uploads with MIME validation.
 * **End-to-End Type Safety**: One-command type generation (`nodestack typegen`) and live HTTP type exports (`GET /_/types.d.ts`).
 * **First-Party Client SDK (`nodestack-client`)**: Lightweight (<10KB), zero-dependency TypeScript/JavaScript client for web apps, React, Next.js, React Native, Node.js, Bun, and Deno.
 * **Full TypeScript Extensibility**: Write server lifecycle hooks, custom routes, and business logic with direct access to npm.
@@ -190,7 +190,7 @@ import NodeStackClient from 'nodestack-client';
 const client = new NodeStackClient('http://localhost:8090');
 
 // 1. Authenticate
-await client.collection('users').authWithPassword('user@example.com', 'secret');
+await client.auth.login('user@example.com', 'secret');
 
 // 2. Query with FTS5 Full-Text Search & BM25 Scoring
 const results = await client.collection('posts').getList(1, 10, {

@@ -17,6 +17,8 @@ export { RecordService, ClientWithRealtime } from './services/RecordService';
 export { FileService, FileUrlOptions } from './services/FileService';
 export { RealtimeService } from './services/RealtimeService';
 export { AdminService } from './services/AdminService';
+export { AuthService } from './services/AuthService';
+export { IamUsersService } from './services/IamUsersService';
 export { ApiKeyService } from './services/ApiKeyService';
 export { AccessService } from './services/AccessService';
 export { CollectionService } from './services/CollectionService';

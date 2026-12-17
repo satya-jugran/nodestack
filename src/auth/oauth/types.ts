@@ -141,21 +141,9 @@ export interface AuthMethodProviderInfo {
 export interface PkceSession {
   state: string;
   provider: string;
-  collection: string;
   appId?: string;
   codeChallenge: string;
   codeVerifier?: string;
   redirectUri?: string;
   expiresAt: number;
-}
-
-export interface ExternalAuthModel {
-  id: string;
-  collection: string;
-  recordId: string;
-  provider: string;
-  providerUserId: string;
-  email?: string;
-  created: string;
-  updated: string;
 }

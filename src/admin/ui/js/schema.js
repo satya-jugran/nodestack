@@ -103,7 +103,7 @@
           <div>
             <h2 style="font-size: 16px; font-weight: 800; color: var(--text-heading); margin: 0; display: flex; align-items: center; gap: 8px;">
               <span>${escapeHtml(col.displayName || col.name)} Schema &amp; Rules</span>
-              <span class="badge ${col.type === 'auth' ? 'badge-post' : 'badge-get'}" style="font-size: 10px; font-weight: 700;">${col.type.toUpperCase()}</span>
+              <span class="badge ${col.type === 'view' ? 'badge-warning' : 'badge-get'}" style="font-size: 10px; font-weight: 700;">${col.type.toUpperCase()}</span>
               ${col.system ? `<span class="badge" style="font-size: 10px; background: rgba(148, 163, 184, 0.2); color: var(--text-muted);">SYSTEM</span>` : ''}
             </h2>
             <p style="font-size: 12px; color: var(--text-muted); margin: 3px 0 0 0;">
@@ -153,9 +153,6 @@
               <h3 style="font-size:14px; font-weight:700;">${col.type === 'view' ? 'Inferred View Columns' : 'Fields Schema'}</h3>
               ${col.type !== 'view' ? `
               <div style="display:flex; align-items:center; gap:0.5rem;">
-                ${col.type === 'auth' && !(col.schema || []).some(f => f.name === 'role') ? `
-                  <button type="button" id="btn-add-role-field" class="btn btn-secondary btn-sm" onclick="addRoleFieldPreset()" title="Scaffold a Protected select 'role' field (user, editor, moderator)">+ Add Role Field</button>
-                ` : ''}
                 <button type="button" class="btn btn-secondary btn-sm" onclick="addFieldToSchema()">+ Add Field</button>
               </div>
               ` : ''}
@@ -202,13 +199,16 @@
         let relationConfigHtml = '';
         if (isRelation) {
           const selectedTarget = f.options?.collectionId || '';
+          const nonUsersCols = collections.filter(c => c && c.name !== '_users');
+          const isUsersSelected = selectedTarget === '_users' || selectedTarget === 'c_users_system';
 
           relationConfigHtml = `
             <div class="field-target-config field-relation-config" style="display:flex; align-items:center; gap:0.35rem; font-size:12px; color:var(--text-muted); flex:2; min-width:180px;">
               <span style="white-space:nowrap; font-weight:500;">Relates to:</span>
               <select class="form-select field-relation-select" style="flex:1; min-width:110px; font-size:12px;" onchange="updateFieldOption(${idx}, 'collectionId', this.value)">
-                ${collections.map(c => `
-                  <option value="${escapeHtml(c.id)}" ${selectedTarget === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>
+                <option value="_users" ${isUsersSelected ? 'selected' : ''}>Users (_users)</option>
+                ${nonUsersCols.map(c => `
+                  <option value="${escapeHtml(c.id)}" ${selectedTarget === c.id || selectedTarget === c.name ? 'selected' : ''}>${escapeHtml(c.name)}</option>
                 `).join('')}
               </select>
             </div>
@@ -284,36 +284,6 @@
       renderAccessRulesSection(state.activeCollection);
     }
 
-    function addRoleFieldPreset() {
-      if (!state.activeCollection) return;
-      state.activeCollection.schema = state.activeCollection.schema || [];
-      if (state.activeCollection.schema.some(f => f.name === 'role')) {
-        if (typeof toast === 'function') toast('A "role" field already exists in this collection', 'info');
-        return;
-      }
-      state.activeCollection.schema.push({
-        id: `f_role_${Math.random().toString(36).substring(2, 6)}`,
-        name: 'role',
-        type: 'select',
-        required: false,
-        unique: false,
-        adminOnly: true,
-        defaultValue: 'user',
-        options: { values: ['user', 'editor', 'moderator'] },
-      });
-      const presetBtn = document.getElementById('btn-add-role-field');
-      if (presetBtn) presetBtn.style.display = 'none';
-      renderFieldRows(state.activeCollection.schema);
-      renderAccessRulesSection(state.activeCollection);
-      if (typeof toast === 'function') {
-        toast('Added Protected role field (default: user). Remember to click Save Schema!', 'success');
-      }
-    }
-
-    if (typeof window !== 'undefined') {
-      window.addRoleFieldPreset = addRoleFieldPreset;
-    }
-
     function updateField(idx, prop, val) {
       const f = state.activeCollection?.schema?.[idx];
       if (!f) return;
@@ -323,9 +293,9 @@
         f.options = f.options || {};
         if (val === 'relation') {
           if (!f.options.collectionId) {
-            const otherCols = (state.collections || []).filter(c => c.id !== state.activeCollection?.id);
-            const targetCol = otherCols.length > 0 ? otherCols[0] : state.collections?.[0];
-            f.options.collectionId = targetCol ? targetCol.id : '';
+            const otherCols = (state.collections || []).filter(c => c.id !== state.activeCollection?.id && c.name !== '_users');
+            const targetCol = otherCols.length > 0 ? otherCols[0] : null;
+            f.options.collectionId = targetCol ? targetCol.id : '_users';
           }
         } else if (val === 'select') {
           if (!f.options.values) {

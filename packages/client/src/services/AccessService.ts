@@ -167,29 +167,28 @@ export class AccessService extends BaseService {
   }
 
   // ==========================================
-  // Local User Roles & Direct Permissions
+  // IAM User Roles & Direct Permissions
   // ==========================================
 
   /**
-   * Retrieves assigned Local Roles, direct canonical permissions, and effective union for a local user.
+   * Retrieves assigned Local Roles, direct canonical permissions, and effective union for an IAM user.
    */
-  public async getUserAccess(collection: string, recordId: string): Promise<UserAccessDetail> {
+  public async getUserAccess(userId: string): Promise<UserAccessDetail> {
     return this.send<UserAccessDetail>(
-      `${this.authPrefix}/users/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}/permissions`,
+      `${this.authPrefix}/users/${encodeURIComponent(userId)}/permissions`,
       { method: 'GET' }
     );
   }
 
   /**
-   * Atomically replaces direct canonical permissions and/or Local Roles for a local user.
+   * Atomically replaces direct canonical permissions and/or Local Roles for an IAM user.
    */
   public async setUserAccess(
-    collection: string,
-    recordId: string,
+    userId: string,
     data: SetUserAccessDto
   ): Promise<UserAccessDetail> {
     return this.send<UserAccessDetail>(
-      `${this.authPrefix}/users/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}/permissions`,
+      `${this.authPrefix}/users/${encodeURIComponent(userId)}/permissions`,
       {
         method: 'PUT',
         body: data,
@@ -198,25 +197,24 @@ export class AccessService extends BaseService {
   }
 
   /**
-   * Retrieves the Local Roles assigned to a local user.
+   * Retrieves the Local Roles assigned to an IAM user.
    */
-  public async getUserRoles(collection: string, recordId: string): Promise<UserRolesResult> {
+  public async getUserRoles(userId: string): Promise<UserRolesResult> {
     return this.send<UserRolesResult>(
-      `${this.authPrefix}/users/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}/roles`,
+      `${this.authPrefix}/users/${encodeURIComponent(userId)}/roles`,
       { method: 'GET' }
     );
   }
 
   /**
-   * Replaces the Local Roles assigned to a local user (preserving direct permission overrides).
+   * Replaces the Local Roles assigned to an IAM user (preserving direct permission overrides).
    */
   public async setUserRoles(
-    collection: string,
-    recordId: string,
+    userId: string,
     roleIds: string[]
   ): Promise<UserAccessDetail> {
     return this.send<UserAccessDetail>(
-      `${this.authPrefix}/users/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}/roles`,
+      `${this.authPrefix}/users/${encodeURIComponent(userId)}/roles`,
       {
         method: 'PUT',
         body: { roleIds },

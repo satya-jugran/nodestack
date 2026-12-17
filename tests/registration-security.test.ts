@@ -26,16 +26,6 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
 
     // Setup initial admin
     await app.auth.createInitialAdmin('master_admin@nodestack.test', 'MasterPassword123!');
-
-    // Enable RLS + self-signup & self-update policies on users for registration security tests
-    await app.schema.updateCollection('users', { rlsEnabled: true });
-    await app.defaultApp.authz.setResourceAccess('collection', 'users', {
-      enabled: true,
-      rules: [
-        { subject: 'public', actions: ['create'], rowScope: 'all' },
-        { subject: 'authenticated', actions: ['update'], rowScope: 'filtered', condition: 'id = @request.auth.id' },
-      ],
-    });
   });
 
   afterAll(async () => {
@@ -51,8 +41,8 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
 
   describe('1. Email Verification & Impersonation Prevention', () => {
     it('should disallow public callers from self-asserting verified: true during registration', async () => {
-      // Register user record through public POST /api/collections/users/records attempting to spoof verified: true
-      const res = await fetch(`${baseUrl}/api/collections/users/records`, {
+      // Register IAM user through public POST /api/auth/register attempting to spoof verified: true
+      const res = await fetch(`${baseUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -63,19 +53,20 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       });
 
       expect(res.status).toBe(201);
-      const user = await res.json();
-      expect(user.email).toBe('spoof_test@nodestack.test');
+      const payload = await res.json();
+      expect(payload.token).toBeDefined();
+      expect(payload.user.email).toBe('spoof_test@nodestack.test');
       // Must be forced to false
-      expect(user.verified).toBe(false);
+      expect(payload.user.verified).toBe(false);
 
       // Verify in DB directly
-      const dbRow = await (app as any).db.prepare('SELECT verified FROM users WHERE id = ?').get(user.id);
+      const dbRow = await (app as any).db.prepare('SELECT verified FROM _users WHERE id = ?').get(payload.user.id);
       expect(Boolean(dbRow.verified)).toBe(false);
     });
 
     it('should generate verification token and confirm verification successfully', async () => {
       // 1. Request verification token
-      const reqRes = await app.auth.requestVerification('users', 'spoof_test@nodestack.test');
+      const reqRes = await app.auth.requestVerification('user', 'spoof_test@nodestack.test');
       expect(reqRes.token).toBeDefined();
       expect(reqRes.email).toBe('spoof_test@nodestack.test');
 
@@ -85,19 +76,19 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       expect(confirmRes.email).toBe('spoof_test@nodestack.test');
 
       // 3. Verify in DB directly
-      const dbRow = await (app as any).db.prepare('SELECT verified FROM users WHERE email = ?').get('spoof_test@nodestack.test');
+      const dbRow = await (app as any).db.prepare('SELECT verified FROM _users WHERE email = ?').get('spoof_test@nodestack.test');
       expect(Boolean(dbRow.verified)).toBe(true);
     });
 
     it('should enforce 60-second cooldown per email to prevent spamming verification requests', async () => {
-      // Create a fresh user record
-      await app.records.create('users', {
+      // Create a fresh IAM user
+      await app.users.createUser({
         email: 'cooldown_user@nodestack.test',
         password: 'UserPassword123!',
-      });
+      }, { isAdmin: true });
 
       // 1st request succeeds
-      const res1 = await fetch(`${baseUrl}/api/collections/users/request-verification`, {
+      const res1 = await fetch(`${baseUrl}/api/auth/request-verification`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'cooldown_user@nodestack.test' }),
@@ -108,7 +99,7 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       expect(data1.message).toContain('Verification email sent');
 
       // 2nd immediate request must be rejected with 429 and cooldown message
-      const res2 = await fetch(`${baseUrl}/api/collections/users/request-verification`, {
+      const res2 = await fetch(`${baseUrl}/api/auth/request-verification`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'cooldown_user@nodestack.test' }),
@@ -120,15 +111,15 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
 
     it('should reject verification request with HTTP 400 if account is already verified', async () => {
       // Create and verify an account
-      await app.records.create('users', {
+      await app.users.createUser({
         email: 'already_verified@nodestack.test',
         password: 'UserPassword123!',
-      });
-      const { token } = await app.auth.requestVerification('users', 'already_verified@nodestack.test');
+      }, { isAdmin: true });
+      const { token } = await app.auth.requestVerification('user', 'already_verified@nodestack.test');
       await app.auth.confirmVerification(token);
 
       // Requesting verification again must return 400 Bad Request
-      const res = await fetch(`${baseUrl}/api/collections/users/request-verification`, {
+      const res = await fetch(`${baseUrl}/api/auth/request-verification`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'already_verified@nodestack.test' }),
@@ -142,48 +133,92 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       await expect(app.auth.confirmVerification('invalid.jwt.token')).rejects.toThrow(/invalid/i);
     });
 
-    it('should enforce requireEmailVerification option and block unverified login', async () => {
-      // Create a collection with requireEmailVerification: true
-      await app.schema.createCollection({
-        name: 'members',
-        type: 'auth',
-        rlsEnabled: true,
-        schema: [{ name: 'name', type: 'text' }],
-        options: {
-          requireEmailVerification: true,
+    it('should enforce requireVerifiedEmail policy and block unverified login', async () => {
+      // Create an isolated app with requireVerifiedEmail: true via PUT /api/auth/config
+      const adminAuth = await app.auth.authenticateAdmin('master_admin@nodestack.test', 'MasterPassword123!');
+      const verifiedScope = await app.apps.create({
+        name: 'verified-members',
+        displayName: 'Verified Members App',
+      });
+
+      const cfgRes = await fetch(`${baseUrl}/api/auth/config`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminAuth.token}`,
+          'x-nodestack-app': 'verified-members',
         },
+        body: JSON.stringify({ requireVerifiedEmail: true }),
       });
-      await app.defaultApp.authz.setResourceAccess('collection', 'members', {
-        enabled: true,
-        rules: [{ subject: 'public', actions: ['create'], rowScope: 'all' }],
-      });
+      expect(cfgRes.status).toBe(200);
+      const cfgData = await cfgRes.json();
+      expect(cfgData.requireVerifiedEmail).toBe(true);
 
       // Register an unverified member
-      await app.records.create('members', {
-        email: 'unverified_member@nodestack.test',
-        password: 'MemberPassword123!',
+      const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nodestack-app': 'verified-members',
+        },
+        body: JSON.stringify({
+          email: 'unverified_member@nodestack.test',
+          password: 'MemberPassword123!',
+        }),
       });
+      expect(regRes.status).toBe(201);
 
       // Attempt login prior to verification -> must fail with 403
-      await expect(
-        app.auth.authenticateRecord('members', 'unverified_member@nodestack.test', 'MemberPassword123!')
-      ).rejects.toThrow(/verify your email/i);
+      const blockedLogin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nodestack-app': 'verified-members',
+        },
+        body: JSON.stringify({
+          email: 'unverified_member@nodestack.test',
+          password: 'MemberPassword123!',
+        }),
+      });
+      expect(blockedLogin.status).toBe(403);
+      const blockedBody = await blockedLogin.json();
+      expect(blockedBody.message).toMatch(/verify your email/i);
 
       // Verify the member account
-      const { token } = await app.auth.requestVerification('members', 'unverified_member@nodestack.test');
-      await app.auth.confirmVerification(token);
+      const { token } = await verifiedScope.auth.requestVerification('user', 'unverified_member@nodestack.test');
+      const confirmRes = await fetch(`${baseUrl}/api/auth/confirm-verification`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nodestack-app': 'verified-members',
+        },
+        body: JSON.stringify({ token }),
+      });
+      expect(confirmRes.status).toBe(200);
 
       // Attempt login again -> now succeeds
-      const authResult = await app.auth.authenticateRecord('members', 'unverified_member@nodestack.test', 'MemberPassword123!');
+      const okLogin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nodestack-app': 'verified-members',
+        },
+        body: JSON.stringify({
+          email: 'unverified_member@nodestack.test',
+          password: 'MemberPassword123!',
+        }),
+      });
+      expect(okLogin.status).toBe(200);
+      const authResult = await okLogin.json();
       expect(authResult.token).toBeDefined();
-      expect(authResult.record.email).toBe('unverified_member@nodestack.test');
+      expect(authResult.user.email).toBe('unverified_member@nodestack.test');
     });
 
     it('should confirm admin verification and update admin record', async () => {
       const adminRes = await app.auth.createAdmin('verify_admin@nodestack.test', 'AdminPassword123!');
       expect(adminRes.id).toBeDefined();
 
-      const { token } = await app.auth.requestVerification('_admins', 'verify_admin@nodestack.test');
+      const { token } = await app.auth.requestVerification('admin', 'verify_admin@nodestack.test');
       expect(token).toBeDefined();
 
       const verifiedAdmin = await app.auth.confirmVerification(token);
@@ -192,7 +227,7 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
 
       // Once verified, requesting verification again should reject with 400
       await expect(
-        app.auth.requestVerification('_admins', 'verify_admin@nodestack.test')
+        app.auth.requestVerification('admin', 'verify_admin@nodestack.test')
       ).rejects.toThrow(/already verified/i);
     });
 
@@ -214,26 +249,26 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       const tenantA = await app.apps.create({ name: 'tenant-a', displayName: 'Tenant A' });
       const tenantB = await app.apps.create({ name: 'tenant-b', displayName: 'Tenant B' });
 
-      // 2. In tenantA, create a user with a specific record ID and email
-      const userA = await tenantA.records.create('users', {
-        id: 'shared_record_id_123',
+      // 2. In tenantA, create a user with a specific ID and email
+      const userA = await tenantA.users.createUser({
+        id: 'usr_shared_record_id_123',
         email: 'user_a@nodestack.test',
         password: 'PasswordTenantA123!',
       }, { isAdmin: true });
-      expect(userA.id).toBe('shared_record_id_123');
+      expect(userA.id).toBe('usr_shared_record_id_123');
       expect(userA.verified).toBe(false);
 
-      // 3. In tenantB, create a victim user with the EXACT SAME record ID but different email
-      const userB = await tenantB.records.create('users', {
-        id: 'shared_record_id_123',
+      // 3. In tenantB, create a victim user with the EXACT SAME user ID but different email
+      const userB = await tenantB.users.createUser({
+        id: 'usr_shared_record_id_123',
         email: 'victim@nodestack.test',
         password: 'PasswordTenantB123!',
       }, { isAdmin: true });
-      expect(userB.id).toBe('shared_record_id_123');
+      expect(userB.id).toBe('usr_shared_record_id_123');
       expect(userB.verified).toBe(false);
 
       // 4. Request verification token in tenantA
-      const { token: tokenA } = await tenantA.auth.requestVerification('users', 'user_a@nodestack.test');
+      const { token: tokenA } = await tenantA.auth.requestVerification('user', 'user_a@nodestack.test');
       expect(tokenA).toBeDefined();
 
       // 5. Attacker attempts to replay tokenA against tenantB to verify victim account
@@ -242,7 +277,7 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       ).rejects.toThrow(/different application/i);
 
       // Verify that victim user in tenantB was NOT marked verified
-      const victimInDb = await (tenantB as any).db.prepare('SELECT verified FROM users WHERE id = ?').get('shared_record_id_123');
+      const victimInDb = await (tenantB as any).db.prepare('SELECT verified FROM _users WHERE id = ?').get('usr_shared_record_id_123');
       expect(Boolean(victimInDb.verified)).toBe(false);
 
       // 6. Attacker attempts to replay tokenA against root/default app
@@ -251,11 +286,11 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       ).rejects.toThrow(/different application/i);
 
       // 7. Request token in root app and attempt to replay against tenantA
-      await app.records.create('users', {
+      await app.users.createUser({
         email: 'default_cross_app@nodestack.test',
         password: 'DefaultUserPass123!',
-      });
-      const { token: defaultToken } = await app.auth.requestVerification('users', 'default_cross_app@nodestack.test');
+      }, { isAdmin: true });
+      const { token: defaultToken } = await app.auth.requestVerification('user', 'default_cross_app@nodestack.test');
       await expect(
         tenantA.auth.confirmVerification(defaultToken)
       ).rejects.toThrow(/different application/i);
@@ -268,21 +303,20 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
 
     it('should reject verification token if account email changes after token issuance', async () => {
       // 1. Create user with initial email
-      const user = await app.records.create('users', {
+      const user = await app.users.createUser({
         email: 'pre_change@nodestack.test',
         password: 'UserPassword123!',
-      });
+      }, { isAdmin: true });
       expect(user.verified).toBe(false);
 
       // 2. Request verification token for initial email
-      const { token } = await app.auth.requestVerification('users', 'pre_change@nodestack.test');
+      const { token } = await app.auth.requestVerification('user', 'pre_change@nodestack.test');
       expect(token).toBeDefined();
 
-      // 3. User or admin updates email address to new address
-      const userAuth = { id: user.id, email: user.email, collection: 'users', isAdmin: false, tokenKey: user.tokenKey };
-      const updatedUser = await app.records.update('users', user.id, {
+      // 3. Admin updates email address to new address (rotates tokenKey & resets verified)
+      const updatedUser = await app.users.updateUser(user.id, {
         email: 'post_change@nodestack.test',
-      }, userAuth);
+      }, { isAdmin: true });
       expect(updatedUser.email).toBe('post_change@nodestack.test');
       expect(updatedUser.verified).toBe(false);
 
@@ -292,30 +326,30 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       ).rejects.toThrow(/(does not match|invalidated)/i);
 
       // 5. Verify that the user remains unverified in database
-      const dbRow = await (app as any).db.prepare('SELECT email, verified FROM users WHERE id = ?').get(user.id);
+      const dbRow = await (app as any).db.prepare('SELECT email, verified FROM _users WHERE id = ?').get(user.id);
       expect(dbRow.email).toBe('post_change@nodestack.test');
       expect(Boolean(dbRow.verified)).toBe(false);
 
       // 6. Requesting new verification for post_change@nodestack.test succeeds and can be confirmed
-      const { token: newToken } = await app.auth.requestVerification('users', 'post_change@nodestack.test');
+      const { token: newToken } = await app.auth.requestVerification('user', 'post_change@nodestack.test');
       const confirmed = await app.auth.confirmVerification(newToken);
       expect(confirmed.verified).toBe(true);
       expect(confirmed.email).toBe('post_change@nodestack.test');
     });
 
     it('should disallow non-admin callers from self-asserting verified: true during update', async () => {
-      const user = await app.records.create('users', {
+      const user = await app.users.createUser({
         email: 'update_spoof@nodestack.test',
         password: 'UserPassword123!',
-      });
+      }, { isAdmin: true });
       expect(user.verified).toBe(false);
 
       // Authenticate as this user to get user JWT session
-      const authRes = await app.auth.authenticateRecord('users', 'update_spoof@nodestack.test', 'UserPassword123!');
+      const authRes = await app.auth.loginWithPassword('update_spoof@nodestack.test', 'UserPassword123!');
       const userJwt = authRes.token;
 
-      // Public / non-admin user attempts HTTP PATCH on their own record with verified: true
-      const patchRes = await fetch(`${baseUrl}/api/collections/users/records/${user.id}`, {
+      // Non-admin user attempts HTTP PATCH /api/auth/me with verified: true -> 403 Forbidden
+      const patchRes = await fetch(`${baseUrl}/api/auth/me`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -325,19 +359,14 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
           verified: true, // Spoofed verified
         }),
       });
+      expect(patchRes.status).toBe(403);
 
-      expect(patchRes.status).toBe(200);
-      const patched = await patchRes.json();
-      expect(patched.verified).toBe(false);
+      // Direct programmatic update check as non-admin -> rejected with ForbiddenError
+      await expect(
+        app.users.updateUser(user.id, { verified: true }, { isAdmin: false })
+      ).rejects.toThrow(/cannot be modified by non-admin/i);
 
-      // Direct programmatic update check as non-admin
-      const userAuth = { id: user.id, email: user.email, collection: 'users', isAdmin: false, tokenKey: 'tk' };
-      const updated = await app.records.update('users', user.id, {
-        verified: true, // Spoofed verified
-      }, userAuth);
-
-      expect(updated.verified).toBe(false);
-      const dbRow = await (app as any).db.prepare('SELECT verified FROM users WHERE id = ?').get(user.id);
+      const dbRow = await (app as any).db.prepare('SELECT verified FROM _users WHERE id = ?').get(user.id);
       expect(Boolean(dbRow.verified)).toBe(false);
     });
   });
@@ -375,13 +404,13 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       expect(countRow.count).toBe(1);
     });
 
-    it('should atomically serialize concurrent user record creation in auth collection', async () => {
+    it('should atomically serialize concurrent IAM user registration in _users', async () => {
       const targetEmail = 'concurrent_user@nodestack.test';
       const password = 'UserConcurrent123!';
 
       const results = await Promise.allSettled(
         Array.from({ length: 8 }, () =>
-          app.records.create('users', {
+          app.auth.register({
             email: targetEmail,
             password,
           })
@@ -399,12 +428,12 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       for (const rej of rejected) {
         const error = (rej as PromiseRejectedResult).reason;
         expect(error.statusCode).toBe(409);
-        expect(error.message).toContain('already registered');
+        expect(error.message).toContain('already exists');
       }
 
       // Verify DB contains exactly 1 user with this email
       const countRow = await (app as any).db.prepare(
-        'SELECT COUNT(*) as count FROM users WHERE LOWER(email) = ?'
+        'SELECT COUNT(*) as count FROM _users WHERE LOWER(email) = ?'
       ).get(targetEmail);
       expect(countRow.count).toBe(1);
     });

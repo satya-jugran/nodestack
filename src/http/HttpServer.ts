@@ -9,6 +9,7 @@ import { generateTraceId, getLogContext, LogTraceContext, runWithLogContext } fr
 import { AuthMiddleware } from './middleware/AuthMiddleware';
 import { ChaosMiddleware } from './middleware/ChaosMiddleware';
 import { AuthController } from './controllers/AuthController';
+import { IamUserController } from './controllers/IamUserController';
 import { CollectionController } from './controllers/CollectionController';
 import { RecordController } from './controllers/RecordController';
 import { FileController } from './controllers/FileController';
@@ -41,6 +42,7 @@ export class HttpServer {
   public readonly maintenanceGate?: MaintenanceGate;
   private apiKeyController?: ApiKeyController;
   private policyController?: PolicyController;
+  private iamUserController?: IamUserController;
   private functionController?: FunctionController;
   private flowController?: FlowController;
   private queueController?: QueueController;
@@ -110,7 +112,8 @@ export class HttpServer {
     queueController?: QueueController,
     databaseController?: DatabaseController,
     cronController?: CronController,
-    policyController?: PolicyController
+    policyController?: PolicyController,
+    iamUserController?: IamUserController
   ) {
     this.maintenanceGate = maintenanceGate;
     if (databaseController) {
@@ -121,6 +124,9 @@ export class HttpServer {
     }
     if (policyController) {
       this.policyController = policyController;
+    }
+    if (iamUserController) {
+      this.iamUserController = iamUserController;
     }
     if (functionController) {
       this.functionController = functionController;
@@ -173,7 +179,6 @@ export class HttpServer {
   private analyticsController?: AnalyticsController;
   private registrationRateLimitHook?: (req: any, reply: any) => Promise<any> | void;
   private verificationRateLimitHook?: (req: any, reply: any) => Promise<any> | void;
-  private authRecordRegistrationRateLimitHook?: (req: any, reply: any) => Promise<any> | void;
   private logIngestRateLimitHook?: (req: any, reply: any) => Promise<any> | void;
 
   private setupPlugins(): void {
@@ -210,27 +215,6 @@ export class HttpServer {
             statusCode: 429,
             error: 'Too Many Requests',
             message: `Too many verification requests. Please try again in ${Math.ceil(context.ttl / 1000)} seconds.`,
-          }),
-        });
-
-        this.authRecordRegistrationRateLimitHook = (this.app as any).rateLimit({
-          max: 10,
-          timeWindow: 60000,
-          allowList: async (req: any) => {
-            if (req.auth?.isAdmin) return true;
-            const colName = req.params?.collection;
-            const schema = req.appScope?.schema;
-            if (schema && typeof schema.getCollection === 'function') {
-              const col = await schema.getCollection(colName);
-              if (col && col.type !== 'auth') return true;
-            }
-            return false;
-          },
-          keyGenerator: (req: any) => req.ip,
-          errorResponseBuilder: (_req: any, context: any) => ({
-            statusCode: 429,
-            error: 'Too Many Requests',
-            message: `Too many registration attempts. Please try again in ${Math.ceil(context.ttl / 1000)} seconds.`,
           }),
         });
 
@@ -554,7 +538,7 @@ export class HttpServer {
       await this.authMiddleware.handle(req, reply);
       if (logCtx && req.auth) {
         logCtx.actorId = req.auth.id;
-        logCtx.actorCollection = req.auth.collection;
+        logCtx.actorCollection = this.getPrincipalCollectionTag(req.auth);
       }
       if (reply.sent) return;
 
@@ -668,7 +652,7 @@ export class HttpServer {
         duration,
         ip: req.ip,
         authId: req.auth?.id,
-        authCollection: req.auth?.collection,
+        authCollection: this.getPrincipalCollectionTag(req.auth),
         userAgent: req.headers['user-agent'],
       };
 
@@ -717,7 +701,7 @@ export class HttpServer {
           status,
           ip: req?.ip,
           authId: req?.auth?.id,
-          authCollection: req?.auth?.collection,
+          authCollection: this.getPrincipalCollectionTag(req?.auth),
           data: {
             code: error?.code,
             stack: typeof error?.stack === 'string' ? error.stack.slice(0, 2000) : undefined,
@@ -758,10 +742,153 @@ export class HttpServer {
     });
   }
 
+  private getPrincipalCollectionTag(auth?: any): string | undefined {
+    if (!auth) return undefined;
+    if (auth.isApiKey) return '_api_keys';
+    if (auth.isAdmin && !auth.elevatedByPolicy) return '_admins';
+    return '_users';
+  }
+
   private setupRoutes(): void {
     const app = this.app;
     const requireAdmin = this.authMiddleware.requireAdmin();
     const requireSuperAdmin = this.authMiddleware.requireSuperAdmin();
+    const requireAuth = this.authMiddleware.requireAuth();
+
+    // Rate Limiting Guards for Sensitive Registration & Verification Endpoints
+    const registrationRateLimit = async (req: any, reply: any) => {
+      if (this.registrationRateLimitHook) {
+        await this.registrationRateLimitHook(req, reply);
+      }
+    };
+
+    const verificationRateLimit = async (req: any, reply: any) => {
+      if (this.verificationRateLimitHook) {
+        await this.verificationRateLimitHook(req, reply);
+      }
+    };
+
+    // Shared canonical IAM Auth, Users & Policies route registrar (mounted at both /api and /api/apps/:appId)
+    const registerAuthAndPolicyRoutes = (prefix: string) => {
+      // Auth Config (Public read; Admin extended read + write)
+      app.get(`${prefix}/auth/config`, (req: any, reply) =>
+        this.authController.getAuthConfig(req, reply)
+      );
+      app.put(`${prefix}/auth/config`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.authController.updateAuthConfig(req, reply)
+      );
+
+      // End-User Auth Lifecycle
+      app.post(`${prefix}/auth/register`, { preHandler: registrationRateLimit }, (req: any, reply) =>
+        this.authController.register(req, reply)
+      );
+      app.post(`${prefix}/auth/login`, (req: any, reply) =>
+        this.authController.login(req, reply)
+      );
+      app.post(`${prefix}/auth/refresh`, { preHandler: requireAuth }, (req: any, reply) =>
+        this.authController.refresh(req, reply)
+      );
+      app.post(`${prefix}/auth/logout`, { preHandler: requireAuth }, (req: any, reply) =>
+        this.authController.logout(req, reply)
+      );
+      app.get(`${prefix}/auth/me`, { preHandler: requireAuth }, (req: any, reply) =>
+        this.authController.getMe(req, reply)
+      );
+      app.patch(`${prefix}/auth/me`, { preHandler: requireAuth }, (req: any, reply) =>
+        this.authController.updateMe(req, reply)
+      );
+      app.get(`${prefix}/auth/me/identities`, { preHandler: requireAuth }, (req: any, reply) =>
+        this.authController.getMyIdentities(req, reply)
+      );
+      app.delete(`${prefix}/auth/me/identities/:identityId`, { preHandler: requireAuth }, (req: any, reply) =>
+        this.authController.unlinkMyIdentity(req, reply)
+      );
+      app.get(`${prefix}/auth/methods`, (req: any, reply) =>
+        this.authController.listMethods(req, reply)
+      );
+      app.post(`${prefix}/auth/oauth2`, (req: any, reply) =>
+        this.authController.authWithOAuth2(req, reply)
+      );
+      app.post(`${prefix}/auth/request-verification`, { preHandler: verificationRateLimit }, (req: any, reply) =>
+        this.authController.requestVerification(req, reply)
+      );
+      app.post(`${prefix}/auth/confirm-verification`, { preHandler: verificationRateLimit }, (req: any, reply) =>
+        this.authController.confirmVerification(req, reply)
+      );
+
+      // Admin IAM User Management
+      app.get(`${prefix}/auth/users`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.iamUserController ? this.iamUserController.list(req, reply) : reply.status(501).send()
+      );
+      app.post(`${prefix}/auth/users`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.iamUserController ? this.iamUserController.create(req, reply) : reply.status(501).send()
+      );
+      app.get(`${prefix}/auth/users/:userId`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.iamUserController ? this.iamUserController.getOne(req, reply) : reply.status(501).send()
+      );
+      app.patch(`${prefix}/auth/users/:userId`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.iamUserController ? this.iamUserController.update(req, reply) : reply.status(501).send()
+      );
+      app.delete(`${prefix}/auth/users/:userId`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.iamUserController ? this.iamUserController.delete(req, reply) : reply.status(501).send()
+      );
+      app.post(`${prefix}/auth/users/:userId/revoke-sessions`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.iamUserController ? this.iamUserController.revokeSessions(req, reply) : reply.status(501).send()
+      );
+      app.get(`${prefix}/auth/users/:userId/identities`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.iamUserController ? this.iamUserController.listIdentities(req, reply) : reply.status(501).send()
+      );
+      app.delete(`${prefix}/auth/users/:userId/identities/:identityId`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.iamUserController ? this.iamUserController.unlinkIdentity(req, reply) : reply.status(501).send()
+      );
+
+      // Access Switchboard, Policies, Roles & User Access
+      app.get(`${prefix}/auth/access`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.listAccess(req, reply) : reply.status(501).send()
+      );
+      app.get(`${prefix}/auth/access/:resourceType/:resourceName`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.getAccess(req, reply) : reply.status(501).send()
+      );
+      app.put(`${prefix}/auth/access/:resourceType/:resourceName`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.setAccess(req, reply) : reply.status(501).send()
+      );
+      app.delete(`${prefix}/auth/access/:resourceType/:resourceName`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.resetAccess(req, reply) : reply.status(501).send()
+      );
+      app.get(`${prefix}/auth/permissions`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.catalog(req, reply) : reply.status(501).send()
+      );
+      app.post(`${prefix}/auth/simulate`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.simulate(req, reply) : reply.status(501).send()
+      );
+      app.get(`${prefix}/auth/users/:userId/permissions`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.getUserPermissions(req, reply) : reply.status(501).send()
+      );
+      app.put(`${prefix}/auth/users/:userId/permissions`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.setUserPermissions(req, reply) : reply.status(501).send()
+      );
+      app.get(`${prefix}/auth/users/:userId/roles`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.getUserRoles(req, reply) : reply.status(501).send()
+      );
+      app.put(`${prefix}/auth/users/:userId/roles`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.setUserRoles(req, reply) : reply.status(501).send()
+      );
+      app.get(`${prefix}/auth/roles`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.listRoles(req, reply) : reply.status(501).send()
+      );
+      app.post(`${prefix}/auth/roles`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.createRole(req, reply) : reply.status(501).send()
+      );
+      app.get(`${prefix}/auth/roles/:id`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.getRole(req, reply) : reply.status(501).send()
+      );
+      app.patch(`${prefix}/auth/roles/:id`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.updateRole(req, reply) : reply.status(501).send()
+      );
+      app.delete(`${prefix}/auth/roles/:id`, { preHandler: requireAdmin }, (req: any, reply) =>
+        this.policyController ? this.policyController.deleteRole(req, reply) : reply.status(501).send()
+      );
+    };
 
     // 0. Application / MVP Management Endpoints (Super-admin only)
     if (this.appController) {
@@ -847,69 +974,7 @@ export class HttpServer {
     app.post('/api/apps/:appId/collections/:collection/import', (req: any, reply) =>
       this.recordController.importRecords(req, reply)
     );
-    app.post('/api/apps/:appId/collections/:collection/auth-with-password', (req: any, reply) =>
-      this.authController.recordLogin(req, reply)
-    );
-    app.get('/api/apps/:appId/collections/:collection/auth-methods', (req: any, reply) =>
-      this.authController.listAuthMethods(req, reply)
-    );
-    app.post('/api/apps/:appId/collections/:collection/auth-with-oauth2', (req: any, reply) =>
-      this.authController.authWithOAuth2(req, reply)
-    );
-    app.get('/api/apps/:appId/collections/:collection/records/:id/external-auths', (req: any, reply) =>
-      this.authController.getExternalAuths(req, reply)
-    );
-    app.delete('/api/apps/:appId/collections/:collection/records/:id/external-auths/:provider', (req: any, reply) =>
-      this.authController.unlinkExternalAuth(req, reply)
-    );
-    app.get('/api/apps/:appId/auth/config', (req: any, reply) =>
-      this.authController.getAuthConfig(req, reply)
-    );
-    app.get('/api/apps/:appId/auth/access', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.listAccess(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/apps/:appId/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getAccess(req, reply) : reply.status(501).send()
-    );
-    app.put('/api/apps/:appId/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.setAccess(req, reply) : reply.status(501).send()
-    );
-    app.delete('/api/apps/:appId/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.resetAccess(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/apps/:appId/auth/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.catalog(req, reply) : reply.status(501).send()
-    );
-    app.post('/api/apps/:appId/auth/simulate', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.simulate(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/apps/:appId/auth/users/:collection/:recordId/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getUserPermissions(req, reply) : reply.status(501).send()
-    );
-    app.put('/api/apps/:appId/auth/users/:collection/:recordId/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.setUserPermissions(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/apps/:appId/auth/users/:collection/:recordId/roles', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getUserRoles(req, reply) : reply.status(501).send()
-    );
-    app.put('/api/apps/:appId/auth/users/:collection/:recordId/roles', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.setUserRoles(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/apps/:appId/auth/roles', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.listRoles(req, reply) : reply.status(501).send()
-    );
-    app.post('/api/apps/:appId/auth/roles', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.createRole(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/apps/:appId/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getRole(req, reply) : reply.status(501).send()
-    );
-    app.patch('/api/apps/:appId/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.updateRole(req, reply) : reply.status(501).send()
-    );
-    app.delete('/api/apps/:appId/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.deleteRole(req, reply) : reply.status(501).send()
-    );
+    registerAuthAndPolicyRoutes('/api/apps/:appId');
 
     // Scoped API Keys & Service Accounts
     app.get('/api/apps/:appId/api-keys', { preHandler: requireAdmin }, (req: any, reply) =>
@@ -1202,72 +1267,7 @@ export class HttpServer {
 
     // 2. Auth Endpoints
     const requireAdminOrInitialAuth = this.authMiddleware.requireAdminOrInitialSetup();
-
-    // Rate Limiting Guards for Sensitive Registration & Verification Endpoints
-    const registrationRateLimit = async (req: any, reply: any) => {
-      if (this.registrationRateLimitHook) {
-        await this.registrationRateLimitHook(req, reply);
-      }
-    };
-
-    const verificationRateLimit = async (req: any, reply: any) => {
-      if (this.verificationRateLimitHook) {
-        await this.verificationRateLimitHook(req, reply);
-      }
-    };
-
-    const authRecordRegistrationRateLimit = async (req: any, reply: any) => {
-      if (this.authRecordRegistrationRateLimitHook) {
-        await this.authRecordRegistrationRateLimitHook(req, reply);
-      }
-    };
-
-    app.get('/api/auth/config', (req, reply) => this.authController.getAuthConfig(req, reply));
-    app.get('/api/auth/access', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.listAccess(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getAccess(req, reply) : reply.status(501).send()
-    );
-    app.put('/api/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.setAccess(req, reply) : reply.status(501).send()
-    );
-    app.delete('/api/auth/access/:resourceType/:resourceName', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.resetAccess(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/auth/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.catalog(req, reply) : reply.status(501).send()
-    );
-    app.post('/api/auth/simulate', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.simulate(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/auth/users/:collection/:recordId/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getUserPermissions(req, reply) : reply.status(501).send()
-    );
-    app.put('/api/auth/users/:collection/:recordId/permissions', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.setUserPermissions(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/auth/users/:collection/:recordId/roles', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getUserRoles(req, reply) : reply.status(501).send()
-    );
-    app.put('/api/auth/users/:collection/:recordId/roles', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.setUserRoles(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/auth/roles', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.listRoles(req, reply) : reply.status(501).send()
-    );
-    app.post('/api/auth/roles', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.createRole(req, reply) : reply.status(501).send()
-    );
-    app.get('/api/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.getRole(req, reply) : reply.status(501).send()
-    );
-    app.patch('/api/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.updateRole(req, reply) : reply.status(501).send()
-    );
-    app.delete('/api/auth/roles/:id', { preHandler: requireAdmin }, (req: any, reply) =>
-      this.policyController ? this.policyController.deleteRole(req, reply) : reply.status(501).send()
-    );
+    registerAuthAndPolicyRoutes('/api');
     app.get('/api/admins/has-admins', (req, reply) => this.authController.hasAdmins(req, reply));
     app.post('/api/admins', { preHandler: [registrationRateLimit, requireAdminOrInitialAuth] }, (req, reply) =>
       this.authController.createAdmin(req, reply)
@@ -1283,27 +1283,6 @@ export class HttpServer {
     );
     app.post('/api/admins/auth-with-password', (req, reply) => this.authController.adminLogin(req, reply));
     app.get('/api/admins/me', (req, reply) => this.authController.getAdminMe(req, reply));
-    app.post('/api/collections/:collection/auth-with-password', (req: any, reply) =>
-      this.authController.recordLogin(req, reply)
-    );
-    app.post('/api/collections/:collection/request-verification', { preHandler: verificationRateLimit }, (req: any, reply) =>
-      this.authController.requestVerification(req, reply)
-    );
-    app.post('/api/collections/:collection/confirm-verification', { preHandler: verificationRateLimit }, (req: any, reply) =>
-      this.authController.confirmVerification(req, reply)
-    );
-    app.get('/api/collections/:collection/auth-methods', (req: any, reply) =>
-      this.authController.listAuthMethods(req, reply)
-    );
-    app.post('/api/collections/:collection/auth-with-oauth2', (req: any, reply) =>
-      this.authController.authWithOAuth2(req, reply)
-    );
-    app.get('/api/collections/:collection/records/:id/external-auths', (req: any, reply) =>
-      this.authController.getExternalAuths(req, reply)
-    );
-    app.delete('/api/collections/:collection/records/:id/external-auths/:provider', (req: any, reply) =>
-      this.authController.unlinkExternalAuth(req, reply)
-    );
 
     // 2.4 Built-in OAuth2 Callback Endpoints (Handles both GET query params and Apple POST form_post)
     const handleOAuthCallback = (req: FastifyRequest, reply: FastifyReply) => {
@@ -1460,7 +1439,7 @@ export class HttpServer {
     app.get('/api/collections/:collection/records/:id', (req: any, reply) =>
       this.recordController.getOne(req, reply)
     );
-    app.post('/api/collections/:collection/records', { preHandler: authRecordRegistrationRateLimit }, (req: any, reply) =>
+    app.post('/api/collections/:collection/records', (req: any, reply) =>
       this.recordController.create(req, reply)
     );
     app.patch('/api/collections/:collection/records/:id', (req: any, reply) =>

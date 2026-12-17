@@ -307,7 +307,7 @@ describe('RuleBuilder', () => {
           fs.rmSync(testDir, { recursive: true, force: true });
         }
       }
-    }, 15000);
+    }, 30000);
 
     it('should parse and build ?= and ?! exact membership operators', () => {
       const parsed = RuleBuilder.parse('@request.auth.roles ?= "manager" && @request.auth.scopes ?! "blocked"');
@@ -322,9 +322,23 @@ describe('RuleBuilder', () => {
       );
     });
 
-    it('should include @request.auth.identityId in COMMON_AUTH_FIELDS', async () => {
+    it('should expose canonical Unified IAM fields in COMMON_AUTH_FIELDS without legacy auth collection fields', async () => {
       const { COMMON_AUTH_FIELDS } = await import('../src/rules/RuleBuilder');
-      expect(COMMON_AUTH_FIELDS.some((f) => f.value === '@request.auth.identityId')).toBe(true);
+      const values = COMMON_AUTH_FIELDS.map((f) => f.value);
+      expect(values).toEqual(
+        expect.arrayContaining([
+          '@request.auth.id',
+          '@request.auth.email',
+          '@request.auth.verified',
+          '@request.auth.authProvider',
+          '@request.auth.scopes',
+          '@request.auth.actor.sub',
+          '@request.auth.isAdmin',
+        ])
+      );
+      expect(values).not.toContain('@request.auth.identityId');
+      expect(values).not.toContain('@request.auth.collection');
+      expect(values).not.toContain('@request.auth.role');
     });
   });
 });

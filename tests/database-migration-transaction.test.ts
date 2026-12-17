@@ -544,19 +544,24 @@ describe('DatabaseMigrationService - Migration Transaction Safety', () => {
     try {
       const originalExecSync = freshDriver.execSync.bind(freshDriver);
       freshDriver.execSync = (sql: string) => {
-        if (typeof sql === 'string' && sql.includes('CREATE TABLE IF NOT EXISTS "users"')) {
-          throw new Error('Simulated failure during users table creation');
+        if (typeof sql === 'string' && sql.includes('CREATE TABLE IF NOT EXISTS "_logs"')) {
+          throw new Error('Simulated failure during _logs table creation');
         }
         return originalExecSync(sql);
       };
 
-      await expect(SystemMigrations.run(freshDriver)).rejects.toThrow('Simulated failure during users table creation');
+      await expect(SystemMigrations.run(freshDriver)).rejects.toThrow('Simulated failure during _logs table creation');
 
-      // Crucial verification: none of the tables created before users table should exist (rolled back)
+      // Crucial verification: none of the tables created before _logs table should exist (rolled back)
       const collectionsTable = await freshDriver.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_collections'"
       ).get<any>();
       expect(collectionsTable).toBeUndefined();
+
+      const usersTable = await freshDriver.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_users'"
+      ).get<any>();
+      expect(usersTable).toBeUndefined();
 
       const adminsTable = await freshDriver.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_admins'"

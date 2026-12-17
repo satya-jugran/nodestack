@@ -61,8 +61,8 @@ import { NodeStackClient } from 'nodestack-client';
 
 const client = new NodeStackClient('http://localhost:8090');
 
-// List active providers for the 'users' collection
-const { authProviders } = await client.collection('users').listAuthMethods('http://localhost:3000/callback');
+// List active authentication methods and OAuth2 providers
+const { authProviders } = await client.auth.listMethods('http://localhost:3000/callback');
 
 console.log('Available providers:', authProviders.map(p => p.name));
 // e.g. ['google', 'github', 'discord']
@@ -89,7 +89,7 @@ Exchange the authorization code and PKCE code verifier on your callback page:
 const urlParams = new URLSearchParams(window.location.search);
 const code = urlParams.get('code');
 
-const authData = await client.collection('users').authWithOAuth2({
+const authData = await client.auth.authWithOAuth2({
   provider: 'google',
   code: code!,
   codeVerifier: google.codeVerifier, // Retrieved from step 1
@@ -97,7 +97,7 @@ const authData = await client.collection('users').authWithOAuth2({
   redirectUrl: 'http://localhost:3000/callback',
 });
 
-console.log('Logged in user:', authData.record);
+console.log('Logged in user:', authData.user);
 console.log('Is new registration:', authData.meta.isNew);
 console.log('Session valid:', client.authStore.isValid);
 ```
@@ -107,7 +107,7 @@ You can let `nodestack-client` handle the exchange seamlessly in a popup window:
 
 ```typescript
 // In your SPA component:
-const authData = await client.collection('users').authWithOAuth2({
+const authData = await client.auth.authWithOAuth2({
   provider: 'google', // or 'apple', 'github', 'discord', etc.
   urlCallback: (url) => window.open(url, '_blank', 'width=500,height=650'),
   redirectUrl: 'http://localhost:8090/api/oauth2-redirect', // Built-in NodeStack callback endpoint
@@ -155,15 +155,15 @@ On success, `nodestack-client` automatically persists the token and user record 
 
 ## User Provisioning & Account Linking
 
-* **New Users**: NodeStack automatically provisions a record in the auth collection with a verified status, randomized unusable password hash, and downloaded avatar in local file storage.
-* **Existing Accounts**: If an account with the same email already exists, NodeStack automatically links the external identity **only if the provider asserts `email_verified: true`** (preventing account takeover attacks).
+* **New Users**: NodeStack automatically provisions a unified IAM user in `_users` (`authSource: 'oauth2'`, `verified: true` when provider confirms email) with a linked row in `_identities`.
+* **Existing Accounts**: If an account with the same email already exists, NodeStack automatically links the external identity **only if `autoLinkVerifiedEmail` is enabled and the provider asserts `email_verified: true`** (preventing account takeover; unverified matches return `409 ACCOUNT_LINK_REQUIRED`).
 * **Listing Linked Identities**:
   ```typescript
-  const linked = await client.collection('users').listExternalAuths(client.authStore.record.id);
+  const linked = await client.auth.listMyIdentities();
   ```
 * **Unlinking an Identity**:
   ```typescript
-  await client.collection('users').unlinkExternalAuth(client.authStore.record.id, 'github');
+  await client.auth.unlinkMyIdentity(linked[0].id);
   ```
 
 ---
@@ -172,7 +172,7 @@ On success, `nodestack-client` automatically persists the token and user record 
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/collections/:collection/auth-methods` | List active OAuth2 providers with PKCE challenge and authorization URLs. |
-| `POST` | `/api/collections/:collection/auth-with-oauth2` | Exchange authorization code and PKCE codeVerifier for session JWT. |
-| `GET` | `/api/collections/:collection/records/:id/external-auths` | List linked social identities for an authenticated user. |
-| `DELETE` | `/api/collections/:collection/records/:id/external-auths/:provider` | Unlink an external social identity. |
+| `GET` | `/api/auth/methods` | List enabled auth methods and active OAuth2 providers with PKCE challenge and authorization URLs. |
+| `POST` | `/api/auth/oauth2` | Exchange authorization code and PKCE `codeVerifier` for a unified IAM session JWT. |
+| `GET` | `/api/auth/me/identities` | List linked external identities for the authenticated user. |
+| `DELETE` | `/api/auth/me/identities/:identityId` | Unlink an external identity (guarded against self-lockout). |

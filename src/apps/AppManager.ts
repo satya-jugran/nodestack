@@ -9,8 +9,10 @@ import { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
 import { NodeSqliteDriver } from '../database/drivers/NodeSqliteDriver';
 import {
   ecommerceTemplate,
+  ECOMMERCE_ROLES,
+  SHOPPER_ROLE_NAME,
+  STORE_MANAGER_ROLE_NAME,
   getStoreManagerEmail,
-  getStoreManagerRule,
   SEEDED_PRODUCT_VARIANTS,
 } from '../templates/definitions';
 
@@ -194,104 +196,131 @@ export class AppManager {
         }
       }
 
-      // Pre-seed or synchronize demo customer account for instant 1-click login
+      // Pre-seed or synchronize IAM roles, demo customer & store manager accounts in unified _users IAM directory
       try {
-        const userCol = await scope.schema.getCollection('users');
-        if (userCol) {
-          const crypto = require('crypto');
-          const passwordHash = await scope.auth.hashPassword('DemoPassword123!');
-          const userExists = await scope.db.get<{ id: string }>('SELECT id FROM users WHERE email = ?', 'alex.vance@nodestack.dev');
-          if (!userExists) {
-            const now = new Date().toISOString();
-            await scope.db.run(
-              `INSERT INTO users (id, email, emailVisibility, verified, passwordHash, tokenKey, name, created, updated)
-               VALUES (?, ?, 1, 1, ?, ?, ?, ?, ?)`,
-              'usr_alex_vance',
-              'alex.vance@nodestack.dev',
-              passwordHash,
-              crypto.randomBytes(16).toString('hex'),
-              'Alex Vance',
-              now,
-              now
-            );
-          } else {
-            await scope.db.run('UPDATE users SET passwordHash = ? WHERE email = ?', passwordHash, 'alex.vance@nodestack.dev');
-          }
+        await scope.users.ensureSystemCollection();
 
-          // Server-side provisioning for Store Manager account with server secret (never shipped to browser)
-          const managerEmail = getStoreManagerEmail();
-          const managerPassword = process.env.STORE_MANAGER_PASSWORD || 'StoreManagerSecret2026!';
-          const managerHash = await scope.auth.hashPassword(managerPassword);
-          const managerExists = await scope.db.get<{ id: string }>('SELECT id FROM users WHERE email = ?', managerEmail);
-          const managerNow = new Date().toISOString();
-          if (!managerExists) {
-            await scope.db.run(
-              `INSERT INTO users (id, email, emailVisibility, verified, passwordHash, tokenKey, name, created, updated)
-               VALUES (?, ?, 1, 1, ?, ?, ?, ?, ?)`,
-              'usr_store_manager',
-              managerEmail,
-              managerHash,
-              crypto.randomBytes(16).toString('hex'),
-              'Store Manager',
-              managerNow,
-              managerNow
-            );
+        // 1. Ensure Store Manager & Shopper Local IAM Roles exist with canonical permissions
+        const roleIdByName = new Map<string, string>();
+        for (const roleDto of ECOMMERCE_ROLES) {
+          let role = await scope.authz.getRole(roleDto.name);
+          if (!role) {
+            role = await scope.authz.createRole(roleDto);
           } else {
-            await scope.db.run('UPDATE users SET passwordHash = ? WHERE email = ?', managerHash, managerEmail);
+            role = await scope.authz.updateRole(role.id, {
+              description: roleDto.description,
+              permissions: roleDto.permissions,
+            });
           }
+          roleIdByName.set(roleDto.name, role.id);
+        }
+        const shopperRoleId = roleIdByName.get(SHOPPER_ROLE_NAME);
+        const managerRoleId = roleIdByName.get(STORE_MANAGER_ROLE_NAME);
 
-          // Ensure categories, products, and manager views use RLS + switchboard access rules
-          const managerRule = getStoreManagerRule();
-          for (const colName of ['categories', 'products']) {
-            const col = await scope.schema.getCollection(colName);
-            if (col) {
-              await scope.authz.ensureSystemResourceAccess(
-                {
-                  resourceType: 'collection',
-                  resourceName: colName,
-                  enabled: true,
-                  rules: [
-                    {
-                      id: `demo_${colName}_public_read`,
-                      subject: 'public',
-                      actions: ['list', 'view'],
-                      rowScope: 'all',
-                    },
-                    {
-                      id: `demo_${colName}_manager_write`,
-                      subject: 'authenticated',
-                      actions: ['create', 'update', 'delete'],
-                      rowScope: 'filtered',
-                      condition: managerRule,
-                    },
-                  ],
+        // Configure Shopper as default signup role for ecommerce-demo (if not already set)
+        if (shopperRoleId) {
+          const currentAuthCfg = demoApp.authConfig || {};
+          if (!Array.isArray(currentAuthCfg.defaultRoleIds) || currentAuthCfg.defaultRoleIds.length === 0) {
+            try {
+              const updatedApp = await this.registry.updateApp(demoApp.id, {
+                authConfig: {
+                  ...currentAuthCfg,
+                  defaultRoleIds: [shopperRoleId],
                 },
-                { syncIfChanged: true }
-              );
+              });
+              scope.app = updatedApp;
+              demoApp = updatedApp;
+            } catch {
+              // non-fatal
             }
           }
-          for (const viewName of ['manager_order_insights', 'manager_catalog_insights']) {
-            const viewCol = await scope.schema.getCollection(viewName);
-            if (viewCol) {
-              await scope.authz.ensureSystemResourceAccess(
-                {
-                  resourceType: 'collection',
-                  resourceName: viewName,
-                  enabled: true,
-                  rules: [
-                    {
-                      id: `demo_${viewName}_manager_read`,
-                      subject: 'authenticated',
-                      actions: ['list', 'view'],
-                      rowScope: 'filtered',
-                      condition: managerRule,
-                    },
-                  ],
-                },
-                { syncIfChanged: true }
-              );
+        }
+
+        // 2. Provision Alex Vance (Shopper role)
+        const demoEmail = 'alex.vance@nodestack.dev';
+        const existingDemo = await scope.users.getRawByEmail(demoEmail);
+        let demoUserId = 'usr_alex_vance';
+        if (!existingDemo) {
+          const created = await scope.users.createUser(
+            {
+              id: 'usr_alex_vance',
+              email: demoEmail,
+              password: 'DemoPassword123!',
+              displayName: 'Alex Vance',
+              verified: true,
+              ...(shopperRoleId ? { roleIds: [shopperRoleId] } : {}),
+            },
+            { isAdmin: true }
+          );
+          demoUserId = created.id;
+        } else {
+          demoUserId = existingDemo.id;
+          await scope.users.updateUser(
+            existingDemo.id,
+            {
+              password: 'DemoPassword123!',
+              displayName: 'Alex Vance',
+              verified: true,
+              disabled: false,
+            },
+            { isAdmin: true }
+          );
+          if (shopperRoleId) {
+            const currentRoles = await scope.authz.getUserRoles(demoUserId);
+            if (currentRoles.length === 0) {
+              await scope.authz.setUserRoles(demoUserId, [shopperRoleId]);
             }
           }
+        }
+
+        // 3. Provision Store Manager (Store Manager role — grants canonical permissioned scopes)
+        const managerEmail = getStoreManagerEmail();
+        const managerPassword = process.env.STORE_MANAGER_PASSWORD || 'StoreManagerSecret2026!';
+        const existingManager = await scope.users.getRawByEmail(managerEmail);
+        let managerUserId = 'usr_store_manager';
+        if (!existingManager) {
+          const created = await scope.users.createUser(
+            {
+              id: 'usr_store_manager',
+              email: managerEmail,
+              password: managerPassword,
+              displayName: 'Store Manager',
+              verified: true,
+              ...(managerRoleId ? { roleIds: [managerRoleId] } : {}),
+            },
+            { isAdmin: true }
+          );
+          managerUserId = created.id;
+        } else {
+          managerUserId = existingManager.id;
+          await scope.users.updateUser(
+            existingManager.id,
+            {
+              password: managerPassword,
+              displayName: 'Store Manager',
+              verified: true,
+              disabled: false,
+            },
+            { isAdmin: true }
+          );
+          if (managerRoleId) {
+            const currentRoles = await scope.authz.getUserRoles(managerUserId);
+            if (!currentRoles.some((r) => r.id === managerRoleId)) {
+              await scope.authz.setUserRoles(managerUserId, [
+                ...currentRoles.map((r) => r.id),
+                managerRoleId,
+              ]);
+            }
+          }
+        }
+
+        // 4. Synchronize Switchboard access rules to canonical IAM permissioned scopes
+        for (const seed of ecommerceTemplate.access || []) {
+          if (seed.resourceType === 'collection') {
+            const col = await scope.schema.getCollection(seed.resourceName);
+            if (!col) continue;
+          }
+          await scope.authz.ensureSystemResourceAccess(seed, { syncIfChanged: true });
         }
       } catch (err: any) {
         console.warn(`[AppManager] Pre-seeding demo users note: ${err.message}`);
@@ -311,7 +340,7 @@ export class AppManager {
                 name: 'user',
                 type: 'relation',
                 required: true,
-                options: { collectionId: 'users' },
+                options: { collectionId: '_users' },
               },
               {
                 id: 'f_cart_prod',

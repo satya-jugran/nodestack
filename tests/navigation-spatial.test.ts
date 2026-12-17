@@ -1164,8 +1164,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
             schema: [{ name: 'amount', type: 'number' }],
           },
           {
-            name: 'users',
-            type: 'auth',
+            name: 'profiles',
+            type: 'base',
             system: false,
             schema: [{ name: 'display_name', type: 'text' }],
           },
@@ -1193,9 +1193,10 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
 
       win.openViewDesigner();
 
-      // Expand all 4 collections in the left rail
+      // Expand collections (including built-in unified IAM _users table) in the left rail
       win.toggleViewDesignerTable('orders');
-      win.toggleViewDesignerTable('users');
+      win.toggleViewDesignerTable('_users');
+      win.toggleViewDesignerTable('profiles');
       win.toggleViewDesignerTable('customer_kpis');
       win.toggleViewDesignerTable('order_summary');
 
@@ -1209,12 +1210,18 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(tokens).toContain('orders.created');
       expect(tokens).toContain('orders.updated');
 
-      // Auth table still includes id, auth fields, schema, created, updated
-      expect(tokens).toContain('users.id');
-      expect(tokens).toContain('users.email');
-      expect(tokens).toContain('users.display_name');
-      expect(tokens).toContain('users.created');
-      expect(tokens).toContain('users.updated');
+      // Unified IAM _users table includes safe non-credential columns (never passwordHash/tokenKey)
+      expect(tokens).toContain('_users.id');
+      expect(tokens).toContain('_users.email');
+      expect(tokens).toContain('_users.displayName');
+      expect(tokens).toContain('_users.created');
+      expect(tokens).toContain('_users.updated');
+      expect(tokens).not.toContain('_users.passwordHash');
+      expect(tokens).not.toContain('_users.tokenKey');
+
+      // Base profile table includes its schema and timestamps
+      expect(tokens).toContain('profiles.id');
+      expect(tokens).toContain('profiles.display_name');
 
       // Id/created/updated-less view must NOT inject id, created, or updated
       expect(tokens).toContain('customer_kpis.tier');
@@ -1233,7 +1240,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       win.filterViewDesignerTables('updated');
       const filteredText = doc.getElementById('vd-tables-list')?.textContent || '';
       expect(filteredText).toContain('orders');
-      expect(filteredText).toContain('users');
+      expect(filteredText).toContain('_users');
+      expect(filteredText).toContain('profiles');
       expect(filteredText).not.toContain('customer_kpis');
       expect(filteredText).not.toContain('order_summary');
     });
