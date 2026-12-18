@@ -144,6 +144,7 @@ const CONFIG_TOKEN_KEY = normalizeIdentifierKey(TOKENS.ConfigService);
 export class PluginManager {
   private plugins = new Map<string, RegisteredPluginRecord>();
   private pendingInits: Promise<void>[] = [];
+  private deferredInitTasks: Array<() => Promise<void>> = [];
   private anonymousCounter = 1;
   private registeredFunctions = new Set<Function>();
   private dynamicRouter = findMyWay({ defaultRoute: (_req: any, res: any) => res.end() });
@@ -154,10 +155,13 @@ export class PluginManager {
   private pluginHookUnsubscribers = new Map<string, Array<() => void>>();
   private scopedHookUnsubscribers = new Map<string, Array<() => void>>();
   private scopedPlugins = new Map<string, { plugin: INodeStackPlugin; context: NodeStackPluginContext }>();
-  private provisionedScopes = new Set<string>();
+  private provisionedScopes = new Map<string, Promise<void>>();
+  private scopeProvisionPromises = new WeakMap<AppScope, Promise<void>>();
   private runtimeLoadedOfficialPlugins = new Set<string>();
   private settingsCache = new Map<string, Record<string, any>>();
   private enabledPluginsCache = new Map<string, boolean>();
+  private loadedSettingsDbs = new Set<string>();
+  private initialized = false;
 
   private getDbKey(db?: DatabaseService): string {
     const targetDb = db || this.app.db;
@@ -176,7 +180,6 @@ export class PluginManager {
     private readonly app: IPluginHost,
     private readonly container: Container
   ) {
-    this.initSettingsTable();
     this.registerConfigRoutes();
 
     if (this.app.adminUi && typeof (this.app.adminUi as any).setCatalogGetter === 'function') {
@@ -200,28 +203,30 @@ export class PluginManager {
     }
 
     if (this.app.apps && typeof (this.app.apps as any).onScopeInit === 'function') {
-      (this.app.apps as any).onScopeInit((scope: AppScope) => {
-        this.provisionScope(scope);
+      (this.app.apps as any).onScopeInit(async (scope: AppScope) => {
+        await this.provisionScope(scope);
         if (typeof (scope as any).onClose === 'function') {
           (scope as any).onClose(() => {
+            this.scopeProvisionPromises.delete(scope);
             this.disposeScope(scope.app.name);
           });
         }
       });
     }
-
   }
 
   /**
-   * Load any auto-enabled plugins on startup. Must be invoked after core service tokens
-   * are locked in the IoC container to enforce least privilege.
+   * Explicitly initialize plugin persistence and load auto-enabled plugins asynchronously.
+   * Must be invoked after core service tokens are locked and databases are initialized.
    */
-  public loadAutoEnabledPluginsOnStartup(): void {
-    if (this.app.db.dialect.name === 'sqlite') {
-      this.loadAutoEnabledPluginsSync();
-    } else {
-      this.pendingInits.push(this.loadAutoEnabledPlugins());
+  public async init(): Promise<void> {
+    if (this.initialized) {
+      await this.ensureInitialized();
+      return;
     }
+    this.initialized = true;
+    await this.loadAutoEnabledPlugins();
+    await this.ensureInitialized();
   }
 
   /**
@@ -336,7 +341,12 @@ export class PluginManager {
         },
         registerRoute: () => {},
         registerAdminNav: () => {},
-        registerSystemCollection: (dto) => targetSchema.registerSystemCollection(dto),
+        registerSystemCollection: (dto) => {
+          const p = targetScope.ensureInitialized().then(() => targetSchema.registerSystemCollection(dto));
+          p.catch(() => {});
+          this.pendingInits.push(p);
+          return p;
+        },
         registerHook: (event: string, handler: any, collection?: string) => {
           const guardedHandler = async (...args: any[]) => {
             if (!this.isPluginEnabledInDb(pluginName, targetScope.db)) {
@@ -542,7 +552,12 @@ export class PluginManager {
         this.pluginHookUnsubscribers.get(pluginName)!.push(unsubscribe);
       },
       registerSystemCollection: (dto) => {
-        return this.app.schema.registerSystemCollection(dto);
+        const p = (this.app.defaultApp ? this.app.defaultApp.ensureInitialized() : Promise.resolve()).then(() =>
+          this.app.schema.registerSystemCollection(dto)
+        );
+        p.catch(() => {});
+        this.pendingInits.push(p);
+        return p;
       },
       registerAdminNav: (item) => {
         this.app.adminUi.registerNavItem(item);
@@ -602,10 +617,29 @@ export class PluginManager {
     // 4. Build Plugin Context
     const context = this.createPluginContext(plugin.name);
 
-    // 5. Execute Declarative Registrations
+    // 5. Queue Declarative Collection & Scope Provisioning (deferred until init()/ensureInitialized() if not yet initialized)
     const scopeToProvision = targetScope || this.app.defaultApp;
-    if (scopeToProvision) {
-      this.provisionPluginForScope(plugin, scopeToProvision);
+    const isNonDefaultTargetScope = Boolean(
+      scopeToProvision &&
+      scopeToProvision !== this.app.defaultApp &&
+      scopeToProvision.app.name !== 'default' &&
+      scopeToProvision.db !== this.app.db
+    );
+    const hasConfigHydration = Boolean(
+      plugin.configSchema?.fields &&
+      plugin.configSchema.fields.length > 0 &&
+      typeof plugin.onConfigUpdate === 'function'
+    );
+    let provisionPromise: Promise<void> | undefined;
+    const runProvision = async () => {
+      if (scopeToProvision) {
+        await this.provisionPluginForScope(plugin, scopeToProvision);
+      }
+    };
+    if (this.initialized && scopeToProvision) {
+      provisionPromise = runProvision();
+      provisionPromise.catch(() => {});
+      this.pendingInits.push(provisionPromise);
     }
 
     if (plugin.routes && Array.isArray(plugin.routes)) {
@@ -624,45 +658,70 @@ export class PluginManager {
       }
     }
 
-    // 6. Execute Lifecycle Hooks
+    // 6. Execute Lifecycle Hooks (synchronously invoke onRegister/register so sync throws propagate,
+    //    and chain async config hydration + init() strictly after provision + onRegister + register resolve)
+    let onRegisterPromise: Promise<void> | undefined;
     if (typeof (plugin as any).onRegister === 'function') {
       const regRes = (plugin as any).onRegister(context);
       if (regRes instanceof Promise) {
-        this.pendingInits.push(
-          regRes.catch((err: any) => {
-            const record = this.plugins.get(plugin.name);
-            if (record) {
-              record.status = 'error';
-              record.error = err;
-            }
-            console.error(`[PluginManager] Error in onRegister hook for "${plugin.name}":`, err);
-          })
-        );
+        onRegisterPromise = regRes.catch((err: any) => {
+          const record = this.plugins.get(plugin.name);
+          if (record) {
+            record.status = 'error';
+            record.error = err;
+          }
+          console.error(`[PluginManager] Error in onRegister hook for "${plugin.name}":`, err);
+        });
+        this.pendingInits.push(onRegisterPromise);
       }
     }
 
+    let registerPromise: Promise<void> | undefined;
     if (typeof plugin.register === 'function' && plugin.register !== (plugin as any).onRegister) {
       const regRes = plugin.register(context);
       if (regRes instanceof Promise) {
-        this.pendingInits.push(
-          regRes.catch((err) => {
-            const record = this.plugins.get(plugin.name);
-            if (record) {
-              record.status = 'error';
-              record.error = err;
-            }
-            console.error(`[PluginManager] Error in register hook for "${plugin.name}":`, err);
-          })
-        );
+        registerPromise = regRes.catch((err) => {
+          const record = this.plugins.get(plugin.name);
+          if (record) {
+            record.status = 'error';
+            record.error = err;
+          }
+          console.error(`[PluginManager] Error in register hook for "${plugin.name}":`, err);
+        });
+        this.pendingInits.push(registerPromise);
       }
     }
 
-    if (typeof plugin.init === 'function') {
-      const initPromise = (async () => {
+    const hydrateDefaultConfigIfNeeded = async () => {
+      if (!hasConfigHydration || isNonDefaultTargetScope) return;
+      try {
+        await this.ensureSettingsLoaded(this.app.db);
+        const effective = this.getEffectiveConfig(plugin.name, this.app.db);
+        await plugin.onConfigUpdate!(effective);
+      } catch {
+        // ignore config hydration errors during mock/test states
+      }
+    };
+
+    const runInit = async (shouldHydrateConfig: boolean) => {
+      if (provisionPromise) {
+        await provisionPromise;
+      } else if (scopeToProvision) {
+        await runProvision();
+      }
+      if (onRegisterPromise) await onRegisterPromise;
+      if (registerPromise) await registerPromise;
+      if (shouldHydrateConfig) {
+        await hydrateDefaultConfigIfNeeded();
+      }
+      if (typeof plugin.init === 'function') {
         try {
+          if (this.app.defaultApp) {
+            await this.app.defaultApp.ensureInitialized();
+          }
           await plugin.init!(context);
           const record = this.plugins.get(plugin.name);
-          if (record) {
+          if (record && record.status !== 'error') {
             record.status = 'initialized';
           }
         } catch (err: any) {
@@ -673,13 +732,31 @@ export class PluginManager {
           }
           console.error(`[PluginManager] Error initializing plugin "${plugin.name}":`, err);
         }
-      })();
-      this.pendingInits.push(initPromise);
-    } else {
-      const record = this.plugins.get(plugin.name);
-      if (record) {
-        record.status = 'initialized';
+      } else {
+        const record = this.plugins.get(plugin.name);
+        if (record && record.status !== 'error') {
+          record.status = 'initialized';
+        }
       }
+    };
+
+    if (this.initialized) {
+      if (typeof plugin.init === 'function') {
+        const initPromise = runInit(false);
+        this.pendingInits.push(initPromise);
+      } else {
+        const record = this.plugins.get(plugin.name);
+        if (record) {
+          record.status = 'initialized';
+        }
+      }
+    } else if (
+      typeof plugin.init === 'function' ||
+      (scopeToProvision && plugin.collections && plugin.collections.length > 0) ||
+      isNonDefaultTargetScope ||
+      hasConfigHydration
+    ) {
+      this.deferredInitTasks.push(() => runInit(true));
     }
 
     // 7. Register Serve Hooks if present
@@ -721,11 +798,12 @@ export class PluginManager {
       status: 'registered',
     });
 
-    // 10. If plugin defines configSchema and onConfigUpdate, hydrate with effective initial settings
-    if (plugin.configSchema?.fields && typeof plugin.onConfigUpdate === 'function') {
+    // 10. If already initialized (settingsCache loaded) and plugin defines configSchema + onConfigUpdate,
+    //     hydrate immediately with effective settings; pre-init registrations hydrate in runInit after DB load.
+    if (this.initialized && hasConfigHydration && !isNonDefaultTargetScope) {
       try {
         const effective = this.getEffectiveConfig(plugin.name);
-        const initialSync = plugin.onConfigUpdate(effective);
+        const initialSync = plugin.onConfigUpdate!(effective);
         if (initialSync instanceof Promise) {
           this.pendingInits.push(initialSync.catch(() => {}));
         }
@@ -740,7 +818,14 @@ export class PluginManager {
    * Invoked automatically by `app.start()` before the server binds and listens.
    */
   public async ensureInitialized(): Promise<void> {
-    if (this.pendingInits.length > 0) {
+    if (this.deferredInitTasks.length > 0) {
+      const deferred = [...this.deferredInitTasks];
+      this.deferredInitTasks = [];
+      for (const task of deferred) {
+        this.pendingInits.push(task());
+      }
+    }
+    while (this.pendingInits.length > 0) {
       const inits = [...this.pendingInits];
       this.pendingInits = [];
       await Promise.all(inits);
@@ -1047,24 +1132,6 @@ export class PluginManager {
       }
     }
 
-    try {
-      this.initSettingsTable(targetDb);
-      if (enabledMap.size === 0 && targetDb && typeof targetDb.allSync === 'function') {
-        const rows = targetDb.allSync<{ pluginName: string; settings: string }>(
-          'SELECT pluginName, settings FROM _plugin_settings'
-        );
-        for (const r of rows) {
-          try {
-            const s = JSON.parse(r.settings);
-            if (s && s._enabled !== undefined) {
-              enabledMap.set(r.pluginName, Boolean(s._enabled));
-              this.updateMemorySettings(targetDb, r.pluginName, s);
-            }
-          } catch {}
-        }
-      }
-    } catch {}
-
     return OFFICIAL_PLUGINS.map((def) => {
       const isEnabledInDb = enabledMap.get(def.name);
       let isInstalled: boolean;
@@ -1129,11 +1196,11 @@ export class PluginManager {
     } else {
       plugin = this.plugins.get(def.name)!.plugin;
       if (targetScope) {
-        this.provisionPluginForScope(plugin, targetScope);
+        await this.provisionPluginForScope(plugin, targetScope);
       }
     }
 
-    this.initSettingsTable(targetDb);
+    await this.ensureSettingsLoaded(targetDb);
     let dbSettings: Record<string, any> = {};
     try {
       const row = await targetDb.get<{ settings: string }>(
@@ -1184,7 +1251,7 @@ export class PluginManager {
     const def = OFFICIAL_PLUGINS.find((p) => p.id === targetId || p.name === targetId);
     const name = def ? def.name : targetId;
 
-    this.initSettingsTable(targetDb);
+    await this.ensureSettingsLoaded(targetDb);
     let dbSettings: Record<string, any> = {};
     try {
       let row = await targetDb.get<{ settings: string }>(
@@ -1219,7 +1286,7 @@ export class PluginManager {
       this.provisionedScopes.delete(`${targetScope.app.name}:${name}`);
     }
 
-    const isEnabledInAnyOtherApp = this.isPluginEnabledInAnyApp(name, targetDb);
+    const isEnabledInAnyOtherApp = await this.isPluginEnabledInAnyApp(name, targetDb);
 
     if (!isEnabledInAnyOtherApp) {
       const record = this.plugins.get(name);
@@ -1249,19 +1316,8 @@ export class PluginManager {
     if (!db || db === this.app.db) {
       return this.app.defaultApp;
     }
-    if (this.app.apps) {
-      if (typeof (this.app.apps as any).findScopeByDb === 'function') {
-        const found = (this.app.apps as any).findScopeByDb(db);
-        if (found) return found;
-      }
-      for (const app of this.app.apps.registry.getAllAppsSync()) {
-        try {
-          const scope = this.app.apps.get(app.name);
-          if (scope && (scope.db === db || (scope.db as any)?.driver === (db as any)?.driver)) {
-            return scope;
-          }
-        } catch {}
-      }
+    if (this.app.apps && typeof (this.app.apps as any).findScopeByDb === 'function') {
+      return (this.app.apps as any).findScopeByDb(db);
     }
     return undefined;
   }
@@ -1273,40 +1329,57 @@ export class PluginManager {
     if (cached !== undefined) {
       return cached;
     }
-    try {
-      this.initSettingsTable(targetDb);
-      if (typeof targetDb.getSync === 'function') {
-        const row = targetDb.getSync<{ settings: string }>(
-          'SELECT settings FROM _plugin_settings WHERE pluginName = ?',
-          pluginName
-        );
-        if (row?.settings) {
-          const settings = JSON.parse(row.settings);
-          this.updateMemorySettings(targetDb, pluginName, settings);
-          if (settings && settings._enabled !== undefined) {
-            return Boolean(settings._enabled);
-          }
-        }
-      }
-      if (targetDb === this.app.db) {
-        return this.plugins.has(pluginName) && !this.runtimeLoadedOfficialPlugins.has(pluginName);
-      }
-      return false;
-    } catch {
-      return targetDb === this.app.db && this.plugins.has(pluginName);
+    if (targetDb === this.app.db) {
+      return this.plugins.has(pluginName) && !this.runtimeLoadedOfficialPlugins.has(pluginName);
     }
+    return false;
   }
 
-  private isPluginEnabledInAnyApp(pluginName: string, excludeDb?: DatabaseService): boolean {
-    if (this.app.db !== excludeDb && this.isPluginEnabledInDb(pluginName, this.app.db)) {
-      return true;
+  private async isPluginEnabledInAnyApp(pluginName: string, excludeDb?: DatabaseService): Promise<boolean> {
+    if (this.app.db !== excludeDb) {
+      await this.ensureSettingsLoaded(this.app.db);
+      if (this.isPluginEnabledInDb(pluginName, this.app.db)) {
+        return true;
+      }
     }
     if (this.app.apps) {
-      for (const app of this.app.apps.registry.getAllAppsSync()) {
+      const checkedDbs = new Set<DatabaseService>();
+      if (excludeDb) checkedDbs.add(excludeDb);
+      if (this.app.db) checkedDbs.add(this.app.db);
+
+      // Scan all apps in shared registry so uncached tenants are not overlooked
+      if (this.app.apps.registry && typeof this.app.apps.registry.getAllApps === 'function') {
         try {
-          const scope = this.app.apps.get(app.name);
-          if (scope && scope.db !== excludeDb && this.isPluginEnabledInDb(pluginName, scope.db)) {
-            return true;
+          const allApps = await this.app.apps.registry.getAllApps();
+          for (const app of allApps) {
+            try {
+              const scope =
+                typeof (this.app.apps as any).getCached === 'function'
+                  ? (this.app.apps as any).getCached(app.name) || (await this.app.apps.get(app.name))
+                  : await this.app.apps.get(app.name);
+              if (scope && scope.db && !checkedDbs.has(scope.db)) {
+                checkedDbs.add(scope.db);
+                await this.ensureSettingsLoaded(scope.db);
+                if (this.isPluginEnabledInDb(pluginName, scope.db)) {
+                  return true;
+                }
+              }
+            } catch {}
+          }
+        } catch {}
+      }
+
+      const scopes = typeof (this.app.apps as any).getCachedScopes === 'function'
+        ? (this.app.apps as any).getCachedScopes()
+        : [];
+      for (const scope of scopes) {
+        try {
+          if (scope && scope.db && !checkedDbs.has(scope.db)) {
+            checkedDbs.add(scope.db);
+            await this.ensureSettingsLoaded(scope.db);
+            if (this.isPluginEnabledInDb(pluginName, scope.db)) {
+              return true;
+            }
           }
         } catch {}
       }
@@ -1369,14 +1442,14 @@ export class PluginManager {
         this.scopedHookUnsubscribers.delete(key);
       }
     }
-    for (const prov of Array.from(this.provisionedScopes)) {
+    for (const prov of Array.from(this.provisionedScopes.keys())) {
       if (prov.startsWith(`${appSlug}:`)) {
         this.provisionedScopes.delete(prov);
       }
     }
   }
 
-  private wireScopedPluginLifecycle(plugin: INodeStackPlugin, scope: AppScope): void {
+  private async wireScopedPluginLifecycle(plugin: INodeStackPlugin, scope: AppScope): Promise<void> {
     if (typeof plugin.register !== 'function' && typeof (plugin as any).onRegister !== 'function') return;
 
     try {
@@ -1388,154 +1461,174 @@ export class PluginManager {
       this.scopedPlugins.set(key, { plugin: scopedPlugin, context: scopedContext });
 
       if (typeof (scopedPlugin as any).onRegister === 'function') {
-        const regRes = (scopedPlugin as any).onRegister(scopedContext);
-        if (regRes instanceof Promise) {
-          this.pendingInits.push(
-            regRes.catch((err: any) => {
-              console.error(`[PluginManager] Scoped onRegister error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
-            })
-          );
+        try {
+          await (scopedPlugin as any).onRegister(scopedContext);
+        } catch (err: any) {
+          console.error(`[PluginManager] Scoped onRegister error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
         }
       }
 
       if (typeof scopedPlugin.register === 'function' && scopedPlugin.register !== (scopedPlugin as any).onRegister) {
-        const regRes = scopedPlugin.register(scopedContext);
-        if (regRes instanceof Promise) {
-          this.pendingInits.push(
-            regRes.catch((err) => {
-              console.error(`[PluginManager] Scoped register error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
-            })
-          );
-        }
-      }
-
-      if (typeof scopedPlugin.init === 'function') {
-        const initRes = scopedPlugin.init(scopedContext);
-        if (initRes instanceof Promise) {
-          this.pendingInits.push(
-            initRes.catch((err) => {
-              console.error(`[PluginManager] Scoped init error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
-            })
-          );
+        try {
+          await scopedPlugin.register(scopedContext);
+        } catch (err) {
+          console.error(`[PluginManager] Scoped register error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
         }
       }
 
       if (scopedPlugin.configSchema?.fields && typeof scopedPlugin.onConfigUpdate === 'function') {
         try {
           const effective = this.getEffectiveConfig(scopedPlugin.name, scope.db);
-          const initialSync = scopedPlugin.onConfigUpdate(effective);
-          if (initialSync instanceof Promise) {
-            this.pendingInits.push(initialSync.catch(() => {}));
-          }
+          await scopedPlugin.onConfigUpdate(effective);
         } catch {}
+      }
+
+      if (typeof scopedPlugin.init === 'function') {
+        try {
+          await scopedPlugin.init(scopedContext);
+        } catch (err) {
+          console.error(`[PluginManager] Scoped init error for "${scopedPlugin.name}" in app "${scope.app.name}":`, err);
+        }
       }
     } catch (err: any) {
       console.error(`[PluginManager] Error wiring scoped lifecycle for "${plugin.name}" in app "${scope.app.name}":`, err);
     }
   }
 
-  public provisionPluginForScope(plugin: INodeStackPlugin, scope: AppScope): void {
+  public async provisionPluginForScope(plugin: INodeStackPlugin, scope: AppScope): Promise<void> {
     if (!plugin || !scope) return;
     const key = `${scope.app.name}:${plugin.name}`;
-    if (this.provisionedScopes.has(key)) {
-      return;
+    const existing = this.provisionedScopes.get(key);
+    if (existing) {
+      return existing;
     }
-    this.provisionedScopes.add(key);
 
-    // 1. Provision declarative collections on scope schema
-    if (plugin.collections && Array.isArray(plugin.collections)) {
-      for (const colDto of plugin.collections) {
-        scope.schema.registerSystemCollection(colDto);
+    const task = (async () => {
+      // 1. Provision declarative collections on scope schema
+      if (plugin.collections && Array.isArray(plugin.collections) && plugin.collections.length > 0) {
+        await scope.ensureInitialized();
+        for (const colDto of plugin.collections) {
+          await scope.schema.registerSystemCollection(colDto);
+        }
       }
-    }
 
-    // 2. For non-default scopes, wire up scoped context, lifecycle, and eventBus hooks
-    const isDefaultScope = scope === this.app.defaultApp || scope.app.name === 'default' || scope.db === this.app.db;
-    if (!isDefaultScope) {
-      this.wireScopedPluginLifecycle(plugin, scope);
+      // 2. For non-default scopes, hydrate settings cache and wire up scoped context, lifecycle, and eventBus hooks
+      const isDefaultScope = scope === this.app.defaultApp || scope.app.name === 'default' || scope.db === this.app.db;
+      if (!isDefaultScope) {
+        await this.ensureSettingsLoaded(scope.db, true);
+        await this.wireScopedPluginLifecycle(plugin, scope);
+      }
+    })().catch((err) => {
+      if (this.provisionedScopes.get(key) === task) {
+        this.provisionedScopes.delete(key);
+      }
+      throw err;
+    });
+
+    this.provisionedScopes.set(key, task);
+    return task;
+  }
+
+  public async ensureSettingsLoaded(db?: DatabaseService, force = false): Promise<void> {
+    const targetDb = db || this.app.db;
+    if (!targetDb || typeof targetDb.all !== 'function') return;
+    const dbKey = this.getDbKey(targetDb);
+    if (!force && this.loadedSettingsDbs.has(dbKey)) return;
+
+    await this.initSettingsTable(targetDb);
+    try {
+      const rows = await targetDb.all<{ pluginName: string; settings: string }>(
+        'SELECT pluginName, settings FROM _plugin_settings'
+      );
+      for (const row of rows || []) {
+        try {
+          const parsed = JSON.parse(row.settings);
+          this.updateMemorySettings(targetDb, row.pluginName, parsed);
+        } catch {}
+      }
+      this.loadedSettingsDbs.add(dbKey);
+    } catch {
+      // Ignore during uninitialized or mock state
     }
   }
 
-  public provisionScope(scope: AppScope): any {
+  public async provisionScope(scope: AppScope, force = false): Promise<void> {
     if (!scope || !scope.db) return;
-    this.initSettingsTable(scope.db);
-
-    // 1. If it's the default app, ensure all plugins registered via app.use() have collections provisioned
-    const isDefaultScope = scope === this.app.defaultApp || scope.app.name === 'default' || scope.db === this.app.db;
-    if (isDefaultScope) {
-      for (const record of this.plugins.values()) {
-        this.provisionPluginForScope(record.plugin, scope);
+    if (!force) {
+      const existing = this.scopeProvisionPromises.get(scope);
+      if (existing) {
+        return existing;
       }
     }
 
-    const processRows = (rowsList: any[]) => {
-      for (const row of rowsList || []) {
-        try {
-          const parsed = JSON.parse(row.settings);
-          this.updateMemorySettings(scope.db, row.pluginName, parsed);
-          if (parsed && parsed._enabled === true) {
-            let plugin = this.plugins.get(row.pluginName)?.plugin;
-            if (!plugin) {
-              const def = OFFICIAL_PLUGINS.find(
-                (p) => p.name === row.pluginName || p.id === row.pluginName
-              );
-              if (def) {
-                this.runtimeLoadedOfficialPlugins.add(def.name);
-                plugin = def.factory();
-                this.use(plugin, scope);
-              }
-            } else {
-              this.provisionPluginForScope(plugin, scope);
-            }
-          }
-        } catch {}
+    const task = this.doProvisionScope(scope).catch((err) => {
+      if (this.scopeProvisionPromises.get(scope) === task) {
+        this.scopeProvisionPromises.delete(scope);
       }
-    };
+      throw err;
+    });
+    this.scopeProvisionPromises.set(scope, task);
+    return task;
+  }
 
-    // 2. Read _plugin_settings from scope.db
+  private async doProvisionScope(scope: AppScope): Promise<void> {
+    await this.initSettingsTable(scope.db);
+
+    // 1. Read _plugin_settings from scope.db FIRST so settingsCache & enabledPluginsCache
+    //    are hydrated before any plugin collections, scoped lifecycle hooks, or onConfigUpdate run.
+    const enabledPluginNames: string[] = [];
     try {
-      const rootDriver = typeof (scope.db as any).getRootDriver === 'function'
-        ? (scope.db as any).getRootDriver()
-        : (scope.db as any).getDriver?.();
-
-      if (rootDriver && typeof (rootDriver as any).prepareSync === 'function') {
-        const rows = (rootDriver as any).prepareSync(
-          'SELECT pluginName, settings FROM _plugin_settings'
-        ).all();
-        return processRows(rows || []);
-      }
-
       if (typeof scope.db.all === 'function') {
-        const rows = scope.db.all<{ pluginName: string; settings: string }>(
+        const rows = await scope.db.all<{ pluginName: string; settings: string }>(
           'SELECT pluginName, settings FROM _plugin_settings'
         );
-        if (rows && typeof (rows as any).then === 'function') {
-          return (rows as any).then(processRows);
+        this.loadedSettingsDbs.add(this.getDbKey(scope.db));
+        for (const row of rows || []) {
+          try {
+            const parsed = JSON.parse(row.settings);
+            this.updateMemorySettings(scope.db, row.pluginName, parsed);
+            if (parsed && parsed._enabled === true) {
+              enabledPluginNames.push(row.pluginName);
+            }
+          } catch {}
         }
-        return processRows(rows as any);
       }
     } catch {
       // Ignore during uninitialized state
     }
-  }
 
-  private loadAutoEnabledPluginsSync(): void {
-    if (this.app.defaultApp) {
-      this.provisionScope(this.app.defaultApp);
-    } else {
-      this.initSettingsTable(this.app.db);
+    // 2. If it's the default app, ensure all plugins registered via app.use() have collections provisioned
+    const isDefaultScope = scope === this.app.defaultApp || scope.app.name === 'default' || scope.db === this.app.db;
+    if (isDefaultScope) {
+      for (const record of this.plugins.values()) {
+        await this.provisionPluginForScope(record.plugin, scope);
+      }
     }
 
-    if (this.app.apps) {
+    // 3. Auto-load & provision any official plugins enabled in scope.db, awaiting full readiness
+    let registeredViaUse = false;
+    for (const pluginName of enabledPluginNames) {
       try {
-        const apps = this.app.apps.registry.getAllAppsSync();
-        for (const app of apps) {
-          if (app.name !== 'default') {
-            const scope = this.app.apps.get(app.name);
-            this.provisionScope(scope);
+        let plugin = this.plugins.get(pluginName)?.plugin;
+        if (!plugin) {
+          const def = OFFICIAL_PLUGINS.find(
+            (p) => p.name === pluginName || p.id === pluginName
+          );
+          if (def) {
+            this.runtimeLoadedOfficialPlugins.add(def.name);
+            plugin = def.factory();
+            this.use(plugin, scope);
+            registeredViaUse = true;
+            await this.provisionPluginForScope(plugin, scope);
           }
+        } else {
+          await this.provisionPluginForScope(plugin, scope);
         }
       } catch {}
+    }
+
+    if (registeredViaUse && this.initialized) {
+      await this.ensureInitialized();
     }
   }
 
@@ -1546,16 +1639,16 @@ export class PluginManager {
     if (this.app.defaultApp) {
       await this.provisionScope(this.app.defaultApp);
     } else {
-      this.initSettingsTable(this.app.db);
+      await this.initSettingsTable(this.app.db);
     }
 
     if (this.app.apps) {
       try {
-        const apps = this.app.apps.registry.getAllAppsSync();
+        const apps = await this.app.apps.registry.getAllApps();
         for (const app of apps) {
           if (app.name !== 'default') {
-            const scope = this.app.apps.get(app.name);
-            await this.provisionScope(scope);
+            // AppManager.get() triggers onScopeInit -> coalesced provisionScope(scope) once
+            await this.app.apps.get(app.name);
           }
         }
       } catch {}
@@ -1565,7 +1658,7 @@ export class PluginManager {
   /**
    * Initialize settings table for plugins if not already present
    */
-  private initSettingsTable(db?: DatabaseService): void {
+  private async initSettingsTable(db?: DatabaseService): Promise<void> {
     const targetDb = db || this.app.db;
     try {
       if (targetDb && typeof targetDb.run === 'function') {
@@ -1573,7 +1666,7 @@ export class PluginManager {
         const ddl = targetDb.dialect
           ? targetDb.dialect.createTableIfNotExists('_plugin_settings', `pluginName VARCHAR(255) PRIMARY KEY, settings ${textType} NOT NULL, updatedAt VARCHAR(50) NOT NULL`)
           : `CREATE TABLE IF NOT EXISTS _plugin_settings (pluginName VARCHAR(255) PRIMARY KEY, settings ${textType} NOT NULL, updatedAt VARCHAR(50) NOT NULL)`;
-        void targetDb.run(ddl).catch(() => {});
+        await targetDb.run(ddl);
       }
     } catch {
       // Ignore during mock or container tests
@@ -1593,6 +1686,7 @@ export class PluginManager {
         { preHandler: this.app.authMiddleware.requireAdmin() },
         async (req: FastifyRequest, reply: FastifyReply) => {
           const targetDb = (req as any).appScope?.db || this.app.db;
+          await this.ensureSettingsLoaded(targetDb);
           return reply.send({
             plugins: this.getOfficialCatalog(targetDb),
           });
@@ -1651,6 +1745,7 @@ export class PluginManager {
           const { name } = req.params as { name: string };
           const targetDb = (req as any).appScope?.db || this.app.db;
           try {
+            await this.ensureSettingsLoaded(targetDb);
             const config = this.getPluginConfig(name, targetDb);
             return reply.send(config);
           } catch (err: any) {
@@ -1719,29 +1814,12 @@ export class PluginManager {
       return {};
     }
 
-    this.initSettingsTable(targetDb);
     const dbKey = this.getDbKey(targetDb);
     let dbSettings: Record<string, any> = this.settingsCache.get(`${dbKey}:${name}`) || {};
 
     if (Object.keys(dbSettings).length === 0 && (name === 'webhooks' || name === 'chat-notifications')) {
       const altName = name === 'webhooks' ? 'chat-notifications' : 'webhooks';
       dbSettings = this.settingsCache.get(`${dbKey}:${altName}`) || {};
-    }
-
-    if (Object.keys(dbSettings).length === 0) {
-      try {
-        let row = typeof targetDb.getSync === 'function'
-          ? targetDb.getSync<{ settings: string }>('SELECT settings FROM _plugin_settings WHERE pluginName = ?', name)
-          : undefined;
-        if (!row && (name === 'webhooks' || name === 'chat-notifications') && typeof targetDb.getSync === 'function') {
-          const altName = name === 'webhooks' ? 'chat-notifications' : 'webhooks';
-          row = targetDb.getSync<{ settings: string }>('SELECT settings FROM _plugin_settings WHERE pluginName = ?', altName);
-        }
-        if (row?.settings) {
-          dbSettings = JSON.parse(row.settings);
-          this.updateMemorySettings(targetDb, name, dbSettings);
-        }
-      } catch {}
     }
 
     const effective: Record<string, any> = {};
@@ -1824,29 +1902,12 @@ export class PluginManager {
       };
     }
 
-    this.initSettingsTable(targetDb);
     const dbKey = this.getDbKey(targetDb);
     let dbSettings: Record<string, any> = this.settingsCache.get(`${dbKey}:${name}`) || {};
 
     if (Object.keys(dbSettings).length === 0 && (name === 'webhooks' || name === 'chat-notifications')) {
       const altName = name === 'webhooks' ? 'chat-notifications' : 'webhooks';
       dbSettings = this.settingsCache.get(`${dbKey}:${altName}`) || {};
-    }
-
-    if (Object.keys(dbSettings).length === 0) {
-      try {
-        let row = typeof targetDb.getSync === 'function'
-          ? targetDb.getSync<{ settings: string }>('SELECT settings FROM _plugin_settings WHERE pluginName = ?', name)
-          : undefined;
-        if (!row && (name === 'webhooks' || name === 'chat-notifications') && typeof targetDb.getSync === 'function') {
-          const altName = name === 'webhooks' ? 'chat-notifications' : 'webhooks';
-          row = targetDb.getSync<{ settings: string }>('SELECT settings FROM _plugin_settings WHERE pluginName = ?', altName);
-        }
-        if (row?.settings) {
-          dbSettings = JSON.parse(row.settings);
-          this.updateMemorySettings(targetDb, name, dbSettings);
-        }
-      } catch {}
     }
 
     const fields: ResolvedPluginConfigField[] = plugin.configSchema.fields.map((field) => {
@@ -1953,28 +2014,32 @@ export class PluginManager {
       throw new NotFoundError(`Plugin "${name}" is not registered`);
     }
 
+    await this.ensureSettingsLoaded(targetDb);
     const currentConfig = this.getPluginConfig(name, targetDb);
     if (!currentConfig.hasConfig) {
       throw new AppError(`Plugin "${name}" does not define a configuration schema`, 400);
     }
 
-    this.initSettingsTable(targetDb);
     const dbKey = this.getDbKey(targetDb);
-    let dbSettings: Record<string, any> = this.settingsCache.get(`${dbKey}:${name}`) || {};
+    let dbSettings: Record<string, any> = { ...(this.settingsCache.get(`${dbKey}:${name}`) || {}) };
 
     if (Object.keys(dbSettings).length === 0 && (name === 'webhooks' || name === 'chat-notifications')) {
       const altName = name === 'webhooks' ? 'chat-notifications' : 'webhooks';
-      dbSettings = this.settingsCache.get(`${dbKey}:${altName}`) || {};
+      dbSettings = { ...(this.settingsCache.get(`${dbKey}:${altName}`) || {}) };
     }
 
     if (Object.keys(dbSettings).length === 0) {
       try {
-        let row = typeof targetDb.getSync === 'function'
-          ? targetDb.getSync<{ settings: string }>('SELECT settings FROM _plugin_settings WHERE pluginName = ?', name)
-          : undefined;
-        if (!row && (name === 'webhooks' || name === 'chat-notifications') && typeof targetDb.getSync === 'function') {
+        let row = await targetDb.get<{ settings: string }>(
+          'SELECT settings FROM _plugin_settings WHERE pluginName = ?',
+          name
+        );
+        if (!row && (name === 'webhooks' || name === 'chat-notifications')) {
           const altName = name === 'webhooks' ? 'chat-notifications' : 'webhooks';
-          row = targetDb.getSync<{ settings: string }>('SELECT settings FROM _plugin_settings WHERE pluginName = ?', altName);
+          row = await targetDb.get<{ settings: string }>(
+            'SELECT settings FROM _plugin_settings WHERE pluginName = ?',
+            altName
+          );
         }
         if (row?.settings) {
           dbSettings = JSON.parse(row.settings);
@@ -2075,7 +2140,7 @@ export class PluginManager {
       const key = this.getScopedHookKey(targetScope.app.name, name);
       let scopedEntry = this.scopedPlugins.get(key);
       if (!scopedEntry && this.isPluginEnabledInDb(name, targetDb)) {
-        this.provisionPluginForScope(record.plugin, targetScope);
+        await this.provisionPluginForScope(record.plugin, targetScope);
         scopedEntry = this.scopedPlugins.get(key);
       }
       if (scopedEntry && typeof scopedEntry.plugin.onConfigUpdate === 'function') {
@@ -2111,6 +2176,7 @@ export class PluginManager {
     }
     this.plugins.clear();
     this.pendingInits = [];
+    this.deferredInitTasks = [];
     this.registeredFunctions.clear();
   }
 }

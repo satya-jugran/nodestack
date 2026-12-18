@@ -11,11 +11,8 @@ import { ViewQueryValidator } from './ViewQueryValidator';
 import { ViewSchemaDiff, ViewSchemaInferrer } from './ViewSchemaInferrer';
 
 export interface CollectionPolicyLifecycleHooks {
-  onCollectionDeletedSync?: (name: string) => void;
   onCollectionDeleted?: (name: string) => Promise<void>;
-  onCollectionRenamedSync?: (oldName: string, newName: string) => void;
   onCollectionRenamed?: (oldName: string, newName: string) => Promise<void>;
-  onCollectionRlsChangedSync?: (name: string, rlsEnabled: boolean) => void;
   onCollectionRlsChanged?: (name: string, rlsEnabled: boolean) => Promise<void>;
 }
 
@@ -66,72 +63,26 @@ export class SchemaService {
     return run;
   }
 
-  private hasSyncDriver(): boolean {
-    if (this.isAsyncDriver()) return false;
-    const activeDriver = typeof (this.db as any).getDriver === 'function'
-      ? (this.db as any).getDriver()
-      : (this.db as any).getRootDriver?.();
-    return Boolean(activeDriver && typeof (activeDriver as any).prepareSync === 'function');
-  }
-
-  private shouldSerializeAsync(forceAsync = false): boolean {
-    if (forceAsync || this.isAsyncDriver() || !this.hasSyncDriver()) {
-      return true;
-    }
-    return this.pendingSerializedOps > 0 && !this.serializedStorage.getStore();
-  }
-
   public setFtsService(ftsService: FtsService): void {
     this.ftsService = ftsService;
   }
 
-  public getAllCollections(): CollectionModel[];
-  public getAllCollections(): Promise<CollectionModel[]>;
-  public getAllCollections(): any {
-    const activeDriver = typeof (this.db as any).getDriver === 'function'
-      ? (this.db as any).getDriver()
-      : (this.db as any).getRootDriver?.();
-    if (activeDriver && typeof (activeDriver as any).prepareSync === 'function') {
-      const rows = (activeDriver as any).prepareSync('SELECT * FROM _collections ORDER BY name ASC').all();
-      return (rows || []).map((x: any) => this.mapRowToCollection(x));
-    }
-    const rows = this.db.all<any>('SELECT * FROM _collections ORDER BY name ASC');
-    return Promise.resolve(rows).then((r: any[]) => (r || []).map((x: any) => this.mapRowToCollection(x)));
+  public async getAllCollections(): Promise<CollectionModel[]> {
+    const rows = await this.db.all<any>('SELECT * FROM _collections ORDER BY name ASC');
+    return (rows || []).map((x: any) => this.mapRowToCollection(x));
   }
 
-  public getCollection(nameOrId: string): CollectionModel | undefined;
-  public getCollection(nameOrId: string): Promise<CollectionModel | undefined>;
-  public getCollection(nameOrId: string): any {
-    const activeDriver = typeof (this.db as any).getDriver === 'function'
-      ? (this.db as any).getDriver()
-      : (this.db as any).getRootDriver?.();
-    if (activeDriver && typeof (activeDriver as any).prepareSync === 'function') {
-      const row = (activeDriver as any).prepareSync(
-        'SELECT * FROM _collections WHERE id = ? OR name = ?'
-      ).get(nameOrId, nameOrId);
-      if (!row) return undefined;
-      return this.mapRowToCollection(row);
-    }
-    const row = this.db.get<any>(
+  public async getCollection(nameOrId: string): Promise<CollectionModel | undefined> {
+    const row = await this.db.get<any>(
       'SELECT * FROM _collections WHERE id = ? OR name = ?',
       nameOrId,
       nameOrId
     );
-    return Promise.resolve(row).then((r: any) => (!r ? undefined : this.mapRowToCollection(r)));
+    return row ? this.mapRowToCollection(row) : undefined;
   }
 
-  public getCollectionOrThrow(nameOrId: string): CollectionModel;
-  public getCollectionOrThrow(nameOrId: string): Promise<CollectionModel>;
-  public getCollectionOrThrow(nameOrId: string): any {
-    const col = this.getCollection(nameOrId);
-    if (col && typeof (col as any).then === 'function') {
-      return (col as any).then((c: CollectionModel | undefined) => {
-        if (!c) {
-          throw new NotFoundError(`Collection '${nameOrId}' not found`);
-        }
-        return c;
-      });
-    }
+  public async getCollectionOrThrow(nameOrId: string): Promise<CollectionModel> {
+    const col = await this.getCollection(nameOrId);
     if (!col) {
       throw new NotFoundError(`Collection '${nameOrId}' not found`);
     }
@@ -165,9 +116,7 @@ export class SchemaService {
     return this.validateCollectionName(normalizedName, false);
   }
 
-  public createCollection(dto: CreateCollectionDto): CollectionModel;
-  public createCollection(dto: CreateCollectionDto): Promise<CollectionModel>;
-  public createCollection(dto: CreateCollectionDto): any {
+  public async createCollection(dto: CreateCollectionDto): Promise<CollectionModel> {
     const prepareCreateParams = () => {
       const isSystem = Boolean(dto.system);
       const cleanName = this.validateCollectionName(dto.name, isSystem);
@@ -231,7 +180,7 @@ export class SchemaService {
       };
     };
 
-    const runCreateSync = (): CollectionModel => {
+    return this.runSerialized(async (): Promise<CollectionModel> => {
       const {
         isSystem,
         cleanName,
@@ -245,80 +194,7 @@ export class SchemaService {
         effectiveRlsEnabled,
       } = prepareCreateParams();
 
-      let validatedViewQuery: string | undefined;
-      if (type === 'view') {
-        const authCols = this.getAuthCollectionNames(this.getAllCollections());
-        validatedViewQuery = this.validateViewQueriesForOptions(options, this.db.dialect?.name, cleanName, authCols);
-      }
-
-      const existing = this.getCollection(cleanName);
-      if (existing) {
-        throw new ConflictError(`Collection with name '${cleanName}' already exists`);
-      }
-
-      return this.db.transactionSync(() => {
-        let finalSchema = schema;
-        if (type === 'view' && validatedViewQuery) {
-          const existingCols = this.getAllCollections();
-          this.recreateSqlViewSync(cleanName, cleanName, validatedViewQuery);
-          finalSchema = ViewSchemaInferrer.infer({
-            db: this.db,
-            viewName: cleanName,
-            selectSql: validatedViewQuery,
-            existingCollections: existingCols,
-            overrides: dto.schema,
-          }) as SchemaField[];
-        } else {
-          // 1. Create SQL table
-          this.createSqlTable(cleanName, schema);
-        }
-
-        // 2. Insert into _collections
-        this.db.prepareSync(`
-          INSERT INTO _collections (
-            id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          id,
-          cleanName,
-          displayName,
-          type,
-          isSystem ? 1 : 0,
-          JSON.stringify(finalSchema),
-          JSON.stringify(indexes),
-          effectiveRlsEnabled ? 1 : 0,
-          JSON.stringify(options),
-          now,
-          now
-        );
-
-        const created = this.getCollectionOrThrow(id);
-        if (this.ftsService && type !== 'view') {
-          this.ftsService.syncCollection(created);
-        }
-        return created;
-      });
-    };
-
-    const runCreateAsync = async (): Promise<CollectionModel> => {
-      if (this.hasSyncDriver()) {
-        return runCreateSync();
-      }
-
-      const {
-        isSystem,
-        cleanName,
-        displayName,
-        id,
-        now,
-        type,
-        indexes,
-        options,
-        schema,
-        effectiveRlsEnabled,
-      } = prepareCreateParams();
-
-      const existing = await Promise.resolve(this.getCollection(cleanName));
+      const existing = await this.getCollection(cleanName);
       if (existing) {
         throw new ConflictError(`Collection with name '${cleanName}' already exists`);
       }
@@ -367,121 +243,73 @@ export class SchemaService {
         }
         return created;
       });
-    };
-
-    if (this.shouldSerializeAsync()) {
-      return this.runSerialized(runCreateAsync);
-    }
-
-    return runCreateSync();
+    });
   }
 
-  public registerSystemCollection(dto: CreateCollectionDto): CollectionModel;
-  public registerSystemCollection(dto: CreateCollectionDto): Promise<CollectionModel>;
-  public registerSystemCollection(dto: CreateCollectionDto): any {
-    const runRegister = (): CollectionModel | Promise<CollectionModel> => {
+  public async registerSystemCollection(dto: CreateCollectionDto): Promise<CollectionModel> {
+    return this.runSerialized(async (): Promise<CollectionModel> => {
       const cleanName = this.validateCollectionName(dto.name, true);
+      const existing = await this.getCollection(cleanName);
 
-      const processExisting = (existing: CollectionModel | undefined) => {
-        if (existing) {
-          if (!existing.system) {
-            throw new ConflictError(
-              `Cannot register system collection '${cleanName}': a non-system collection with this name already exists.`
-            );
-          }
-
-          const declaredFields = dto.schema || [];
-          const currentSchema = existing.schema || [];
-          const currentNames = new Set(currentSchema.map((f: any) => f.name.toLowerCase()));
-          const fieldsToAdd: SchemaField[] = [];
-
-          for (const field of declaredFields) {
-            if (!currentNames.has(field.name.toLowerCase())) {
-              fieldsToAdd.push({
-                ...field,
-                id: field.id || generateId('fld'),
-              });
-            }
-          }
-
-          if (fieldsToAdd.length > 0) {
-            const mergedSchema = [...currentSchema, ...fieldsToAdd];
-            return this.updateCollection(existing.id, {
-              schema: mergedSchema,
-            });
-          }
-
-          return existing;
+      if (existing) {
+        if (!existing.system) {
+          throw new ConflictError(
+            `Cannot register system collection '${cleanName}': a non-system collection with this name already exists.`
+          );
         }
 
-        return this.createCollection({
-          rlsEnabled: false,
-          ...dto,
-          name: cleanName,
-          system: true,
-        });
-      };
+        const declaredFields = dto.schema || [];
+        const currentSchema = existing.schema || [];
+        const currentNames = new Set(currentSchema.map((f: any) => f.name.toLowerCase()));
+        const fieldsToAdd: SchemaField[] = [];
 
-      const existingRes = this.getCollection(cleanName);
-      if (existingRes && typeof (existingRes as any).then === 'function') {
-        return (existingRes as any).then(processExisting);
+        for (const field of declaredFields) {
+          if (!currentNames.has(field.name.toLowerCase())) {
+            fieldsToAdd.push({
+              ...field,
+              id: field.id || generateId('fld'),
+            });
+          }
+        }
+
+        if (fieldsToAdd.length > 0) {
+          const mergedSchema = [...currentSchema, ...fieldsToAdd];
+          return await this.updateCollection(existing.id, {
+            schema: mergedSchema,
+          });
+        }
+
+        return existing;
       }
-      return processExisting(existingRes);
-    };
 
-    if (this.shouldSerializeAsync()) {
-      return this.runSerialized(runRegister);
-    }
-
-    return runRegister();
+      return await this.createCollection({
+        rlsEnabled: false,
+        ...dto,
+        name: cleanName,
+        system: true,
+      });
+    });
   }
 
-  public findDependentViews(nameOrId: string): CollectionModel[];
-  public findDependentViews(nameOrId: string): Promise<CollectionModel[]>;
-  public findDependentViews(nameOrId: string): any {
-    const colRes = this.getCollectionOrThrow(nameOrId);
-    if (this.isAsyncDriver() || (colRes && typeof (colRes as any).then === 'function')) {
-      return (async () => {
-        const col = colRes && typeof (colRes as any).then === 'function' ? await colRes : colRes;
-        const allCols = await this.getAllCollections();
-        return this.computeDependentViews(allCols, col.name);
-      })();
-    }
-    const col = colRes as CollectionModel;
-    const allCols = this.getAllCollections();
+  public async findDependentViews(nameOrId: string): Promise<CollectionModel[]> {
+    const col = await this.getCollectionOrThrow(nameOrId);
+    const allCols = await this.getAllCollections();
     return this.computeDependentViews(allCols, col.name);
   }
 
-  public assertNoViewDependents(
+  public async assertNoViewDependents(
     nameOrId: string,
     operation: 'delete' | 'rename' | 'modify',
     options?: { force?: boolean; cascade?: boolean }
-  ): void | Promise<void> {
+  ): Promise<void> {
     const force = this.resolveStrictBooleanFlag('force', options?.force);
     const cascade = this.resolveStrictBooleanFlag('cascade', options?.cascade);
     this.validateForceAndCascade(force, cascade);
-    const colRes = this.getCollectionOrThrow(nameOrId);
-    if (this.isAsyncDriver() || (colRes && typeof (colRes as any).then === 'function')) {
-      return (async () => {
-        const col = colRes && typeof (colRes as any).then === 'function' ? await colRes : colRes;
-        if (force && !(operation === 'delete' && !cascade && this.db.dialect?.name === 'postgres')) {
-          return;
-        }
-        const allCols = await this.getAllCollections();
-        const dependents = this.computeDependentViews(allCols, col.name);
-        if (dependents.length > 0) {
-          if (!force) {
-            throw this.buildViewDependencyConflict(col.name, operation, dependents);
-          }
-          throw this.buildPostgresCascadeRequiredConflict(col.name, 'delete', dependents);
-        }
-      })();
-    }
-    const col = colRes as CollectionModel;
+    const col = await this.getCollectionOrThrow(nameOrId);
     if (force && !(operation === 'delete' && !cascade && this.db.dialect?.name === 'postgres')) {
       return;
     }
-    const allCols = this.getAllCollections();
+    const allCols = await this.getAllCollections();
     const dependents = this.computeDependentViews(allCols, col.name);
     if (dependents.length > 0) {
       if (!force) {
@@ -491,145 +319,12 @@ export class SchemaService {
     }
   }
 
-  public updateCollection(
+  public async updateCollection(
     nameOrId: string,
     dto: UpdateCollectionDto,
     options?: { force?: boolean; cascade?: boolean }
-  ): CollectionModel;
-  public updateCollection(
-    nameOrId: string,
-    dto: UpdateCollectionDto,
-    options?: { force?: boolean; cascade?: boolean }
-  ): Promise<CollectionModel>;
-  public updateCollection(
-    nameOrId: string,
-    dto: UpdateCollectionDto,
-    options?: { force?: boolean; cascade?: boolean }
-  ): any {
-    const runUpdateSync = (): CollectionModel => {
-      const force = this.resolveStrictBooleanFlag('force', options?.force, dto.force);
-      const cascade = this.resolveStrictBooleanFlag('cascade', options?.cascade, dto.cascade);
-      this.validateForceAndCascade(force, cascade);
-
-      const current = this.getCollectionOrThrow(nameOrId) as CollectionModel;
-      let targetName = current.name;
-      const now = new Date().toISOString();
-
-      return this.db.transactionSync(() => {
-        const cleanNewName = this.resolveRenameTargetName(current, dto.name);
-        if (cleanNewName) {
-          const existing = this.getCollection(cleanNewName);
-          if (existing && existing.id !== current.id) {
-            throw new ConflictError(`Collection '${cleanNewName}' already exists`);
-          }
-          targetName = cleanNewName;
-        }
-
-        const initialAllCols = this.getAllCollections();
-        const {
-          isRename,
-          dependents,
-          shouldRefreshDependents,
-          refreshableDependents,
-          deleteIncompatible,
-        } = this.resolveUpdateDependencyPlan(current, dto, cleanNewName, initialAllCols, force, cascade);
-
-        const rlsEnabled = dto.rlsEnabled !== undefined ? Boolean(dto.rlsEnabled) : current.rlsEnabled;
-        const optionsVal = dto.options !== undefined ? dto.options : current.options;
-        const indexes = dto.indexes !== undefined ? dto.indexes : current.indexes;
-
-        if (current.type === 'view' && Array.isArray(indexes) && indexes.length > 0) {
-          throw new AppError('View collections cannot define physical indexes', 400);
-        }
-
-        if (shouldRefreshDependents && refreshableDependents.length > 0) {
-          for (const dep of [...refreshableDependents].reverse()) {
-            this.db.execSync(this.db.dialect.dropViewIfExists(dep.name));
-          }
-        }
-
-        let newSchema = dto.schema !== undefined ? dto.schema : current.schema;
-        if (current.type === 'view') {
-          const allCols = this.getAllCollections();
-          const authCols = this.getAuthCollectionNames(allCols);
-          const validatedViewQuery = this.validateViewQueriesForOptions(optionsVal, this.db.dialect?.name, targetName, authCols);
-          this.recreateSqlViewSync(current.name, targetName, validatedViewQuery);
-          newSchema = ViewSchemaInferrer.infer({
-            db: this.db,
-            viewName: targetName,
-            selectSql: validatedViewQuery,
-            existingCollections: allCols.filter((c: CollectionModel) => c.id !== current.id),
-            overrides: dto.schema !== undefined ? dto.schema : current.schema,
-            ignoreMissingOverrides: dto.schema === undefined,
-          }) as SchemaField[];
-        } else {
-          if (cleanNewName && cleanNewName !== current.name) {
-            if (this.ftsService) {
-              this.ftsService.dropCollectionFts(current.name);
-            }
-            this.db.execSync(this.db.dialect.renameTableSql(current.name, cleanNewName));
-          }
-
-          if (dto.schema) {
-            this.validateSchemaFields(dto.schema);
-            this.syncTableColumns(targetName, current.schema, newSchema);
-          }
-        }
-
-        const nextDisplayName =
-          dto.displayName !== undefined
-            ? (String(dto.displayName || '').trim() || targetName)
-            : (current.displayName === current.name && targetName !== current.name
-                ? targetName
-                : current.displayName);
-
-        this.db.prepareSync(`
-          UPDATE _collections SET
-            name = ?,
-            displayName = ?,
-            schema = ?,
-            indexes = ?,
-            rlsEnabled = ?,
-            options = ?,
-            updated = ?
-          WHERE id = ?
-        `).run(
-          targetName,
-          nextDisplayName,
-          JSON.stringify(newSchema),
-          JSON.stringify(indexes),
-          rlsEnabled ? 1 : 0,
-          JSON.stringify(optionsVal),
-          now,
-          current.id
-        );
-
-        if (targetName !== current.name) {
-          this.policyHooks?.onCollectionRenamedSync?.(current.name, targetName);
-        }
-        if (Boolean(rlsEnabled) !== Boolean(current.rlsEnabled)) {
-          this.policyHooks?.onCollectionRlsChangedSync?.(targetName, Boolean(rlsEnabled));
-        }
-
-        const updated = this.getCollectionOrThrow(current.id);
-        if (this.ftsService && updated.type !== 'view') {
-          this.ftsService.syncCollection(updated);
-        }
-
-        if (shouldRefreshDependents && refreshableDependents.length > 0) {
-          this.replayDependentViewsSync(refreshableDependents, current.name, targetName, isRename, now, {
-            deleteIncompatible,
-          });
-        }
-
-        return updated;
-      });
-    };
-
+  ): Promise<CollectionModel> {
     const runUpdateAsync = async (): Promise<CollectionModel> => {
-      if (this.hasSyncDriver()) {
-        return runUpdateSync();
-      }
 
       const force = this.resolveStrictBooleanFlag('force', options?.force, dto.force);
       const cascade = this.resolveStrictBooleanFlag('cascade', options?.cascade, dto.cascade);
@@ -775,69 +470,37 @@ export class SchemaService {
       });
     };
 
-    if (this.shouldSerializeAsync()) {
-      return this.runSerialized(runUpdateAsync);
-    }
-
-    return runUpdateSync();
+    return this.runSerialized(runUpdateAsync);
   }
 
-  public deleteCollection(
-    nameOrId: string,
-    options: {
-      force?: boolean;
-      cascade?: boolean;
-      beforeDrop: (col: CollectionModel, dependents: CollectionModel[]) => Promise<void> | void;
-    }
-  ): Promise<void>;
-  public deleteCollection(
-    nameOrId: string,
-    options?: { force?: boolean; cascade?: boolean }
-  ): void;
-  public deleteCollection(
-    nameOrId: string,
-    options?: { force?: boolean; cascade?: boolean }
-  ): Promise<void>;
-  public deleteCollection(
+  public async deleteCollection(
     nameOrId: string,
     options?: {
       force?: boolean;
       cascade?: boolean;
       beforeDrop?: (col: CollectionModel, dependents: CollectionModel[]) => Promise<void> | void;
     }
-  ): any {
-    const dropSchemaSync = (
-      current: CollectionModel,
-      dependents: CollectionModel[],
-      force: boolean,
-      cascade: boolean
-    ): void => {
-      this.db.transactionSync(() => {
-        if (dependents.length > 0 && force && cascade) {
-          for (const dep of [...dependents].reverse()) {
-            this.db.execSync(this.db.dialect.dropViewIfExists(dep.name));
-            this.db.prepareSync('DELETE FROM _collections WHERE id = ?').run(dep.id);
-            this.policyHooks?.onCollectionDeletedSync?.(dep.name);
-          }
-        }
-        if (this.ftsService && current.type !== 'view') {
-          this.ftsService.dropCollectionFts(current.name);
-        }
-        const dropSql = current.type === 'view'
-          ? this.db.dialect.dropViewIfExists(current.name)
-          : this.db.dialect.dropTableIfExists(current.name);
-        this.db.execSync(dropSql);
-        this.db.prepareSync('DELETE FROM _collections WHERE id = ?').run(current.id);
-        this.policyHooks?.onCollectionDeletedSync?.(current.name);
-      });
-    };
+  ): Promise<void> {
+    return this.runSerialized(async (): Promise<void> => {
+      if (nameOrId.startsWith('_')) {
+        throw new AppError('Cannot delete system collection', 400);
+      }
+      const force = this.resolveStrictBooleanFlag('force', options?.force);
+      const cascade = this.resolveStrictBooleanFlag('cascade', options?.cascade);
+      this.validateForceAndCascade(force, cascade);
 
-    const dropSchemaAsync = async (
-      current: CollectionModel,
-      dependents: CollectionModel[],
-      force: boolean,
-      cascade: boolean
-    ): Promise<void> => {
+      const current = await this.getCollectionOrThrow(nameOrId);
+      if (current.system) {
+        throw new AppError('Cannot delete system collection', 400);
+      }
+      const allCols = await this.getAllCollections();
+      const dependents = this.computeDependentViews(allCols, current.name);
+      this.assertDeletableDependents(current, dependents, force, cascade);
+
+      if (options?.beforeDrop) {
+        await options.beforeDrop(current, dependents);
+      }
+
       await this.db.transaction(async () => {
         if (dependents.length > 0 && force && cascade) {
           for (const dep of [...dependents].reverse()) {
@@ -863,58 +526,7 @@ export class SchemaService {
         await this.db.prepare('DELETE FROM _collections WHERE id = ?').run(current.id);
         await this.policyHooks?.onCollectionDeleted?.(current.name);
       });
-    };
-
-    const runDeleteSync = (): void => {
-      if (nameOrId.startsWith('_')) {
-        throw new AppError('Cannot delete system collection', 400);
-      }
-      const force = this.resolveStrictBooleanFlag('force', options?.force);
-      const cascade = this.resolveStrictBooleanFlag('cascade', options?.cascade);
-      this.validateForceAndCascade(force, cascade);
-
-      const current = this.getCollectionOrThrow(nameOrId) as CollectionModel;
-      if (current.system) {
-        throw new AppError('Cannot delete system collection', 400);
-      }
-      const allCols = this.getAllCollections();
-      const dependents = this.computeDependentViews(allCols, current.name);
-      this.assertDeletableDependents(current, dependents, force, cascade);
-      dropSchemaSync(current, dependents, force, cascade);
-    };
-
-    const runDeleteAsync = async (): Promise<void> => {
-      if (nameOrId.startsWith('_')) {
-        throw new AppError('Cannot delete system collection', 400);
-      }
-      const force = this.resolveStrictBooleanFlag('force', options?.force);
-      const cascade = this.resolveStrictBooleanFlag('cascade', options?.cascade);
-      this.validateForceAndCascade(force, cascade);
-
-      const current = await Promise.resolve(this.getCollectionOrThrow(nameOrId));
-      if (current.system) {
-        throw new AppError('Cannot delete system collection', 400);
-      }
-      const allCols = await Promise.resolve(this.getAllCollections());
-      const dependents = this.computeDependentViews(allCols, current.name);
-      this.assertDeletableDependents(current, dependents, force, cascade);
-
-      if (options?.beforeDrop) {
-        await options.beforeDrop(current, dependents);
-      }
-
-      if (this.hasSyncDriver()) {
-        dropSchemaSync(current, dependents, force, cascade);
-      } else {
-        await dropSchemaAsync(current, dependents, force, cascade);
-      }
-    };
-
-    if (this.shouldSerializeAsync(Boolean(options?.beforeDrop))) {
-      return this.runSerialized(runDeleteAsync);
-    }
-
-    return runDeleteSync();
+    });
   }
 
   public async previewViewQuery(params: {
@@ -940,9 +552,7 @@ export class SchemaService {
       const cleanViewName = params.name ? params.name.trim().toLowerCase() : undefined;
       const rawQuery = params.viewQueries?.[targetDialect] || '';
 
-      const existingColsForAuth = !this.isAsyncDriver()
-        ? this.getAllCollections()
-        : await this.getAllCollections();
+      const existingColsForAuth = await this.getAllCollections();
       const authCols = this.getAuthCollectionNames(existingColsForAuth);
 
       let validatedSql: string;
@@ -994,59 +604,6 @@ export class SchemaService {
         schemaDiff?: ViewSchemaDiff;
         ruleWarnings?: string[];
       };
-
-      if (!this.isAsyncDriver()) {
-        try {
-          this.db.transactionSync(() => {
-            let result: PreviewResult;
-            try {
-              const existingCols = this.getAllCollections();
-              this.recreateSqlViewSync(tempViewName, tempViewName, validatedSql);
-              const inferred = ViewSchemaInferrer.infer({
-                db: this.db,
-                viewName: tempViewName,
-                selectSql: validatedSql,
-                existingCollections: existingCols,
-              }) as SchemaField[];
-              const rows = this.db.prepareSync(previewSelect).all<Record<string, any>>() || [];
-              result = {
-                valid: true,
-                activeDialect,
-                schema: inferred,
-                rows,
-                ...buildDiffAndWarnings(existingCols, inferred),
-              };
-            } catch (err: any) {
-              result = {
-                valid: false,
-                activeDialect,
-                error: err?.message || 'Failed to execute view query',
-                schema: [],
-                rows: [],
-              };
-            }
-            throw new PreviewRollbackSignal(result);
-          });
-        } catch (err: any) {
-          if (err instanceof PreviewRollbackSignal) {
-            return err.result;
-          }
-          return {
-            valid: false,
-            activeDialect,
-            error: err?.message || 'Failed to execute view query',
-            schema: [],
-            rows: [],
-          };
-        }
-        return {
-          valid: false,
-          activeDialect,
-          error: 'Failed to execute view query',
-          schema: [],
-          rows: [],
-        };
-      }
 
       try {
         await this.db.transaction(async () => {
@@ -1155,35 +712,6 @@ export class SchemaService {
       }
       names.add(clean);
     }
-  }
-
-  private isAsyncDriver(): boolean {
-    return Boolean(this.db.dialect && this.db.dialect.name !== 'sqlite');
-  }
-
-  private recreateSqlViewSync(oldName: string, targetName: string, selectSql: string): void {
-    const dialect = this.db.dialect;
-    const dropOld = dialect.dropViewIfExists(oldName);
-    const dropTarget = oldName !== targetName ? dialect.dropViewIfExists(targetName) : null;
-    const createSql = dialect.createViewSql(targetName, selectSql);
-    const verifySql = `SELECT * FROM ${dialect.quoteIdentifier(targetName)} WHERE 1 = 0`;
-
-    const activeDriver = typeof (this.db as any).getDriver === 'function'
-      ? (this.db as any).getDriver()
-      : (this.db as any).getRootDriver?.();
-
-    if (activeDriver && typeof (activeDriver as any).execSync === 'function') {
-      (activeDriver as any).execSync(dropOld);
-      if (dropTarget) (activeDriver as any).execSync(dropTarget);
-      (activeDriver as any).execSync(createSql);
-      (activeDriver as any).prepareSync(verifySql).all();
-      return;
-    }
-
-    this.db.execSync(dropOld);
-    if (dropTarget) this.db.execSync(dropTarget);
-    this.db.execSync(createSql);
-    this.db.prepareSync(verifySql).all();
   }
 
   private async recreateSqlViewAsync(
@@ -1303,7 +831,7 @@ export class SchemaService {
     await this.db.exec(dialect.createViewSql(targetName, selectSql));
   }
 
-  private createSqlTable(name: string, schema: SchemaField[]): any {
+  private async createSqlTable(name: string, schema: SchemaField[]): Promise<void> {
     const dialect = this.db.dialect;
     const pkType = dialect.mapFieldType('text', { isPrimaryKey: true });
     const dateType = dialect.mapFieldType('date');
@@ -1319,44 +847,26 @@ export class SchemaService {
     columns.push(`${dialect.quoteIdentifier('updated')} ${dateType} NOT NULL`);
 
     const sql = dialect.createTableIfNotExists(name, columns.join(', '));
-    const rootDriver = typeof (this.db as any).getRootDriver === 'function'
-      ? (this.db as any).getRootDriver()
-      : (this.db as any).getDriver?.();
-    if (rootDriver && typeof (rootDriver as any).execSync === 'function') {
-      (rootDriver as any).execSync(sql);
-      return;
-    }
-    return this.db.exec(sql);
+    await this.db.exec(sql);
   }
 
-  private syncTableColumns(tableName: string, oldSchema: SchemaField[], newSchema: SchemaField[]): any {
+  private async syncTableColumns(
+    tableName: string,
+    oldSchema: SchemaField[],
+    newSchema: SchemaField[]
+  ): Promise<void> {
     const oldFieldNames = new Set(oldSchema.map((f) => f.name.toLowerCase()));
-    const promises: Promise<any>[] = [];
 
     for (const field of newSchema) {
       if (!oldFieldNames.has(field.name.toLowerCase())) {
         const colDef = this.fieldToColumnDef(field);
         try {
           const sql = this.db.dialect.addColumnSql(tableName, colDef);
-          const rootDriver = typeof (this.db as any).getRootDriver === 'function'
-            ? (this.db as any).getRootDriver()
-            : (this.db as any).getDriver?.();
-          if (rootDriver && typeof (rootDriver as any).execSync === 'function') {
-            (rootDriver as any).execSync(sql);
-          } else {
-            const res = this.db.exec(sql);
-            if (res && typeof (res as any).then === 'function') {
-              promises.push(res.catch((e: any) => console.warn(`Column ${field.name} warning:`, e.message)));
-            }
-          }
+          await this.db.exec(sql);
         } catch (e: any) {
           console.warn(`Column ${field.name} warning:`, e.message);
         }
       }
-    }
-
-    if (promises.length > 0) {
-      return Promise.all(promises);
     }
   }
 
@@ -1851,75 +1361,6 @@ export class SchemaService {
     }
 
     return false;
-  }
-
-  private replayDependentViewsSync(
-    dependents: CollectionModel[],
-    oldTargetName: string,
-    newTargetName: string,
-    isRename: boolean,
-    now: string,
-    options?: { deleteIncompatible?: boolean }
-  ): void {
-    const deleteIncompatible = options?.deleteIncompatible !== false;
-    const removedSet = new Set<string>();
-    const initialCols = (this.db.allSync<any>('SELECT * FROM _collections ORDER BY name ASC') || []).map(
-      (r: any) => this.mapRowToCollection(r)
-    );
-    const collectionsById = new Map<string, CollectionModel>(initialCols.map((c) => [c.id, c]));
-    const initialKnown = new Set(initialCols.map((c) => c.name.toLowerCase()));
-    for (const d of dependents) initialKnown.add(d.name.toLowerCase());
-
-    for (const dep of dependents) {
-      if (this.depReferencesRemoved(dep, removedSet, initialKnown)) {
-        this.db.execSync(this.db.dialect.dropViewIfExists(dep.name));
-        this.db.prepareSync('DELETE FROM _collections WHERE id = ?').run(dep.id);
-        collectionsById.delete(dep.id);
-        removedSet.add(dep.name.toLowerCase());
-        continue;
-      }
-
-      const nextOptions = isRename
-        ? this.buildRewrittenViewOptions(dep, oldTargetName, newTargetName)
-        : { ...(dep.options || {}) };
-
-      try {
-        const allColsNow = Array.from(collectionsById.values());
-        const authCols = this.getAuthCollectionNames(allColsNow);
-        const viewSql = this.validateViewQueriesForOptions(
-          nextOptions,
-          this.db.dialect?.name,
-          dep.name,
-          authCols
-        );
-        this.recreateSqlViewSync(dep.name, dep.name, viewSql);
-        const nextSchema = ViewSchemaInferrer.infer({
-          db: this.db,
-          viewName: dep.name,
-          selectSql: viewSql,
-          existingCollections: allColsNow.filter((c) => c.id !== dep.id),
-          overrides: dep.schema,
-          ignoreMissingOverrides: true,
-        }) as SchemaField[];
-        this.db
-          .prepareSync('UPDATE _collections SET schema = ?, options = ?, updated = ? WHERE id = ?')
-          .run(JSON.stringify(nextSchema), JSON.stringify(nextOptions), now, dep.id);
-        collectionsById.set(dep.id, {
-          ...dep,
-          schema: nextSchema,
-          options: nextOptions,
-          updated: now,
-        });
-      } catch (err) {
-        if (!deleteIncompatible || !this.isDependentViewIncompatibilityError(err)) {
-          throw err;
-        }
-        this.db.execSync(this.db.dialect.dropViewIfExists(dep.name));
-        this.db.prepareSync('DELETE FROM _collections WHERE id = ?').run(dep.id);
-        collectionsById.delete(dep.id);
-        removedSet.add(dep.name.toLowerCase());
-      }
-    }
   }
 
   private async replayDependentViewsAsync(

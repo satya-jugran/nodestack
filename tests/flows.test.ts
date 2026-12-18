@@ -21,7 +21,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8197,
     });
@@ -34,7 +34,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     adminToken = adminAuth.token;
 
     // 2. Register sample collection 'orders'
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'orders',
       type: 'base',
       rlsEnabled: true,

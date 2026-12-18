@@ -60,29 +60,10 @@ export class LogRetentionService {
     if (options.autoStart !== false) {
       this.start();
     }
-
-    this.loadPoliciesSync();
   }
 
-  public loadPoliciesSync(): void {
-    try {
-      if (!this.db.isOpen() || this.db.isDatabaseLocked()) return;
-      if (this.db.dialect?.name !== 'sqlite') return;
-      const driver = this.db.getDriver?.() as any;
-      if (!driver || typeof driver.prepareSync !== 'function') return;
-
-      const existing = driver.prepareSync('SELECT * FROM _log_policies').all();
-      if (Array.isArray(existing) && existing.length > 0) {
-        this.policyCache.clear();
-        for (const row of existing) {
-          const mapped = this.mapRow(row);
-          this.policyCache.set(mapped.category, mapped);
-        }
-        this.seeded = true;
-      }
-    } catch {
-      // Table might not exist yet during early construction before migrations run
-    }
+  public async init(force = false): Promise<void> {
+    await this.ensurePoliciesLoaded(force);
   }
 
   public start(): void {
@@ -164,11 +145,17 @@ export class LogRetentionService {
       if (!force && this.seeded && this.policyCache.size > 0) return;
     }
 
+    if (force) {
+      this.seeded = false;
+      this.policyCache.clear();
+    }
+
     this.seedPromise = (async () => {
       try {
         if (!this.db.isOpen() || this.db.isDatabaseLocked()) return;
         const existing = await this.db.all<any>('SELECT * FROM _log_policies');
         if (!existing || existing.length === 0) {
+          this.policyCache.clear();
           const defaults = this.buildDefaultPolicies();
           const cols = [
             'category',
@@ -230,7 +217,7 @@ export class LogRetentionService {
     });
   }
 
-  public getEffectivePolicySync(category: string): LogRetentionPolicy {
+  public getCachedEffectivePolicy(category: string): LogRetentionPolicy {
     const normalized = (category || 'system').trim().toLowerCase();
     const specific = this.policyCache.get(normalized);
     if (specific) return specific;
@@ -240,7 +227,7 @@ export class LogRetentionService {
   }
 
   public shouldAccept(category: string, level: LogLevel): { accepted: boolean; reason?: 'disabled' | 'level' | 'sampled' } {
-    const policy = this.getEffectivePolicySync(category);
+    const policy = this.getCachedEffectivePolicy(category);
     if (!policy.enabled) {
       return { accepted: false, reason: 'disabled' };
     }
@@ -397,7 +384,7 @@ export class LogRetentionService {
       }
 
       for (const category of categories) {
-        const policy = this.getEffectivePolicySync(category);
+        const policy = this.getCachedEffectivePolicy(category);
         const hotCutoff = new Date(Date.now() - policy.hotRetentionDays * 86400000).toISOString();
         const whereSql = 'category = ? AND created < ?';
         const whereParams = [category, hotCutoff];
@@ -443,7 +430,7 @@ export class LogRetentionService {
       }
 
       for (const category of archCategories) {
-        const policy = this.getEffectivePolicySync(category);
+        const policy = this.getCachedEffectivePolicy(category);
         const archCutoff = new Date(Date.now() - policy.archiveRetentionDays * 86400000).toISOString();
         const coldExport = Boolean(policy.coldExportEnabled || globalPolicy.coldExportEnabled);
         const res = await this.purgeArchiveBatchLoop(

@@ -14,18 +14,18 @@ import {
 export class SqliteFts5Driver implements IFtsDriver {
   constructor(private db: DatabaseService) {}
 
-  public hasFtsIndex(collectionName: string): boolean {
+  public async hasFtsIndex(collectionName: string): Promise<boolean> {
     const tableName = getFtsTableName(collectionName);
-    const row = this.db.prepareSync(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?"
-    ).get<{ name: string }>(tableName);
+    const row = await this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get<{ name: string }>(tableName);
     return Boolean(row?.name);
   }
 
-  public getFtsIndexColumns(collectionName: string): string[] {
+  public async getFtsIndexColumns(collectionName: string): Promise<string[]> {
     const tableName = getFtsTableName(collectionName);
     try {
-      const rows = this.db.prepareSync(`PRAGMA table_info("${tableName}")`).all<{ name: string }>();
+      const rows = await this.db.prepare(`PRAGMA table_info("${tableName}")`).all<{ name: string }>();
       return (rows || []).map((r: any) => r.name).filter((n: any) => n !== 'id');
     } catch {
       return [];
@@ -33,16 +33,18 @@ export class SqliteFts5Driver implements IFtsDriver {
   }
 
   private resolveTokenizer(options?: Record<string, any>): string {
-    const rawTokenizer = options?.ftsTokenizer || (options?.ftsLanguage && options.ftsLanguage !== 'english' ? 'unicode61' : 'porter unicode61');
+    const rawTokenizer =
+      options?.ftsTokenizer ||
+      (options?.ftsLanguage && options.ftsLanguage !== 'english' ? 'unicode61' : 'porter unicode61');
     return String(rawTokenizer).replace(/[^a-zA-Z0-9_\s]/g, '').trim() || 'porter unicode61';
   }
 
-  public getFtsTokenizer(collectionName: string): string | null {
+  public async getFtsTokenizer(collectionName: string): Promise<string | null> {
     const tableName = getFtsTableName(collectionName);
     try {
-      const row = this.db.prepareSync(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?"
-      ).get<{ sql: string }>(tableName);
+      const row = await this.db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get<{ sql: string }>(tableName);
       if (!row?.sql) return null;
       const match = row.sql.match(/tokenize\s*=\s*['"]?([^'",\)]+?)['"]?(?:\s*[,)]|$)/i);
       return match ? match[1].trim() : null;
@@ -51,68 +53,80 @@ export class SqliteFts5Driver implements IFtsDriver {
     }
   }
 
-  public syncCollection(col: CollectionModel): void {
+  public async syncCollection(col: CollectionModel): Promise<void> {
     const ftsFields = getFtsFields(col);
     const ftsTable = getFtsTableName(col.name);
 
     if (ftsFields.length === 0) {
-      if (this.hasFtsIndex(col.name)) {
-        this.dropCollectionFts(col.name);
+      if (await this.hasFtsIndex(col.name)) {
+        await this.dropCollectionFts(col.name);
       }
       return;
     }
 
     const fieldNames = ftsFields.map((f) => f.name);
-    const existingColumns = this.getFtsIndexColumns(col.name);
+    const existingColumns = await this.getFtsIndexColumns(col.name);
 
-    const hasIndex = this.hasFtsIndex(col.name);
+    const hasIndex = await this.hasFtsIndex(col.name);
     const targetTokenizer = this.resolveTokenizer(col.options);
-    const existingTokenizer = hasIndex ? this.getFtsTokenizer(col.name) : null;
+    const existingTokenizer = hasIndex ? await this.getFtsTokenizer(col.name) : null;
 
     const columnsMatch =
       hasIndex &&
       existingColumns.length === fieldNames.length &&
-      existingColumns.every((colName: string, idx: number) => colName.toLowerCase() === fieldNames[idx].toLowerCase());
+      existingColumns.every(
+        (colName: string, idx: number) => colName.toLowerCase() === fieldNames[idx].toLowerCase()
+      );
 
     const tokenizerMatches = hasIndex && existingTokenizer === targetTokenizer;
 
     if (columnsMatch && tokenizerMatches) {
-      this.createTriggers(col.name, ftsTable, fieldNames);
-      this.reconcile(col.name, ftsTable, fieldNames);
+      await this.createTriggers(col.name, ftsTable, fieldNames);
+      await this.reconcile(col.name, ftsTable, fieldNames);
       return;
     }
 
-    this.db.transactionSync(() => {
-      this.dropCollectionFts(col.name);
-      this.createFtsTableAndTriggers(col.name, ftsTable, fieldNames, col.options);
+    await this.db.transaction(async () => {
+      await this.dropCollectionFts(col.name);
+      await this.createFtsTableAndTriggers(col.name, ftsTable, fieldNames, col.options);
     });
   }
 
-  public reconcile(collectionName: string, ftsTable?: string, fieldNames?: string[]): { drifted: boolean; repaired: boolean } {
+  public async reconcile(
+    collectionName: string,
+    ftsTable?: string,
+    fieldNames?: string[]
+  ): Promise<{ drifted: boolean; repaired: boolean }> {
     const table = ftsTable || getFtsTableName(collectionName);
-    const cols = fieldNames || this.getFtsIndexColumns(collectionName);
+    const cols = fieldNames || (await this.getFtsIndexColumns(collectionName));
     if (!cols || cols.length === 0) return { drifted: false, repaired: false };
 
     try {
-      const baseCountRow = this.db.prepareSync(`SELECT COUNT(*) as count FROM "${collectionName}"`).get<{ count: number }>();
-      const ftsCountRow = this.db.prepareSync(`SELECT COUNT(*) as count FROM "${table}"`).get<{ count: number }>();
+      const baseCountRow = await this.db
+        .prepare(`SELECT COUNT(*) as count FROM "${collectionName}"`)
+        .get<{ count: number }>();
+      const ftsCountRow = await this.db
+        .prepare(`SELECT COUNT(*) as count FROM "${table}"`)
+        .get<{ count: number }>();
       const baseCount = Number(baseCountRow?.count || 0);
       const ftsCount = Number(ftsCountRow?.count || 0);
 
       if (baseCount !== ftsCount) {
-        this.rebuildIndex(collectionName);
+        await this.rebuildIndex(collectionName);
         return { drifted: true, repaired: true };
       }
 
       if (baseCount > 0) {
         const colConditions = cols.map((c) => `(b."${c}" IS NOT f."${c}")`);
         const whereClause = ['f.id IS NULL', ...colConditions].join(' OR ');
-        const mismatch = this.db.prepareSync(
-          `SELECT 1 as mismatch FROM "${collectionName}" b LEFT JOIN "${table}" f ON b.id = f.id WHERE ${whereClause} LIMIT 1`
-        ).get<{ mismatch: number }>();
+        const mismatch = await this.db
+          .prepare(
+            `SELECT 1 as mismatch FROM "${collectionName}" b LEFT JOIN "${table}" f ON b.id = f.id WHERE ${whereClause} LIMIT 1`
+          )
+          .get<{ mismatch: number }>();
 
         if (mismatch) {
-          this.rebuildIndex(collectionName);
+          await this.rebuildIndex(collectionName);
           return { drifted: true, repaired: true };
         }
       }
@@ -122,27 +136,27 @@ export class SqliteFts5Driver implements IFtsDriver {
     return { drifted: false, repaired: false };
   }
 
-  public dropCollectionFts(collectionName: string): void {
+  public async dropCollectionFts(collectionName: string): Promise<void> {
     const ftsTable = getFtsTableName(collectionName);
     try {
-      this.db.execSync(`DROP TRIGGER IF EXISTS "${ftsTable}_ai";`);
-      this.db.execSync(`DROP TRIGGER IF EXISTS "${ftsTable}_au";`);
-      this.db.execSync(`DROP TRIGGER IF EXISTS "${ftsTable}_ad";`);
-      this.db.execSync(`DROP TABLE IF EXISTS "${ftsTable}";`);
+      await this.db.exec(`DROP TRIGGER IF EXISTS "${ftsTable}_ai";`);
+      await this.db.exec(`DROP TRIGGER IF EXISTS "${ftsTable}_au";`);
+      await this.db.exec(`DROP TRIGGER IF EXISTS "${ftsTable}_ad";`);
+      await this.db.exec(`DROP TABLE IF EXISTS "${ftsTable}";`);
     } catch {
       // ignore
     }
   }
 
-  public rebuildIndex(collectionName: string): void {
+  public async rebuildIndex(collectionName: string): Promise<void> {
     const ftsTable = getFtsTableName(collectionName);
-    const existingColumns = this.getFtsIndexColumns(collectionName);
+    const existingColumns = await this.getFtsIndexColumns(collectionName);
     if (existingColumns.length === 0) return;
 
     const quotedCols = existingColumns.map((c: any) => `"${c}"`).join(', ');
-    this.db.transactionSync(() => {
-      this.db.execSync(`DELETE FROM "${ftsTable}";`);
-      this.db.execSync(`
+    await this.db.transaction(async () => {
+      await this.db.exec(`DELETE FROM "${ftsTable}";`);
+      await this.db.exec(`
         INSERT INTO "${ftsTable}" (id, ${quotedCols})
         SELECT id, ${quotedCols} FROM "${collectionName}";
       `);
@@ -154,7 +168,8 @@ export class SqliteFts5Driver implements IFtsDriver {
     ftsFields: SchemaField[],
     options: FtsQueryOptions = {}
   ): string {
-    const tag = (options.snippetTag ? String(options.snippetTag).replace(/[^a-zA-Z0-9_-]/g, '') : '') || 'mark';
+    const tag =
+      (options.snippetTag ? String(options.snippetTag).replace(/[^a-zA-Z0-9_-]/g, '') : '') || 'mark';
     const startTag = `<${tag}>`;
     const endTag = `</${tag}>`;
     const length = Math.max(5, Math.min(100, Number(options.snippetLength) || 15));
@@ -181,7 +196,7 @@ export class SqliteFts5Driver implements IFtsDriver {
 
   public buildSearchPredicate(
     ftsTable: string,
-    ftsFields: SchemaField[],
+    _ftsFields: SchemaField[],
     searchTerm: string,
     _options?: FtsQueryOptions
   ): { clause: string; params: any[] } {
@@ -191,17 +206,17 @@ export class SqliteFts5Driver implements IFtsDriver {
     };
   }
 
-  private createFtsTableAndTriggers(
+  private async createFtsTableAndTriggers(
     collectionName: string,
     ftsTable: string,
     fieldNames: string[],
     options?: Record<string, any>
-  ): void {
+  ): Promise<void> {
     const quotedCols = fieldNames.map((c) => `"${c}"`).join(', ');
     const safeTokenizer = this.resolveTokenizer(options);
 
-    this.db.transactionSync(() => {
-      this.db.execSync(`
+    await this.db.transaction(async () => {
+      await this.db.exec(`
         CREATE VIRTUAL TABLE IF NOT EXISTS "${ftsTable}" USING fts5(
           id UNINDEXED,
           ${quotedCols},
@@ -209,36 +224,36 @@ export class SqliteFts5Driver implements IFtsDriver {
         );
       `);
 
-      this.db.execSync(`
+      await this.db.exec(`
         INSERT INTO "${ftsTable}" (id, ${quotedCols})
         SELECT id, ${quotedCols} FROM "${collectionName}";
       `);
 
-      this.createTriggers(collectionName, ftsTable, fieldNames);
+      await this.createTriggers(collectionName, ftsTable, fieldNames);
     });
   }
 
-  private createTriggers(
+  private async createTriggers(
     collectionName: string,
     ftsTable: string,
     fieldNames: string[]
-  ): void {
+  ): Promise<void> {
     const quotedCols = fieldNames.map((c) => `"${c}"`).join(', ');
     const newQuotedCols = fieldNames.map((c) => `new."${c}"`).join(', ');
 
-    this.db.execSync(`
+    await this.db.exec(`
       CREATE TRIGGER IF NOT EXISTS "${ftsTable}_ai" AFTER INSERT ON "${collectionName}" BEGIN
         INSERT INTO "${ftsTable}" (id, ${quotedCols}) VALUES (new.id, ${newQuotedCols});
       END;
     `);
 
-    this.db.execSync(`
+    await this.db.exec(`
       CREATE TRIGGER IF NOT EXISTS "${ftsTable}_ad" AFTER DELETE ON "${collectionName}" BEGIN
         DELETE FROM "${ftsTable}" WHERE id = old.id;
       END;
     `);
 
-    this.db.execSync(`
+    await this.db.exec(`
       CREATE TRIGGER IF NOT EXISTS "${ftsTable}_au" AFTER UPDATE ON "${collectionName}" BEGIN
         DELETE FROM "${ftsTable}" WHERE id = old.id;
         INSERT INTO "${ftsTable}" (id, ${quotedCols}) VALUES (new.id, ${newQuotedCols});

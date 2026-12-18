@@ -18,7 +18,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port,
     });

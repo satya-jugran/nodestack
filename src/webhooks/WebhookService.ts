@@ -94,7 +94,10 @@ export class WebhookService {
   ) {
     this.fetchFn = options.fetch;
     this.requestTimeoutMs = options.requestTimeoutMs || 10000;
-    this.initTables();
+  }
+
+  public async init(): Promise<void> {
+    await this.initTables();
   }
 
   public setLogService(logService: any): void {
@@ -108,7 +111,7 @@ export class WebhookService {
   /**
    * Ensures tables and indices for webhooks and deliveries exist across supported database dialects.
    */
-  public initTables(): any {
+  public async initTables(): Promise<void> {
     try {
       const isSqlite = !this.db?.dialect || this.db.dialect.name === 'sqlite';
 
@@ -154,11 +157,7 @@ export class WebhookService {
           CREATE INDEX IF NOT EXISTS idx_webhook_del_created ON _webhook_deliveries(created DESC);
           CREATE INDEX IF NOT EXISTS idx_webhook_del_status ON _webhook_deliveries(status);
         `;
-        if (typeof (this.db as any).execSync === 'function') {
-          (this.db as any).execSync(sql);
-        } else {
-          void this.db.exec(sql).catch(() => {});
-        }
+        await this.db.exec(sql);
       } else {
         const dialect = this.db.dialect;
         const pk = dialect.mapFieldType('text', { isPrimaryKey: true });
@@ -204,21 +203,14 @@ export class WebhookService {
           created ${date} NOT NULL
         `);
 
-        const p = (async () => {
-          await this.db.exec(ddlWebhooks);
-          await this.db.exec(dialect.createIndexIfNotExists('idx_webhooks_collection', '_webhooks', 'collection'));
-          await this.db.exec(dialect.createIndexIfNotExists('idx_webhooks_enabled', '_webhooks', 'enabled'));
+        await this.db.exec(ddlWebhooks);
+        await this.db.exec(dialect.createIndexIfNotExists('idx_webhooks_collection', '_webhooks', 'collection'));
+        await this.db.exec(dialect.createIndexIfNotExists('idx_webhooks_enabled', '_webhooks', 'enabled'));
 
-          await this.db.exec(ddlDeliveries);
-          await this.db.exec(dialect.createIndexIfNotExists('idx_webhook_del_wh', '_webhook_deliveries', 'webhookId, created DESC'));
-          await this.db.exec(dialect.createIndexIfNotExists('idx_webhook_del_created', '_webhook_deliveries', 'created DESC'));
-          await this.db.exec(dialect.createIndexIfNotExists('idx_webhook_del_status', '_webhook_deliveries', 'status'));
-        })();
-
-        if (p && typeof (p as any).catch === 'function') {
-          void p.catch(() => {});
-        }
-        return p;
+        await this.db.exec(ddlDeliveries);
+        await this.db.exec(dialect.createIndexIfNotExists('idx_webhook_del_wh', '_webhook_deliveries', 'webhookId, created DESC'));
+        await this.db.exec(dialect.createIndexIfNotExists('idx_webhook_del_created', '_webhook_deliveries', 'created DESC'));
+        await this.db.exec(dialect.createIndexIfNotExists('idx_webhook_del_status', '_webhook_deliveries', 'status'));
       }
     } catch {
       // Ignored if already initialized

@@ -67,6 +67,9 @@ export class FlowService {
     timer.unref?.();
   }
 
+  private autoRecoverOnStartup: boolean;
+  private eventsBound = false;
+
   constructor(
     private db: DatabaseService,
     private functionService?: IFunctionInvoker,
@@ -82,14 +85,22 @@ export class FlowService {
     this.cronService = options.cronService;
     this.logService = options.logService;
     this.isProduction = options.isProduction;
-    this.initTables();
-    this.bindEvents();
-    this.syncAllFlowQueues();
+    this.autoRecoverOnStartup = options.autoRecoverOnStartup !== false;
+  }
 
-    if (options.autoRecoverOnStartup !== false) {
-      this.handleStartupRecovery().catch((err) => {
+  public async init(): Promise<void> {
+    await this.initTables();
+    if (!this.eventsBound) {
+      this.eventsBound = true;
+      this.bindEvents();
+    }
+    await this.syncAllFlowQueues();
+    if (this.autoRecoverOnStartup) {
+      try {
+        await this.handleStartupRecovery();
+      } catch (err: any) {
         console.warn(`[FlowService] Startup recovery warning: ${err.message}`);
-      });
+      }
     }
   }
 
@@ -130,7 +141,7 @@ export class FlowService {
     return this.recoveryStrategy;
   }
 
-  public initTables(): void {
+  public async initTables(): Promise<void> {
     try {
       const textType = this.db.dialect.textType();
       const ddlFlows = this.db.dialect.createTableIfNotExists('_flows', `
@@ -146,44 +157,37 @@ export class FlowService {
         created VARCHAR(50) NOT NULL,
         updated VARCHAR(50) NOT NULL
       `);
-      const ddlFlowsRes = this.db.exec(ddlFlows);
-      const ensureFlowColumns = () => {
-        const columnsToEnsure = [
-          {
-            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "displayName" VARCHAR(255)`,
-            generic: this.db.dialect.addColumnSql('_flows', `displayName ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`),
-          },
-          {
-            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronSchedule" ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`,
-            generic: this.db.dialect.addColumnSql('_flows', `cronSchedule ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`),
-          },
-          {
-            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronTimezone" ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(100)'}`,
-            generic: this.db.dialect.addColumnSql('_flows', `cronTimezone ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(100)'}`),
-          },
-          {
-            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronMissedPolicy" ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(50)'}`,
-            generic: this.db.dialect.addColumnSql('_flows', `cronMissedPolicy ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(50)'}`),
-          },
-          {
-            pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronInput" ${textType}`,
-            generic: this.db.dialect.addColumnSql('_flows', `cronInput ${textType}`),
-          },
-        ];
-        for (const colDef of columnsToEnsure) {
-          try {
-            const sql = this.db.dialect.name === 'postgres' ? colDef.pg : colDef.generic;
-            const res = this.db.exec(sql);
-            if (res && typeof (res as any).then === 'function') {
-              void (res as Promise<any>).catch(() => {});
-            }
-          } catch {}
+      await this.db.exec(ddlFlows);
+
+      const columnsToEnsure = [
+        {
+          pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "displayName" VARCHAR(255)`,
+          generic: this.db.dialect.addColumnSql('_flows', `displayName ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`),
+        },
+        {
+          pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronSchedule" ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`,
+          generic: this.db.dialect.addColumnSql('_flows', `cronSchedule ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`),
+        },
+        {
+          pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronTimezone" ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(100)'}`,
+          generic: this.db.dialect.addColumnSql('_flows', `cronTimezone ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(100)'}`),
+        },
+        {
+          pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronMissedPolicy" ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(50)'}`,
+          generic: this.db.dialect.addColumnSql('_flows', `cronMissedPolicy ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(50)'}`),
+        },
+        {
+          pg: `ALTER TABLE "_flows" ADD COLUMN IF NOT EXISTS "cronInput" ${textType}`,
+          generic: this.db.dialect.addColumnSql('_flows', `cronInput ${textType}`),
+        },
+      ];
+      for (const colDef of columnsToEnsure) {
+        try {
+          const sql = this.db.dialect.name === 'postgres' ? colDef.pg : colDef.generic;
+          await this.db.exec(sql);
+        } catch {
+          // column already exists
         }
-      };
-      if (ddlFlowsRes && typeof (ddlFlowsRes as any).then === 'function') {
-        void (ddlFlowsRes as Promise<any>).then(ensureFlowColumns).catch(() => {});
-      } else {
-        ensureFlowColumns();
       }
 
       const ddlExecs = this.db.dialect.createTableIfNotExists('_flow_executions', `
@@ -207,7 +211,7 @@ export class FlowService {
         checkpoint ${textType},
         claimToken VARCHAR(255)
       `);
-      void this.db.exec(ddlExecs).catch(() => {});
+      await this.db.exec(ddlExecs);
     } catch (err: any) {
       console.warn(`[FlowService] initTables warning: ${err.message}`);
     }

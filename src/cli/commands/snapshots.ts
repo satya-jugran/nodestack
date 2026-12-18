@@ -13,11 +13,10 @@ export function registerSnapshotsCommand(program: Command): void {
     .action(async (actionArg, targetArg, options, cmd: Command) => {
       const ctx = resolveCliContext(cmd);
       const action = actionArg || 'list';
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
       const targetAppSlug = (options.app || ctx.app || 'default').trim() || 'default';
       try {
-        await app.loadActiveDatabaseDriver();
-        const scope = await app.apps.getAsync(targetAppSlug);
+        const scope = await app.apps.get(targetAppSlug);
         const snapshotService = scope.snapshots;
         if (action === 'create' || action === 'take' || action === 'new') {
           const snap = await snapshotService.createSnapshot({
@@ -49,7 +48,7 @@ export function registerSnapshotsCommand(program: Command): void {
             console.log(chalk.dim(`  Create snapshot with: npx nodestack snapshots create\n`));
           } else {
             console.log(chalk.bold.cyan(`\n  📸 Saved Checkpoints (${status.snapshots.length}/${status.maxLimit}):\n`));
-            status.snapshots.forEach((s, idx) => {
+            status.snapshots.forEach((s: any, idx: number) => {
               const isActive = status.activeSnapshot && s.id === status.activeSnapshot.id;
               const dateStr = new Date(s.createdAt).toLocaleString();
               console.log(

@@ -445,17 +445,6 @@ export class UserService {
     return snap;
   }
 
-  public getAuthSnapshotSync(userId: string): UserAuthSnapshot | null {
-    const cached = this.getCachedSnapshot(userId);
-    if (cached) return cached;
-
-    const row = this.db.prepareSync('SELECT * FROM _users WHERE id = ?').get<RawUserRow>(userId);
-    if (!row) return null;
-    const snap = UserService.toSnapshot(row);
-    this.setCachedSnapshot(snap);
-    return snap;
-  }
-
   public async getRawById(userId: string): Promise<RawUserRow | undefined> {
     const clean = String(userId || '').trim();
     if (!clean) return undefined;

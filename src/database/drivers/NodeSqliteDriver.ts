@@ -83,11 +83,6 @@ export class NodeSqliteDriver implements IDatabaseDriver {
     this.db.exec(sql);
   }
 
-  public execSync(sql: string): void {
-    this.checkOpen();
-    this.db.exec(sql);
-  }
-
   public getQueryColumnMetadata(sql: string): Array<{ name: string; type: string | null }> {
     this.checkOpen();
     try {
@@ -119,28 +114,6 @@ export class NodeSqliteDriver implements IDatabaseDriver {
         return raw ? { ...raw } : undefined;
       },
       run: async (...params: any[]): Promise<RunResult> => {
-        return this.executeStmt(stmt, 'run', params);
-      },
-    };
-  }
-
-  public prepareSync(sql: string): {
-    all: <T = any>(...params: any[]) => T[];
-    get: <T = any>(...params: any[]) => T | undefined;
-    run: (...params: any[]) => RunResult;
-  } {
-    this.checkOpen();
-    const stmt = this.db.prepare(sql);
-    return {
-      all: <T = any>(...params: any[]): T[] => {
-        const rawResults = this.executeStmt(stmt, 'all', params);
-        return (rawResults || []).map((r: any) => ({ ...r }));
-      },
-      get: <T = any>(...params: any[]): T | undefined => {
-        const raw = this.executeStmt(stmt, 'get', params);
-        return raw ? { ...raw } : undefined;
-      },
-      run: (...params: any[]): RunResult => {
         return this.executeStmt(stmt, 'run', params);
       },
     };
@@ -197,14 +170,12 @@ export class NodeSqliteDriver implements IDatabaseDriver {
   public async transaction<T>(fn: (txDriver: IDatabaseDriver) => Promise<T> | T): Promise<T> {
     this.checkOpen();
 
-    if (this.isTxDriver || this.transactionDepth > 0) {
-      const depth = this.transactionDepth > 0 ? this.transactionDepth : this.savepointDepth;
-      const sp = `sp_${depth}`;
-      if (this.transactionDepth > 0) {
-        this.transactionDepth++;
-      } else {
-        this.savepointDepth++;
-      }
+    // Only genuinely nested calls invoked on the active txDriver (propagated via AsyncLocalStorage
+    // in DatabaseService.transaction or direct txDriver.transaction) use SAVEPOINTs.
+    // Concurrent top-level transactions on the root driver must wait on acquireTxLock().
+    if (this.isTxDriver) {
+      this.savepointDepth++;
+      const sp = `sp_${this.savepointDepth}`;
       this.db.exec(`SAVEPOINT ${sp};`);
       try {
         const res = await fn(this);
@@ -223,11 +194,7 @@ export class NodeSqliteDriver implements IDatabaseDriver {
         }
         throw error;
       } finally {
-        if (this.transactionDepth > 0) {
-          this.transactionDepth--;
-        } else {
-          this.savepointDepth--;
-        }
+        this.savepointDepth--;
       }
     }
 
@@ -263,76 +230,6 @@ export class NodeSqliteDriver implements IDatabaseDriver {
       }
     } finally {
       releaseLock();
-    }
-  }
-
-  public transactionSync<T>(fn: (txDriver: IDatabaseDriver) => T): T {
-    this.checkOpen();
-
-    if (this.isTxDriver || this.transactionDepth > 0) {
-      const depth = this.transactionDepth > 0 ? this.transactionDepth : this.savepointDepth;
-      const sp = `sp_sync_${depth}`;
-      if (this.transactionDepth > 0) {
-        this.transactionDepth++;
-      } else {
-        this.savepointDepth++;
-      }
-      this.db.exec(`SAVEPOINT ${sp};`);
-      try {
-        const res = fn(this);
-        if (res && typeof (res as any).then === 'function') {
-          throw new Error('Asynchronous functions cannot be used with synchronous transactionSync()');
-        }
-        if (this.open) {
-          this.db.exec(`RELEASE SAVEPOINT ${sp};`);
-        }
-        return res;
-      } catch (error) {
-        try {
-          if (this.open) {
-            this.db.exec(`ROLLBACK TO SAVEPOINT ${sp};`);
-            this.db.exec(`RELEASE SAVEPOINT ${sp};`);
-          }
-        } catch {
-          // ignore rollback errors
-        }
-        throw error;
-      } finally {
-        if (this.transactionDepth > 0) {
-          this.transactionDepth--;
-        } else {
-          this.savepointDepth--;
-        }
-      }
-    }
-
-    this.checkOpen();
-    this.db.exec('BEGIN IMMEDIATE;');
-    this.transactionDepth++;
-    const txDriver = Object.create(this);
-    txDriver.isTxDriver = true;
-    txDriver.transactionDepth = this.transactionDepth;
-
-    try {
-      const res = fn(txDriver);
-      if (res && typeof (res as any).then === 'function') {
-        throw new Error('Asynchronous functions cannot be used with synchronous transactionSync()');
-      }
-      if (this.open) {
-        this.db.exec('COMMIT;');
-      }
-      return res;
-    } catch (error) {
-      try {
-        if (this.open) {
-          this.db.exec('ROLLBACK;');
-        }
-      } catch {
-        // ignore rollback errors
-      }
-      throw error;
-    } finally {
-      this.transactionDepth--;
     }
   }
 

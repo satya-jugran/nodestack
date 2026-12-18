@@ -191,12 +191,12 @@ describe('EventBus Error Isolation Tests', () => {
         fs.rmSync(testDir, { recursive: true, force: true });
       }
 
-      const app = new NodeStack({
+      const app = await NodeStack.create({
         dataDir: testDir,
         port: 8097,
       });
 
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'posts',
         type: 'base',
         rlsEnabled: true,

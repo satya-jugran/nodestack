@@ -14,7 +14,7 @@ export function registerSuperuserCommands(program: Command): void {
     .description('Create a new superuser/admin account')
     .action(async (emailArg, passArg, _options, cmd: Command) => {
       const ctx = resolveCliContext(cmd);
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
 
       let email = emailArg;
       let password = passArg;
@@ -43,7 +43,7 @@ export function registerSuperuserCommands(program: Command): void {
     .description('Reset password for an existing superuser/admin account')
     .action(async (emailArg, passArg, _options, cmd: Command) => {
       const ctx = resolveCliContext(cmd);
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
 
       let email = emailArg;
       let password = passArg;

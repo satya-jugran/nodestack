@@ -47,18 +47,18 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
     const config = new ConfigService({ dataDir: testDir });
     db = new DatabaseService(config, new NodeSqliteDriver(':memory:'));
-    db.initSync();
+    await db.init();
     fts = new FtsService(db);
     schema = new SchemaService(db, fts);
     ruleEngine = new RuleEngine();
     eventBus = new EventBus();
     authz = new AuthorizationService(db, schema, ruleEngine);
     const origCreate = schema.createCollection.bind(schema);
-    (schema as any).createCollection = (dto: any) => {
-      const col = origCreate(dto);
+    (schema as any).createCollection = async (dto: any) => {
+      const col = await origCreate(dto);
       if (col && col.rlsEnabled) {
         const now = new Date().toISOString();
-        db.runSync(
+        await db.run(
           `INSERT OR REPLACE INTO _resource_access (id, resourceType, resourceName, enabled, rules, system, created, updated) VALUES (?, 'collection', ?, 1, ?, 0, ?, ?)`,
           `ra_test_${col.name}`,
           col.name,
@@ -71,11 +71,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       return col;
     };
     schema.setPolicyLifecycleHooks({
-      onCollectionDeletedSync: (name) => authz.deleteResourceAccessSync('collection', name),
       onCollectionDeleted: (name) => authz.deleteResourceAccess('collection', name),
-      onCollectionRenamedSync: (oldName, newName) => authz.renameResourceAccessSync('collection', oldName, newName),
       onCollectionRenamed: (oldName, newName) => authz.renameResourceAccess('collection', oldName, newName),
-      onCollectionRlsChangedSync: (name, enabled) => authz.syncCollectionRlsStateSync(name, enabled),
       onCollectionRlsChanged: (name, enabled) => authz.syncCollectionRlsState(name, enabled),
     });
     realtime = new RealtimeService(ruleEngine, schema, authz);
@@ -571,17 +568,15 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(headerLine).toBe('tier,order_count,total_spent');
     });
 
-    it('fails fast at save time (WHERE 1 = 0) if view references non-existent table or column', () => {
-      expect(() =>
-        schema.createCollection({
+    it('fails fast at save time (WHERE 1 = 0) if view references non-existent table or column', async () => {
+      await expect(schema.createCollection({
           name: 'broken_view',
           type: 'view',
           options: {
             viewQueries: { sqlite: 'SELECT nonexistent_col FROM orders' },
           },
-        })
-      ).toThrow(/no such column/i);
-      expect(schema.getCollection('broken_view')).toBeUndefined();
+        })).rejects.toThrow(/no such column/i);
+      expect(await schema.getCollection('broken_view')).toBeUndefined();
     });
 
     it('enforces Policy Safeguard and reports Schema Diff when editing an existing view', async () => {
@@ -684,8 +679,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(list.totalItems).toBe(2);
 
       await schema.deleteCollection('dynamic_view');
-      expect(schema.getCollection('dynamic_view')).toBeUndefined();
-      const viewRow = db.prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' AND name = 'dynamic_view'").get();
+      expect(await schema.getCollection('dynamic_view')).toBeUndefined();
+      const viewRow = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name = 'dynamic_view'").get();
       expect(viewRow).toBeUndefined();
     });
 
@@ -713,7 +708,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(badPreview.valid).toBe(false);
       expect(badPreview.error).toBeTruthy();
 
-      const leftover = db.prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all();
+      const leftover = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all();
       expect(leftover).toHaveLength(0);
     });
 
@@ -793,21 +788,17 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(ownerList.items.find((r) => r.uid === otherMember.id)?.contact_email).toBeUndefined();
 
       // 3. Rejects wildcard projections over _users (direct, aliased, and preview)
-      expect(() =>
-        schema.createCollection({
+      await expect(schema.createCollection({
           name: 'leaky_members_1',
           type: 'view',
           options: { viewQueries: { sqlite: 'SELECT * FROM _users' } },
-        })
-      ).toThrow(/wildcard/i);
+        })).rejects.toThrow(/wildcard/i);
 
-      expect(() =>
-        schema.createCollection({
+      await expect(schema.createCollection({
           name: 'leaky_members_2',
           type: 'view',
           options: { viewQueries: { sqlite: 'SELECT u.* FROM _users u' } },
-        })
-      ).toThrow(/wildcard/i);
+        })).rejects.toThrow(/wildcard/i);
 
       const previewLeak = await schema.previewViewQuery({
         viewQueries: { sqlite: 'SELECT u.* FROM _users u' },
@@ -1909,12 +1900,12 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         rlsEnabled: true,
       });
 
-      const ts = TypeGenerator.generateFromCollections(schema.getAllCollections());
+      const ts = TypeGenerator.generateFromCollections(await schema.getAllCollections());
       expect(ts).toContain('export interface AuthorStatsRecord {');
       expect(ts).not.toContain('export interface AuthorStatsRecord extends BaseSystemFields');
       expect(ts).toContain('article_count?: number;');
 
-      const spec = OpenApiGenerator.generateFromCollections(schema.getAllCollections());
+      const spec = OpenApiGenerator.generateFromCollections(await schema.getAllCollections());
       expect(spec.components.schemas.AuthorStatsRecord).toBeDefined();
       expect(spec.components.schemas.AuthorStatsCreate).toBeUndefined();
       expect(spec.components.schemas.AuthorStatsUpdate).toBeUndefined();
@@ -1956,16 +1947,16 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
       const targetDriver = new NodeSqliteDriver(':memory:');
       const targetDb = new DatabaseService(new ConfigService({ dataDir: testDir }), targetDriver);
-      targetDb.initSync();
+      await targetDb.init();
       const targetSnap = new LogicalSnapshotDriver(targetDb);
       await targetSnap.restoreSnapshot(snapDir);
 
-      const restoredKpi = targetDriver.prepareSync('SELECT cnt, sum_price FROM item_totals').get<{ cnt: number; sum_price: number }>();
+      const restoredKpi = await targetDriver.prepare('SELECT cnt, sum_price FROM item_totals').get<{ cnt: number; sum_price: number }>();
       expect(restoredKpi).toEqual({ cnt: 2, sum_price: 30 });
 
       const migTargetDriver = new NodeSqliteDriver(':memory:');
       await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), migTargetDriver);
-      const migKpi = migTargetDriver.prepareSync('SELECT cnt, sum_price FROM item_totals').get<{ cnt: number; sum_price: number }>();
+      const migKpi = await migTargetDriver.prepare('SELECT cnt, sum_price FROM item_totals').get<{ cnt: number; sum_price: number }>();
       expect(migKpi).toEqual({ cnt: 2, sum_price: 30 });
 
       // Corrupt view SQL in snapshot and verify restore throws and rolls back _collections
@@ -1978,10 +1969,10 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
       const rollbackDriver = new NodeSqliteDriver(':memory:');
       const rollbackDb = new DatabaseService(new ConfigService({ dataDir: testDir }), rollbackDriver);
-      rollbackDb.initSync();
+      await rollbackDb.init();
       const rollbackSnap = new LogicalSnapshotDriver(rollbackDb);
       await expect(rollbackSnap.restoreSnapshot(badSnapDir)).rejects.toThrow(/no such column/i);
-      const leftoverCols = rollbackDriver.prepareSync("SELECT name FROM _collections WHERE name = 'item_totals'").all();
+      const leftoverCols = await rollbackDriver.prepare("SELECT name FROM _collections WHERE name = 'item_totals'").all();
       expect(leftoverCols).toHaveLength(0);
 
       await rollbackDb.close();
@@ -2017,7 +2008,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         { id: 'id', name: 'id', type: 'text', required: true },
         { id: 'price', name: 'price', type: 'text', required: false }, // drifted from number -> text
       ]);
-      db.prepareSync("UPDATE _collections SET schema = ? WHERE name = 'drifted_view_2'").run(corruptedSchema);
+      await db.prepare("UPDATE _collections SET schema = ? WHERE name = 'drifted_view_2'").run(corruptedSchema);
 
       const targetDriver = new NodeSqliteDriver(':memory:');
       await expect(
@@ -2025,9 +2016,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       ).rejects.toThrow(/Schema drift detected for view 'drifted_view_2'/i);
 
       // Verify rollback: NEITHER valid_view_1 NOR drifted_view_2 should exist in target DB
-      const targetViews = targetDriver.prepareSync("SELECT name FROM sqlite_master WHERE type = 'view'").all();
+      const targetViews = await targetDriver.prepare("SELECT name FROM sqlite_master WHERE type = 'view'").all();
       expect(targetViews).toHaveLength(0);
-      const targetViewMeta = targetDriver.prepareSync("SELECT name FROM _collections WHERE type = 'view'").all();
+      const targetViewMeta = await targetDriver.prepare("SELECT name FROM _collections WHERE type = 'view'").all();
       expect(targetViewMeta).toHaveLength(0);
 
       await targetDriver.close();
@@ -2161,11 +2152,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(publicRows.items[0].internal_note).toBeUndefined();
 
       // 4. Explicit dto.schema with unknown field still rejects with 400
-      expect(() =>
-        schema.updateCollection('override_view_renamed', {
+      await expect(schema.updateCollection('override_view_renamed', {
           schema: [{ id: 'f_bad', name: 'nonexistent_col', type: 'text' }],
-        })
-      ).toThrow(/View override field 'nonexistent_col' is not returned by viewQuery/i);
+        })).rejects.toThrow(/View override field 'nonexistent_col' is not returned by viewQuery/i);
     });
 
     it('preserves saved view field overrides across async updateCollection PATCH calls omitting schema', async () => {
@@ -2189,7 +2178,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         }),
         isOpen: () => innerDriver.isOpen(),
         close: () => innerDriver.close(),
-        exec: async (sql: string) => innerDriver.execSync(sql),
+        exec: async (sql: string) => innerDriver.exec(sql),
         prepare: (sql: string) => wrapPrepared(sql),
         transaction: async (fn: (tx: any) => Promise<any>) =>
           innerDriver.transaction(async () => await fn(asyncDriver)),
@@ -2294,16 +2283,16 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         }),
         isOpen: () => innerDriver.isOpen(),
         close: () => innerDriver.close(),
-        exec: async (sql: string) => innerDriver.execSync(sql),
+        exec: async (sql: string) => innerDriver.exec(sql),
         prepare: (sql: string) => wrapPrepared(sql),
         transaction: async (fn: (tx: any) => Promise<any>) => {
-          innerDriver.execSync('BEGIN');
+          await innerDriver.exec('BEGIN');
           try {
             const res = await fn(asyncDriver);
-            innerDriver.execSync('COMMIT');
+            await innerDriver.exec('COMMIT');
             return res;
           } catch (err) {
-            innerDriver.execSync('ROLLBACK');
+            await innerDriver.exec('ROLLBACK');
             throw err;
           }
         },
@@ -2804,8 +2793,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       try {
         await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), targetDriver);
 
-        const initialMeta = targetDriver
-          .prepareSync("SELECT schema, options, rlsEnabled FROM _collections WHERE name = 'remig_view'")
+        const initialMeta = await targetDriver
+          .prepare("SELECT schema, options, rlsEnabled FROM _collections WHERE name = 'remig_view'")
           .get<any>();
         expect(JSON.parse(initialMeta.schema).map((f: any) => f.name)).toEqual(['id', 'title']);
         expect(JSON.parse(initialMeta.options)).toMatchObject({ customTag: 'v1' });
@@ -2823,8 +2812,8 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
 
         await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), targetDriver);
 
-        const updatedMeta = targetDriver
-          .prepareSync("SELECT schema, options, rlsEnabled FROM _collections WHERE name = 'remig_view'")
+        const updatedMeta = await targetDriver
+          .prepare("SELECT schema, options, rlsEnabled FROM _collections WHERE name = 'remig_view'")
           .get<any>();
         const updatedSchema = JSON.parse(updatedMeta.schema);
         expect(updatedSchema.map((f: any) => [f.name, f.type])).toEqual([
@@ -2839,7 +2828,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         });
         expect(Boolean(updatedMeta.rlsEnabled)).toBe(false);
 
-        const targetRows = targetDriver.prepareSync('SELECT id, title, price FROM remig_view').all();
+        const targetRows = await targetDriver.prepare('SELECT id, title, price FROM remig_view').all();
         expect(targetRows).toEqual([{ id: 'r1', title: 'Item 1', price: 25 }]);
       } finally {
         await targetDriver.close();
@@ -2895,7 +2884,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(page3.items.map((r) => r.region)).toEqual(['zeta']);
 
       // Verify generated SQL across SQLite, PostgreSQL, and MSSQL dialects (no ORDER BY (SELECT NULL))
-      const viewCol = schema.getCollection('region_totals')!;
+      const viewCol = (await schema.getCollection('region_totals'))!;
       for (const dialect of [new SqliteDialect(), new PostgresDialect(), new MssqlDialect()]) {
         let capturedQuerySql = '';
         const mockDb: any = {
@@ -2958,7 +2947,7 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         authz
       );
       const nowIso = new Date().toISOString();
-      db.runSync(
+      await db.run(
         `INSERT OR REPLACE INTO _resource_access (id, resourceType, resourceName, enabled, rules, system, created, updated) VALUES (?, 'collection', ?, 1, ?, 0, ?, ?)`,
         'ra_test_user_spend_summary',
         'user_spend_summary',

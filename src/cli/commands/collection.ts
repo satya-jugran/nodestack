@@ -12,7 +12,7 @@ export function registerCollectionCommand(program: Command): void {
     .option('-c, --cascade', 'Requires --force. Cascade-delete or rewrite dependent SQL views', false)
     .action(async (actionArg, nameArg, targetArg, options, cmd: Command) => {
       const ctx = resolveCliContext(cmd);
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
 
       try {
         const action = actionArg;

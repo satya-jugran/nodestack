@@ -13,10 +13,10 @@ describe('File Storage and Upload Integration Test', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({ dataDir: testDir, port: 8096 });
+    app = await NodeStack.create({ dataDir: testDir, port: 8096 });
 
     // Create collection with file field
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'documents',
       type: 'base',
       rlsEnabled: true,
@@ -39,7 +39,7 @@ describe('File Storage and Upload Integration Test', () => {
   });
 
   it('should save and serve files properly', async () => {
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     const fileBuffer = Buffer.from('Hello, NodeStack File Storage!');
     const savedMeta = await app.files.saveFile(
       col.id,
@@ -79,7 +79,7 @@ describe('File Storage and Upload Integration Test', () => {
   });
 
   it('should reject path traversal attempts in recordId and collectionId', async () => {
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     const fileBuffer = Buffer.from('malicious payload');
 
     await expect(
@@ -105,7 +105,7 @@ describe('File Storage and Upload Integration Test', () => {
   });
 
   it('should safely write record files via writeRecordFile and reject traversal', async () => {
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     const content = Buffer.from('<svg>avatar</svg>');
 
     // Valid write
@@ -130,14 +130,12 @@ describe('File Storage and Upload Integration Test', () => {
   });
 
   it('should reject invalid collection ID in schema createCollection', async () => {
-    expect(() => {
-      app.schema.createCollection({
+    await expect(app.schema.createCollection({
         id: '../../evil_col',
         name: 'evil_col',
         type: 'base',
         schema: [],
-      });
-    }).toThrow(/Collection ID must only contain alphanumeric characters/i);
+      })).rejects.toThrow(/Collection ID must only contain alphanumeric characters/i);
   });
 
   it('should reject invalid record ID in importRecords', async () => {
@@ -179,7 +177,7 @@ describe('File Storage and Upload Integration Test', () => {
     expect(res.headers['content-type']).toBe('image/png');
 
     // Confirm file was written inside storage directory
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     const diskPath = app.files.getFilePath(col.id, 'rec_user_avatar', 'avatar_alice.png');
     expect(fs.existsSync(diskPath)).toBe(true);
 
@@ -205,7 +203,7 @@ describe('File Storage and Upload Integration Test', () => {
   });
 
   it('should tolerate invalid recordId gracefully in deleteRecordFiles without crashing deletion', async () => {
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     await expect(app.files.deleteRecordFiles(col.id, '../../nonexistent')).resolves.not.toThrow();
     await expect(app.files.deleteFile(col.id, '../../nonexistent', 'avatar.png')).resolves.not.toThrow();
   });
@@ -257,13 +255,13 @@ describe('File Storage and Upload Integration Test', () => {
     expect(body.file).toBeDefined();
 
     // Verify file path on disk used the preserved custom ID
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     const diskPath = app.files.getFilePath(col.id, 'custom_multipart_123', body.file);
     expect(fs.existsSync(diskPath)).toBe(true);
   });
 
   it('should attach security headers and enforce Content-Disposition: attachment on untrusted active content', async () => {
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
 
     // 1. Upload .html file with script
     const htmlMeta = await app.files.saveFile(
@@ -408,7 +406,7 @@ describe('File Storage and Upload Integration Test', () => {
     );
 
     // 4. End-to-end HTTP download with special RFC 5987 and UTF-8 characters in filename
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     const specialName = "résumé (final)'s;copy.txt";
     await app.files.writeRecordFile(col.id, 'rec_sec_utf8', specialName, Buffer.from('utf8 content'));
     await app.records.create('documents', {
@@ -429,7 +427,7 @@ describe('File Storage and Upload Integration Test', () => {
   });
 
   it('should safely store and retrieve files via store() and retrieve()', async () => {
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     const content = Buffer.from('Safe storage file content 123');
 
     // 4-arg store & retrieve (appId, collection, recordId, filename)
@@ -446,7 +444,7 @@ describe('File Storage and Upload Integration Test', () => {
   });
 
   it('should reject path traversal, null bytes, and separators in retrieve() and store()', async () => {
-    const col = app.schema.getCollectionOrThrow('documents');
+    const col = await app.schema.getCollectionOrThrow('documents');
     const payload = Buffer.from('malicious payload');
 
     // Traversal payloads

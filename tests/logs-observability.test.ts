@@ -292,7 +292,7 @@ describe('Observability Logs Subsystem', () => {
       if (fs.existsSync(appDir)) {
         fs.rmSync(appDir, { recursive: true, force: true });
       }
-      app = new NodeStack({
+      app = await NodeStack.create({
         dataDir: appDir,
         port: 8099,
         logMinLevel: 'debug',
@@ -1004,7 +1004,7 @@ describe('Observability Logs Subsystem', () => {
       await app.stop();
 
       // Re-open a brand-new NodeStack instance on the same dataDir without calling getPolicies() or runRetentionSweep()
-      app = new NodeStack({
+      app = await NodeStack.create({
         dataDir: appDir,
         port: 8099,
         logMinLevel: 'debug',

@@ -300,10 +300,10 @@ describe('RuleEngine', () => {
       if (fs.existsSync(testDir)) {
         try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
       }
-      app = new NodeStack({ dataDir: testDir, port: 8149 });
+      app = await NodeStack.create({ dataDir: testDir, port: 8149 });
       await app.templates.apply('ecommerce');
 
-      const ordersCol = app.schema.getCollectionOrThrow('orders');
+      const ordersCol = await app.schema.getCollectionOrThrow('orders');
       expect(ordersCol.rlsEnabled).toBe(true);
 
       // 1. Unauthenticated guest querying orders must be denied with 403 Forbidden
@@ -375,7 +375,7 @@ describe('RuleEngine', () => {
       await expect(app.records.getOne('orders', ord1.id, {}, adminAuth)).rejects.toThrow();
     });
     it('should enforce authentication and requester relation binding on reviews collection', async () => {
-      const reviewsCol = app.schema.getCollectionOrThrow('reviews');
+      const reviewsCol = await app.schema.getCollectionOrThrow('reviews');
       expect(reviewsCol.rlsEnabled).toBe(true);
 
       const alphaAuth = { id: 'cust_alpha', email: 'alpha@domain.com' };
@@ -451,7 +451,7 @@ describe('RuleEngine', () => {
     });
 
     it('should bind all 5 operations to user = @request.auth.id on favorites collection', async () => {
-      const favCol = app.schema.getCollectionOrThrow('favorites');
+      const favCol = await app.schema.getCollectionOrThrow('favorites');
       expect(favCol.rlsEnabled).toBe(true);
 
       const alphaAuth = { id: 'cust_alpha', email: 'alpha@domain.com' };

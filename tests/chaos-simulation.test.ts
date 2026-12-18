@@ -16,14 +16,14 @@ describe('Latency & Chaos Simulation (For Testing Frontend States)', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port,
       appName: 'Chaos Simulation Test App',
     });
 
     // Create 'posts' collection for testing
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'posts',
       type: 'base',
       rlsEnabled: true,
@@ -573,14 +573,14 @@ describe('Latency & Chaos Simulation (For Testing Frontend States)', () => {
         fs.rmSync(prodDir, { recursive: true, force: true });
       }
 
-      const prodApp = new NodeStack({
+      const prodApp = await NodeStack.create({
         dataDir: prodDir,
         dev: false,
         chaosEnabled: false,
       });
 
       // Seed a post
-      prodApp.schema.createCollection({
+      await prodApp.schema.createCollection({
         name: 'articles',
         type: 'base',
         rlsEnabled: true,

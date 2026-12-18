@@ -15,7 +15,7 @@ describe('Analytics & Metrics Subsystem', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8097,
     });
@@ -26,7 +26,7 @@ describe('Analytics & Metrics Subsystem', () => {
     adminToken = login.token;
 
     // Create a couple of collections
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'articles',
       type: 'base',
       rlsEnabled: true,
@@ -36,7 +36,7 @@ describe('Analytics & Metrics Subsystem', () => {
       ],
     });
 
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'comments',
       type: 'base',
       rlsEnabled: true,
@@ -105,14 +105,14 @@ describe('Analytics & Metrics Subsystem', () => {
     });
 
     it('should distinguish SQL views (count: null) from empty base collections (count: 0) in collectionsBreakdown', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'empty_notes',
         type: 'base',
         schema: [{ id: 'n1', name: 'body', type: 'text' }],
         listRule: '',
       });
 
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'article_summary',
         type: 'view',
         options: {
@@ -269,8 +269,8 @@ describe('Analytics & Metrics Subsystem', () => {
   });
 
   describe('OpenAPI & Bundling Integration', () => {
-    it('should include /api/metrics in generated OpenAPI document', () => {
-      const spec = app.generateOpenApi();
+    it('should include /api/metrics in generated OpenAPI document', async () => {
+      const spec = await app.generateOpenApi();
 
       expect(spec.paths['/api/metrics']).toBeDefined();
       expect(spec.paths['/api/metrics'].get).toBeDefined();

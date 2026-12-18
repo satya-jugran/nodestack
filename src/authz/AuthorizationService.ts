@@ -86,14 +86,6 @@ export class AuthorizationService {
     }
   }
 
-  private hasSyncDriver(): boolean {
-    const activeDriver =
-      typeof (this.db as any).getDriver === 'function'
-        ? (this.db as any).getDriver()
-        : (this.db as any).getRootDriver?.();
-    return Boolean(activeDriver && typeof (activeDriver as any).prepareSync === 'function');
-  }
-
   private makeCacheKey(resourceType: PolicyResourceType, resourceName: string): string {
     const normName = resourceType === 'app' ? '*' : String(resourceName || '').trim().toLowerCase();
     return `${resourceType}:${normName}`;
@@ -456,41 +448,7 @@ export class AuthorizationService {
     }
   }
 
-  public syncCollectionRlsStateSync(collectionName: string, rlsEnabled: boolean): void {
-    const cleanName = String(collectionName || '').trim();
-    if (!cleanName) return;
-    try {
-      const now = new Date().toISOString();
-      const row = this.db
-        .prepareSync('SELECT id, enabled FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
-        .get('collection', cleanName) as any;
-      if (row) {
-        if (Boolean(row.enabled) === Boolean(rlsEnabled)) return;
-        this.db
-          .prepareSync('UPDATE _resource_access SET enabled = ?, updated = ? WHERE id = ?')
-          .run(rlsEnabled ? 1 : 0, now, row.id);
-        this.notifyChange();
-      } else if (rlsEnabled) {
-        const id = generateId('acc');
-        this.db
-          .prepareSync(
-            `INSERT INTO _resource_access
-             (id, resourceType, resourceName, enabled, rules, system, created, updated)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .run(id, 'collection', cleanName, 1, '[]', 0, now, now);
-        this.notifyChange();
-      }
-    } catch {
-      // ignore if table not initialized
-    }
-  }
-
   public async syncCollectionRlsState(collectionName: string, rlsEnabled: boolean): Promise<void> {
-    if (this.hasSyncDriver()) {
-      this.syncCollectionRlsStateSync(collectionName, rlsEnabled);
-      return;
-    }
     const cleanName = String(collectionName || '').trim();
     if (!cleanName) return;
     // Query DB directly (never rely on cached map inside an active transaction/lifecycle hook)
@@ -559,107 +517,11 @@ export class AuthorizationService {
     );
   }
 
-  public deleteResourceAccessSync(resourceType: PolicyResourceType, resourceName: string): void {
-    try {
-      this.db
-        .prepareSync('DELETE FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
-        .run(resourceType, resourceName);
-      this.notifyChange();
-    } catch {
-      // ignore if table not initialized
-    }
-  }
-
   public async deleteResourceAccess(resourceType: PolicyResourceType, resourceName: string): Promise<void> {
-    if (this.hasSyncDriver()) {
-      this.deleteResourceAccessSync(resourceType, resourceName);
-      return;
-    }
     try {
       await this.db
         .prepare('DELETE FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
         .run(resourceType, resourceName);
-      this.notifyChange();
-    } catch {
-      // ignore if table not initialized
-    }
-  }
-
-  public renameResourceAccessSync(
-    resourceType: PolicyResourceType,
-    oldName: string,
-    newName: string
-  ): void {
-    if (!oldName || !newName || oldName === newName) return;
-    try {
-      const now = new Date().toISOString();
-      this.db
-        .prepareSync(
-          'UPDATE _resource_access SET resourceName = ?, updated = ? WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)'
-        )
-        .run(newName, now, resourceType, oldName);
-      // Rewrite canonical scopes referencing oldName in _user_permissions, _roles, and _api_keys
-      // Each table is isolated in its own try/catch so a collision or uninitialized table never aborts the others.
-      try {
-        const upRows = this.db.prepareSync('SELECT id, permission FROM _user_permissions').all() as any[];
-        for (const r of upRows || []) {
-          const next = rewriteResourceScope(String(r.permission || ''), resourceType, oldName, newName);
-          if (next !== r.permission) {
-            try {
-              this.db.prepareSync('UPDATE _user_permissions SET permission = ? WHERE id = ?').run(next, r.id);
-            } catch {
-              // Unique collision: user already holds the target permission; remove redundant old row
-              try {
-                this.db.prepareSync('DELETE FROM _user_permissions WHERE id = ?').run(r.id);
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }
-      } catch {
-        // ignore if _user_permissions not initialized
-      }
-      try {
-        const roleRows = this.db.prepareSync('SELECT id, permissions FROM _roles').all() as any[];
-        for (const r of roleRows || []) {
-          const parsed = JSON.parse(r.permissions || '[]');
-          if (Array.isArray(parsed)) {
-            let changed = false;
-            const mapped = parsed.map((s: string) => {
-              const next = rewriteResourceScope(s, resourceType, oldName, newName);
-              if (next !== s) changed = true;
-              return next;
-            });
-            if (changed) {
-              const deduped = Array.from(new Set(mapped));
-              this.db.prepareSync('UPDATE _roles SET permissions = ?, updated = ? WHERE id = ?').run(JSON.stringify(deduped), now, r.id);
-            }
-          }
-        }
-      } catch {
-        // ignore if _roles not initialized
-      }
-      try {
-        const keyRows = this.db.prepareSync('SELECT id, scopes FROM _api_keys').all() as any[];
-        for (const r of keyRows || []) {
-          const parsed = JSON.parse(r.scopes || '[]');
-          if (Array.isArray(parsed)) {
-            let changed = false;
-            const mapped = parsed.map((s: string) => {
-              const next = rewriteResourceScope(s, resourceType, oldName, newName);
-              if (next !== s) changed = true;
-              return next;
-            });
-            if (changed) {
-              const deduped = Array.from(new Set(mapped));
-              this.db.prepareSync('UPDATE _api_keys SET scopes = ?, updated = ? WHERE id = ?').run(JSON.stringify(deduped), now, r.id);
-            }
-          }
-        }
-      } catch {
-        // ignore if _api_keys not initialized
-      }
       this.notifyChange();
     } catch {
       // ignore if table not initialized
@@ -672,10 +534,6 @@ export class AuthorizationService {
     newName: string
   ): Promise<void> {
     if (!oldName || !newName || oldName === newName) return;
-    if (this.hasSyncDriver()) {
-      this.renameResourceAccessSync(resourceType, oldName, newName);
-      return;
-    }
     try {
       const now = new Date().toISOString();
       await this.db
@@ -1300,51 +1158,6 @@ export class AuthorizationService {
    * Returns effective canonical scopes for a local user:
    * union(direct _user_permissions, permissions of assigned _roles via _user_roles).
    */
-  public getUserPermissionsSync(userId: string): string[] {
-    const key = this.makeUserPermKey(userId);
-    const cached = this.userPermCache.get(key);
-    if (cached !== undefined) {
-      return [...cached];
-    }
-    const merged = new Set<string>();
-    try {
-      const rows = this.db
-        .prepareSync('SELECT permission FROM _user_permissions WHERE userId = ? ORDER BY permission ASC')
-        .all(userId) as Array<{ permission: string }>;
-      for (const r of rows || []) {
-        const p = String(r.permission || '').trim();
-        if (p) merged.add(p);
-      }
-    } catch {
-      // ignore if table not initialized
-    }
-    try {
-      const roleRows = this.db
-        .prepareSync(
-          `SELECT r.permissions
-           FROM _user_roles ur
-           INNER JOIN _roles r ON r.id = ur.roleId
-           WHERE ur.userId = ?`
-        )
-        .all(userId) as Array<{ permissions: string }>;
-      for (const row of roleRows || []) {
-        const mapped = this.mapRoleRow(row);
-        for (const p of mapped.permissions) {
-          if (p) merged.add(p);
-        }
-      }
-    } catch {
-      // ignore if _roles / _user_roles not initialized
-    }
-    const perms = Array.from(merged).sort();
-    this.userPermCache.set(key, perms);
-    return [...perms];
-  }
-
-  /**
-   * Async version returning effective canonical scopes for a local user:
-   * union(direct _user_permissions, permissions of assigned _roles via _user_roles).
-   */
   public async getUserPermissions(userId: string): Promise<string[]> {
     const key = this.makeUserPermKey(userId);
     const cached = this.userPermCache.get(key);
@@ -1404,25 +1217,7 @@ export class AuthorizationService {
     return detail.permissions;
   }
 
-  public deleteUserPermissionsSync(userId: string): void {
-    try {
-      this.db.prepareSync('DELETE FROM _user_permissions WHERE userId = ?').run(userId);
-    } catch {
-      // ignore if table not initialized
-    }
-    try {
-      this.db.prepareSync('DELETE FROM _user_roles WHERE userId = ?').run(userId);
-    } catch {
-      // ignore if table not initialized
-    }
-    this.notifyChange();
-  }
-
   public async deleteUserPermissions(userId: string): Promise<void> {
-    if (this.hasSyncDriver()) {
-      this.deleteUserPermissionsSync(userId);
-      return;
-    }
     try {
       await this.db.prepare('DELETE FROM _user_permissions WHERE userId = ?').run(userId);
     } catch {

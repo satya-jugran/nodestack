@@ -14,7 +14,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8105,
     });
@@ -24,7 +24,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
     adminToken = authRes.token;
 
     // Create a rich test collection with title (text), email (email), website (url), bio (text), score (number)
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'members',
       type: 'base',
       rlsEnabled: true,
@@ -41,11 +41,11 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
       rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete', 'export'], rowScope: 'all' }],
     });
     const origCreateCol = app.schema.createCollection.bind(app.schema);
-    (app.schema as any).createCollection = (dto: any) => {
-      const col = origCreateCol(dto);
+    (app.schema as any).createCollection = async (dto: any) => {
+      const col = await origCreateCol(dto);
       if (col && col.rlsEnabled) {
         const now = new Date().toISOString();
-        app.db.runSync(
+        await app.db.run(
           `INSERT OR REPLACE INTO _resource_access (id, resourceType, resourceName, enabled, rules, system, created, updated) VALUES (?, 'collection', ?, 1, ?, 0, ?, ?)`,
           `ra_test_${col.name}`,
           col.name,
@@ -220,7 +220,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
 
     it('should clamp page and reload when deleting final item on last page reduces totalPages', async () => {
       // Create a collection with 3 items, perPage = 2 => 2 pages
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'paged_items',
         type: 'base',
         schema: [
@@ -320,7 +320,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
     });
 
     it('should NOT allow non-admin requests to filter or sort by authEmail on a public view over _users', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'public_users_directory',
         type: 'view',
         rlsEnabled: true,
@@ -584,7 +584,7 @@ describe('Records Data Grid Usability (Backend & Service Integration)', () => {
 
     it('should match records containing apostrophes and backslashes in database queries', async () => {
       // Create a collection for special character searches
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'books',
         type: 'base',
         schema: [

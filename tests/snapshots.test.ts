@@ -20,7 +20,7 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
       }
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port,
       appName: 'Generic Snapshots Test App',
@@ -38,7 +38,7 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
     client.authStore.save(adminToken, authRes.admin);
 
     // Create collection "projects"
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'projects',
       type: 'base',
       rlsEnabled: true,
@@ -477,7 +477,7 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
       expect(scope.snapshots.listSnapshots().length).toBe(0);
 
       // Create collection in tenant
-      scope.schema.createCollection({
+      await scope.schema.createCollection({
         name: 'invoices',
         type: 'base',
         createRule: '',

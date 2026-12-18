@@ -15,7 +15,7 @@ describe('Audit Log & Change History System', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8097,
     });
@@ -26,7 +26,7 @@ describe('Audit Log & Change History System', () => {
     adminToken = authRes.token;
 
     // Create a 'posts' collection
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'posts',
       type: 'base',
       schema: [

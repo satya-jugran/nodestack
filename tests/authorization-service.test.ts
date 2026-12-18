@@ -17,7 +17,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-access-test-'));
-    ns = new NodeStack({ dataDir: tmpDir, dev: true });
+    ns = await NodeStack.create({ dataDir: tmpDir, dev: true });
     await ns.defaultApp.ensureInitialized();
     const admin = await ns.auth.createAdmin('admin@authz.test', 'SuperSecret123!');
     const login = await ns.auth.authenticateAdmin('admin@authz.test', 'SuperSecret123!');
@@ -580,24 +580,18 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
     // Warm the in-memory accessCache before saving
     await ns.authz.listSwitchboardResources();
 
-    // Force async syncCollectionRlsState path (as used by PostgresDriver / MssqlDriver)
-    const origHasSync = (ns.authz as any).hasSyncDriver.bind(ns.authz);
-    (ns.authz as any).hasSyncDriver = () => false;
-    try {
-      const saved = await ns.authz.setResourceAccess('collection', 'pg_orders', {
-        enabled: true,
-        rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
-      });
-      expect(saved.enabled).toBe(true);
-      expect(saved.canonicalScopes).toEqual(['collection:pg_orders:list', 'collection:pg_orders:view']);
+    // Verify async syncCollectionRlsState path with warm cache does not trigger duplicate key error
+    const saved = await ns.authz.setResourceAccess('collection', 'pg_orders', {
+      enabled: true,
+      rules: [{ subject: 'permissioned', actions: ['list', 'view'], rowScope: 'all' }],
+    });
+    expect(saved.enabled).toBe(true);
+    expect(saved.canonicalScopes).toEqual(['collection:pg_orders:list', 'collection:pg_orders:view']);
 
-      // Simulate SchemaService async lifecycle hook firing again
-      await ns.authz.syncCollectionRlsState('pg_orders', true);
-      const col = await ns.schema.getCollectionOrThrow('pg_orders');
-      expect(col.rlsEnabled).toBe(true);
-    } finally {
-      (ns.authz as any).hasSyncDriver = origHasSync;
-    }
+    // Simulate SchemaService async lifecycle hook firing again
+    await ns.authz.syncCollectionRlsState('pg_orders', true);
+    const col = await ns.schema.getCollectionOrThrow('pg_orders');
+    expect(col.rlsEnabled).toBe(true);
   });
 
   it('supports Local Auth Roles + optional Direct Permissions union with instant propagation and OIDC lockout', async () => {

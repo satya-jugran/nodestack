@@ -31,7 +31,7 @@ describe('Unified IAM — Cross-Dialect Filtered Unique Index DDL & Legacy Upgra
     const driver = new NodeSqliteDriver(':memory:');
     try {
       // Seed legacy pre-IAM tables
-      driver.execSync(`
+      await driver.exec(`
         CREATE TABLE _collections (
           id TEXT PRIMARY KEY,
           name TEXT UNIQUE NOT NULL,
@@ -84,48 +84,48 @@ describe('Unified IAM — Cross-Dialect Filtered Unique Index DDL & Legacy Upgra
       await SystemMigrations.run(driver);
 
       // Verify duplicate legacy rows were deduplicated and unique indexes actually exist
-      const perms = driver.prepareSync('SELECT userId, permission FROM _user_permissions').all();
+      const perms = await driver.prepare('SELECT userId, permission FROM _user_permissions').all();
       expect(perms).toEqual([{ userId: 'usr_legacy_1', permission: 'collection:orders:list' }]);
 
-      const permIndexes = (driver.prepareSync("PRAGMA index_list('_user_permissions')").all() as any[]).map((i) => i.name);
+      const permIndexes = ((await driver.prepare("PRAGMA index_list('_user_permissions')").all()) as any[]).map((i) => i.name);
       expect(permIndexes).toContain('idx_user_permissions_unique');
 
       // Inserting duplicate (userId, permission) must now fail UNIQUE constraint
-      expect(() =>
-        driver.prepareSync(
+      await expect(
+        driver.prepare(
           'INSERT INTO _user_permissions (id, userId, permission, created) VALUES (?, ?, ?, ?)'
         ).run('up_dup_fail', 'usr_legacy_1', 'collection:orders:list', '2026-02-01T00:00:00Z')
-      ).toThrow(/UNIQUE/i);
+      ).rejects.toThrow(/UNIQUE/i);
 
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _user_permissions (id, userId, permission, created) VALUES (?, ?, ?, ?)'
       ).run('up_2', 'usr_new_1', 'collection:posts:view', '2026-02-01T00:00:00Z');
 
-      const roles = driver.prepareSync('SELECT userId, roleId FROM _user_roles').all();
+      const roles = await driver.prepare('SELECT userId, roleId FROM _user_roles').all();
       expect(roles).toEqual([{ userId: 'usr_legacy_1', roleId: 'role_editor' }]);
 
-      const roleIndexes = (driver.prepareSync("PRAGMA index_list('_user_roles')").all() as any[]).map((i) => i.name);
+      const roleIndexes = ((await driver.prepare("PRAGMA index_list('_user_roles')").all()) as any[]).map((i) => i.name);
       expect(roleIndexes).toContain('idx_user_roles_unique');
 
-      expect(() =>
-        driver.prepareSync(
+      await expect(
+        driver.prepare(
           'INSERT INTO _user_roles (id, userId, roleId, created) VALUES (?, ?, ?, ?)'
         ).run('ur_dup_fail', 'usr_legacy_1', 'role_editor', '2026-02-01T00:00:00Z')
-      ).toThrow(/UNIQUE/i);
+      ).rejects.toThrow(/UNIQUE/i);
 
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _user_roles (id, userId, roleId, created) VALUES (?, ?, ?, ?)'
       ).run('ur_2', 'usr_new_1', 'role_admin', '2026-02-01T00:00:00Z');
 
-      const identityCols = (driver.prepareSync('PRAGMA table_info(_identities)').all() as any[]).map((c) => c.name);
+      const identityCols = ((await driver.prepare('PRAGMA table_info(_identities)').all()) as any[]).map((c) => c.name);
       expect(identityCols).toContain('userId');
       expect(identityCols).toContain('providerType');
       expect(identityCols).toContain('provider');
 
       // Legacy _identities collection row removed; _users system collection registered
-      const legacyCol = driver.prepareSync('SELECT id FROM _collections WHERE name = ?').get('_identities');
+      const legacyCol = await driver.prepare('SELECT id FROM _collections WHERE name = ?').get('_identities');
       expect(legacyCol).toBeUndefined();
-      const usersCol = driver.prepareSync('SELECT id FROM _collections WHERE name = ?').get('_users');
+      const usersCol = await driver.prepare('SELECT id FROM _collections WHERE name = ?').get('_users');
       expect(usersCol).toBeDefined();
     } finally {
       await driver.close();

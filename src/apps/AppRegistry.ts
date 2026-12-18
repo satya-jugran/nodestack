@@ -26,6 +26,7 @@ import { SsrfGuard } from '../functions/security/SsrfGuard';
 export class AppRegistry {
   private driver: IDatabaseDriver;
   private secretKey: Buffer;
+  private initPromise?: Promise<void>;
 
   constructor(private config: ConfigService, customDriver?: IDatabaseDriver) {
     this.secretKey = deriveEncryptionKey(config.jwtSecret, 'nodestack-app-auth-secret-salt');
@@ -34,118 +35,23 @@ export class AppRegistry {
     } else {
       this.driver = new NodeSqliteDriver(config.systemDbPath);
     }
-    this.initSync();
   }
 
   public getDriver(): IDatabaseDriver {
     return this.driver;
   }
 
-  public initSync(): void {
-    if (this.driver instanceof NodeSqliteDriver) {
-      this.driver.execSync(`
-        CREATE TABLE IF NOT EXISTS _apps (
-          id TEXT PRIMARY KEY,
-          name TEXT UNIQUE NOT NULL,
-          displayName TEXT NOT NULL DEFAULT '',
-          environment TEXT NOT NULL DEFAULT 'development',
-          description TEXT NOT NULL DEFAULT '',
-          icon TEXT NOT NULL DEFAULT 'cube',
-          isDefault INTEGER NOT NULL DEFAULT 0,
-          authMode TEXT NOT NULL DEFAULT 'local',
-          authConfig TEXT,
-          created TEXT NOT NULL,
-          updated TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_apps_name ON _apps(name);
-
-        CREATE TABLE IF NOT EXISTS _admins (
-          id TEXT PRIMARY KEY,
-          email TEXT UNIQUE NOT NULL,
-          passwordHash TEXT NOT NULL,
-          tokenKey TEXT NOT NULL,
-          avatar TEXT,
-          verified INTEGER NOT NULL DEFAULT 0,
-          created TEXT NOT NULL,
-          updated TEXT NOT NULL
-        );
-      `);
-      try { this.driver.execSync("ALTER TABLE _apps ADD COLUMN displayName TEXT NOT NULL DEFAULT '';"); } catch {}
-      try { this.driver.execSync("ALTER TABLE _apps ADD COLUMN environment TEXT NOT NULL DEFAULT 'development';"); } catch {}
-      try { this.driver.execSync("ALTER TABLE _apps ADD COLUMN authMode TEXT NOT NULL DEFAULT 'local';"); } catch {}
-      try { this.driver.execSync('ALTER TABLE _apps ADD COLUMN authConfig TEXT;'); } catch {}
-      try { this.driver.execSync('ALTER TABLE _admins ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;'); } catch {}
-
-      // Upgrade any pre-existing SQLite _apps table that still carries a legacy NOT NULL `slug` column
-      try {
-        const appCols = (this.driver.prepareSync('PRAGMA table_info(_apps)').all() as any[]).map((c) => c.name);
-        if (appCols.includes('slug')) {
-          this.driver.execSync(`
-            CREATE TABLE _apps_v2 (
-              id TEXT PRIMARY KEY,
-              name TEXT UNIQUE NOT NULL,
-              displayName TEXT NOT NULL DEFAULT '',
-              environment TEXT NOT NULL DEFAULT 'development',
-              description TEXT NOT NULL DEFAULT '',
-              icon TEXT NOT NULL DEFAULT 'cube',
-              isDefault INTEGER NOT NULL DEFAULT 0,
-              authMode TEXT NOT NULL DEFAULT 'local',
-              authConfig TEXT,
-              created TEXT NOT NULL,
-              updated TEXT NOT NULL
-            );
-            INSERT INTO _apps_v2 (id, name, displayName, environment, description, icon, isDefault, authMode, authConfig, created, updated)
-            SELECT
-              id,
-              slug,
-              CASE WHEN displayName IS NOT NULL AND displayName != '' THEN displayName ELSE name END,
-              COALESCE(NULLIF(environment, ''), 'development'),
-              COALESCE(description, ''),
-              COALESCE(icon, 'cube'),
-              COALESCE(isDefault, 0),
-              COALESCE(authMode, 'local'),
-              authConfig,
-              created,
-              updated
-            FROM _apps;
-            DROP TABLE _apps;
-            ALTER TABLE _apps_v2 RENAME TO _apps;
-            CREATE INDEX IF NOT EXISTS idx_apps_name ON _apps(name);
-          `);
-        }
-      } catch {}
-
-      const defaultExists = this.driver.prepareSync('SELECT id FROM _apps WHERE name = ? OR isDefault = 1').get('default');
-      if (!defaultExists) {
-        const now = new Date().toISOString();
-        this.driver.prepareSync(`
-          INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, created, updated)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run('app_default', 'default', 'Default App', 'development', 'Default system application', 'zap', 1, now, now);
-      }
-
-      const demoExists = this.driver.prepareSync('SELECT id FROM _apps WHERE name = ?').get('ecommerce-demo');
-      if (!demoExists) {
-        const now = new Date().toISOString();
-        this.driver.prepareSync(`
-          INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, created, updated)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          'app_ecommerce_demo',
-          'ecommerce-demo',
-          'E-Commerce Demo',
-          'development',
-          'Retail storefront showcase pre-seeded with catalog, serverless lambdas, and event-driven flows',
-          'shopping-bag',
-          0,
-          now,
-          now
-        );
-      }
+  public async init(force = false): Promise<void> {
+    if (!this.initPromise || force) {
+      this.initPromise = this.doInit().catch((err) => {
+        this.initPromise = undefined;
+        throw err;
+      });
     }
+    return this.initPromise;
   }
 
-  public async init(): Promise<void> {
+  private async doInit(): Promise<void> {
     const dialect = this.driver.dialect;
     const pk = dialect ? dialect.mapFieldType('text', { isPrimaryKey: true }) : 'TEXT';
     const unq = dialect ? dialect.mapFieldType('text', { isUnique: true }) : 'TEXT';
@@ -251,23 +157,78 @@ export class AppRegistry {
       } catch {}
     }
 
-    const isDefaultVal = (dialect && dialect.name === 'postgres') ? true : 1;
-    const defaultExists = await this.driver.prepare('SELECT id FROM _apps WHERE name = ? OR isDefault = 1').get('default');
+    // Upgrade any pre-existing SQLite _apps table that still carries a legacy NOT NULL `slug` column
+    if (!dialect || dialect.name === 'sqlite') {
+      try {
+        const appCols = ((await this.driver.prepare('PRAGMA table_info(_apps)').all<any>()) || []).map((c: any) => c.name);
+        if (appCols.includes('slug')) {
+          await this.driver.exec(`
+            CREATE TABLE _apps_v2 (
+              id TEXT PRIMARY KEY,
+              name TEXT UNIQUE NOT NULL,
+              displayName TEXT NOT NULL DEFAULT '',
+              environment TEXT NOT NULL DEFAULT 'development',
+              description TEXT NOT NULL DEFAULT '',
+              icon TEXT NOT NULL DEFAULT 'cube',
+              isDefault INTEGER NOT NULL DEFAULT 0,
+              authMode TEXT NOT NULL DEFAULT 'local',
+              authConfig TEXT,
+              created TEXT NOT NULL,
+              updated TEXT NOT NULL
+            );
+            INSERT INTO _apps_v2 (id, name, displayName, environment, description, icon, isDefault, authMode, authConfig, created, updated)
+            SELECT
+              id,
+              slug,
+              CASE WHEN displayName IS NOT NULL AND displayName != '' THEN displayName ELSE name END,
+              COALESCE(NULLIF(environment, ''), 'development'),
+              COALESCE(description, ''),
+              COALESCE(icon, 'cube'),
+              COALESCE(isDefault, 0),
+              COALESCE(authMode, 'local'),
+              authConfig,
+              created,
+              updated
+            FROM _apps;
+            DROP TABLE _apps;
+            ALTER TABLE _apps_v2 RENAME TO _apps;
+            CREATE INDEX IF NOT EXISTS idx_apps_name ON _apps(name);
+          `);
+        }
+      } catch {}
+    }
+
+    const isDefaultTrue = (dialect && dialect.name === 'postgres') ? true : 1;
+    const isDefaultFalse = (dialect && dialect.name === 'postgres') ? false : 0;
+    const defaultExists = await this.driver
+      .prepare('SELECT id FROM _apps WHERE name = ? OR isDefault = ?')
+      .get('default', isDefaultTrue);
     if (!defaultExists) {
       const now = new Date().toISOString();
       await this.driver.prepare(`
         INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, created, updated)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run('app_default', 'default', 'Default App', 'development', 'Default system application', 'zap', isDefaultVal, now, now);
+      `).run('app_default', 'default', 'Default App', 'development', 'Default system application', 'zap', isDefaultTrue, now, now);
     }
-  }
 
-  public getAllAppsSync(): AppModel[] {
-    if (this.driver instanceof NodeSqliteDriver) {
-      const rows = this.driver.prepareSync('SELECT * FROM _apps ORDER BY isDefault DESC, name ASC').all<any>();
-      return rows.map((r) => this.mapRow(r));
+    const demoExists = await this.driver.prepare('SELECT id FROM _apps WHERE name = ?').get('ecommerce-demo');
+    if (!demoExists) {
+      const now = new Date().toISOString();
+      await this.driver.prepare(`
+        INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, created, updated)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        'app_ecommerce_demo',
+        'ecommerce-demo',
+        'E-Commerce Demo',
+        'development',
+        'Retail storefront showcase pre-seeded with catalog, serverless lambdas, and event-driven flows',
+        'shopping-bag',
+        isDefaultFalse,
+        now,
+        now
+      );
     }
-    return [this.getDefaultAppModel()];
   }
 
   public getDefaultAppModel(): AppModel {
@@ -286,18 +247,6 @@ export class AppRegistry {
       created: now,
       updated: now,
     };
-  }
-
-  public getAppSync(nameOrId: string): AppModel | undefined {
-    if (this.driver instanceof NodeSqliteDriver) {
-      const row = this.driver.prepareSync('SELECT * FROM _apps WHERE id = ? OR name = ?').get<any>(nameOrId, nameOrId);
-      if (!row) return undefined;
-      return this.mapRow(row);
-    }
-    if (nameOrId === 'default' || nameOrId === 'app_default') {
-      return this.getDefaultAppModel();
-    }
-    return undefined;
   }
 
   public async getAllApps(): Promise<AppModel[]> {

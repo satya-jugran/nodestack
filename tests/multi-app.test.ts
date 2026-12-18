@@ -46,7 +46,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       webhookServer.listen(webhookPort, () => resolve());
     });
 
-    server = new NodeStack({
+    server = await NodeStack.create({
       dataDir: testDir,
       port,
       appName: 'Multi-App Test Instance',
@@ -165,7 +165,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           { name: 'price', type: 'number', required: true },
         ],
       });
-      await server.apps.get('ecommerce').authz.setResourceAccess('collection', 'products', {
+      await (await server.apps.get('ecommerce')).authz.setResourceAccess('collection', 'products', {
         enabled: true,
         rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
       });
@@ -195,7 +195,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           { name: 'stock', type: 'number' },
         ],
       });
-      await server.apps.get('blog').authz.setResourceAccess('collection', 'products', {
+      await (await server.apps.get('blog')).authz.setResourceAccess('collection', 'products', {
         enabled: true,
         rules: [{ subject: 'public', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
       });
@@ -302,7 +302,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     });
 
     it('should track and clear request completion on tenant maintenance gate across scoped requests', async () => {
-      const shopScope = server.apps.get('ecommerce');
+      const shopScope = await server.apps.get('ecommerce');
       expect(shopScope).toBeDefined();
       const shopGate = (shopScope as any).maintenanceGate;
 
@@ -441,7 +441,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
         name: 'realtime-dispose-app',
         displayName: 'Realtime Disposal Test',
       });
-      const scope = server.apps.get('realtime-dispose-app');
+      const scope = await server.apps.get('realtime-dispose-app');
       expect(scope).toBeDefined();
 
       // Connect an SSE client to this app
@@ -697,14 +697,14 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     });
 
     it('should provision declarative collections and system tables into the target app database when plugin is enabled', async () => {
-      const ecomScope = server.apps.get('ecommerce');
-      const blogScope = server.apps.get('blog');
-      const defaultScope = server.apps.get('default');
+      const ecomScope = await server.apps.get('ecommerce');
+      const blogScope = await server.apps.get('blog');
+      const defaultScope = await server.apps.get('default');
 
       // 1. Stripe was enabled for ecommerce in the previous test
       // ecommerce scope schema MUST contain _stripe_payments and _stripe_customers
-      expect(ecomScope.schema.getCollection('_stripe_payments')).toBeDefined();
-      expect(ecomScope.schema.getCollection('_stripe_customers')).toBeDefined();
+      expect(await ecomScope.schema.getCollection('_stripe_payments')).toBeDefined();
+      expect(await ecomScope.schema.getCollection('_stripe_customers')).toBeDefined();
 
       // 2. Direct SQLite check: tables MUST exist in ecommerce database
       const ecomTable = await ecomScope.db.get<{ name: string }>(
@@ -714,8 +714,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(ecomTable?.name).toBe('_stripe_payments');
 
       // 3. blog and default apps MUST NOT have _stripe_payments tables or schema definitions
-      expect(blogScope.schema.getCollection('_stripe_payments')).toBeUndefined();
-      expect(defaultScope.schema.getCollection('_stripe_payments')).toBeUndefined();
+      expect(await blogScope.schema.getCollection('_stripe_payments')).toBeUndefined();
+      expect(await defaultScope.schema.getCollection('_stripe_payments')).toBeUndefined();
 
       const blogTable = await blogScope.db.get<{ name: string }>(
         `SELECT name FROM sqlite_master WHERE type='table' AND name = ?`,
@@ -744,7 +744,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(fetched.amount).toBe(4999);
 
       // S3 Storage was also enabled for ecommerce
-      expect(ecomScope.schema.getCollection('_s3_uploads')).toBeDefined();
+      expect(await ecomScope.schema.getCollection('_s3_uploads')).toBeDefined();
       const ecomS3Table = await ecomScope.db.get<{ name: string }>(
         `SELECT name FROM sqlite_master WHERE type='table' AND name = ?`,
         ['_s3_uploads']
@@ -752,17 +752,17 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(ecomS3Table?.name).toBe('_s3_uploads');
 
       // 5. Test restart auto-provisioning: fresh NodeStack instance using same testDir
-      const restartInstance = new NodeStack({
+      const restartInstance = await NodeStack.create({
         dataDir: testDir,
         port: port + 50,
       });
       try {
-        const restartedEcom = restartInstance.apps.get('ecommerce');
-        expect(restartedEcom.schema.getCollection('_stripe_payments')).toBeDefined();
-        expect(restartedEcom.schema.getCollection('_s3_uploads')).toBeDefined();
+        const restartedEcom = await restartInstance.apps.get('ecommerce');
+        expect(await restartedEcom.schema.getCollection('_stripe_payments')).toBeDefined();
+        expect(await restartedEcom.schema.getCollection('_s3_uploads')).toBeDefined();
 
-        const restartedBlog = restartInstance.apps.get('blog');
-        expect(restartedBlog.schema.getCollection('_stripe_payments')).toBeUndefined();
+        const restartedBlog = await restartInstance.apps.get('blog');
+        expect(await restartedBlog.schema.getCollection('_stripe_payments')).toBeUndefined();
       } finally {
         await restartInstance.stop();
       }
@@ -842,12 +842,12 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       });
       expect(applyRes.success).toBe(true);
 
-      const blogScope = server.apps.get('blog');
-      expect(blogScope.schema.getCollection('posts')).toBeDefined();
+      const blogScope = await server.apps.get('blog');
+      expect(await blogScope.schema.getCollection('posts')).toBeDefined();
 
       // Ensure posts collection is NOT in ecommerce or default app
-      const ecomScope = server.apps.get('ecommerce');
-      expect(ecomScope.schema.getCollection('posts')).toBeUndefined();
+      const ecomScope = await server.apps.get('ecommerce');
+      expect(await ecomScope.schema.getCollection('posts')).toBeUndefined();
 
       // 2. Generate mock data for blog posts via scoped route
       const mockRes = await client.send<any>('/api/apps/blog/collections/posts/generate-mock', {
@@ -881,7 +881,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       const customDbFile = path.join(customTestDir, 'custom_default.db');
       const customDefaultDriver = new NodeSqliteDriver(customDbFile);
 
-      const stack = new NodeStack({
+      const stack = await NodeStack.create({
         dataDir: customTestDir,
         appName: 'Custom Driver Stack',
         customDriver: customDefaultDriver,
@@ -900,7 +900,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(storeScope.db.getDriver()).not.toBe(customDefaultDriver);
 
       // 4. Create collection 'items' in default app
-      stack.defaultApp.schema.createCollection({
+      await stack.defaultApp.schema.createCollection({
         name: 'items',
         type: 'base',
         rlsEnabled: true,
@@ -909,7 +909,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       await stack.defaultApp.records.create('items', { title: 'Default Item' }, { isAdmin: true });
 
       // 5. Create collection 'items' in store app with different data
-      storeScope.schema.createCollection({
+      await storeScope.schema.createCollection({
         name: 'items',
         type: 'base',
         rlsEnabled: true,
@@ -933,7 +933,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     it('should support driverFactory to provide distinct custom drivers per application', async () => {
       const factoryDrivers: Record<string, NodeSqliteDriver> = {};
 
-      const stack = new NodeStack({
+      const stack = await NodeStack.create({
         dataDir: customTestDir,
         appName: 'Driver Factory Stack',
         driverFactory: (app, defaultDbPath) => {
@@ -981,7 +981,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           { name: 'amount', type: 'number', required: true },
         ],
       });
-      await server.apps.get('ecommerce').authz.setResourceAccess('collection', 'orders', {
+      await (await server.apps.get('ecommerce')).authz.setResourceAccess('collection', 'orders', {
         enabled: true,
         rules: [{ subject: 'authenticated', actions: ['list', 'view', 'create', 'update', 'delete'], rowScope: 'all' }],
       });
@@ -1058,7 +1058,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
         rlsEnabled: true,
         schema: [{ name: 'title', type: 'text', required: true }],
       });
-      await server.apps.get('blog').authz.setResourceAccess('collection', 'secret_posts', {
+      await (await server.apps.get('blog')).authz.setResourceAccess('collection', 'secret_posts', {
         enabled: true,
         rules: [{ subject: 'authenticated', actions: ['list', 'create'], rowScope: 'all' }],
       });
@@ -1075,14 +1075,14 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(adminOrders.items.length).toBeGreaterThanOrEqual(1);
 
       // 10. Revoking session invalidates the token
-      const shopScope = server.apps.get('ecommerce');
+      const shopScope = await server.apps.get('ecommerce');
       await shopScope.users.revokeSessions(customer.id);
 
       await expect(aliceClient.collection('orders').getList()).rejects.toThrow();
     });
 
     it('should connect realtime clients to application scope and isolate SSE events', async () => {
-      const shopScope = server.apps.get('ecommerce');
+      const shopScope = await server.apps.get('ecommerce');
       const defaultRealtime = server.defaultApp.realtime;
 
       // Authenticate as Alice to obtain a valid scoped IAM user token
@@ -1188,7 +1188,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     });
 
     it('should support header and query scoped /api/realtime connections', async () => {
-      const blogScope = server.apps.get('blog');
+      const blogScope = await server.apps.get('blog');
       const prevBlogClients = blogScope.realtime.getConnectedClientsCount();
 
       let clientId = '';
@@ -1260,7 +1260,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
         displayName: 'Tenant Corporation',
       });
 
-      const tenantScope = server.apps.get('tenant-corp');
+      const tenantScope = await server.apps.get('tenant-corp');
       expect(tenantScope).toBeDefined();
 
       // 2. Issue an API key inside tenant-corp with role 'admin' and scope '*'

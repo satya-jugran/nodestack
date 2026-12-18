@@ -17,7 +17,7 @@ export function registerDataCommands(program: Command): void {
     .action(async (collection, countArg, options, cmd: Command) => {
       const ctx = resolveCliContext(cmd);
       const count = parseInt(countArg, 10) || 25;
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
       try {
         const res = await app.mockData.generate(collection, {
           count,
@@ -40,7 +40,7 @@ export function registerDataCommands(program: Command): void {
     .description('Import raw JSON object or array to auto-infer schema, create table, and populate records')
     .action(async (collection, source, _options, cmd: Command) => {
       const ctx = resolveCliContext(cmd);
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
       try {
         const resolvedPath = path.resolve(process.cwd(), source);
         const payload = fs.existsSync(resolvedPath)
@@ -94,7 +94,7 @@ export function registerDataCommands(program: Command): void {
       }
 
       const ctx = resolveCliContext(cmd);
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
       try {
         const res = await app.templates.apply(name, {
           overwrite: Boolean(options.overwrite),

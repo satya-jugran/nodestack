@@ -28,12 +28,6 @@ export class DatabaseService {
     return await SystemMigrations.run(this.driver);
   }
 
-  public initSync(): void {
-    if (this.driver.dialect.name === 'sqlite') {
-      SystemMigrations.runSync(this.driver);
-    }
-  }
-
   public async initialize(driver?: IDatabaseDriver): Promise<void> {
     if (driver && this.driver && this.driver !== driver) {
       try {
@@ -121,63 +115,9 @@ export class DatabaseService {
     return await this.getDriver().exec(sql);
   }
 
-  public execSync(sql: string): void {
-    this.checkLocked();
-    const driver = this.getDriver();
-    if (typeof (driver as any).execSync === 'function') {
-      return (driver as any).execSync(sql);
-    }
-    (driver as any).exec(sql);
-  }
-
   public prepare(sql: string): IPreparedStatement {
     this.checkLocked();
     return this.getDriver().prepare(sql);
-  }
-
-  public prepareSync(sql: string): {
-    all: <T = any>(...params: any[]) => T[];
-    get: <T = any>(...params: any[]) => T | undefined;
-    run: (...params: any[]) => RunResult;
-  } {
-    this.checkLocked();
-    const driver = this.getDriver();
-    if (typeof (driver as any).prepareSync === 'function') {
-      return (driver as any).prepareSync(sql);
-    }
-    return this.prepare(sql) as any;
-  }
-
-  public transactionSync<T>(fn: () => T): T {
-    this.checkLocked();
-    const driver = this.getDriver();
-    if (typeof driver.transactionSync === 'function') {
-      return driver.transactionSync(() => fn());
-    }
-    const rawDb = (driver as any).rawDb;
-    if (rawDb && typeof rawDb.exec === 'function') {
-      const sp = `sync_sp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      rawDb.exec(`SAVEPOINT ${sp};`);
-      try {
-        const res = fn();
-        if (res && typeof (res as any).then === 'function') {
-          throw new Error('Asynchronous functions cannot be used with synchronous transactionSync()');
-        }
-        rawDb.exec(`RELEASE SAVEPOINT ${sp};`);
-        return res;
-      } catch (err) {
-        try {
-          rawDb.exec(`ROLLBACK TO SAVEPOINT ${sp};`);
-          rawDb.exec(`RELEASE SAVEPOINT ${sp};`);
-        } catch {}
-        throw err;
-      }
-    }
-    const res = fn();
-    if (res && typeof (res as any).then === 'function') {
-      throw new Error('Asynchronous functions cannot be used with synchronous transactionSync()');
-    }
-    return res;
   }
 
   public async all<T = any>(sql: string, ...params: any[]): Promise<T[]> {
@@ -279,29 +219,5 @@ export class DatabaseService {
 
   public async dispose(): Promise<void> {
     await this.close();
-  }
-
-  public getSync<T = any>(sql: string, ...params: any[]): T | undefined {
-    const driver = this.getDriver();
-    if ('prepareSync' in driver && typeof (driver as any).prepareSync === 'function') {
-      return (driver as any).prepareSync(sql).get(...params);
-    }
-    return undefined;
-  }
-
-  public allSync<T = any>(sql: string, ...params: any[]): T[] {
-    const driver = this.getDriver();
-    if ('prepareSync' in driver && typeof (driver as any).prepareSync === 'function') {
-      return (driver as any).prepareSync(sql).all(...params);
-    }
-    return [];
-  }
-
-  public runSync(sql: string, ...params: any[]): RunResult {
-    const driver = this.getDriver();
-    if ('prepareSync' in driver && typeof (driver as any).prepareSync === 'function') {
-      return (driver as any).prepareSync(sql).run(...params);
-    }
-    return { changes: 0, lastInsertRowid: 0 };
   }
 }

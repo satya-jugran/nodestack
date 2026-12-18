@@ -50,52 +50,15 @@ export class DatabaseMigrationService {
   }
 
   /**
-   * Executes an async transaction on SQLite while keeping NodeSqliteDriver's internal
-   * transactionDepth in sync. This ensures that any nested driver.transaction() calls
-   * inside migration.up() use savepoints (sp_1) instead of issuing a second BEGIN IMMEDIATE.
+   * Executes an async transaction on SQLite using the driver's native serialized
+   * transaction / savepoint management so nested driver.transaction() calls inside
+   * migration.up() use savepoints cleanly.
    */
   public static async executeSqliteTransaction<T>(
     driver: IDatabaseDriver,
     fn: (txDriver: IDatabaseDriver) => Promise<T> | T
   ): Promise<T> {
-    const sqliteDriver = driver as any;
-    const currentDepth = typeof sqliteDriver.transactionDepth === 'number' ? sqliteDriver.transactionDepth : 0;
-    const isTopLevel = currentDepth === 0;
-    const savepoint = `sp_mig_${currentDepth}`;
-
-    if (isTopLevel) {
-      await driver.exec('BEGIN IMMEDIATE;');
-    } else {
-      await driver.exec(`SAVEPOINT ${savepoint};`);
-    }
-
-    if ('transactionDepth' in sqliteDriver) {
-      sqliteDriver.transactionDepth++;
-    }
-
-    try {
-      const result = await fn(driver);
-      if (isTopLevel) {
-        await driver.exec('COMMIT;');
-      } else {
-        await driver.exec(`RELEASE SAVEPOINT ${savepoint};`);
-      }
-      return result;
-    } catch (err) {
-      try {
-        if (isTopLevel) {
-          await driver.exec('ROLLBACK;');
-        } else {
-          await driver.exec(`ROLLBACK TO SAVEPOINT ${savepoint};`);
-          await driver.exec(`RELEASE SAVEPOINT ${savepoint};`);
-        }
-      } catch {}
-      throw err;
-    } finally {
-      if ('transactionDepth' in sqliteDriver) {
-        sqliteDriver.transactionDepth--;
-      }
-    }
+    return await driver.transaction(fn);
   }
 
   /**
@@ -150,8 +113,9 @@ export class DatabaseMigrationService {
       const now = new Date().toISOString();
 
       if (driver.dialect.name === 'sqlite') {
-        return await DatabaseMigrationService.executeSqliteTransaction(driver, async () => {
-          const existing = await driver
+        return await DatabaseMigrationService.executeSqliteTransaction(driver, async (txDriver) => {
+          const tx = txDriver || driver;
+          const existing = await tx
             .prepare('SELECT id FROM _migrations WHERE id = ?')
             .get<{ id: string }>(migration.id);
           const existingRow = existing && typeof (existing as any).then === 'function' ? await existing : existing;
@@ -159,8 +123,8 @@ export class DatabaseMigrationService {
             return false; // Already applied
           }
 
-          await migration.up(driver);
-          await driver.prepare(insertSql).run(migration.id, migrationName, now);
+          await migration.up(tx);
+          await tx.prepare(insertSql).run(migration.id, migrationName, now);
           return true;
         });
       } else if (typeof driver.transaction === 'function') {
@@ -261,8 +225,9 @@ export class DatabaseMigrationService {
       const deleteSql = `DELETE FROM _migrations WHERE id = ?`;
 
       if (driver.dialect.name === 'sqlite') {
-        return await DatabaseMigrationService.executeSqliteTransaction(driver, async () => {
-          const existing = await driver
+        return await DatabaseMigrationService.executeSqliteTransaction(driver, async (txDriver) => {
+          const tx = txDriver || driver;
+          const existing = await tx
             .prepare('SELECT id FROM _migrations WHERE id = ?')
             .get<{ id: string }>(migration.id);
           const existingRow = existing && typeof (existing as any).then === 'function' ? await existing : existing;
@@ -270,8 +235,8 @@ export class DatabaseMigrationService {
             return false; // Not applied
           }
 
-          await migration.down!(driver);
-          await driver.prepare(deleteSql).run(migration.id);
+          await migration.down!(tx);
+          await tx.prepare(deleteSql).run(migration.id);
           return true;
         });
       } else if (typeof driver.transaction === 'function') {

@@ -12,7 +12,7 @@ describe('Unified IAM — Canonical HTTP Auth, Admin Users, Expand Privacy & SQL
 
   beforeAll(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-iam-http-'));
-    app = new NodeStack({ dataDir: tempDir, dev: true });
+    app = await NodeStack.create({ dataDir: tempDir, dev: true });
     baseUrl = (await app.start(0, '127.0.0.1')).replace(/\/+$/, '');
 
     await app.auth.createAdmin('superadmin@nodestack.dev', 'SuperAdminPass123!');

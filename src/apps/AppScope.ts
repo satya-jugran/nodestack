@@ -83,32 +83,20 @@ export class AppScope {
     this.eventBus = new EventBus();
     const isProduction = () => this.app.environment === 'production';
 
-    if (this.db.dialect.name === 'sqlite') {
-      this.db.initSync();
-    }
-
     this.fts = new FtsService(this.db);
     this.schema = new SchemaService(this.db, this.fts, app.name, { isProduction });
     this.ruleEngine = new RuleEngine();
     this.authz = new AuthorizationService(this.db, this.schema, this.ruleEngine, app.name);
     this.schema.setPolicyLifecycleHooks({
-      onCollectionDeletedSync: (name) => this.authz.deleteResourceAccessSync('collection', name),
       onCollectionDeleted: (name) => this.authz.deleteResourceAccess('collection', name),
-      onCollectionRenamedSync: (oldName, newName) => this.authz.renameResourceAccessSync('collection', oldName, newName),
       onCollectionRenamed: (oldName, newName) => this.authz.renameResourceAccess('collection', oldName, newName),
-      onCollectionRlsChangedSync: (name, rlsEnabled) => this.authz.syncCollectionRlsStateSync(name, rlsEnabled),
       onCollectionRlsChanged: (name, rlsEnabled) => this.authz.syncCollectionRlsState(name, rlsEnabled),
     });
     const appStorageDir = config.getAppStorageDir(app.name);
-    if (!fs.existsSync(appStorageDir)) {
-      fs.mkdirSync(appStorageDir, { recursive: true });
-    }
     this.files = new FileStorageService(this.config, appStorageDir);
 
     this.users = new UserService(this.db, this.schema, this.authz, this.files);
     this.identities = new IdentityService(this.db, this.users, this.authz);
-    this.initPromise = this.doInit();
-    this.initPromise.catch(() => {});
 
     this.typegen = new TypeGenerator(this.schema);
     const openApiTitle = app.name === 'default'
@@ -296,9 +284,9 @@ export class AppScope {
         this.users.invalidateCache();
         this.identities.clearCache();
         await this.users.ensureSystemCollection();
-        this.flows.initTables();
+        await this.flows.initTables();
         await this.queue.resetAfterRestore();
-        this.flows.syncAllFlowQueues();
+        await this.flows.syncAllFlowQueues();
         await this.cron.resetAfterRestore();
       } catch (err: any) {
         console.warn(`[AppScope] Failed to reconcile after snapshot:restore: ${err.message}`);
@@ -376,8 +364,10 @@ export class AppScope {
 
   public async init(force = false): Promise<void> {
     if (!this.initPromise || force) {
-      this.initPromise = this.doInit();
-      this.initPromise.catch(() => {});
+      this.initPromise = this.doInit().catch((err) => {
+        this.initPromise = undefined;
+        throw err;
+      });
     }
     return this.initPromise;
   }
@@ -387,6 +377,11 @@ export class AppScope {
   }
 
   private async doInit(): Promise<void> {
+    const appDir = this.config.getAppDir(this.app.name);
+    const appStorageDir = this.config.getAppStorageDir(this.app.name);
+    await fs.promises.mkdir(appDir, { recursive: true });
+    await fs.promises.mkdir(appStorageDir, { recursive: true });
+
     if (this.app.name !== 'default' && this.db.getRootDriver()?.withSchema) {
       const cleanSchema = `app_${this.app.name.replace(/[^a-zA-Z0-9_]/g, '_')}`;
       const currentSchema = (this.db.getRootDriver() as any).getSchemaName?.();
@@ -402,7 +397,11 @@ export class AppScope {
     this.users.invalidateCache();
     this.identities.clearCache();
     await this.users.ensureSystemCollection();
-    await this.logs.getRetentionService()?.ensurePoliciesLoaded(true);
+    await this.functions.init();
+    await this.queue.init();
+    await this.flows.init();
+    await this.webhooks.init();
+    await this.logs.init(true);
     const cols = await this.schema.getAllCollections();
     await this.fts.syncAll(cols);
   }
@@ -414,11 +413,6 @@ export class AppScope {
     customDriver?: IDatabaseDriver,
     driverFactory?: (app: AppModel, defaultDbPath: string) => IDatabaseDriver
   ): AppScope {
-    const appDir = config.getAppDir(app.name);
-    if (!fs.existsSync(appDir)) {
-      fs.mkdirSync(appDir, { recursive: true });
-    }
-
     const appDbPath = config.getAppDbPath(app.name);
 
     let db: DatabaseService;
@@ -453,87 +447,10 @@ export class AppScope {
         db = new DatabaseService(config, undefined, appDbPath);
       }
     } else {
-      if (app.name === 'default') {
-        AppScope.migrateLegacyDefault(config, registry);
-      }
       db = new DatabaseService(config, undefined, appDbPath);
     }
 
     return new AppScope(app, config, db, registry);
-  }
-
-  private static migrateLegacyDefault(config: ConfigService, registry?: AppRegistry): void {
-    const legacyDbPath = config.dbPath;
-    const defaultDbPath = config.getAppDbPath('default');
-    const marker = path.join(config.appsDir, '.legacy_migrated');
-
-    if (fs.existsSync(marker) || !fs.existsSync(legacyDbPath)) {
-      return;
-    }
-
-    try {
-      if (!fs.existsSync(defaultDbPath)) {
-        fs.copyFileSync(legacyDbPath, defaultDbPath);
-      } else {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { DatabaseSync } = require('node:sqlite');
-        const db = new DatabaseSync(defaultDbPath);
-        db.exec(`ATTACH DATABASE '${legacyDbPath.replace(/'/g, "''")}' AS legacy;`);
-        const legacyTables = db.prepare(`
-          SELECT name, type, sql FROM legacy.sqlite_master
-          WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_fts_%'
-        `).all() as any[];
-
-        db.exec('BEGIN TRANSACTION;');
-        for (const table of legacyTables) {
-          const exists = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name = ?`).get(table.name);
-          if (!exists && table.sql) {
-            db.exec(table.sql);
-          }
-          try {
-            db.exec(`INSERT OR REPLACE INTO main."${table.name}" SELECT * FROM legacy."${table.name}";`);
-          } catch {}
-        }
-        db.exec('COMMIT;');
-        db.close();
-      }
-
-      // Copy legacy storage files
-      const legacyStorage = config.storageDir;
-      const defaultStorage = config.getAppStorageDir('default');
-      if (fs.existsSync(legacyStorage) && legacyStorage !== defaultStorage) {
-        fs.cpSync(legacyStorage, defaultStorage, { recursive: true, force: false });
-      }
-
-      // Sync admins from legacy into system.db if registry provided
-      if (registry) {
-        try {
-          // eslint-disable-next-line @typescript-eslint/no-require-imports
-          const { DatabaseSync } = require('node:sqlite');
-          const dataDb = new DatabaseSync(defaultDbPath);
-          const legacyAdmins = dataDb.prepare('SELECT * FROM _admins').all() as any[];
-          dataDb.close();
-          const sysDriver = registry.getDriver();
-          for (const admin of legacyAdmins) {
-            const existing = sysDriver.prepare('SELECT id FROM _admins WHERE email = ?').get(admin.email);
-            if (!existing) {
-              sysDriver.prepare(`
-                INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-              `).run(admin.id, admin.email, admin.passwordHash, admin.tokenKey, admin.avatar || null, admin.created, admin.updated);
-            } else {
-              sysDriver.prepare(`
-                UPDATE _admins SET passwordHash = ?, tokenKey = ? WHERE email = ?
-              `).run(admin.passwordHash, admin.tokenKey, admin.email);
-            }
-          }
-        } catch {}
-      }
-
-      fs.writeFileSync(marker, new Date().toISOString(), 'utf-8');
-    } catch (err: any) {
-      console.warn(`[AppScope] Legacy migration warning: ${err.message}`);
-    }
   }
 
   private _isClosed = false;

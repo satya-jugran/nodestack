@@ -15,7 +15,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    server = new NodeStack({
+    server = await NodeStack.create({
       dataDir: testDir,
       port,
       appName: 'E-Commerce Demo Test Instance',
@@ -73,14 +73,14 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
       // 2. Deleting ecommerce-demo must succeed
       await server.apps.delete('ecommerce-demo');
-      expect(server.apps.has('ecommerce-demo')).toBe(false);
+      expect(await server.apps.has('ecommerce-demo')).toBe(false);
       const appsAfterDelete = await server.apps.list();
       expect(appsAfterDelete.some((a) => a.name === 'ecommerce-demo')).toBe(false);
 
       // 3. Re-running demo initialization idempotently restores the deleted application
       const restoredScope = await server.apps.ensureDemoAppInitialized(true);
       expect(restoredScope).toBeDefined();
-      expect(server.apps.has('ecommerce-demo')).toBe(true);
+      expect(await server.apps.has('ecommerce-demo')).toBe(true);
 
       const appsAfterRestore = await server.apps.list();
       const restoredApp = appsAfterRestore.find((a) => a.name === 'ecommerce-demo');
@@ -88,7 +88,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       expect(restoredApp?.displayName).toBe('E-Commerce Demo');
 
       // Verify restored scope has collections, catalog products, and baseline snapshot
-      const restoredCollections = restoredScope!.schema.getAllCollections();
+      const restoredCollections = await restoredScope!.schema.getAllCollections();
       expect(restoredCollections.some((c) => c.name === 'products')).toBe(true);
       expect(restoredCollections.some((c) => c.name === 'orders')).toBe(true);
       expect(restoredScope!.snapshots.hasSnapshot()).toBe(true);
@@ -97,11 +97,11 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
   describe('2. Template Data & Seed Verification', () => {
     it('should seed collections, catalog products, demo user, and baseline snapshot', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       expect(scope).toBeDefined();
 
       // Collections
-      const collections = scope.schema.getAllCollections();
+      const collections = await scope.schema.getAllCollections();
       const collectionNames = collections.map((c) => c.name);
       expect(collectionNames).toContain('products');
       expect(collectionNames).toContain('categories');
@@ -123,7 +123,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       expect(auraProof.helpfulVotesTotal).toBe(23);
 
       // Orders collection schema check for tracking & points
-      const ordersCol = scope.schema.getCollection('orders');
+      const ordersCol = await scope.schema.getCollection('orders');
       expect(ordersCol).toBeDefined();
       const orderFields = ordersCol!.schema.map((f) => f.name);
       expect(orderFields).toContain('discount');
@@ -153,7 +153,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should repair missing flows, functions, and baseline snapshot on existing demo scope', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
 
       // Simulate an older or partially initialized demo scope that already has products
       // but where a flow, function, or baseline snapshot is missing
@@ -184,7 +184,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
   describe('3. Serverless Functions (Lambdas)', () => {
     it('should register all 6 e-commerce serverless functions', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const functions = await scope.functions.getAllFunctions();
       const fnNames = functions.map((f) => f.name);
 
@@ -197,7 +197,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should accurately calculate percentage discount with calculate-discount lambda', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const result = await scope.functions.executeFunction('calculate-discount', {
         method: 'POST',
         body: {
@@ -214,7 +214,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should apply free shipping coupon with calculate-discount lambda', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const result = await scope.functions.executeFunction('calculate-discount', {
         method: 'POST',
         body: {
@@ -229,7 +229,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should reject coupons failing minimum spend threshold', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const result = await scope.functions.executeFunction('calculate-discount', {
         method: 'POST',
         body: {
@@ -244,7 +244,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should reject unrecognized coupons', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const result = await scope.functions.executeFunction('calculate-discount', {
         method: 'POST',
         body: {
@@ -259,7 +259,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should validate customer order payloads and catalog stock with validate-order lambda', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const validRes = await scope.functions.executeFunction('validate-order', {
         method: 'POST',
         body: {
@@ -329,7 +329,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
   describe('4. Step-Function Flows', () => {
     it('should register OrderFulfillmentFlow and CheckoutPromotionFlow', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const flows = await scope.flows.getAllFlows();
       const flowNames = flows.map((f) => f.name);
 
@@ -347,7 +347,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should execute CheckoutPromotionFlow state machine and unlock gift tier for high-value carts', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const execution = await scope.flows.executeFlow('checkout-promotion-flow', {
         cartTotal: 175,
         couponCode: 'SAVE20',
@@ -368,7 +368,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should execute OrderFulfillmentFlow on order record creation, decrement inventory, and update order tracking', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
 
       // 1. Pick a product to order and note stock
       const products = await scope.records.getList('products', { perPage: 1 });
@@ -655,7 +655,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
   describe('6. Product Variants & Variant-Specific Stock Levels', () => {
     it('should seed products with variantOptions and variant-specific stock levels', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const hoodie = await scope.records.getOne('products', 'prod_11');
 
       expect(Array.isArray(hoodie.variantOptions)).toBe(true);
@@ -680,7 +680,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should validate variant availability and variant-specific stock in validate-order lambda', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
 
       // 1. Out-of-stock variant (S / Amber has 0 stock, even though total product stock is 42)
       const oosRes = await scope.functions.executeFunction('validate-order', {
@@ -748,7 +748,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should decrement only the purchased variant stock and update total product stock via OrderFulfillmentFlow', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
       const before = await scope.records.getOne('products', 'prod_11');
       const initialTotalStock = Number(before.stock);
       const initialMSlate = before.variants.find((v: any) => v.id === 'var_m_slate').stock;
@@ -834,8 +834,8 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
 
   describe('Customer Reviews Enhancements', () => {
     it('should include helpfulVotes field in reviews SQLite schema and support upvote-review function', async () => {
-      const scope = server.apps.get('ecommerce-demo')!;
-      const reviewsCol = scope.schema.getCollection('reviews');
+      const scope = (await server.apps.get('ecommerce-demo'))!;
+      const reviewsCol = await scope.schema.getCollection('reviews');
       expect(reviewsCol).toBeDefined();
       expect(reviewsCol!.schema.some((f) => f.name === 'helpfulVotes' && f.type === 'number')).toBe(true);
 
@@ -899,7 +899,7 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
     });
 
     it('should enforce Store Manager vs Shopper access via IAM Local Roles and canonical scopes', async () => {
-      const scope = server.apps.get('ecommerce-demo');
+      const scope = await server.apps.get('ecommerce-demo');
 
       // 1. Both IAM roles exist and are assigned to the seeded accounts
       const managerRole = await scope.authz.getRole('Store Manager');

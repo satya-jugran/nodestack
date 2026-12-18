@@ -16,7 +16,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port,
     });
@@ -423,7 +423,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
   describe('3. Serverless Function Worker Binding (targetFunction) & QuickJS ctx.queue Bridge', () => {
     it('should automatically execute bound targetFunction in QuickJS sandbox when jobs arrive on queue', async () => {
       // Create a collection to store processed records from the queue worker function
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'webhook_deliveries',
         type: 'base',
         schema: [

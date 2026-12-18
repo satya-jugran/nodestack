@@ -10,7 +10,7 @@ describe('Unified IAM — IdentityService (Federation, Auto-Link, Deduplication 
 
   beforeEach(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-iam-identity-svc-'));
-    app = new NodeStack({ dataDir: tempDir, dev: true });
+    app = await NodeStack.create({ dataDir: tempDir, dev: true });
     await app.users.ensureSystemCollection();
   });
 

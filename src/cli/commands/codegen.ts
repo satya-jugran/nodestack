@@ -14,7 +14,7 @@ export function registerCodegenCommands(program: Command): void {
     .option('-o, --out <path>', 'Output file path (default: stdout)')
     .action(async (options, cmd: Command) => {
       const ctx = resolveCliContext(cmd);
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
       try {
         const types = await app.generateTypes();
         if (options.out) {
@@ -43,7 +43,7 @@ export function registerCodegenCommands(program: Command): void {
     .option('--compact', 'Output compact/minified JSON without indentation', false)
     .action(async (options, cmd: Command) => {
       const ctx = resolveCliContext(cmd);
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
       try {
         const specJson = await app.generateOpenApiJson(!options.compact);
         if (options.out) {

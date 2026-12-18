@@ -38,7 +38,7 @@ export class ViewSchemaInferrer {
    * Combines source-collection projection mapping, dialect catalog/statement metadata,
    * and SQLite expression/sample-row fallbacks.
    */
-  public static infer(params: ViewInferenceParams): SchemaField[] | Promise<SchemaField[]> {
+  public static async infer(params: ViewInferenceParams): Promise<SchemaField[]> {
     const { db, viewName, selectSql, existingCollections, overrides, ignoreMissingOverrides } = params;
     const dialect = db.dialect;
 
@@ -46,60 +46,34 @@ export class ViewSchemaInferrer {
       ? (db as any).getRootDriver()
       : (db as any).getDriver?.();
 
-    const isSyncSqlite =
-      dialect.name === 'sqlite' &&
-      rootDriver &&
-      typeof (rootDriver as any).prepareSync === 'function';
-
     const analyzedRelation = analyzeViewQueryLineage(selectSql, existingCollections);
     const dateFieldNames = this.collectDateFieldNames(existingCollections);
 
-    if (isSyncSqlite) {
+    const runAsync = async (): Promise<SchemaField[]> => {
       const metaQuery = dialect.getViewColumnsSql(viewName);
-      const rawMetaRows = (rootDriver as any).prepareSync(metaQuery.sql).all() || [];
-      const columns: ColumnMetadata[] = rawMetaRows.map(metaQuery.mapRow);
+      const rawMetaRows = /\?|@p1|\$1/.test(metaQuery.sql)
+        ? await db.all<any>(metaQuery.sql, viewName)
+        : await db.all<any>(metaQuery.sql);
+      const columns: ColumnMetadata[] = (rawMetaRows || []).map(metaQuery.mapRow);
 
       let stmtCols: Array<{ name: string; type: string | null }> = [];
-      if (typeof (rootDriver as any).getQueryColumnMetadata === 'function') {
+      if (dialect.name === 'sqlite' && rootDriver && typeof (rootDriver as any).getQueryColumnMetadata === 'function') {
         stmtCols = (rootDriver as any).getQueryColumnMetadata(
           `SELECT * FROM ${dialect.quoteIdentifier(viewName)}`
         );
       }
 
       let sampleRow: Record<string, any> | undefined;
-      try {
-        sampleRow = (rootDriver as any)
-          .prepareSync(`SELECT * FROM ${dialect.quoteIdentifier(viewName)} LIMIT 1`)
-          .get();
-      } catch {
-        sampleRow = undefined;
-      }
-
-      return this.buildFieldsFromMetadata({
-        columns,
-        stmtCols,
-        sampleRow,
-        analyzedRelation,
-        dialectName: dialect.name,
-        dateFieldNames,
-        overrides,
-        ignoreMissingOverrides,
-      });
-    }
-
-    const runAsync = async () => {
-      const metaQuery = dialect.getViewColumnsSql(viewName);
-      const rawMetaRows = await db.all<any>(metaQuery.sql, viewName);
-      const columns: ColumnMetadata[] = (rawMetaRows || []).map(metaQuery.mapRow);
-
-      let sampleRow: Record<string, any> | undefined;
-      if (this.shouldFetchAsyncSampleRow(columns, analyzedRelation, dialect.name, dateFieldNames)) {
+      if (
+        dialect.name === 'sqlite' ||
+        this.shouldFetchAsyncSampleRow(columns, analyzedRelation, dialect.name, dateFieldNames)
+      ) {
         sampleRow = await this.tryFetchAsyncSampleRow(db, dialect, viewName, columns);
       }
 
       return this.buildFieldsFromMetadata({
         columns,
-        stmtCols: [],
+        stmtCols,
         sampleRow,
         analyzedRelation,
         dialectName: dialect.name,
@@ -114,12 +88,12 @@ export class ViewSchemaInferrer {
       : rootDriver;
 
     if (typeof (db as any).withPrimary === 'function') {
-      return (db as any).withPrimary(runAsync);
+      return await (db as any).withPrimary(runAsync);
     }
     if (activeDriver && typeof (activeDriver as any).withPrimary === 'function') {
-      return (activeDriver as any).withPrimary(runAsync);
+      return await (activeDriver as any).withPrimary(runAsync);
     }
-    return runAsync();
+    return await runAsync();
   }
 
   private static collectDateFieldNames(existingCollections: CollectionModel[]): Set<string> {

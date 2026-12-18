@@ -18,7 +18,7 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
       try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port,
       appName: 'Mock Data Test App',
@@ -30,7 +30,7 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
     adminToken = authRes.token;
 
     // 1. Create 'authors' base collection with email, avatar, and bio
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'authors',
       type: 'base',
       rlsEnabled: true,
@@ -43,7 +43,7 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
     });
 
     // 2. Create 'articles' base collection with relation to authors
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'articles',
       type: 'base',
       rlsEnabled: true,
@@ -214,7 +214,7 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
 
       // Check physical file exists on disk
       const filePath = app.files.getFilePath(
-        app.schema.getCollectionOrThrow('articles').id,
+        (await app.schema.getCollectionOrThrow('articles')).id,
         article.id,
         article.cover
       );
@@ -244,7 +244,7 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
 
     it('should respect restricted mimeTypes on file fields (e.g. image/png only)', async () => {
       // Create collection with strict png/jpeg mimeTypes (like default users schema)
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'profiles',
         type: 'base',
         schema: [
@@ -271,7 +271,7 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
 
         // File should exist physically on disk
         const filePath = app.files.getFilePath(
-          app.schema.getCollectionOrThrow('profiles').id,
+          (await app.schema.getCollectionOrThrow('profiles')).id,
           profile.id,
           profile.avatar
         );
@@ -318,7 +318,7 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
       expect(fileRes.status).toBe(404);
 
       // Verify that no file was created on disk in the storage directory
-      const authorCol = app.schema.getCollection('authors')!;
+      const authorCol = (await app.schema.getCollection('authors'))!;
       const expectedFilePath = path.join(
         app.files.storageDir,
         authorCol.id,

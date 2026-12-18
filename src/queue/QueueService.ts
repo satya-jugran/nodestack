@@ -82,7 +82,6 @@ export class QueueService {
     this.cleanupIntervalMs = options.cleanupIntervalMs ?? 24 * 60 * 60 * 1000;
     this.eventBus = options.eventBus;
     this.appName = options.appName || 'default';
-    this.initSync();
   }
 
   private attachResourceId(q: QueueConfig): QueueConfig {
@@ -101,12 +100,8 @@ export class QueueService {
     this.logService = logService;
   }
 
-  private initSync(): void {
-    try {
-      void this.driver.init();
-    } catch {
-      // ignore if db not ready yet
-    }
+  public async init(): Promise<void> {
+    await this.driver.init();
   }
 
   public getDatabase(): DatabaseService | undefined {

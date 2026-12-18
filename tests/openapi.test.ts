@@ -9,11 +9,11 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_openapi_data');
   let app: NodeStack;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     if (fs.existsSync(testDir)) {
       try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
     }
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8101,
       appName: 'NodeStack Docs Test',
@@ -273,12 +273,12 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
   });
 
   describe('NodeStack Programmatic API & HTTP Server Endpoints', () => {
-    it('should generate OpenAPI object and JSON via app methods', () => {
-      const spec = app.generateOpenApi();
+    it('should generate OpenAPI object and JSON via app methods', async () => {
+      const spec = await app.generateOpenApi();
       expect(spec.openapi).toBe('3.0.3');
       expect(spec.info.title).toContain('NodeStack');
 
-      const jsonStr = app.generateOpenApiJson(true);
+      const jsonStr = await app.generateOpenApiJson(true);
       expect(typeof jsonStr).toBe('string');
       const parsed = JSON.parse(jsonStr);
       expect(parsed.openapi).toBe('3.0.3');
@@ -390,7 +390,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
 
     it('should dynamically update OpenAPI spec when a new collection is created', async () => {
       // Create collection 'products'
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'products',
         type: 'base',
         schema: [

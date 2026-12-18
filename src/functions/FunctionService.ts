@@ -85,7 +85,6 @@ export class FunctionService {
     this.cronService = options.cronService;
     this.logService = options.logService;
     this.isProduction = options.isProduction;
-    this.initTables();
   }
 
   public setAuthorizationService(authzService: IPolicyEvaluator): void {
@@ -127,10 +126,14 @@ export class FunctionService {
     return this.runner;
   }
 
+  public async init(): Promise<void> {
+    await this.initTables();
+  }
+
   /**
-   * Initializes SQLite tables for functions and execution logs if not already created.
+   * Initializes database tables for functions and execution logs if not already created.
    */
-  public initTables(): void {
+  public async initTables(): Promise<void> {
     try {
       const textType = this.db.dialect.textType();
       const ddlFunctions = this.db.dialect.createTableIfNotExists('_functions', `
@@ -149,31 +152,25 @@ export class FunctionService {
         created VARCHAR(50) NOT NULL,
         updated VARCHAR(50) NOT NULL
       `);
-      const ddlResult = this.db.exec(ddlFunctions);
-      const ensureCronColumns = () => {
+      await this.db.exec(ddlFunctions);
+
+      const cols = [
+        `cronSchedule ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`,
+        `cronTimezone ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(100)'}`,
+        `cronMissedPolicy ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(50)'}`,
+        `cronPayload ${textType}`,
+      ];
+      for (const col of cols) {
+        const cName = col.split(' ')[0];
+        const sql =
+          this.db.dialect.name === 'postgres'
+            ? `ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "${cName}" ${col.substring(cName.length + 1)}`
+            : this.db.dialect.addColumnSql('_functions', col);
         try {
-          const cols = [
-            `cronSchedule ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(255)'}`,
-            `cronTimezone ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(100)'}`,
-            `cronMissedPolicy ${this.db.dialect.name === 'sqlite' ? 'TEXT' : 'VARCHAR(50)'}`,
-            `cronPayload ${textType}`,
-          ];
-          for (const col of cols) {
-            const cName = col.split(' ')[0];
-            const sql = this.db.dialect.name === 'postgres'
-              ? `ALTER TABLE "_functions" ADD COLUMN IF NOT EXISTS "${cName}" ${col.substring(cName.length + 1)}`
-              : this.db.dialect.addColumnSql('_functions', col);
-            const r = this.db.exec(sql);
-            if (r && typeof (r as any).then === 'function') {
-              void (r as Promise<any>).catch(() => {});
-            }
-          }
-        } catch {}
-      };
-      if (ddlResult && typeof (ddlResult as any).then === 'function') {
-        void (ddlResult as Promise<any>).then(ensureCronColumns).catch(() => {});
-      } else {
-        ensureCronColumns();
+          await this.db.exec(sql);
+        } catch {
+          // column already exists
+        }
       }
 
       const ddlLogs = this.db.dialect.createTableIfNotExists('_function_logs', `
@@ -191,7 +188,7 @@ export class FunctionService {
         actorId VARCHAR(255),
         timestamp VARCHAR(50) NOT NULL
       `);
-      void this.db.exec(ddlLogs).catch(() => {});
+      await this.db.exec(ddlLogs);
     } catch (err: any) {
       console.warn(`[FunctionService] initTables warning: ${err.message}`);
     }

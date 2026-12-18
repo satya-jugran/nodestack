@@ -20,25 +20,16 @@ export class OpenApiGenerator {
   /**
    * Generates the OpenAPI 3.0 specification object from the current collections schema.
    */
-  public generate(options?: OpenApiGeneratorOptions): any {
-    const collections = this.schemaService.getAllCollections();
-    const handleCollections = (cols: CollectionModel[]) => {
-      return OpenApiGenerator.generateFromCollections(cols, {
-        ...this.defaultOptions,
-        ...options,
-      });
-    };
-    if (collections && typeof (collections as any).then === 'function') {
-      return (collections as any).then(handleCollections);
-    }
-    return handleCollections(collections);
+  public async generate(options?: OpenApiGeneratorOptions): Promise<Record<string, any>> {
+    const collections = await this.schemaService.getAllCollections();
+    return OpenApiGenerator.generateFromCollections(collections, {
+      ...this.defaultOptions,
+      ...options,
+    });
   }
 
-  public generateJson(pretty = true, options?: OpenApiGeneratorOptions): any {
-    const spec = this.generate(options);
-    if (spec && typeof (spec as any).then === 'function') {
-      return (spec as any).then((s: any) => JSON.stringify(s, null, pretty ? 2 : undefined));
-    }
+  public async generateJson(pretty = true, options?: OpenApiGeneratorOptions): Promise<string> {
+    const spec = await this.generate(options);
     return JSON.stringify(spec, null, pretty ? 2 : undefined);
   }
 

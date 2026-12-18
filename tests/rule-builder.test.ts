@@ -219,7 +219,7 @@ describe('RuleBuilder', () => {
     it('should configure and enforce rules built with RuleBuilder in NodeStack', async () => {
       const { NodeStack } = await import('../src/NodeStack');
       const testDir = `tmp_test_rules_${Date.now()}`;
-      const app = new NodeStack({
+      const app = await NodeStack.create({
         dataDir: testDir,
         port: 0,
       });
@@ -247,7 +247,7 @@ describe('RuleBuilder', () => {
           raw: null,
         }); // admin only
 
-        const col = app.schema.createCollection({
+        const col = await app.schema.createCollection({
           name: 'articles',
           type: 'base',
           rlsEnabled: true,

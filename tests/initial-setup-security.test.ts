@@ -15,7 +15,7 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       } catch {}
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 0,
       host: '127.0.0.1',
@@ -224,7 +224,7 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
         } catch {}
       }
 
-      raceApp = new NodeStack({
+      raceApp = await NodeStack.create({
         dataDir: raceTestDir,
         port: 0,
         host: '127.0.0.1',
@@ -340,7 +340,7 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       expect(tenantAdminData.token).toBeDefined();
 
       // 4. Decode claims: must be tenant-scoped
-      const tenantScope = (app as any).apps.get('tenant-alpha');
+      const tenantScope = await (app as any).apps.get('tenant-alpha');
       const verified = await tenantScope.auth.verifyToken(tenantAdminData.token);
       expect(verified.isTenantScoped).toBe(true);
       expect(verified.isSuperAdmin).toBe(false);

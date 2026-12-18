@@ -8,11 +8,8 @@ export class TypeGenerator {
   /**
    * Generates TypeScript definitions from current schema collections.
    */
-  public generate(): any {
-    const collections = this.schemaService.getAllCollections();
-    if (collections instanceof Promise) {
-      return collections.then((cols) => TypeGenerator.generateFromCollections(cols));
-    }
+  public async generate(): Promise<string> {
+    const collections = await this.schemaService.getAllCollections();
     return TypeGenerator.generateFromCollections(collections);
   }
 

@@ -69,8 +69,8 @@ describe('DatabaseMigrationService - Migration Transaction Safety', () => {
     };
 
     // Simulate failure during the recording INSERT into _migrations
-    const originalPrepare = driver.prepare.bind(driver);
-    driver.prepare = (sql: string) => {
+    const originalRawPrepare = driver.rawDb.prepare.bind(driver.rawDb);
+    driver.rawDb.prepare = (sql: string) => {
       if (sql.includes('INSERT INTO _migrations')) {
         return {
           run: () => {
@@ -78,7 +78,7 @@ describe('DatabaseMigrationService - Migration Transaction Safety', () => {
           },
         } as any;
       }
-      return originalPrepare(sql);
+      return originalRawPrepare(sql);
     };
 
     // Attempting migration should fail and throw
@@ -96,8 +96,8 @@ describe('DatabaseMigrationService - Migration Transaction Safety', () => {
     const recordedCheck = await driver.prepare('SELECT id FROM _migrations WHERE id = ?').get<any>('20261115_002_create_orders');
     expect(recordedCheck).toBeUndefined();
 
-    // Restore driver.prepare to simulate subsequent restart / retry
-    driver.prepare = originalPrepare;
+    // Restore driver.rawDb.prepare to simulate subsequent restart / retry
+    driver.rawDb.prepare = originalRawPrepare;
 
     // Next restart: re-apply should cleanly succeed without "table orders already exists" error
     const reapplyResult = await DatabaseMigrationService.runMigration(driver, migration);
@@ -588,12 +588,8 @@ describe('DatabaseMigrationService - Migration Transaction Safety', () => {
         await db.exec('CREATE TABLE outer_tbl (id TEXT PRIMARY KEY);');
 
         // Nested transaction call using public driver.transaction() API
-        db.transaction((tx) => {
-          if ('execSync' in tx && typeof (tx as any).execSync === 'function') {
-            (tx as any).execSync('CREATE TABLE inner_tbl (id TEXT PRIMARY KEY);');
-          } else {
-            tx.exec('CREATE TABLE inner_tbl (id TEXT PRIMARY KEY);');
-          }
+        await db.transaction(async (tx) => {
+          await tx.exec('CREATE TABLE inner_tbl (id TEXT PRIMARY KEY);');
           nestedRan = true;
         });
       },
@@ -611,12 +607,12 @@ describe('DatabaseMigrationService - Migration Transaction Safety', () => {
   it('should rollback all SystemMigrations on SQLite if a later statement fails', async () => {
     const freshDriver = new NodeSqliteDriver(':memory:');
     try {
-      const originalExecSync = freshDriver.execSync.bind(freshDriver);
-      freshDriver.execSync = (sql: string) => {
+      const originalRawExec = freshDriver.rawDb.exec.bind(freshDriver.rawDb);
+      freshDriver.rawDb.exec = (sql: string) => {
         if (typeof sql === 'string' && sql.includes('CREATE TABLE IF NOT EXISTS "_logs"')) {
           throw new Error('Simulated failure during _logs table creation');
         }
-        return originalExecSync(sql);
+        return originalRawExec(sql);
       };
 
       await expect(SystemMigrations.run(freshDriver)).rejects.toThrow('Simulated failure during _logs table creation');

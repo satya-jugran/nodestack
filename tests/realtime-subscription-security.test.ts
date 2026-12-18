@@ -19,7 +19,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port,
     });
@@ -689,7 +689,7 @@ describe('Realtime Subscription Ownership & Session Binding Security', { timeout
       schema: [{ name: 'secret', type: 'text', required: true }],
     });
 
-    const tenantScope = await app.apps.getAsync('tenant-a');
+    const tenantScope = await app.apps.get('tenant-a');
     await tenantScope.schema.createCollection({
       name: 'tenant_admin_notes',
       type: 'base',

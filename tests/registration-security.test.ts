@@ -15,7 +15,7 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       } catch {}
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 0,
       host: '127.0.0.1',

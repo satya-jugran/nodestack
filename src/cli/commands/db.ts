@@ -68,11 +68,10 @@ export function registerDbCommand(program: Command): void {
       const targetAppSlug = (options.app || ctx.app || 'default').trim() || 'default';
       const provider = options.provider || targetProviderArg;
       const connectionString = options.connectionString || (targetUriArg && !targetUriArg.startsWith('-') ? targetUriArg : undefined);
-      const app = new NodeStack({ dataDir: ctx.dataDir });
+      const app = await NodeStack.create({ dataDir: ctx.dataDir });
 
       try {
-        await app.loadActiveDatabaseDriver();
-        const targetScope = await app.apps.getAsync(targetAppSlug);
+        const targetScope = await app.apps.get(targetAppSlug);
 
         if (action === 'status') {
           const status = await app.databaseConfig.getStatus(targetScope.db.getRootDriver(), targetAppSlug);

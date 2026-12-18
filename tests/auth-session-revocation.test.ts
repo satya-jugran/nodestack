@@ -12,7 +12,7 @@ describe('Auth Token Revocation & Password Reset Session Invalidation', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8133,
     });

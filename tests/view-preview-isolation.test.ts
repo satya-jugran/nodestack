@@ -29,14 +29,14 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
 
     const config = new ConfigService({ dataDir: testDir });
     db = new DatabaseService(config, new NodeSqliteDriver(path.join(testDir, 'data.db')));
-    db.initSync();
+    await db.init();
     const fts = new FtsService(db);
     schema = new SchemaService(db, fts);
     const ruleEngine = new RuleEngine();
     const realtime = new RealtimeService(ruleEngine, schema);
     records = new RecordService(db, schema, ruleEngine, new EventBus(), realtime, undefined, fts);
 
-    schema.createCollection({
+    await schema.createCollection({
       name: 'orders',
       type: 'base',
       schema: [
@@ -60,12 +60,12 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
   });
 
   it('SQLite: previewViewQuery rolls back completely without bumping PRAGMA schema_version or leaving views', async () => {
-    const getSchemaVersion = () => {
-      const row = db.prepareSync('PRAGMA schema_version').get<{ schema_version: number }>();
+    const getSchemaVersion = async () => {
+      const row = await db.prepare('PRAGMA schema_version').get<{ schema_version: number }>();
       return row?.schema_version;
     };
 
-    const versionBefore = getSchemaVersion();
+    const versionBefore = await getSchemaVersion();
     expect(typeof versionBefore).toBe('number');
 
     const okPreview = await schema.previewViewQuery({
@@ -82,9 +82,9 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
       ['amount', 'number'],
     ]);
 
-    expect(getSchemaVersion()).toBe(versionBefore);
+    expect(await getSchemaVersion()).toBe(versionBefore);
     expect(
-      db.prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
+      await db.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
     ).toHaveLength(0);
 
     const badPreview = await schema.previewViewQuery({
@@ -93,9 +93,9 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
     });
     expect(badPreview.valid).toBe(false);
     expect(badPreview.error).toMatch(/no such column/i);
-    expect(getSchemaVersion()).toBe(versionBefore);
+    expect(await getSchemaVersion()).toBe(versionBefore);
     expect(
-      db.prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
+      await db.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
     ).toHaveLength(0);
   });
 
@@ -118,9 +118,9 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
     expect(result.valid).toBe(true);
     expect(result.rows.map((r) => r.id)).toEqual(['ord_3', 'ord_1', 'ord_2']);
     expect(
-      db.prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
+      await db.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
     ).toHaveLength(0);
-    const persisted = db.prepareSync('SELECT id FROM orders WHERE id = ?').get('ord_3');
+    const persisted = await db.prepare('SELECT id FROM orders WHERE id = ?').get('ord_3');
     expect(persisted).toBeDefined();
   });
 
@@ -159,13 +159,13 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
     expect(replies).toHaveLength(2);
     expect(replies.every((r) => r.valid === true)).toBe(true);
     expect(
-      db.prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
+      await db.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
     ).toHaveLength(0);
   });
 
   it('PostgresDriver: previewViewQuery runs inside a rolled-back transaction on primary and never queries read replicas', async () => {
     const backing = new NodeSqliteDriver(':memory:');
-    backing.execSync(`
+    await backing.exec(`
       CREATE TABLE _collections (
         id TEXT PRIMARY KEY,
         name TEXT UNIQUE NOT NULL,
@@ -204,38 +204,38 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
         primarySql.push(trimmed);
         if (/^BEGIN;?$/i.test(trimmed)) {
           inTx = true;
-          backing.execSync('BEGIN');
+          await backing.exec('BEGIN');
           return { rows: [] };
         }
         if (/^COMMIT;?$/i.test(trimmed)) {
           inTx = false;
-          backing.execSync('COMMIT');
+          await backing.exec('COMMIT');
           return { rows: [] };
         }
         if (/^ROLLBACK;?$/i.test(trimmed)) {
           inTx = false;
           viewsCreatedOnPrimary.clear();
-          backing.execSync('ROLLBACK');
+          await backing.exec('ROLLBACK');
           return { rows: [] };
         }
         if (/^SET\s+(?:LOCAL\s+)?search_path/i.test(trimmed) || /^DISCARD\s+TEMP/i.test(trimmed)) {
           return { rows: [] };
         }
         if (/^(SAVEPOINT|ROLLBACK\s+TO\s+SAVEPOINT|RELEASE\s+SAVEPOINT)\s+/i.test(trimmed)) {
-          backing.execSync(trimmed);
+          await backing.exec(trimmed);
           return { rows: [] };
         }
         const createOrReplace = trimmed.match(/^CREATE\s+OR\s+REPLACE\s+VIEW\s+"([^"]+)"\s+AS\s+([\s\S]+)$/i);
         if (createOrReplace) {
           const [, vName, selectSql] = createOrReplace;
-          backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
-          backing.execSync(`CREATE VIEW "${vName}" AS ${selectSql}`);
+          await backing.exec(`DROP VIEW IF EXISTS "${vName}"`);
+          await backing.exec(`CREATE VIEW "${vName}" AS ${selectSql}`);
           viewsCreatedOnPrimary.add(vName);
           return { rows: [] };
         }
         if (/information_schema\.columns/i.test(trimmed)) {
           const vName = String(params?.[0] || '');
-          const cols = backing.prepareSync(`PRAGMA table_info("${vName}")`).all<any>();
+          const cols = await backing.prepare(`PRAGMA table_info("${vName}")`).all<any>();
           return {
             rows: cols.map((c) => ({
               name: c.name,
@@ -247,7 +247,7 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
           };
         }
         const sqliteSql = trimmed.replace(/\$\d+/g, '?');
-        const rows = backing.prepareSync(sqliteSql).all(...(params || []));
+        const rows = await backing.prepare(sqliteSql).all(...(params || []));
         return { rows, rowCount: rows.length };
       },
       release: () => {},
@@ -301,11 +301,11 @@ describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', ()
     expect(primarySql).not.toContain('COMMIT;');
     expect(inTx).toBe(false);
     expect(
-      backing.prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
+      await backing.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE '_nodestack_preview_%'").all()
     ).toHaveLength(0);
 
     // Calling ViewSchemaInferrer.infer outside a transaction must also pin reads to primary
-    backing.execSync('CREATE VIEW "committed_pg_view" AS SELECT id, customer FROM orders');
+    await backing.exec('CREATE VIEW "committed_pg_view" AS SELECT id, customer FROM orders');
     const outsideInferred = await ViewSchemaInferrer.infer({
       db: pgDb,
       viewName: 'committed_pg_view',

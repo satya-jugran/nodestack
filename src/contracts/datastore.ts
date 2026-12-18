@@ -6,12 +6,12 @@ import type { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
  * without importing concrete SchemaService.
  */
 export interface ISchemaCatalog {
-  getCollection(nameOrId: string): CollectionModel | undefined | Promise<CollectionModel | undefined>;
-  getCollectionOrThrow(nameOrId: string): CollectionModel | Promise<CollectionModel>;
-  getAllCollections(): CollectionModel[] | Promise<CollectionModel[]>;
-  createCollection(dto: any): any;
-  updateCollection(nameOrId: string, dto: any): any;
-  deleteCollection(nameOrId: string): any;
+  getCollection(nameOrId: string): Promise<CollectionModel | undefined>;
+  getCollectionOrThrow(nameOrId: string): Promise<CollectionModel>;
+  getAllCollections(): Promise<CollectionModel[]>;
+  createCollection(dto: any): Promise<CollectionModel>;
+  updateCollection(nameOrId: string, dto: any, options?: any): Promise<CollectionModel>;
+  deleteCollection(nameOrId: string, options?: any): Promise<void>;
   [key: string]: any;
 }
 

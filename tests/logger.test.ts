@@ -11,7 +11,7 @@ describe('LogService In-Memory Buffering & Write Batching Tests', () => {
   let config: ConfigService;
   let db: DatabaseService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     if (fs.existsSync(testDir)) {
       try {
         fs.rmSync(testDir, { recursive: true, force: true });
@@ -20,7 +20,7 @@ describe('LogService In-Memory Buffering & Write Batching Tests', () => {
     fs.mkdirSync(testDir, { recursive: true });
     config = new ConfigService({ dataDir: testDir });
     db = new DatabaseService(config);
-    db.init();
+    await db.init();
   });
 
   afterEach(async () => {

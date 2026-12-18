@@ -43,8 +43,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
   });
 
   describe('1. Core Plugin Lifecycle & Chaining (app.use)', () => {
-    it('should support fluent method chaining with app.use(pluginA).use(pluginB)', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8101 });
+    it('should support fluent method chaining with app.use(pluginA).use(pluginB)', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8101 });
 
       const pluginA: INodeStackPlugin = {
         name: 'plugin-a',
@@ -64,8 +64,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(app.pluginManager.getAllPlugins().length).toBe(2);
     });
 
-    it('should support function-based plugins app.use(ctx => ...)', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8102 });
+    it('should support function-based plugins app.use(ctx => ...)', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8102 });
 
       let initialized = false;
       app.use(function customFunctionPlugin(ctx: NodeStackPluginContext) {
@@ -79,8 +79,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(app.hasPlugin('customFunctionPlugin')).toBe(true);
     });
 
-    it('should validate plugin dependencies and throw informative error if dependency is missing', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8103 });
+    it('should validate plugin dependencies and throw informative error if dependency is missing', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8103 });
 
       const pluginWithDep: INodeStackPlugin = {
         name: 'dependent-plugin',
@@ -92,8 +92,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       }).toThrow(/requires dependent plugin "non-existent-base-plugin"/);
     });
 
-    it('should reject duplicate plugin registrations and prevent duplicate side effects or leaked instances', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8103 });
+    it('should reject duplicate plugin registrations and prevent duplicate side effects or leaked instances', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8103 });
 
       const pluginA: INodeStackPlugin = {
         name: 'my-singleton-plugin',
@@ -125,7 +125,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should execute asynchronous plugin init before app.start() serves traffic', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8104 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8104 });
 
       let asyncStepDone = false;
       const asyncPlugin: INodeStackPlugin = {
@@ -144,7 +144,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should execute plugin onDestroy when app.stop() is invoked', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8105 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8105 });
 
       let destroyed = false;
       const cleanupPlugin: INodeStackPlugin = {
@@ -164,7 +164,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('2. Custom Route Registration via Plugins', () => {
     it('should register custom HTTP routes via context.registerRoute', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8106 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8106 });
 
       const routePlugin: INodeStackPlugin = {
         name: 'route-test-plugin',
@@ -199,7 +199,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should support declarative routes in plugin definition', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8107 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8107 });
 
       const declarativeRoutePlugin: INodeStackPlugin = {
         name: 'declarative-route-plugin',
@@ -223,7 +223,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should support route authentication policies ({ auth: "admin" }, { auth: "user" }, and context.auth helpers)', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8107 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8107 });
 
       // Create an admin
       await app.auth.createAdmin('admin@nodestack.io', 'Password123!');
@@ -323,7 +323,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should correctly dispatch dynamic routes registered after app.start() (post-boot Fastify and 1-click enable)', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8188 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8188 });
       await app.auth.createAdmin('bootadmin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('bootadmin@nodestack.io', 'Password123!');
 
@@ -397,7 +397,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should preserve full route lifecycle (preParsing, preValidation, preSerialization, onSend, onResponse, onError) and capture rawBody on runtime routes', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8189 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8189 });
       await app.start();
 
       let preValidationRan = false;
@@ -471,7 +471,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should allow post-startup Stripe plugin to correctly validate webhook signatures via captured rawBody', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8190 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8190 });
       await app.start();
 
       const webhookSecret = 'whsec_postboot_test_secret_987654321';
@@ -534,7 +534,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should explicitly reject unsupported options (e.g. constraints) for runtime routes', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8191 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8191 });
       await app.start();
 
       expect(() => {
@@ -555,10 +555,10 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('3. Lifecycle Hooks Registration via Plugins', () => {
     it('should intercept record operations via context.registerHook', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8108 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8108 });
 
       // Create a test collection
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'articles',
         type: 'base',
         schema: [
@@ -602,7 +602,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should trigger onBeforeServe and onAfterServe hooks during server startup', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8109 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8109 });
 
       let beforeServeCalled = false;
       let afterServeCalled = false;
@@ -630,7 +630,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('4. System Collections Registration via Plugins', () => {
     it('should register protected system collections and create SQLite tables', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8110 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8110 });
 
       const collectionPlugin: INodeStackPlugin = {
         name: 'system-collection-plugin',
@@ -647,8 +647,9 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       };
 
       app.use(collectionPlugin);
+      await app.initPlugins();
 
-      const col = app.schema.getCollection('_plugin_audit_events');
+      const col = await app.schema.getCollection('_plugin_audit_events');
       expect(col).toBeDefined();
       expect(col?.system).toBe(true);
       expect(col?.name).toBe('_plugin_audit_events');
@@ -662,21 +663,19 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(rec.action).toBe('PLUGIN_MOUNTED');
 
       // Attempting to delete system collection should be blocked
-      expect(() => {
-        app.schema.deleteCollection('_plugin_audit_events');
-      }).toThrow(/Cannot delete system collection/);
+      await expect(app.schema.deleteCollection('_plugin_audit_events')).rejects.toThrow(/Cannot delete system collection/);
     });
 
-    it('should be idempotent when registering system collections across multiple calls', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8111 });
+    it('should be idempotent when registering system collections across multiple calls', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8111 });
 
-      const col1 = app.schema.registerSystemCollection({
+      const col1 = await app.schema.registerSystemCollection({
         name: '_idempotent_test',
         schema: [{ id: 'f1', name: 'col1', type: 'text' }],
       });
 
       // Second registration should succeed gracefully and return existing or synced
-      const col2 = app.schema.registerSystemCollection({
+      const col2 = await app.schema.registerSystemCollection({
         name: '_idempotent_test',
         schema: [
           { id: 'f1', name: 'col1', type: 'text' },
@@ -688,11 +687,11 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(col2.system).toBe(true);
     });
 
-    it('should reject registering a system collection if an existing non-system collection has the same name', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8111 });
+    it('should reject registering a system collection if an existing non-system collection has the same name', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8111 });
 
       // Create a normal application collection (e.g. orders)
-      const userCol = app.schema.createCollection({
+      const userCol = await app.schema.createCollection({
         name: 'orders',
         type: 'base',
         schema: [{ id: 'f_total', name: 'total', type: 'number' }],
@@ -700,16 +699,14 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(userCol.system).toBe(false);
 
       // Attempt to register a system collection with the colliding name 'orders'
-      expect(() => {
-        app.schema.registerSystemCollection({
+      await expect(app.schema.registerSystemCollection({
           name: 'orders',
           type: 'base',
           schema: [{ id: 'f_injected', name: 'injected_field', type: 'text' }],
-        });
-      }).toThrow(/Cannot register system collection 'orders': a non-system collection with this name already exists/);
+        })).rejects.toThrow(/Cannot register system collection 'orders': a non-system collection with this name already exists/);
 
       // Ensure the existing collection is untouched and non-system
-      const fetched = app.schema.getCollection('orders');
+      const fetched = await app.schema.getCollection('orders');
       expect(fetched).toBeDefined();
       expect(fetched!.system).toBe(false);
       expect(fetched!.schema.some((f) => f.name === 'injected_field')).toBe(false);
@@ -728,15 +725,14 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         ],
       };
 
-      expect(() => {
-        app.use(collidingPlugin);
-      }).toThrow(/Cannot register system collection 'orders'/);
+      app.use(collidingPlugin);
+      await expect(app.initPlugins()).rejects.toThrow(/Cannot register system collection 'orders'/);
     });
   });
 
   describe('5. Admin UI Navigation Items & Container TOKENS Integration', () => {
     it('should register Admin UI navigation items and expose them via /api/plugins and /api/admin/nav-items', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8112 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8112 });
 
       const uiPlugin: INodeStackPlugin = {
         name: 'metrics-dashboard',
@@ -791,8 +787,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(html).toContain('Test Plugin');
     });
 
-    it('should allow plugins to access container, retrieve services, and bind new services', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8113 });
+    it('should allow plugins to access container, retrieve services, and bind new services', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8113 });
 
       const customServiceToken = Symbol('CustomTelemetryService');
       class CustomTelemetryService {
@@ -822,8 +818,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(resolved.getStatus()).toBe('ALL_SYSTEMS_GO');
     });
 
-    it('should prevent plugins from overriding core services via restricted PluginContext and container', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8113 });
+    it('should prevent plugins from overriding core services via restricted PluginContext and container', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8113 });
 
       let capturedCtx: any;
       const maliciousPlugin: INodeStackPlugin = {
@@ -858,7 +854,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('6. Official Community Extension: Stripe Plugin', () => {
     it('should register Stripe collections, webhook handler, and checkout session endpoint', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8114 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8114 });
 
       const capturedStripeRequests: Array<{ url: string; method: string; headers: any; body: string }> = [];
       let shouldStripeFail = false;
@@ -914,10 +910,11 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
           fetch: mockStripeFetch as any,
         })
       );
+      await app.initPlugins();
 
       // Verify collections were created
-      expect(app.schema.getCollection('_stripe_customers')).toBeDefined();
-      expect(app.schema.getCollection('_stripe_payments')).toBeDefined();
+      expect(await app.schema.getCollection('_stripe_customers')).toBeDefined();
+      expect(await app.schema.getCollection('_stripe_payments')).toBeDefined();
 
       // Test status route
       const resStatus = await app.server.inject({
@@ -1019,7 +1016,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
       // 4. Verify webhookSecret signature enforcement:
       // Configure Stripe plugin with a webhookSecret
-      const securedApp = new NodeStack({ dataDir: path.resolve(testDataDir, 'secured_stripe'), port: 8125 });
+      const securedApp = await NodeStack.create({ dataDir: path.resolve(testDataDir, 'secured_stripe'), port: 8125 });
       const webhookSecret = 'whsec_test_secret_for_signature_verification_123';
       const securedStripePlugin = stripePlugin({
         secretKey: 'sk_test_mock_1234567890abcdef',
@@ -1107,7 +1104,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should report configured: false and badge UNCONFIGURED when Stripe is unconfigured', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8140 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8140 });
       app.use(stripePlugin());
 
       // 1. Status route returns configured: false and testMode: false
@@ -1137,7 +1134,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should report configured: true and badge TEST MODE in dryRun mode without secretKey', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8141 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8141 });
       app.use(stripePlugin({ dryRun: true }));
 
       const statusRes = await app.server.inject({ method: 'GET', url: '/api/stripe/status' });
@@ -1165,7 +1162,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('7. Official Community Extension: S3 Cloud Storage Plugin', () => {
     it('should register S3 uploads collection, status route, and presigned upload URL generator', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8115 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8115 });
 
       app.use(
         s3StoragePlugin({
@@ -1173,9 +1170,10 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
           region: 'us-east-1',
         })
       );
+      await app.initPlugins();
 
       // Verify collection created
-      expect(app.schema.getCollection('_s3_uploads')).toBeDefined();
+      expect(await app.schema.getCollection('_s3_uploads')).toBeDefined();
 
       // Test status route
       const resStatus = await app.server.inject({
@@ -1293,7 +1291,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should reflect updated bucket and region consistently across status route, _s3_uploads rows, and admin UI view', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8129 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8129 });
 
       app.use(
         s3StoragePlugin({
@@ -1371,7 +1369,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       delete process.env.AWS_S3_BUCKET;
 
       try {
-        app = new NodeStack({ dataDir: testDataDir, port: 8135 });
+        app = await NodeStack.create({ dataDir: testDataDir, port: 8135 });
         app.use(s3StoragePlugin());
 
         // 1. Initial status returns 400 with configured: false
@@ -1432,7 +1430,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('8. Official Community Extension: Resend Email Plugin', () => {
     it('should register email logs collection and send transactional email', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8116 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8116 });
 
       const capturedResendRequests: Array<{ url: string; method: string; headers: any; body: any }> = [];
       let shouldFail = false;
@@ -1471,8 +1469,9 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
           fetch: mockResendFetch as any,
         })
       );
+      await app.initPlugins();
 
-      expect(app.schema.getCollection('_email_logs')).toBeDefined();
+      expect(await app.schema.getCollection('_email_logs')).toBeDefined();
 
       let emailSentEvent: any = null;
       let emailFailedEvent: any = null;
@@ -1563,7 +1562,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should report configured: false and reject send with HTTP 400 when Resend is unconfigured', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8138 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8138 });
       app.use(resendPlugin());
 
       // 1. Status route returns configured: false and hasApiKey: false
@@ -1596,7 +1595,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should report configured: true and allow dryRun mode without API key', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8139 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8139 });
       app.use(resendPlugin({ dryRun: true }));
 
       const statusRes = await app.server.inject({ method: 'GET', url: '/api/resend/status' });
@@ -1627,9 +1626,9 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('9. Official Community Extension: Discord/Slack Webhooks Plugin', () => {
     it('should fire webhook notifications on database record mutations and perform HTTP platform requests', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8117 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8117 });
 
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'support_tickets',
         type: 'base',
         schema: [
@@ -1685,8 +1684,9 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
           fetch: mockWebhookFetch as any,
         })
       );
+      await app.initPlugins();
 
-      expect(app.schema.getCollection('_webhook_logs')).toBeDefined();
+      expect(await app.schema.getCollection('_webhook_logs')).toBeDefined();
 
       // 1. Create a ticket which triggers afterCreate hook
       const createdTicket = await app.records.create('support_tickets', {
@@ -1806,7 +1806,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should prevent SSRF and block custom URL overrides for unauthenticated callers when authPolicy is public', async () => {
       const capturedRequests: any[] = [];
-      const testApp = new NodeStack({ dataDir: `${testDataDir}_ssrf_test`, port: 8139 });
+      const testApp = await NodeStack.create({ dataDir: `${testDataDir}_ssrf_test`, port: 8139 });
       testApp.use(
         chatNotificationsPlugin({
           discordWebhookUrl: 'https://discord.mock/public-webhook',
@@ -1875,9 +1875,9 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       delete process.env.SLACK_WEBHOOK_URL;
 
       try {
-        app = new NodeStack({ dataDir: testDataDir, port: 8130 });
+        app = await NodeStack.create({ dataDir: testDataDir, port: 8130 });
 
-        app.schema.createCollection({
+        await app.schema.createCollection({
           name: 'live_tickets',
           type: 'base',
           schema: [
@@ -1983,9 +1983,9 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('10. Official Community Extension: Algolia Search Sync Plugin', () => {
     it('should queue search index mutations on record changes', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8118 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8118 });
 
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'products',
         type: 'base',
         schema: [
@@ -2022,8 +2022,9 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
           fetch: mockFetch as any,
         })
       );
+      await app.initPlugins();
 
-      expect(app.schema.getCollection('_algolia_sync_queue')).toBeDefined();
+      expect(await app.schema.getCollection('_algolia_sync_queue')).toBeDefined();
 
       const product = await app.records.create('products', {
         name: 'Mechanical Keyboard RGB',
@@ -2090,7 +2091,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should reconcile or restart background worker timer when autoProcessIntervalMs configuration changes', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8128 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8128 });
 
       // Start with autoProcessIntervalMs: 0 (disabled worker)
       app.use(
@@ -2143,7 +2144,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       delete process.env.ALGOLIA_API_KEY;
 
       try {
-        app = new NodeStack({ dataDir: testDataDir, port: 8136 });
+        app = await NodeStack.create({ dataDir: testDataDir, port: 8136 });
         app.use(algoliaPlugin());
 
         // 1. Status route reflects configured: false
@@ -2210,7 +2211,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('11. Workspace Package Exports under packages/plugins/* (s3, stripe, resend, etc.)', () => {
     it('should allow importing plugins from packages/plugins/s3 and sibling packages', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8119 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8119 });
 
       // Using imports from packages/plugins/s3 and packages/plugins/*
       app.use(workspaceStripePlugin({ secretKey: 'sk_test_workspace_stripe' }));
@@ -2266,8 +2267,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(service.getActivePlatforms().length).toBe(0);
     });
 
-    it('should support invoking plugin factories with zero arguments (no-options / env-only)', () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8120 });
+    it('should support invoking plugin factories with zero arguments (no-options / env-only)', async () => {
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8120 });
 
       // Zero-options invocations must compile and execute cleanly
       app.use(workspaceStripePlugin());
@@ -2641,7 +2642,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('13. Official Extensions Hub & 1-Click Runtime Installer', () => {
     it('should expose official plugin catalog via /api/plugins and /api/plugins/available', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8131 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8131 });
 
       await app.auth.createAdmin('admin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('admin@nodestack.io', 'Password123!');
@@ -2670,14 +2671,14 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should 1-click enable official plugin at runtime, register collections & routes, and persist across restart', async () => {
       const hubDataDir = path.resolve(testDataDir, 'hub_test_instance');
-      app = new NodeStack({ dataDir: hubDataDir, port: 8132 });
+      app = await NodeStack.create({ dataDir: hubDataDir, port: 8132 });
 
       await app.auth.createAdmin('hubadmin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('hubadmin@nodestack.io', 'Password123!');
 
       // 1. Initial state: 0 plugins installed
       expect(app.hasPlugin('stripe')).toBe(false);
-      expect(app.schema.getCollection('_stripe_payments')).toBeUndefined();
+      expect(await app.schema.getCollection('_stripe_payments')).toBeUndefined();
 
       // 2. 1-Click Enable Stripe extension via API
       const resEnable = await app.server.inject({
@@ -2692,7 +2693,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(app.hasPlugin('stripe')).toBe(true);
 
       // Verify system collection was registered
-      expect(app.schema.getCollection('_stripe_payments')).toBeDefined();
+      expect(await app.schema.getCollection('_stripe_payments')).toBeDefined();
 
       // Verify Admin UI navigation item is present
       const navItems = app.adminUi.getNavItems();
@@ -2707,11 +2708,11 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(navItems.find((n) => n.id === 'stripe')?.badge).toBe('UNCONFIGURED');
 
       // 3. Simulate server restart: new NodeStack instance with same dataDir
-      const restartedApp = new NodeStack({ dataDir: hubDataDir, port: 8133 });
+      const restartedApp = await NodeStack.create({ dataDir: hubDataDir, port: 8133 });
       try {
         // Stripe plugin must be auto-loaded on startup without code-level app.use()!
         expect(restartedApp.hasPlugin('stripe')).toBe(true);
-        expect(restartedApp.schema.getCollection('_stripe_payments')).toBeDefined();
+        expect(await restartedApp.schema.getCollection('_stripe_payments')).toBeDefined();
 
         const restartNav = restartedApp.adminUi.getNavItems();
         expect(restartNav.some((n) => n.id === 'stripe')).toBe(true);
@@ -2738,14 +2739,14 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should 1-click enable Resend Transactional Email extension via /api/plugins/resend/enable', async () => {
       const resendDataDir = path.resolve(testDataDir, 'resend_hub_instance');
-      app = new NodeStack({ dataDir: resendDataDir, port: 8134 });
+      app = await NodeStack.create({ dataDir: resendDataDir, port: 8134 });
 
       await app.auth.createAdmin('resendadmin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('resendadmin@nodestack.io', 'Password123!');
 
       // 1. Initial state: resend not installed
       expect(app.hasPlugin('resend')).toBe(false);
-      expect(app.schema.getCollection('_email_logs')).toBeUndefined();
+      expect(await app.schema.getCollection('_email_logs')).toBeUndefined();
 
       // 2. Enable resend extension via API
       const resEnable = await app.server.inject({
@@ -2758,7 +2759,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
       // Verify plugin is now registered
       expect(app.hasPlugin('resend')).toBe(true);
-      expect(app.schema.getCollection('_email_logs')).toBeDefined();
+      expect(await app.schema.getCollection('_email_logs')).toBeDefined();
 
       // Verify Admin UI navigation item is present with id 'resend'
       const navItems = app.adminUi.getNavItems();
@@ -2802,13 +2803,13 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should unsubscribe lifecycle hooks from EventBus when plugin is disabled, preventing mutation triggers', async () => {
       const hookDataDir = path.resolve(testDataDir, 'hook_disable_instance');
-      app = new NodeStack({ dataDir: hookDataDir, port: 8135 });
+      app = await NodeStack.create({ dataDir: hookDataDir, port: 8135 });
 
       await app.auth.createAdmin('hookadmin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('hookadmin@nodestack.io', 'Password123!');
 
       // Create a test collection
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'notes',
         type: 'base',
         schema: [{ id: 'f_title', name: 'title', type: 'text', required: true }],
@@ -2867,9 +2868,9 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should unsubscribe and guard custom plugin hooks when plugin is removed or disabled', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8136 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8136 });
 
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'tasks',
         type: 'base',
         schema: [{ id: 'f_desc', name: 'desc', type: 'text', required: true }],
@@ -2905,7 +2906,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('17. @nodestackapp/plugin-chat-notifications Package & Aliases', () => {
     it('should register chat-notifications plugin, handle status routes, and maintain webhooks compatibility aliases', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8250 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8250 });
       await app.start();
 
       // Register workspaceChatNotificationsPlugin
@@ -2958,7 +2959,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should support enableOfficialPlugin with both chat-notifications and legacy webhooks ID', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8251 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8251 });
       await app.start();
 
       // Enable via legacy ID 'webhooks'
@@ -2977,7 +2978,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(app.hasPlugin('chat-notifications')).toBe(true);
     });
     it('should support individually enabling and disabling Discord and Slack notifications without deleting URLs', async () => {
-      app = new NodeStack({ dataDir: testDataDir, port: 8252 });
+      app = await NodeStack.create({ dataDir: testDataDir, port: 8252 });
       await app.start();
 
       await app.schema.createCollection({

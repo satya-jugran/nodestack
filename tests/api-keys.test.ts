@@ -16,7 +16,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       fs.rmSync(testDataDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDataDir,
       port: 8145,
       jwtSecret: 'test_api_keys_secret_12345678901234567890',
@@ -30,7 +30,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
     adminToken = authResult.token;
 
     // Create test collections (RLS enabled; non-admin access controlled via _access_policies)
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'orders',
       type: 'base',
       rlsEnabled: true,
@@ -40,7 +40,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       ],
     });
 
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'products',
       type: 'base',
       rlsEnabled: true,
@@ -613,7 +613,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
   describe('5. Collection Rules Enforcement for Non-Admin API Keys', () => {
     it('should strictly enforce conditional list/row policies on non-admin API keys without bypassing', async () => {
       // Create collection with RLS enabled and conditional scope policy
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'reports',
         type: 'base',
         rlsEnabled: true,
@@ -674,7 +674,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
     });
 
     it('should strictly enforce conditional mutation policies (create, update, delete) on non-admin API keys', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'transactions',
         type: 'base',
         rlsEnabled: true,
@@ -779,7 +779,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
     });
 
     it('should reject non-admin API keys on locked collections (rlsEnabled: false) while permitting super-admin keys', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'secret_vault',
         type: 'base',
         rlsEnabled: false, // Admin-only / locked (PoLP)

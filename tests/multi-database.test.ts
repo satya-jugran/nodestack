@@ -318,7 +318,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
   // ============================================================
   describe('DatabaseController HTTP Integration', () => {
     it('should expose /api/system/database/status and return active SQLite provider status', async () => {
-      const app = new NodeStack({ dataDir: testDir });
+      const app = await NodeStack.create({ dataDir: testDir });
 
       await app.auth.createAdmin('admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('admin@nodestack.dev', 'password123');
@@ -343,7 +343,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     });
 
     it('should test connections via /api/system/database/test including read replicas', async () => {
-      const app = new NodeStack({ dataDir: testDir });
+      const app = await NodeStack.create({ dataDir: testDir });
 
       await app.auth.createAdmin('admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('admin@nodestack.dev', 'password123');
@@ -510,7 +510,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     });
 
     // Finding 4: Async Function Support in DatabaseService.transaction()
-    it('Finding 4: should permit async transaction callbacks across all drivers and reject on transactionSync', async () => {
+    it('Finding 4: should permit async transaction callbacks across all drivers and not expose sync transaction APIs', async () => {
       const config = new ConfigService();
       const sqliteDb = new DatabaseService(config);
 
@@ -520,12 +520,9 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       });
       expect(sqliteRes).toBe(1);
 
-      // 2. Synchronous transactionSync rejects async callbacks
-      expect(() => {
-        sqliteDb.transactionSync(async () => {
-          return 1;
-        });
-      }).toThrow('Asynchronous functions cannot be used with synchronous transactionSync()');
+      // 2. v3 pure-async contract: synchronous transactionSync is removed
+      expect((sqliteDb as any).transactionSync).toBeUndefined();
+      expect((sqliteDb.getRootDriver() as any).transactionSync).toBeUndefined();
 
       // 3. Async driver (PostgreSQL) allows async callbacks
       const mockPgDriver: any = {
@@ -541,6 +538,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         return 42;
       });
       expect(res).toBe(42);
+      await sqliteDb.close();
     });
 
     // Finding 6: MSSQL ADO.NET Password Redaction
@@ -658,7 +656,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
     // Finding 11: CLI Active Database Driver Loading
     it('Finding 11: should expose loadActiveDatabaseDriver on NodeStack instance', async () => {
-      const app = new NodeStack({ dataDir: testDir });
+      const app = await NodeStack.create({ dataDir: testDir });
       expect(typeof app.loadActiveDatabaseDriver).toBe('function');
       await expect(app.loadActiveDatabaseDriver()).resolves.toBeUndefined();
       await app.close();
@@ -668,7 +666,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const failClosedDir = path.join(testDir, 'fail_closed_test_' + Date.now());
       fs.mkdirSync(failClosedDir, { recursive: true });
 
-      const app = new NodeStack({ dataDir: failClosedDir });
+      const app = await NodeStack.create({ dataDir: failClosedDir });
       await app.auth.createAdmin('failclosed_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('failclosed_admin@nodestack.dev', 'password123');
 
@@ -857,7 +855,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
     // 2. 5-second self-drain delay exemption on /database/switch
     it('Round 2 Item 2: should exempt POST /api/system/database/switch from MaintenanceGate blocking', async () => {
-      const app = new NodeStack({ dataDir: testDir });
+      const app = await NodeStack.create({ dataDir: testDir });
       await app.auth.createAdmin('admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('admin@nodestack.dev', 'password123');
 
@@ -960,8 +958,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       });
 
       const appManager = new AppManager(registry, config);
-      const defaultScope = appManager.get('default');
-      const storeScope = appManager.get('store');
+      const defaultScope = await appManager.get('default');
+      const storeScope = await appManager.get('store');
 
       expect((defaultScope.db.getRootDriver() as any).getPath()).toBe(config.getAppDbPath('default'));
       expect((storeScope.db.getRootDriver() as any).getPath()).toBe(config.getAppDbPath('store'));
@@ -1019,6 +1017,21 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         dialect: new PostgresDialect(),
         prepare: (sql: string) => ({
           get: async (idOrName: string) => {
+            if (sql.includes('_collections')) {
+              return {
+                id: 'c_users_system',
+                name: '_users',
+                displayName: 'Users',
+                type: 'base',
+                system: 1,
+                schema: '[]',
+                indexes: '[]',
+                rlsEnabled: 0,
+                options: '{}',
+                created: new Date().toISOString(),
+                updated: new Date().toISOString(),
+              };
+            }
             if (idOrName === 'default' || idOrName === 'app_default') {
               return {
                 id: 'app_default',
@@ -1034,7 +1047,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
             }
             return mockRows.find((r) => r.id === idOrName || r.name === idOrName);
           },
-          all: async () => mockRows,
+          all: async () => (sql.includes('_apps') ? mockRows : []),
           run: async () => ({ changes: 0, lastInsertRowid: 0 }),
         }),
         exec: async () => {},
@@ -1049,24 +1062,25 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const registry = new AppRegistry(config, mockAsyncDriver);
       const appManager = new AppManager(registry, config, mockAsyncDriver);
 
-      // 1. Synchronous get('default') must not throw "Application 'default' not found"
-      expect(() => appManager.get('default')).not.toThrow();
-      const defaultScope = appManager.get('default');
+      // 1. Default app resolution must not throw "Application 'default' not found"
+      const defaultScope = await appManager.get('default');
       expect(defaultScope.app.name).toBe('default');
 
-      // 2. Asynchronous getAsync for tenant app must resolve via registry.getApp()
-      const tenantScope = await appManager.getAsync('tenant-x');
+      // 2. Asynchronous get for tenant app must resolve via registry.getApp()
+      const tenantScope = await appManager.get('tenant-x');
       expect(tenantScope).toBeDefined();
       expect(tenantScope.app.name).toBe('tenant-x');
 
-      // 3. Subsequent synchronous get finds it in appCache
-      expect(appManager.get('tenant-x')).toBe(tenantScope);
+      // 3. Subsequent get returns the cached scope
+      expect(await appManager.get('tenant-x')).toBe(tenantScope);
 
       // 4. NodeStack construction with customDriver keeps control plane on SQLite while data plane uses customDriver
       const stack = new NodeStack({ customDriver: mockAsyncDriver });
       expect(stack.defaultApp).toBeDefined();
       expect(stack.registry.getDriver() instanceof NodeSqliteDriver).toBe(true);
       expect(stack.defaultApp.db.getRootDriver()).toBe(mockAsyncDriver);
+      await stack.close();
+      await appManager.closeAllAsync();
     });
 
     // 7. AppScope async initialization tracking & error surfacing
@@ -1077,7 +1091,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       // Successful scope initialization
       const appManager = new AppManager(registry, config);
-      const defaultScope = appManager.get('default');
+      const defaultScope = await appManager.get('default');
       expect(defaultScope.ensureInitialized).toBeDefined();
       await expect(defaultScope.ensureInitialized()).resolves.toBeUndefined();
 
@@ -1196,7 +1210,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const registry = new AppRegistry(config);
       await registry.init();
       const appManager = new AppManager(registry, config, freshPgDriver);
-      const defaultScope = await appManager.getAsync('default');
+      const defaultScope = await appManager.get('default');
       expect(defaultScope.db.getRootDriver() instanceof PostgresDriver).toBe(true);
 
       // Setup a minimal snapshot directory with snapshot.json and metadata.json
@@ -1437,7 +1451,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const registry = new AppRegistry(configService);
       await registry.init();
       const appManager = new AppManager(registry, configService);
-      const defaultScope = await appManager.getAsync('default');
+      const defaultScope = await appManager.get('default');
       const dbConfigService = new DatabaseConfigService(configService);
       await dbConfigService.init();
       const controller = new DatabaseController(dbConfigService, appManager, defaultScope.db);
@@ -2417,7 +2431,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     });
 
     it('should expose GET /api/system/database/migration-progress via HTTP injection', async () => {
-      const app = new NodeStack({ dataDir: testDir });
+      const app = await NodeStack.create({ dataDir: testDir });
 
       await app.auth.createAdmin('admin_prog@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('admin_prog@nodestack.dev', 'password123');
@@ -2462,7 +2476,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const snapTestDir = path.join(testDir, 'universal_snap_test');
       fs.mkdirSync(snapTestDir, { recursive: true });
 
-      const app = new NodeStack({ dataDir: snapTestDir });
+      const app = await NodeStack.create({ dataDir: snapTestDir });
       await app.auth.createAdmin('snap_admin@nodestack.dev', 'password123');
 
       await app.schema.createCollection({
@@ -2492,7 +2506,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const snapTestDir = path.join(testDir, 'logical_into_sqlite');
       fs.mkdirSync(snapTestDir, { recursive: true });
 
-      const app = new NodeStack({ dataDir: snapTestDir });
+      const app = await NodeStack.create({ dataDir: snapTestDir });
       await app.auth.createAdmin('snap_admin2@nodestack.dev', 'password123');
 
       const snapId = 'snap_pg_originated';
@@ -2591,7 +2605,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const testAppDir = path.join(testDir, 'consent_gate_test');
       fs.mkdirSync(testAppDir, { recursive: true });
 
-      const app = new NodeStack({ dataDir: testAppDir });
+      const app = await NodeStack.create({ dataDir: testAppDir });
       await app.auth.createAdmin('consent_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('consent_admin@nodestack.dev', 'password123');
 
@@ -2642,7 +2656,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const testIsoDir = path.join(testDir, 'app_isolation_test');
       fs.mkdirSync(testIsoDir, { recursive: true });
 
-      const app = new NodeStack({ dataDir: testIsoDir });
+      const app = await NodeStack.create({ dataDir: testIsoDir });
       await app.auth.createAdmin('iso_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('iso_admin@nodestack.dev', 'password123');
 
@@ -2654,7 +2668,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(storeAppScope.db.dialect.name).toBe('sqlite');
 
       // Default app scope is also on SQLite initially
-      const defaultScope = app.apps.get('default');
+      const defaultScope = await app.apps.get('default');
       expect(defaultScope.db.dialect.name).toBe('sqlite');
 
       // Switch 'store-app' to a separate in-memory database
@@ -2688,7 +2702,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const testSameDir = path.join(testDir, 'app_same_db_test');
       fs.mkdirSync(testSameDir, { recursive: true });
 
-      const app = new NodeStack({ dataDir: testSameDir });
+      const app = await NodeStack.create({ dataDir: testSameDir });
       await app.auth.createAdmin('same_db_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('same_db_admin@nodestack.dev', 'password123');
 
@@ -2721,7 +2735,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const snapResetDir = path.join(testDir, 'snap_reset_test');
       fs.mkdirSync(snapResetDir, { recursive: true });
 
-      const app = new NodeStack({ dataDir: snapResetDir });
+      const app = await NodeStack.create({ dataDir: snapResetDir });
       await app.auth.createAdmin('snap_reset_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('snap_reset_admin@nodestack.dev', 'password123');
 
@@ -2925,11 +2939,11 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     it('should execute SQLite CREATE TABLE and ALTER TABLE with valid type-specific defaults for required fields', async () => {
       const config = new ConfigService({ dataDir: testDir });
       const db = new DatabaseService(config, new NodeSqliteDriver(':memory:'));
-      db.init();
+      await db.init();
 
       try {
         const schemaService = new SchemaService(db);
-        schemaService.createCollection({
+        await schemaService.createCollection({
           name: 'widgets',
           type: 'base',
           schema: [
@@ -2940,7 +2954,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
           ],
         });
 
-        schemaService.updateCollection('widgets', {
+        await schemaService.updateCollection('widgets', {
           schema: [
             { id: 'f_name', name: 'name', type: 'text', required: true },
             { id: 'f_count', name: 'count', type: 'number', required: true },
@@ -3160,11 +3174,11 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     it('should continue working with SQLite via NodeSqliteDriver when native booleans are normalized and filtered', async () => {
       const config = new ConfigService({ dataDir: testDir });
       const db = new DatabaseService(config, new NodeSqliteDriver(':memory:'));
-      db.init();
+      await db.init();
 
       try {
         const schemaService = new SchemaService(db);
-        schemaService.createCollection({
+        await schemaService.createCollection({
           name: 'tasks',
           type: 'base',
           listRule: '',
@@ -3469,7 +3483,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       };
 
       const appDb = new NodeSqliteDriver(':memory:');
-      appDb.execSync(`
+      await appDb.exec(`
         CREATE TABLE _admins (
           id TEXT PRIMARY KEY,
           email TEXT UNIQUE NOT NULL,
@@ -3498,7 +3512,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       const passwordHash = await authService.hashPassword('PgAdminPass123!');
       const now = new Date().toISOString();
-      appDb.prepareSync(`
+      await appDb.prepare(`
         INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run('adm_pg1', 'pgadmin@nodestack.dev', passwordHash, 'tk_pg_1', null, now, now);
@@ -3561,7 +3575,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       };
 
       const appDb = new NodeSqliteDriver(':memory:');
-      appDb.execSync(`
+      await appDb.exec(`
         CREATE TABLE _admins (
           id TEXT PRIMARY KEY,
           email TEXT UNIQUE NOT NULL,
@@ -3590,7 +3604,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       const passwordHash = await authService.hashPassword('MssqlAdminPass123!');
       const now = new Date().toISOString();
-      appDb.prepareSync(`
+      await appDb.prepare(`
         INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run('adm_ms1', 'mssqladmin@nodestack.dev', passwordHash, 'tk_ms_1', 'avatar.png', now, now);
@@ -3641,7 +3655,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       await registry.init();
 
       const appDb = new NodeSqliteDriver(':memory:');
-      appDb.execSync(`
+      await appDb.exec(`
         CREATE TABLE _admins (
           id TEXT PRIMARY KEY,
           email TEXT UNIQUE NOT NULL,
@@ -3670,7 +3684,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       const passwordHash = await authService.hashPassword('SqliteAdminPass123!');
       const now = new Date().toISOString();
-      appDb.prepareSync(`
+      await appDb.prepare(`
         INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run('adm_sq1', 'sqliteadmin@nodestack.dev', passwordHash, 'tk_sq_1', null, now, now);

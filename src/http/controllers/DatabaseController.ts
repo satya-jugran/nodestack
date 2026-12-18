@@ -43,7 +43,7 @@ export class DatabaseController extends BaseController {
   public async getStatus(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     try {
       const appName = this.resolveAppName(req);
-      const scope = await this.appManager.getAsync(appName);
+      const scope = await this.appManager.get(appName);
       const driver = scope.db.getRootDriver();
       const status = await this.dbConfigService.getStatus(driver, appName);
       if (scope.db.isDatabaseLocked()) {
@@ -129,10 +129,8 @@ export class DatabaseController extends BaseController {
 
     let scope: any;
     try {
-      if (typeof this.appManager.getAsync === 'function') {
-        scope = await this.appManager.getAsync(appName);
-      } else if (typeof this.appManager.get === 'function') {
-        scope = this.appManager.get(appName);
+      if (typeof this.appManager.get === 'function') {
+        scope = await this.appManager.get(appName);
       }
     } catch {
       // App scope may not exist in mock environments

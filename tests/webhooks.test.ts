@@ -56,7 +56,7 @@ describe('Webhooks Manager — Outbound Webhooks & Delivery Logs', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8098,
     });
@@ -70,7 +70,7 @@ describe('Webhooks Manager — Outbound Webhooks & Delivery Logs', () => {
     adminToken = authRes.token;
 
     // Create 'posts' and 'orders' collections
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'posts',
       type: 'base',
       schema: [
@@ -85,7 +85,7 @@ describe('Webhooks Manager — Outbound Webhooks & Delivery Logs', () => {
       deleteRule: '',
     });
 
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'orders',
       type: 'base',
       schema: [

@@ -212,6 +212,12 @@ export class LogService {
     }
   }
 
+  public async init(force = false): Promise<void> {
+    if (this.retentionService) {
+      await this.retentionService.init(force);
+    }
+  }
+
   public getRetentionService(): LogRetentionService | undefined {
     return this.retentionService;
   }

@@ -119,7 +119,7 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-rid-test-'));
-    ns = new NodeStack({ dataDir: tmpDir, dev: true });
+    ns = await NodeStack.create({ dataDir: tmpDir, dev: true });
     await ns.defaultApp.ensureInitialized();
     await ns.auth.createAdmin('admin@rid.test', 'SuperSecret123!');
     const login = await ns.auth.authenticateAdmin('admin@rid.test', 'SuperSecret123!');
@@ -691,7 +691,7 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
     const driver = new NodeSqliteDriver(dbPath);
     try {
       // Simulate pre-upgrade tables missing displayName and _queues.id, with human names in _flows/_cron_schedules
-      driver.execSync(`
+      await driver.exec(`
         CREATE TABLE _flows (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL UNIQUE,
@@ -734,57 +734,57 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       const t2 = '2026-01-02T00:00:00.000Z';
       const t3 = '2026-01-03T00:00:00.000Z';
       // Older non-canonical row ('Daily Sync') collides with a newer already-canonical row ('daily-sync') (B3)
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _flows (id, name, created, updated) VALUES (?, ?, ?, ?)'
       ).run('flw_legacy1', 'Daily Sync', t1, t1);
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _flows (id, name, created, updated) VALUES (?, ?, ?, ?)'
       ).run('flw_legacy2', 'daily-sync', t2, t2);
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _flows (id, name, created, updated) VALUES (?, ?, ?, ?)'
       ).run('flw_legacy3', 'Other Flow', t3, t3);
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _cron_schedules (id, name, targetType, targetId, cronExpression, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)'
       ).run('crn_legacy1', '2026 Report', 'function', 'fn1', '0 * * * *', t1, t1);
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _cron_schedules (id, name, targetType, targetId, cronExpression, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)'
       ).run('crn_legacy2', 'cron-2026-report', 'function', 'fn2', '0 * * * *', t2, t2);
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _cron_schedules (id, name, targetType, targetId, cronExpression, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)'
       ).run('crn_legacy3', 'Nightly Cleanup', 'function', 'fn3', '0 3 * * *', t3, t3);
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _queues (name, created, updated) VALUES (?, ?, ?)'
       ).run('emails', now, now);
-      driver.prepareSync(
+      await driver.prepare(
         'INSERT INTO _queues (name, created, updated) VALUES (?, ?, ?)'
       ).run('webhooks', now, now);
 
       await SystemMigrations.run(driver);
 
-      const flows = driver.prepareSync('SELECT id, name, displayName FROM _flows ORDER BY id ASC').all() as any[];
+      const flows = (await driver.prepare('SELECT id, name, displayName FROM _flows ORDER BY id ASC').all()) as any[];
       expect(flows.map((r) => r.name)).toEqual(['daily-sync-2', 'daily-sync', 'other-flow']);
       expect(flows.map((r) => r.displayName)).toEqual(['Daily Sync', 'daily-sync', 'Other Flow']);
 
-      const crons = driver.prepareSync('SELECT id, name, displayName FROM _cron_schedules ORDER BY id ASC').all() as any[];
+      const crons = (await driver.prepare('SELECT id, name, displayName FROM _cron_schedules ORDER BY id ASC').all()) as any[];
       expect(crons.map((r) => r.name)).toEqual(['cron-2026-report-2', 'cron-2026-report', 'nightly-cleanup']);
       expect(crons.map((r) => r.displayName)).toEqual(['2026 Report', 'cron-2026-report', 'Nightly Cleanup']);
 
-      const queues = driver.prepareSync('SELECT id, name, displayName FROM _queues ORDER BY name ASC').all() as any[];
+      const queues = (await driver.prepare('SELECT id, name, displayName FROM _queues ORDER BY name ASC').all()) as any[];
       expect(queues.every((q) => isPrefixedUlid(q.id, 'que'))).toBe(true);
       expect(queues.map((q) => q.displayName)).toEqual(['emails', 'webhooks']);
       expect(new Set(queues.map((q) => q.id)).size).toBe(2);
 
       // Unique indexes must exist and enforce uniqueness
-      const indexes = driver
-        .prepareSync("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_flows_name', 'idx_cron_name', 'idx_queues_id')")
-        .all() as any[];
+      const indexes = (await driver
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_flows_name', 'idx_cron_name', 'idx_queues_id')")
+        .all()) as any[];
       expect(indexes.map((i) => i.name).sort()).toEqual(['idx_cron_name', 'idx_flows_name', 'idx_queues_id']);
 
-      expect(() =>
+      await expect(
         driver
-          .prepareSync('INSERT INTO _flows (id, name, displayName, created, updated) VALUES (?, ?, ?, ?, ?)')
+          .prepare('INSERT INTO _flows (id, name, displayName, created, updated) VALUES (?, ?, ?, ?, ?)')
           .run('flw_dup', 'daily-sync', 'Dup', now, now)
-      ).toThrow();
+      ).rejects.toThrow();
     } finally {
       try {
         await driver.close();

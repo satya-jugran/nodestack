@@ -246,13 +246,13 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
     let app: NodeStack;
 
     beforeEach(async () => {
-      app = new NodeStack({
+      app = await NodeStack.create({
         dataDir: testDir,
         port: 0,
       });
 
       // Create a test collection
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'articles',
         schema: [
           { id: 'f_title', name: 'title', type: 'text', required: true },
@@ -272,8 +272,8 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
       await app.stop();
     });
 
-    it('should generate types via app.generateTypes()', () => {
-      const types = app.generateTypes();
+    it('should generate types via app.generateTypes()', async () => {
+      const types = await app.generateTypes();
       expect(types).toContain('export interface ArticlesRecord extends BaseSystemFields');
       expect(types).toContain('title: string;');
       expect(types).toContain('content?: string;');
@@ -321,8 +321,8 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
       fs.mkdirSync(cliTestDir, { recursive: true });
 
       // Set up a database in cliTestDir
-      const app = new NodeStack({ dataDir: cliTestDir });
-      app.schema.createCollection({
+      const app = await NodeStack.create({ dataDir: cliTestDir });
+      await app.schema.createCollection({
         name: 'notes',
         schema: [{ id: 'f_text', name: 'text', type: 'text', required: true }],
       });
@@ -344,8 +344,8 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
       const cliTestDir = path.join(testDir, 'cli_test_stdout');
       fs.mkdirSync(cliTestDir, { recursive: true });
 
-      const app = new NodeStack({ dataDir: cliTestDir });
-      app.schema.createCollection({
+      const app = await NodeStack.create({ dataDir: cliTestDir });
+      await app.schema.createCollection({
         name: 'snippets',
         schema: [{ id: 'f_code', name: 'code', type: 'text', required: true }],
       });

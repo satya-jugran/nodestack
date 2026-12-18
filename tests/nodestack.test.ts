@@ -8,11 +8,11 @@ describe('NodeStack End-to-End System Tests', () => {
   let app: NodeStack;
   let adminToken = '';
 
-  beforeAll(() => {
+  beforeAll(async () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8099,
     });
@@ -51,7 +51,7 @@ describe('NodeStack End-to-End System Tests', () => {
   });
 
   it('should create a new collection via SchemaService', async () => {
-    const col = app.schema.createCollection({
+    const col = await app.schema.createCollection({
       name: 'posts',
       type: 'base',
       rlsEnabled: true,
@@ -70,7 +70,7 @@ describe('NodeStack End-to-End System Tests', () => {
     expect(col.schema.length).toBe(3);
 
     // Verify table exists in SQLite
-    const retrieved = app.schema.getCollection('posts');
+    const retrieved = await app.schema.getCollection('posts');
     expect(retrieved).toBeDefined();
     expect(retrieved?.id).toBe(col.id);
   });
@@ -250,7 +250,7 @@ describe('NodeStack End-to-End System Tests', () => {
 
   it('should gracefully handle asynchronous close() without unhandled rejections', async () => {
     const dummyDir = path.resolve(__dirname, '../.test_nodestack_close_data');
-    const dummyApp = new NodeStack({
+    const dummyApp = await NodeStack.create({
       dataDir: dummyDir,
       port: 8192,
     });

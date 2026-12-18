@@ -555,8 +555,7 @@ export function algoliaPlugin(options: AlgoliaPluginOptions = {}): INodeStackPlu
 
           const body = (req.body as any) || {};
           const col = body.collection;
-          const rawAllCols = ((req as any).appScope?.schema || ctx.app.schema).getAllCollections();
-          const allCols = rawAllCols && typeof rawAllCols.then === 'function' ? await rawAllCols : rawAllCols;
+          const allCols = await ((req as any).appScope?.schema || ctx.app.schema).getAllCollections();
           const rawAllowedCollections =
             (activeAlgolia.options as any)?.collections?.length > 0
               ? (activeAlgolia.options as any).collections

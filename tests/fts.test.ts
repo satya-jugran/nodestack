@@ -16,16 +16,16 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       fs.rmSync(testDataDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDataDir,
       port: PORT,
     });
     const origCreate = app.schema.createCollection.bind(app.schema);
-    (app.schema as any).createCollection = (dto: any) => {
-      const col = origCreate(dto);
+    (app.schema as any).createCollection = async (dto: any) => {
+      const col = await origCreate(dto);
       if (col && col.rlsEnabled) {
         const now = new Date().toISOString();
-        app.db.runSync(
+        await app.db.run(
           `INSERT OR REPLACE INTO _resource_access (id, resourceType, resourceName, enabled, rules, system, created, updated) VALUES (?, 'collection', ?, 1, ?, 0, ?, ?)`,
           `ra_test_${col.name}`,
           col.name,
@@ -52,7 +52,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
 
   describe('1. FTS5 Virtual Table & Trigger Lifecycle', () => {
     it('should automatically create FTS5 virtual table and sync triggers when creating collection with text fields', async () => {
-      const col = app.schema.createCollection({
+      const col = await app.schema.createCollection({
         name: 'posts',
         schema: [
           { id: 'f1', name: 'title', type: 'text' },
@@ -62,11 +62,11 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       });
 
       // Verify FTS table exists
-      expect(app.fts.hasFtsIndex('posts')).toBe(true);
+      expect(await app.fts.hasFtsIndex('posts')).toBe(true);
       expect(app.fts.getFtsTableName('posts')).toBe('_fts_posts');
 
       // Verify columns in FTS table (only text fields: title, content; views is omitted)
-      const cols = app.fts.getFtsIndexColumns('posts');
+      const cols = await app.fts.getFtsIndexColumns('posts');
       expect(cols).toEqual(['title', 'content']);
 
       // Verify triggers exist in sqlite_master
@@ -78,7 +78,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     });
 
     it('should automatically index records on insert via AFTER INSERT trigger', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'articles',
         rlsEnabled: true,
         schema: [
@@ -101,7 +101,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     });
 
     it('should automatically update FTS index on update via AFTER UPDATE trigger', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'notes',
         rlsEnabled: true,
         schema: [
@@ -134,7 +134,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     });
 
     it('should automatically delete FTS row on delete via AFTER DELETE trigger', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'todos',
         rlsEnabled: true,
         schema: [{ id: 'f1', name: 'task', type: 'text' }],
@@ -151,8 +151,8 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       expect((await app.db.all('SELECT * FROM _fts_todos WHERE id = ?', [rec.id])).length).toBe(0);
     });
 
-    it('should respect fts: false to exclude specific text fields from FTS indexing', () => {
-      app.schema.createCollection({
+    it('should respect fts: false to exclude specific text fields from FTS indexing', async () => {
+      await app.schema.createCollection({
         name: 'users_profile',
         schema: [
           { id: 'f1', name: 'bio', type: 'text' },
@@ -160,22 +160,22 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
         ],
       });
 
-      const cols = app.fts.getFtsIndexColumns('users_profile');
+      const cols = await app.fts.getFtsIndexColumns('users_profile');
       expect(cols).toEqual(['bio']);
       expect(cols).not.toContain('internalNote');
     });
 
     it('should drop FTS table and triggers when collection is deleted', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'temp_docs',
         schema: [{ id: 'f1', name: 'content', type: 'text' }],
       });
 
-      expect(app.fts.hasFtsIndex('temp_docs')).toBe(true);
+      expect(await app.fts.hasFtsIndex('temp_docs')).toBe(true);
 
-      app.schema.deleteCollection('temp_docs');
+      await app.schema.deleteCollection('temp_docs');
 
-      expect(app.fts.hasFtsIndex('temp_docs')).toBe(false);
+      expect(await app.fts.hasFtsIndex('temp_docs')).toBe(false);
       const remainingTriggers = await app.db.all(
         "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '_fts_temp_docs_%'"
       );
@@ -183,7 +183,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     });
 
     it('should migrate FTS table and triggers when collection is renamed', async () => {
-      const col = app.schema.createCollection({
+      const col = await app.schema.createCollection({
         name: 'draft_posts',
         rlsEnabled: true,
         schema: [{ id: 'f1', name: 'title', type: 'text' }],
@@ -193,14 +193,14 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
         title: 'Draft Post Title for FTS',
       });
 
-      expect(app.fts.hasFtsIndex('draft_posts')).toBe(true);
+      expect(await app.fts.hasFtsIndex('draft_posts')).toBe(true);
 
-      app.schema.updateCollection(col.id, {
+      await app.schema.updateCollection(col.id, {
         name: 'published_posts',
       });
 
-      expect(app.fts.hasFtsIndex('draft_posts')).toBe(false);
-      expect(app.fts.hasFtsIndex('published_posts')).toBe(true);
+      expect(await app.fts.hasFtsIndex('draft_posts')).toBe(false);
+      expect(await app.fts.hasFtsIndex('published_posts')).toBe(true);
 
       // Verify records are accessible via the new FTS table
       const matches = await app.db.all('SELECT * FROM _fts_published_posts WHERE _fts_published_posts MATCH ?', ['"Draft"']);
@@ -208,7 +208,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     });
 
     it('should recreate FTS table and triggers when collection ftsLanguage or ftsTokenizer option changes', async () => {
-      const col = app.schema.createCollection({
+      const col = await app.schema.createCollection({
         name: 'multilingual_posts',
         rlsEnabled: true,
         options: { ftsLanguage: 'english' },
@@ -226,7 +226,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       expect(tableSqlBefore?.sql).toContain("tokenize = 'porter unicode61'");
 
       // Update collection with new ftsLanguage (e.g. french -> unicode61 tokenizer)
-      app.schema.updateCollection(col.id, {
+      await app.schema.updateCollection(col.id, {
         options: { ftsLanguage: 'french' },
       });
 
@@ -241,7 +241,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       expect(results1.items.length).toBe(1);
 
       // Now update explicit ftsTokenizer option (e.g. ascii)
-      app.schema.updateCollection(col.id, {
+      await app.schema.updateCollection(col.id, {
         options: { ftsTokenizer: 'ascii' },
       });
 
@@ -256,65 +256,51 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
 
     it('should reject collection creation when schema uses reserved search metadata names', async () => {
       // 1. _score
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'invalid_score_col',
           schema: [{ id: 'f1', name: '_score', type: 'number' }],
-        });
-      }).toThrow(/reserved for search metadata/i);
+        })).rejects.toThrow(/reserved for search metadata/i);
 
       // 2. _snippet
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'invalid_snippet_col',
           schema: [{ id: 'f2', name: '_snippet', type: 'text' }],
-        });
-      }).toThrow(/reserved for search metadata/i);
+        })).rejects.toThrow(/reserved for search metadata/i);
 
       // 3. _snippets
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'invalid_snippets_col',
           schema: [{ id: 'f3', name: '_snippets', type: 'json' }],
-        });
-      }).toThrow(/reserved for search metadata/i);
+        })).rejects.toThrow(/reserved for search metadata/i);
 
       // 4. _snippet_<field> prefix
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'invalid_snippet_prefix_col',
           schema: [{ id: 'f4', name: '_snippet_title', type: 'text' }],
-        });
-      }).toThrow(/reserved for search metadata/i);
+        })).rejects.toThrow(/reserved for search metadata/i);
 
       // 5. Internal __fts_ prefix
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'invalid_fts_prefix_col',
           schema: [{ id: 'f5', name: '__fts_rank', type: 'number' }],
-        });
-      }).toThrow(/reserved for search metadata/i);
+        })).rejects.toThrow(/reserved for search metadata/i);
 
       // 6. SQLite FTS5 reserved column names 'rank' and 'rowid' with explicit fts: true
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'invalid_rank_col',
           schema: [{ id: 'f6', name: 'rank', type: 'text', fts: true }],
-        });
-      }).toThrow(/reserved SQLite FTS5 column name/i);
+        })).rejects.toThrow(/reserved SQLite FTS5 column name/i);
 
       // Verify that invalid_rank_col was NOT created in SQLite or _collections
-      expect(app.schema.getCollection('invalid_rank_col')).toBeUndefined();
+      expect(await app.schema.getCollection('invalid_rank_col')).toBeUndefined();
       const rankTable = await app.db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'invalid_rank_col'");
       expect(rankTable).toBeUndefined();
 
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'invalid_rowid_col',
           schema: [{ id: 'f7', name: 'rowid', type: 'text', fts: true }],
-        });
-      }).toThrow(/reserved SQLite FTS5 column name/i);
-      expect(app.schema.getCollection('invalid_rowid_col')).toBeUndefined();
+        })).rejects.toThrow(/reserved SQLite FTS5 column name/i);
+      expect(await app.schema.getCollection('invalid_rowid_col')).toBeUndefined();
     });
 
     it('should rollback collection creation transaction if FTS setup fails', async () => {
@@ -324,12 +310,10 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
         throw new Error('Simulated SQLite FTS5 virtual table provisioning failure');
       });
 
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'atomic_rollback_test',
           schema: [{ id: 'f1', name: 'headline', type: 'text' }],
-        });
-      }).toThrow(/Simulated SQLite FTS5 virtual table provisioning failure/);
+        })).rejects.toThrow(/Simulated SQLite FTS5 virtual table provisioning failure/);
 
       // Verify base table was rolled back and does NOT exist
       const tableCheck = await app.db.get(
@@ -338,7 +322,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       expect(tableCheck).toBeUndefined();
 
       // Verify _collections row was rolled back and does NOT exist
-      expect(app.schema.getCollection('atomic_rollback_test')).toBeUndefined();
+      expect(await app.schema.getCollection('atomic_rollback_test')).toBeUndefined();
 
       syncSpy.mockRestore();
     });
@@ -349,12 +333,10 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
         throw new Error('Simulated synchronous driver FTS table creation failure');
       });
 
-      expect(() => {
-        app.schema.createCollection({
+      await expect(app.schema.createCollection({
           name: 'driver_sync_failure_test',
           schema: [{ id: 'f1', name: 'content', type: 'text' }],
-        });
-      }).toThrow(/Simulated synchronous driver FTS table creation failure/);
+        })).rejects.toThrow(/Simulated synchronous driver FTS table creation failure/);
 
       // Verify base table was rolled back and does NOT exist
       const tableCheck = await app.db.get(
@@ -363,34 +345,30 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       expect(tableCheck).toBeUndefined();
 
       // Verify _collections row was rolled back and does NOT exist
-      expect(app.schema.getCollection('driver_sync_failure_test')).toBeUndefined();
+      expect(await app.schema.getCollection('driver_sync_failure_test')).toBeUndefined();
 
       driverSpy.mockRestore();
     });
 
-    it('should reject schema updates that add reserved search metadata names', () => {
-      const col = app.schema.createCollection({
+    it('should reject schema updates that add reserved search metadata names', async () => {
+      const col = await app.schema.createCollection({
         name: 'valid_articles',
         schema: [{ id: 'f1', name: 'title', type: 'text' }],
       });
 
-      expect(() => {
-        app.schema.updateCollection(col.id, {
+      await expect(app.schema.updateCollection(col.id, {
           schema: [
             { id: 'f1', name: 'title', type: 'text' },
             { id: 'f2', name: '_snippet_body', type: 'text' },
           ],
-        });
-      }).toThrow(/reserved for search metadata/i);
+        })).rejects.toThrow(/reserved for search metadata/i);
 
-      expect(() => {
-        app.schema.updateCollection(col.id, {
+      await expect(app.schema.updateCollection(col.id, {
           schema: [
             { id: 'f1', name: 'title', type: 'text' },
             { id: 'f3', name: 'rank', type: 'text', fts: true },
           ],
-        });
-      }).toThrow(/reserved SQLite FTS5 column name/i);
+        })).rejects.toThrow(/reserved SQLite FTS5 column name/i);
     });
 
     it('should reject schema inference overrides that collide with reserved search metadata', async () => {
@@ -425,7 +403,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
 
   describe('3. Full-Text Search via RecordService & HTTP API', () => {
     beforeEach(async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'posts',
         rlsEnabled: true,
         schema: [
@@ -693,7 +671,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       const client = new NodeStackClient(`http://127.0.0.1:${PORT}`);
 
       // Create a collection with user fields named 'score' and 'snippetLength'
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'scored_articles',
         rlsEnabled: true,
         schema: [
@@ -744,7 +722,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       const client = new NodeStackClient(`http://127.0.0.1:${PORT}`);
 
       // Create a collection with a user-defined 'rank' field
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'ranked_players',
         rlsEnabled: true,
         schema: [
@@ -819,7 +797,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       const client = new NodeStackClient(`http://127.0.0.1:${PORT}`);
 
       // Collection with only number and boolean fields (no text, email, or url fields)
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'sensor_metrics',
         rlsEnabled: true,
         schema: [
@@ -830,7 +808,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       });
 
       // Confirm no FTS index was created
-      expect(app.fts.hasFtsIndex('sensor_metrics')).toBe(false);
+      expect(await app.fts.hasFtsIndex('sensor_metrics')).toBe(false);
 
       await app.records.create('sensor_metrics', {
         sensor_id: 101,
@@ -888,7 +866,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
   describe('FTS Index Rebuild Concurrency & Drift Reconciliation (Issues 26 & 27)', () => {
     it('should serialize concurrent rebuildIndex calls via in-memory lock without collisions', async () => {
       // Create collection with text fields
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'articles',
         schema: [
           { id: 'f_title', name: 'title', type: 'text', required: true },
@@ -922,7 +900,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     });
 
     it('should detect drift and reconcile FTS index when records are out of sync', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'notes',
         schema: [
           { id: 'f_title', name: 'title', type: 'text', required: true },
@@ -961,7 +939,7 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
     });
 
     it('should detect equal-cardinality drift when indexed text values or IDs mismatch', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'docs',
         schema: [
           { id: 'f_title', name: 'title', type: 'text', required: true },
@@ -1038,8 +1016,8 @@ describe('Full-Text Search Engine with SQLite FTS5', () => {
       });
 
       try {
-        const p1 = app.fts.syncCollection(col);
-        const p2 = app.fts.syncCollection(col);
+        const p1 = await app.fts.syncCollection(col);
+        const p2 = await app.fts.syncCollection(col);
         await Promise.all([p1, p2]);
         expect(callCount).toBe(2);
         expect(overlapped).toBe(false);

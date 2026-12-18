@@ -18,7 +18,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port,
     });
@@ -1112,7 +1112,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
         displayName: 'Lifecycle App Test',
       });
 
-      const scope = await app.apps.getAsync(newApp.app.name);
+      const scope = await app.apps.get(newApp.app.name);
       expect(scope.cron.isRunning()).toBe(true);
 
       const sched = await scope.cron.createSchedule({

@@ -19,7 +19,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8199,
     });
@@ -32,7 +32,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
     adminToken = adminAuth.token;
 
     // 2. Create sample collection 'orders'
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'orders',
       type: 'base',
       rlsEnabled: true,
@@ -1860,7 +1860,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
 
     it('should abort record creation with 504 Gateway Timeout when a beforeCreate hook times out', async () => {
       // Create test collection
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'timeout_test_orders',
         type: 'base',
         schema: [
@@ -1942,7 +1942,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
 
     it('should preserve full authenticated actor for normal executions while allowing mock auth overrides in testFunction', async () => {
       // 1. Create an admin-only collection (rlsEnabled: false)
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'secret_vault',
         type: 'base',
         rlsEnabled: false,

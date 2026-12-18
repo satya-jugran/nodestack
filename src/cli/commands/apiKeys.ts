@@ -16,10 +16,9 @@ export function registerApiKeysCommands(program: Command): void {
   ) => {
     const ctx = resolveCliContext(cmd);
     const effectiveAppSlug = (options.app || ctx.app || 'default').trim() || 'default';
-    const app = new NodeStack({ dataDir: ctx.dataDir });
+    const app = await NodeStack.create({ dataDir: ctx.dataDir });
     try {
-      await app.loadActiveDatabaseDriver();
-      const scope = await app.apps.getAsync(effectiveAppSlug);
+      const scope = await app.apps.get(effectiveAppSlug);
       await fn(scope.apiKeys, effectiveAppSlug);
     } catch (err: any) {
       console.error(chalk.red(`\n✗ API Key error: ${err.message}\n`));

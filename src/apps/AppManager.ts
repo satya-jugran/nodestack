@@ -20,7 +20,9 @@ export type DatabaseDriverFactory = (app: AppModel, defaultDbPath: string) => ID
 
 export class AppManager {
   private appCache: Map<string, AppScope> = new Map();
-  private onScopeInitHandlers: Array<(scope: AppScope) => void> = [];
+  private readyScopes = new WeakSet<AppScope>();
+  private scopeReadyPromises = new WeakMap<AppScope, Promise<void>>();
+  private onScopeInitHandlers: Array<(scope: AppScope) => void | Promise<void>> = [];
   private demoInitPromise?: Promise<AppScope | undefined>;
 
   constructor(
@@ -30,13 +32,15 @@ export class AppManager {
     private driverFactory?: DatabaseDriverFactory
   ) {}
 
-  public onScopeInit(handler: (scope: AppScope) => void): void {
+  public onScopeInit(handler: (scope: AppScope) => void | Promise<void>): void {
     this.onScopeInitHandlers.push(handler);
     for (const scope of this.getCachedScopes()) {
-      try {
-        handler(scope);
-      } catch (err: any) {
-        console.warn(`[AppManager] onScopeInit handler error: ${err.message}`);
+      if (this.readyScopes.has(scope)) {
+        void Promise.resolve()
+          .then(() => handler(scope))
+          .catch((err: any) => {
+            console.warn(`[AppManager] onScopeInit handler error: ${err?.message || err}`);
+          });
       }
     }
   }
@@ -45,9 +49,14 @@ export class AppManager {
     return Array.from(new Set(this.appCache.values()));
   }
 
+  public getCached(nameOrId?: string): AppScope | undefined {
+    const target = (nameOrId || 'default').trim();
+    return this.appCache.get(target);
+  }
+
   public async switchAppDriver(appName: string, newDriver?: IDatabaseDriver): Promise<void> {
     const targetName = (appName || 'default').trim();
-    const scope = await this.getAsync(targetName);
+    const scope = await this.get(targetName);
     let appDriver: IDatabaseDriver;
 
     if (newDriver) {
@@ -121,20 +130,29 @@ export class AppManager {
         return scope;
       }
     }
-    for (const app of this.registry.getAllAppsSync()) {
-      try {
-        const scope = this.get(app.name);
-        if (scope.db === db || (scope.db as any)?.driver === (db as any)?.driver) {
-          return scope;
-        }
-      } catch {}
-    }
     return undefined;
   }
 
-  public init(): AppScope {
-    // Ensure default application scope is initialized
-    const defaultScope = this.get('default');
+  /**
+   * Synchronously constructs and caches the default AppScope in memory without
+   * performing any database I/O. Call `await init()` to initialize persistence.
+   */
+  public prepareDefaultScope(): AppScope {
+    const existing = this.appCache.get('default') || this.appCache.get('app_default');
+    if (existing) {
+      return existing;
+    }
+    return this.createAndCacheScope(this.registry.getDefaultAppModel());
+  }
+
+  public async init(): Promise<AppScope> {
+    await this.registry.init();
+    const defaultScope = this.prepareDefaultScope();
+    const persistedDefault = await this.registry.getApp('default');
+    if (persistedDefault) {
+      await defaultScope.reloadAuthConfig(persistedDefault);
+    }
+    await this.ensureScopeReady(defaultScope);
     return defaultScope;
   }
 
@@ -161,7 +179,7 @@ export class AppManager {
         });
       }
 
-      const scope = await this.getAsync('ecommerce-demo');
+      const scope = await this.get('ecommerce-demo');
 
       // Idempotently apply ecommerce template: bootstraps or repairs missing collections,
       // serverless functions, and orchestration flows even on partially initialized scopes.
@@ -566,36 +584,13 @@ export class AppManager {
     return result;
   }
 
-  public has(slugOrId: string): boolean {
-    return this.appCache.has(slugOrId) || Boolean(this.registry.getAppSync(slugOrId));
-  }
-
-  public async hasAsync(slugOrId: string): Promise<boolean> {
+  public async has(slugOrId: string): Promise<boolean> {
     if (this.appCache.has(slugOrId)) return true;
     const app = await this.registry.getApp(slugOrId);
     return Boolean(app);
   }
 
-  public get(nameOrId?: string): AppScope {
-    const target = (nameOrId || 'default').trim();
-
-    if (this.appCache.has(target)) {
-      return this.appCache.get(target)!;
-    }
-
-    let appModel = this.registry.getAppSync(target);
-    if (!appModel) {
-      if (target === 'default' || target === 'app_default') {
-        appModel = this.registry.getDefaultAppModel();
-      } else {
-        throw new NotFoundError(`Application '${target}' not found`);
-      }
-    }
-
-    return this.createAndCacheScope(appModel);
-  }
-
-  public async getAsync(nameOrId?: string): Promise<AppScope> {
+  public async get(nameOrId?: string): Promise<AppScope> {
     const target = (nameOrId || 'default').trim();
 
     let scope = this.appCache.get(target);
@@ -613,9 +608,32 @@ export class AppManager {
       scope = this.createAndCacheScope(appModel);
     }
 
-    // Await initialization before exposing the scope to callers
-    await scope.ensureInitialized();
+    await this.ensureScopeReady(scope);
     return scope;
+  }
+
+  private async ensureScopeReady(scope: AppScope): Promise<void> {
+    await scope.ensureInitialized();
+    if (this.readyScopes.has(scope)) {
+      return;
+    }
+    let readyPromise = this.scopeReadyPromises.get(scope);
+    if (!readyPromise) {
+      readyPromise = (async () => {
+        for (const handler of [...this.onScopeInitHandlers]) {
+          try {
+            await handler(scope);
+          } catch (err: any) {
+            console.warn(`[AppManager] onScopeInit handler error: ${err?.message || err}`);
+          }
+        }
+        this.readyScopes.add(scope);
+      })().finally(() => {
+        this.scopeReadyPromises.delete(scope);
+      });
+      this.scopeReadyPromises.set(scope, readyPromise);
+    }
+    await readyPromise;
   }
 
   private createAndCacheScope(appModel: AppModel): AppScope {
@@ -639,14 +657,6 @@ export class AppManager {
     this.appCache.set(appModel.name, scope);
     this.appCache.set(appModel.id, scope);
 
-    // Start queue and cron only after scope initialization (database open, schema, migrations) completes
-    void scope.ensureInitialized().then(async () => {
-      await scope.queue.start();
-      await scope.cron.start();
-    }).catch((err: any) => {
-      console.warn(`[AppManager] Failed to start background services for app '${appModel.name}': ${err?.message || err}`);
-    });
-
     if (appModel.name === 'default' || appModel.isDefault) {
       const propagateToTenants = (filter: any) => {
         for (const otherScope of this.getCachedScopes()) {
@@ -662,20 +672,12 @@ export class AppManager {
       scope.apiKeys.onKeyRevoked(propagateToTenants);
     }
 
-    for (const handler of this.onScopeInitHandlers) {
-      try {
-        handler(scope);
-      } catch (err: any) {
-        console.warn(`[AppManager] onScopeInit handler error: ${err.message}`);
-      }
-    }
-
     return scope;
   }
 
   public async create(dto: CreateAppDto): Promise<AppScope> {
     const appModel = await this.registry.createApp(dto);
-    const scope = await this.getAsync(appModel.name);
+    const scope = await this.get(appModel.name);
     await scope.queue.start();
     await scope.cron.start();
 

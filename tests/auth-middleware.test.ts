@@ -15,7 +15,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8149,
     });
@@ -392,7 +392,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       if (fs.existsSync(onboardingDir)) {
         fs.rmSync(onboardingDir, { recursive: true, force: true });
       }
-      freshApp = new NodeStack({
+      freshApp = await NodeStack.create({
         dataDir: onboardingDir,
         host: '127.0.0.1',
         port: 0,

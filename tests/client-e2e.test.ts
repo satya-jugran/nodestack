@@ -22,7 +22,7 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    server = new NodeStack({
+    server = await NodeStack.create({
       dataDir: testDir,
       port,
       appName: 'Client E2E Test App',

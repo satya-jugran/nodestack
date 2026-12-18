@@ -16,7 +16,7 @@ describe('Starter Templates / Recipes Tests', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port,
       appName: 'Templates Test App',
@@ -148,17 +148,17 @@ describe('Starter Templates / Recipes Tests', () => {
       ]);
 
       // 1. Verify collections exist in SchemaService
-      const catCol = app.schema.getCollectionOrThrow('categories');
-      const prodCol = app.schema.getCollectionOrThrow('products');
-      const ordCol = app.schema.getCollectionOrThrow('orders');
-      const revCol = app.schema.getCollectionOrThrow('reviews');
+      const catCol = await app.schema.getCollectionOrThrow('categories');
+      const prodCol = await app.schema.getCollectionOrThrow('products');
+      const ordCol = await app.schema.getCollectionOrThrow('orders');
+      const revCol = await app.schema.getCollectionOrThrow('reviews');
 
       expect(catCol.name).toBe('categories');
       expect(prodCol.name).toBe('products');
       expect(ordCol.name).toBe('orders');
       expect(revCol.name).toBe('reviews');
-      const favCol = app.schema.getCollectionOrThrow('favorites');
-      const cartCol = app.schema.getCollectionOrThrow('cart_items');
+      const favCol = await app.schema.getCollectionOrThrow('favorites');
+      const cartCol = await app.schema.getCollectionOrThrow('cart_items');
       expect(cartCol.name).toBe('cart_items');
       expect(favCol.name).toBe('favorites');
 
@@ -236,7 +236,7 @@ describe('Starter Templates / Recipes Tests', () => {
     });
 
     it('should block overwrite with 409 ConflictError and preserve user-created views referencing template collections', async () => {
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'custom_product_report',
         type: 'view',
         options: {
@@ -260,13 +260,13 @@ describe('Starter Templates / Recipes Tests', () => {
       expect(caught.data?.dependentViews).toContain('custom_product_report');
 
       // Neither the external user view nor existing template data/collections should be deleted
-      expect(app.schema.getCollection('custom_product_report')).toBeDefined();
-      expect(app.schema.getCollection('products')).toBeDefined();
+      expect(await app.schema.getCollection('custom_product_report')).toBeDefined();
+      expect(await app.schema.getCollection('products')).toBeDefined();
       const products = await app.db.all<any>('SELECT * FROM "products"');
       expect(products.length).toBe(20);
 
       // Clean up the external user view so downstream template tests stay isolated
-      app.schema.deleteCollection('custom_product_report');
+      await app.schema.deleteCollection('custom_product_report');
     });
   });
 
@@ -281,8 +281,8 @@ describe('Starter Templates / Recipes Tests', () => {
         expect(res.totalRecords).toBe(28);
         expect(res.totalImages).toBe(12);
 
-        const authCol = app.schema.getCollectionOrThrow('authors');
-        const postsCol = app.schema.getCollectionOrThrow('posts');
+        const authCol = await app.schema.getCollectionOrThrow('authors');
+        const postsCol = await app.schema.getCollectionOrThrow('posts');
 
         // Verify authors
         const authors = await app.db.all<any>('SELECT * FROM "authors"');
@@ -323,7 +323,7 @@ describe('Starter Templates / Recipes Tests', () => {
       expect(res.totalRecords).toBe(26);
       expect(res.totalImages).toBe(6);
 
-      const compCol = app.schema.getCollectionOrThrow('companies');
+      const compCol = await app.schema.getCollectionOrThrow('companies');
 
       // Verify companies & logo images
       const companies = await app.db.all<any>('SELECT * FROM "companies"');
@@ -463,7 +463,7 @@ describe('Starter Templates / Recipes Tests', () => {
         expect(output).toContain('categories, products, orders, reviews, favorites');
 
         // Verify SQLite database created on disk
-        const appCheck = new NodeStack({ dataDir: cliTestDir });
+        const appCheck = await NodeStack.create({ dataDir: cliTestDir });
         const prods = await appCheck.db.all<any>('SELECT * FROM "products"');
         expect(prods.length).toBe(20);
         await appCheck.close();
@@ -481,7 +481,7 @@ describe('Starter Templates / Recipes Tests', () => {
       console.log = (...args: any[]) => logs.push(args.join(' '));
 
       try {
-        const appInstance = new NodeStack({ dataDir: cliStartDir });
+        const appInstance = await NodeStack.create({ dataDir: cliStartDir });
         const res = await appInstance.templates.apply('ecommerce');
         expect(res.success).toBe(true);
         expect(res.collections).toContain('products');
@@ -521,10 +521,10 @@ describe('Starter Templates / Recipes Tests', () => {
         expect(output).toContain('were successfully deleted!');
 
         // Verify reviews and its dependent views are all gone
-        const appCheck = new NodeStack({ dataDir: cliTestDir });
-        expect(appCheck.schema.getCollection('reviews')).toBeUndefined();
-        expect(appCheck.schema.getCollection('product_social_proof')).toBeUndefined();
-        expect(appCheck.schema.getCollection('manager_catalog_insights')).toBeUndefined();
+        const appCheck = await NodeStack.create({ dataDir: cliTestDir });
+        expect(await appCheck.schema.getCollection('reviews')).toBeUndefined();
+        expect(await appCheck.schema.getCollection('product_social_proof')).toBeUndefined();
+        expect(await appCheck.schema.getCollection('manager_catalog_insights')).toBeUndefined();
         await appCheck.close();
       } finally {
         console.log = origLog;
@@ -537,7 +537,7 @@ describe('Starter Templates / Recipes Tests', () => {
   describe('Deleting Existing Collections via HTTP API', () => {
     it('should permanently delete an existing collection and clean up its files', async () => {
       // Create a temporary collection with a file
-      const tempCol = app.schema.createCollection({
+      const tempCol = await app.schema.createCollection({
         name: 'temp_notes',
         type: 'base',
         schema: [
@@ -567,7 +567,7 @@ describe('Starter Templates / Recipes Tests', () => {
       expect(res.status).toBe(204);
 
       // Verify collection is dropped in SchemaService and SQLite
-      expect(app.schema.getCollection('temp_notes')).toBeUndefined();
+      expect(await app.schema.getCollection('temp_notes')).toBeUndefined();
       await expect(app.db.all('SELECT * FROM "temp_notes"')).rejects.toThrow();
 
       // Verify storage files directory is cleaned up
@@ -588,7 +588,7 @@ describe('Starter Templates / Recipes Tests', () => {
 
     it('should not drop collection or delete SQLite table if storage cleanup fails', async () => {
       // Create a collection
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'secure_docs',
         type: 'base',
         schema: [{ id: 'f_title', name: 'title', type: 'text' }],
@@ -613,7 +613,7 @@ describe('Starter Templates / Recipes Tests', () => {
         expect(data.message).toContain('Failed to delete storage files for collection');
 
         // Verify collection and table were NOT deleted
-        expect(app.schema.getCollection('secure_docs')).toBeDefined();
+        expect(await app.schema.getCollection('secure_docs')).toBeDefined();
         const records = await app.db.all('SELECT * FROM "secure_docs"');
         expect(records).toBeDefined();
       } finally {

@@ -33,7 +33,7 @@ export function registerStartCommand(program: Command): void {
         }
       }
 
-      const app = new NodeStack({
+      const app = await NodeStack.create({
         dataDir: ctx.dataDir,
         host,
         port,

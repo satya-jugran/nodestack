@@ -77,56 +77,40 @@ export class FtsService {
     return getFtsTableName(collectionName);
   }
 
-  public hasFtsIndex(collectionName: string): any {
-    return this.getFtsDriver().hasFtsIndex(collectionName);
+  public async hasFtsIndex(collectionName: string): Promise<boolean> {
+    return await this.getFtsDriver().hasFtsIndex(collectionName);
   }
 
-  public getFtsIndexColumns(collectionName: string): any {
-    return this.getFtsDriver().getFtsIndexColumns(collectionName);
+  public async getFtsIndexColumns(collectionName: string): Promise<string[]> {
+    return await this.getFtsDriver().getFtsIndexColumns(collectionName);
   }
 
-  public syncCollection(col: CollectionModel): Promise<void> | void {
+  public async syncCollection(col: CollectionModel): Promise<void> {
     if (!col || col.type === 'view') {
       return;
     }
     const key = (col.name || '').toLowerCase().trim();
     const existingLock = this.rebuildLocks.get(key);
 
-    if (existingLock) {
-      let task!: Promise<void>;
-      task = (async () => {
+    let task!: Promise<void>;
+    task = (async () => {
+      if (existingLock) {
         try {
           await existingLock;
         } catch {
           // ignore previous lock failure
         }
-        try {
-          await this.getFtsDriver().syncCollection(col);
-        } finally {
-          if (this.rebuildLocks.get(key) === task) {
-            this.rebuildLocks.delete(key);
-          }
+      }
+      try {
+        await this.getFtsDriver().syncCollection(col);
+      } finally {
+        if (this.rebuildLocks.get(key) === task) {
+          this.rebuildLocks.delete(key);
         }
-      })();
-      this.rebuildLocks.set(key, task);
-      return task;
-    }
-
-    const res = this.getFtsDriver().syncCollection(col);
-    if (res instanceof Promise) {
-      let task!: Promise<void>;
-      task = (async () => {
-        try {
-          await res;
-        } finally {
-          if (this.rebuildLocks.get(key) === task) {
-            this.rebuildLocks.delete(key);
-          }
-        }
-      })();
-      this.rebuildLocks.set(key, task);
-      return task;
-    }
+      }
+    })();
+    this.rebuildLocks.set(key, task);
+    return task;
   }
 
   public async syncAll(collections: CollectionModel[]): Promise<void> {
@@ -139,8 +123,8 @@ export class FtsService {
     }
   }
 
-  public dropCollectionFts(collectionName: string): any {
-    return this.getFtsDriver().dropCollectionFts(collectionName);
+  public async dropCollectionFts(collectionName: string): Promise<void> {
+    return await this.getFtsDriver().dropCollectionFts(collectionName);
   }
 
   public async rebuildIndex(collectionName: string, lang?: string): Promise<any> {

@@ -13,11 +13,11 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
   const testDir = path.resolve(__dirname, `../.test_schema_serialization_${Date.now()}`);
   let app: NodeStack;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({ dataDir: testDir });
+    app = await NodeStack.create({ dataDir: testDir });
   });
 
   afterEach(async () => {
@@ -42,28 +42,28 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
     return { entered, notifyEntered, gate, release };
   }
 
-  it('preserves synchronous return/throw behavior when SchemaService is idle on SQLite', () => {
-    const col = app.schema.createCollection({
+  it('preserves synchronous return/throw behavior when SchemaService is idle on SQLite', async () => {
+    const col = await app.schema.createCollection({
       name: 'sync_idle_items',
       type: 'base',
       schema: [{ id: 'f_title', name: 'title', type: 'text', required: true }],
     });
     expect(col.name).toBe('sync_idle_items');
 
-    const updated = app.schema.updateCollection('sync_idle_items', {
+    const updated = await app.schema.updateCollection('sync_idle_items', {
       rlsEnabled: true,
     });
     expect(updated.rlsEnabled).toBe(true);
 
-    const delRes = app.schema.deleteCollection('sync_idle_items');
+    const delRes = await app.schema.deleteCollection('sync_idle_items');
     expect(delRes).toBeUndefined();
-    expect(app.schema.getCollection('sync_idle_items')).toBeUndefined();
+    expect(await app.schema.getCollection('sync_idle_items')).toBeUndefined();
 
-    expect(() => app.schema.deleteCollection('sync_idle_items')).toThrow(/not found/i);
+    await expect(app.schema.deleteCollection('sync_idle_items')).rejects.toThrow(/not found/i);
   });
 
   it('serializes direct SDK createCollection behind an in-flight beforeDrop deletion', async () => {
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'base_docs',
       type: 'base',
       schema: [{ id: 'f_title', name: 'title', type: 'text', required: true }],
@@ -80,13 +80,11 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
     await entered;
 
     let createSettled = false;
-    const createPromise = Promise.resolve(
-      app.schema.createCollection({
-        name: 'late_docs_view',
-        type: 'view',
-        options: { viewQueries: { sqlite: 'SELECT id, title FROM base_docs' } },
-      })
-    ).then(
+    const createPromise = app.schema.createCollection({
+      name: 'late_docs_view',
+      type: 'view',
+      options: { viewQueries: { sqlite: 'SELECT id, title FROM base_docs' } },
+    }).then(
       (col) => {
         createSettled = true;
         return { ok: true as const, col };
@@ -99,19 +97,19 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
 
     await new Promise((r) => setTimeout(r, 25));
     expect(createSettled).toBe(false);
-    expect(app.schema.getCollection('base_docs')).toBeDefined();
+    expect(await app.schema.getCollection('base_docs')).toBeDefined();
 
     release();
     await expect(deletePromise).resolves.toBeUndefined();
 
     const createResult = await createPromise;
     expect(createResult.ok).toBe(false);
-    expect(app.schema.getCollection('base_docs')).toBeUndefined();
-    expect(app.schema.getCollection('late_docs_view')).toBeUndefined();
+    expect(await app.schema.getCollection('base_docs')).toBeUndefined();
+    expect(await app.schema.getCollection('late_docs_view')).toBeUndefined();
   });
 
   it('serializes direct SDK updateCollection behind an in-flight beforeDrop deletion', async () => {
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'rename_target',
       type: 'base',
       schema: [{ id: 'f_name', name: 'name', type: 'text', required: true }],
@@ -128,9 +126,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
     await entered;
 
     let updateSettled = false;
-    const updatePromise = Promise.resolve(
-      app.schema.updateCollection('rename_target', { name: 'rename_target_v2' })
-    ).then(
+    const updatePromise = app.schema.updateCollection('rename_target', { name: 'rename_target_v2' }).then(
       (col) => {
         updateSettled = true;
         return { ok: true as const, col };
@@ -143,7 +139,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
 
     await new Promise((r) => setTimeout(r, 25));
     expect(updateSettled).toBe(false);
-    expect(app.schema.getCollection('rename_target')).toBeDefined();
+    expect(await app.schema.getCollection('rename_target')).toBeDefined();
 
     release();
     await expect(deletePromise).resolves.toBeUndefined();
@@ -151,12 +147,12 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
     const updateResult = await updatePromise;
     expect(updateResult.ok).toBe(false);
     expect(updateResult.statusCode).toBe(404);
-    expect(app.schema.getCollection('rename_target')).toBeUndefined();
-    expect(app.schema.getCollection('rename_target_v2')).toBeUndefined();
+    expect(await app.schema.getCollection('rename_target')).toBeUndefined();
+    expect(await app.schema.getCollection('rename_target_v2')).toBeUndefined();
   });
 
   it('serializes sync deleteCollection (without beforeDrop) behind in-flight beforeDrop and previewViewQuery', async () => {
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'sync_drop_target',
       type: 'base',
       schema: [{ id: 'f_name', name: 'name', type: 'text', required: true }],
@@ -172,9 +168,9 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
     });
     await entered;
 
-    // Call sync deleteCollection (no beforeDrop) while beforeDrop is suspended
+    // Call deleteCollection (no beforeDrop) while beforeDrop is suspended
     let secondDeleteSettled = false;
-    const secondDelete = Promise.resolve(app.schema.deleteCollection('sync_drop_target')).then(
+    const secondDelete = app.schema.deleteCollection('sync_drop_target').then(
       () => {
         secondDeleteSettled = true;
         return { ok: true as const };
@@ -187,7 +183,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
 
     await new Promise((r) => setTimeout(r, 25));
     expect(secondDeleteSettled).toBe(false);
-    expect(app.schema.getCollection('sync_drop_target')).toBeDefined();
+    expect(await app.schema.getCollection('sync_drop_target')).toBeDefined();
 
     release();
     await expect(deleteWithBeforeDrop).resolves.toBeUndefined();
@@ -195,7 +191,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
     expect(secondRes).toEqual({ ok: false, statusCode: 404 });
 
     // Also ensure sync deleteCollection queues behind an active previewViewQuery
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'previewed_orders',
       type: 'base',
       schema: [{ id: 'f_amount', name: 'amount', type: 'number', required: true }],
@@ -205,11 +201,11 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
       viewQueries: { sqlite: 'SELECT id, amount FROM previewed_orders' },
       dialect: 'sqlite',
     });
-    const dropAfterPreview = Promise.resolve(app.schema.deleteCollection('previewed_orders'));
+    const dropAfterPreview = app.schema.deleteCollection('previewed_orders');
 
     const [previewRes] = await Promise.all([previewPromise, dropAfterPreview]);
     expect(previewRes.valid).toBe(true);
-    expect(app.schema.getCollection('previewed_orders')).toBeUndefined();
+    expect(await app.schema.getCollection('previewed_orders')).toBeUndefined();
   });
 
   it('serializes TemplateService.apply with runSerialized against concurrent overwrite, SDK mutations, and preview', async () => {
@@ -241,28 +237,22 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
 
       const order: string[] = [];
 
-      // Launch concurrent SDK createCollection, updateCollection, sync deleteCollection, and second TemplateService.apply
-      const concurrentCreate = Promise.resolve(
-        app.schema.createCollection({
-          name: 'concurrent_sdk_col',
-          type: 'base',
-          schema: [{ id: 'f_v', name: 'v', type: 'text' }],
-        })
-      ).then((c) => {
+      // Launch concurrent SDK createCollection, updateCollection, deleteCollection, and second TemplateService.apply
+      const concurrentCreate = app.schema.createCollection({
+        name: 'concurrent_sdk_col',
+        type: 'base',
+        schema: [{ id: 'f_v', name: 'v', type: 'text' }],
+      }).then((c) => {
         order.push('create');
         return c;
       });
 
-      const concurrentUpdate = Promise.resolve(
-        app.schema.updateCollection('posts', { rlsEnabled: true })
-      ).then((c) => {
+      const concurrentUpdate = app.schema.updateCollection('posts', { rlsEnabled: true }).then((c) => {
         order.push('update');
         return c;
       });
 
-      const concurrentSyncDelete = Promise.resolve(
-        app.schema.deleteCollection('concurrent_sdk_col')
-      ).then(() => {
+      const concurrentSyncDelete = app.schema.deleteCollection('concurrent_sdk_col').then(() => {
         order.push('delete');
       });
 
@@ -292,7 +282,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
       expect(overwriteRes.skipped).toBe(false);
       expect(createdCol.name).toBe('concurrent_sdk_col');
       expect(updatedCol.rlsEnabled).toBe(true);
-      expect(app.schema.getCollection('concurrent_sdk_col')).toBeUndefined();
+      expect(await app.schema.getCollection('concurrent_sdk_col')).toBeUndefined();
       expect(secondTemplateRes.skipped).toBe(true);
       expect(order).toEqual(['overwrite', 'create', 'update', 'delete', 'template2']);
     } finally {
@@ -302,7 +292,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
 
   it('serializes concurrent createCollection, updateCollection, and deleteCollection on async drivers (PostgresDriver)', async () => {
     const backing = new NodeSqliteDriver(':memory:');
-    backing.execSync(`
+    await backing.exec(`
       CREATE TABLE _collections (
         id TEXT PRIMARY KEY,
         name TEXT UNIQUE NOT NULL,
@@ -325,7 +315,7 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
         const trimmed = sql.trim();
         if (/^(BEGIN|COMMIT|ROLLBACK|SET\s+LOCAL|SET\s+search_path|DISCARD\s+TEMP)/i.test(trimmed)) {
           if (/^(BEGIN|COMMIT|ROLLBACK);?$/i.test(trimmed)) {
-            backing.execSync(trimmed.replace(/;$/, ''));
+            await backing.exec(trimmed.replace(/;$/, ''));
           }
           return { rows: [] };
         }
@@ -337,14 +327,14 @@ describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
           .replace(/\bTIMESTAMPTZ\b/gi, 'TEXT')
           .replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL');
         if (/^SELECT\b/i.test(sqliteSql)) {
-          const rows = backing.prepareSync(sqliteSql).all(...(params || []));
+          const rows = await backing.prepare(sqliteSql).all(...(params || []));
           return { rows, rowCount: rows.length };
         }
         if (/^(INSERT|UPDATE|DELETE)\b/i.test(sqliteSql)) {
-          backing.prepareSync(sqliteSql).run(...(params || []));
+          await backing.prepare(sqliteSql).run(...(params || []));
           return { rows: [], rowCount: 1 };
         }
-        backing.execSync(sqliteSql);
+        await backing.exec(sqliteSql);
         return { rows: [] };
       },
       release: () => {},

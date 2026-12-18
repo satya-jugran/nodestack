@@ -14,7 +14,7 @@ describe('CSV & JSON Import / Export Integration Tests', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8103,
       appName: 'Import-Export Test App',
@@ -26,7 +26,7 @@ describe('CSV & JSON Import / Export Integration Tests', () => {
     adminToken = authRes.token;
 
     // Create a test collection 'products'
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'products',
       type: 'base',
       rlsEnabled: true,

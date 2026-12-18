@@ -393,7 +393,7 @@ describe('PostgresDriver SSL & CA Certificate Hardening', () => {
       certFilePath,
     ]);
 
-    const app = new NodeStack({ dataDir: cliDataDir });
+    const app = await NodeStack.create({ dataDir: cliDataDir });
     const saved = await app.databaseConfig.getLatestConfigForProvider('postgres');
     expect(saved).toBeDefined();
     expect(saved?.ssl).toBe(true);

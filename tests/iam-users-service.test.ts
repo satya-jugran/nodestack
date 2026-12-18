@@ -10,7 +10,7 @@ describe('Unified IAM — UserService', () => {
 
   beforeEach(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-iam-users-svc-'));
-    app = new NodeStack({ dataDir: tempDir, dev: true });
+    app = await NodeStack.create({ dataDir: tempDir, dev: true });
     await app.users.ensureSystemCollection();
   });
 

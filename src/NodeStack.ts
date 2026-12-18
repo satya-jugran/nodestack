@@ -133,6 +133,13 @@ export class NodeStack {
   public readonly driverRegistry: DriverRegistry;
   public readonly databaseConfig: DatabaseConfigService;
   public readonly databaseController: DatabaseController;
+  private initPromise?: Promise<void>;
+
+  public static async create(options: NodeStackOptions = {}): Promise<NodeStack> {
+    const app = new NodeStack(options);
+    await app.init();
+    return app;
+  }
 
   constructor(options: NodeStackOptions = {}) {
     this.container = new Container();
@@ -167,8 +174,8 @@ export class NodeStack {
     );
     this.container.bindInstance(TOKENS.AppManager, this.apps);
 
-    // 1.3 Boot Default App Scope
-    this.defaultApp = this.apps.init();
+    // 1.3 Prepare Default App Scope in memory (zero DB I/O until init()/start())
+    this.defaultApp = this.apps.prepareDefaultScope();
 
     // 1.5 Maintenance Gate (coordinates demo resets & system maintenance with HTTP requests)
     this.maintenanceGate = this.defaultApp.maintenanceGate;
@@ -374,9 +381,37 @@ export class NodeStack {
 
     // 20. Lock all Core Service TOKENS (Principle of Least Privilege / Immutability)
     this.container.lockTokens(Object.values(TOKENS));
+  }
 
-    // 21. Load Auto-Enabled Plugins after core tokens are locked
-    this.pluginManager.loadAutoEnabledPluginsOnStartup();
+  /**
+   * Explicitly initialize system registry, databases, default tenant scope, and plugins.
+   * Idempotent: safe to call multiple times or concurrently.
+   */
+  public async init(): Promise<void> {
+    if (!this.initPromise) {
+      this.initPromise = this.doInit().catch((err) => {
+        this.initPromise = undefined;
+        throw err;
+      });
+    }
+    return this.initPromise;
+  }
+
+  private async doInit(): Promise<void> {
+    // 0. Ensure system registry & database config tables are initialized
+    await this.registry.init();
+    await this.databaseConfig.init();
+
+    // 0.1 Restore any configured non-SQLite database drivers
+    await this.loadActiveDatabaseDriver();
+
+    // 0.2 Ensure default app scope has completed initialization (migrations, FTS, services)
+    if (!this.defaultApp.db.isDatabaseLocked()) {
+      await this.apps.init();
+    }
+
+    // 0.3 Initialize plugin settings and auto-enabled plugins
+    await this.pluginManager.init();
   }
 
   // --- Formal Plugin Architecture (app.use) ---
@@ -398,17 +433,17 @@ export class NodeStack {
   }
 
   // --- Type & OpenAPI Generation ---
-  public generateTypes(): any {
+  public async generateTypes(): Promise<string> {
     return this.typegen.generate();
   }
 
-  public generateOpenApi(): any {
+  public async generateOpenApi(): Promise<Record<string, any>> {
     return this.openapi.generate({
       title: `${this.config?.appName || 'NodeStack'} API`,
     });
   }
 
-  public generateOpenApiJson(pretty = true): any {
+  public async generateOpenApiJson(pretty = true): Promise<string> {
     return this.openapi.generateJson(pretty, {
       title: `${this.config?.appName || 'NodeStack'} API`,
     });
@@ -528,7 +563,7 @@ export class NodeStack {
             `[NodeStack] Could not restore configured ${providerName} database for app '${app.name}' (${appErr.message}). Failing closed to prevent split-brain data corruption.`
           );
           try {
-            const scope = await this.apps.getAsync(app.name);
+            const scope = await this.apps.get(app.name);
             const reason = `Configured database '${providerName}' is unreachable: ${appErr.message}. Serving stale local data is blocked to prevent data corruption. Reconnect or switch database in the Admin UI.`;
             scope.db.lock(reason);
           } catch (scopeErr: any) {
@@ -543,18 +578,10 @@ export class NodeStack {
 
   // --- Start & Stop Application ---
   public async start(port = this.config.port, host = this.config.host): Promise<string> {
-    // 0. Ensure system registry tables are initialized
-    await this.registry.init();
+    // 0. Ensure full asynchronous initialization has completed
+    await this.init();
 
-    // 0.1 Ensure active database driver from control plane SQLite is initialized
-    await this.loadActiveDatabaseDriver();
-
-    // 0.2 Ensure default app scope has completed initialization (migrations, FTS)
-    if (!this.defaultApp.db.isDatabaseLocked()) {
-      await this.defaultApp.ensureInitialized();
-    }
-
-    // 1. Ensure all plugins have completed asynchronous initialization
+    // 1. Ensure any plugins registered via app.use() after init() have completed initialization
     await this.pluginManager.ensureInitialized();
 
     // 1.1 Ensure built-in demo app is initialized
@@ -564,7 +591,7 @@ export class NodeStack {
     const allApps = await this.apps.registry.getAllApps();
     for (const app of allApps) {
       try {
-        const scope = await this.apps.getAsync(app.name);
+        const scope = await this.apps.get(app.name);
         if (scope.db.isDatabaseLocked()) {
           console.warn(`[NodeStack] Skipping background queue and cron startup for locked app '${app.name}'.`);
           continue;

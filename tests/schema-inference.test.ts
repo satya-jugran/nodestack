@@ -22,7 +22,7 @@ describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {
       try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 8104,
       appName: 'Schema Inference Test App',
@@ -593,7 +593,7 @@ describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {
       const json = JSON.parse(res.body);
       expect(json.message).toMatch(/type 'auth' has been removed/i);
       expect(json.message).toContain('_users');
-      expect(app.schema.getCollection('imported_members')).toBeUndefined();
+      expect(await app.schema.getCollection('imported_members')).toBeUndefined();
     });
 
     it('app.schemaInference.importJson should also reject type: "auth" directly with 400', async () => {
@@ -604,7 +604,7 @@ describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {
           data: [{ email: 'alice@example.com', name: 'Alice' }],
         })
       ).rejects.toMatchObject({ statusCode: 400 });
-      expect(app.schema.getCollection('direct_auth_col')).toBeUndefined();
+      expect(await app.schema.getCollection('direct_auth_col')).toBeUndefined();
     });
 
     it('POST /api/collections/import-json should import directory-style base collection with email and role fields cleanly', async () => {

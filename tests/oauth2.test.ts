@@ -56,7 +56,7 @@ describe('OAuth2 / Social Logins (PKCE)', () => {
       fs.rmSync(testDataDir, { recursive: true, force: true });
     }
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDataDir,
       port: 8146,
       jwtSecret: 'test_oauth2_secret_12345678901234567890',

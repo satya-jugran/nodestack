@@ -203,7 +203,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
       const config = new ConfigService({ dataDir: testDir });
       db = new DatabaseService(config, new NodeSqliteDriver(':memory:'));
-      db.initSync();
+      await db.init();
       fts = new FtsService(db);
       schema = new SchemaService(db, fts);
       const ruleEngine = new RuleEngine();
@@ -211,7 +211,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       const realtime = new RealtimeService(ruleEngine, schema);
       records = new RecordService(db, schema, ruleEngine, eventBus, realtime, undefined, fts);
 
-      schema.createCollection({
+      await schema.createCollection({
         name: 'orders',
         type: 'base',
         schema: [
@@ -228,7 +228,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       await records.create('orders', { customer: 'Alice', total: 120 }, { isAdmin: true });
       await records.create('orders', { customer: 'Bob', total: 80 }, { isAdmin: true });
 
-      schema.createCollection({
+      await schema.createCollection({
         name: 'order_summary',
         type: 'view',
         options: {
@@ -240,7 +240,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         viewRule: '',
       });
 
-      schema.createCollection({
+      await schema.createCollection({
         name: 'vip_orders',
         type: 'view',
         options: {
@@ -262,37 +262,29 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       }
     });
 
-    it('rejects cascade=true without force=true with 400 BadRequestError', () => {
-      expect(() =>
-        schema.deleteCollection('orders', { force: false, cascade: true })
-      ).toThrow(/requires 'force=true'/);
+    it('rejects cascade=true without force=true with 400 BadRequestError', async () => {
+      await expect(schema.deleteCollection('orders', { force: false, cascade: true })).rejects.toThrow(/requires 'force=true'/);
 
-      expect(() =>
-        schema.updateCollection('orders', { name: 'orders_v2' }, { force: false, cascade: true })
-      ).toThrow(/requires 'force=true'/);
+      await expect(schema.updateCollection('orders', { name: 'orders_v2' }, { force: false, cascade: true })).rejects.toThrow(/requires 'force=true'/);
     });
 
-    it('rejects non-boolean force/cascade strings (e.g. "false") rather than coercing to true', () => {
-      expect(() =>
-        schema.updateCollection('orders', {
+    it('rejects non-boolean force/cascade strings (e.g. "false") rather than coercing to true', async () => {
+      await expect(schema.updateCollection('orders', {
           name: 'orders_v2',
           force: 'false' as any,
           cascade: 'false' as any,
-        })
-      ).toThrow(/expected a boolean/);
+        })).rejects.toThrow(/expected a boolean/);
 
-      expect(() =>
-        schema.deleteCollection('orders', { force: 'false' as any })
-      ).toThrow(/expected a boolean/);
+      await expect(schema.deleteCollection('orders', { force: 'false' as any })).rejects.toThrow(/expected a boolean/);
 
-      expect(schema.getCollection('orders')).toBeDefined();
-      expect(schema.getCollection('order_summary')).toBeDefined();
+      expect(await schema.getCollection('orders')).toBeDefined();
+      expect(await schema.getCollection('order_summary')).toBeDefined();
     });
 
-    it('blocks delete with ConflictError (409) listing direct and transitive dependents', () => {
+    it('blocks delete with ConflictError (409) listing direct and transitive dependents', async () => {
       let caught: any;
       try {
-        schema.deleteCollection('orders');
+        await schema.deleteCollection('orders');
       } catch (err) {
         caught = err;
       }
@@ -306,41 +298,41 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         supportsCascade: true,
       });
       expect(caught.data.dependentViews).toEqual(['order_summary', 'vip_orders']);
-      expect(schema.getCollection('orders')).toBeDefined();
+      expect(await schema.getCollection('orders')).toBeDefined();
     });
 
-    it('supports force=true without cascade (deletes target only) and force=true&cascade=true (cleans up all dependents)', () => {
+    it('supports force=true without cascade (deletes target only) and force=true&cascade=true (cleans up all dependents)', async () => {
       // Case A: force=true, cascade=false -> leaves order_summary & vip_orders
-      schema.deleteCollection('orders', { force: true, cascade: false });
-      expect(schema.getCollection('orders')).toBeUndefined();
-      expect(schema.getCollection('order_summary')).toBeDefined();
-      expect(schema.getCollection('vip_orders')).toBeDefined();
+      await schema.deleteCollection('orders', { force: true, cascade: false });
+      expect(await schema.getCollection('orders')).toBeUndefined();
+      expect(await schema.getCollection('order_summary')).toBeDefined();
+      expect(await schema.getCollection('vip_orders')).toBeDefined();
 
       // Rebuild base & dependents for Case B: force=true, cascade=true
-      schema.deleteCollection('vip_orders', { force: true });
-      schema.deleteCollection('order_summary', { force: true });
-      schema.createCollection({
+      await schema.deleteCollection('vip_orders', { force: true });
+      await schema.deleteCollection('order_summary', { force: true });
+      await schema.createCollection({
         name: 'orders',
         type: 'base',
         schema: [{ id: 'f1', name: 'customer', type: 'text' }],
       });
-      schema.createCollection({
+      await schema.createCollection({
         name: 'order_summary',
         type: 'view',
         options: { viewQueries: { sqlite: 'SELECT id, customer FROM orders' } },
       });
-      schema.createCollection({
+      await schema.createCollection({
         name: 'vip_orders',
         type: 'view',
         options: { viewQueries: { sqlite: 'SELECT id, customer FROM order_summary' } },
       });
 
-      schema.deleteCollection('orders', { force: true, cascade: true });
-      expect(schema.getCollection('orders')).toBeUndefined();
-      expect(schema.getCollection('order_summary')).toBeUndefined();
-      expect(schema.getCollection('vip_orders')).toBeUndefined();
+      await schema.deleteCollection('orders', { force: true, cascade: true });
+      expect(await schema.getCollection('orders')).toBeUndefined();
+      expect(await schema.getCollection('order_summary')).toBeUndefined();
+      expect(await schema.getCollection('vip_orders')).toBeUndefined();
 
-      const remainingSqlViews = db.allSync<{ name: string }>(
+      const remainingSqlViews = await db.all<{ name: string }>(
         `SELECT name FROM sqlite_master WHERE type = 'view' AND name IN ('order_summary', 'vip_orders')`
       );
       expect(remainingSqlViews).toHaveLength(0);
@@ -350,7 +342,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       // Without force -> 409
       let err409: any;
       try {
-        schema.updateCollection('orders', { name: 'customer_orders' });
+        await schema.updateCollection('orders', { name: 'customer_orders' });
       } catch (err) {
         err409 = err;
       }
@@ -359,14 +351,14 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       expect(err409?.data?.dependentViews).toEqual(['order_summary', 'vip_orders']);
 
       // With force=true & cascade=true -> rewrites order_summary SQL & keeps vip_orders working
-      const renamed = schema.updateCollection(
+      const renamed = await schema.updateCollection(
         'orders',
         { name: 'customer_orders' },
         { force: true, cascade: true }
       );
       expect(renamed.name).toBe('customer_orders');
 
-      const summary = schema.getCollection('order_summary')!;
+      const summary = (await schema.getCollection('order_summary'))!;
       expect(summary.options?.viewQueries?.sqlite).toContain('FROM customer_orders');
 
       const vipRows = await records.getList('vip_orders', { page: 1, perPage: 10 }, { isAdmin: true });
@@ -376,13 +368,13 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
     it('blocks any viewQueries modification on a parent view, allows rule-only edits, and refreshes/cleans up dependents on cascade', async () => {
       // Metadata-only (rlsEnabled) update must succeed without force
-      const ruleUpdated = schema.updateCollection('order_summary', { rlsEnabled: true });
+      const ruleUpdated = await schema.updateCollection('order_summary', { rlsEnabled: true });
       expect(ruleUpdated.rlsEnabled).toBe(true);
 
       // Modifying SQL (even non-breaking extra column) must trigger 409 without force
       let errModify: any;
       try {
-        schema.updateCollection('order_summary', {
+        await schema.updateCollection('order_summary', {
           options: {
             viewQueries: {
               sqlite: 'SELECT id, customer, total, total * 2 AS doubled FROM orders',
@@ -398,7 +390,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
       // Now add another dependent view that relies specifically on `total`, and remove `total` from `order_summary`
       // Compatible views should survive; incompatible ones (`vip_orders`) should be cleanly deleted
-      schema.createCollection({
+      await schema.createCollection({
         name: 'customer_directory',
         type: 'view',
         options: {
@@ -410,7 +402,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         viewRule: '',
       });
 
-      schema.updateCollection(
+      await schema.updateCollection(
         'order_summary',
         {
           options: {
@@ -423,13 +415,13 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       );
 
       // Compatible view remains and works
-      expect(schema.getCollection('customer_directory')).toBeDefined();
+      expect(await schema.getCollection('customer_directory')).toBeDefined();
       const dirRows = await records.getList('customer_directory', { page: 1, perPage: 10 }, { isAdmin: true });
       expect(dirRows.items).toHaveLength(2);
 
       // Incompatible view (`vip_orders` referenced removed `total`) is completely cleaned up (no stale metadata or SQL view)
-      expect(schema.getCollection('vip_orders')).toBeUndefined();
-      const staleSqlViews = db.allSync<{ name: string }>(
+      expect(await schema.getCollection('vip_orders')).toBeUndefined();
+      const staleSqlViews = await db.all<{ name: string }>(
         `SELECT name FROM sqlite_master WHERE type = 'view' AND name = 'vip_orders'`
       );
       expect(staleSqlViews).toHaveLength(0);
@@ -448,8 +440,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       });
 
       try {
-        expect(() =>
-          schema.updateCollection(
+        await expect(schema.updateCollection(
             'order_summary',
             {
               options: {
@@ -459,14 +450,13 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
               },
             },
             { force: true, cascade: true }
-          )
-        ).toThrow(/SQLITE_BUSY/);
+          )).rejects.toThrow(/SQLITE_BUSY/);
 
         // Both parent view edit and dependent view must be rolled back intact
-        expect(schema.getCollection('order_summary')?.options?.viewQueries?.sqlite).toBe(
+        expect((await schema.getCollection('order_summary'))?.options?.viewQueries?.sqlite).toBe(
           'SELECT id, customer, total FROM orders'
         );
-        expect(schema.getCollection('vip_orders')).toBeDefined();
+        expect(await schema.getCollection('vip_orders')).toBeDefined();
         const vipRows = await records.getList('vip_orders', { page: 1, perPage: 10 }, { isAdmin: true });
         expect(vipRows.items).toHaveLength(1);
       } finally {
@@ -501,7 +491,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         close: () => innerDriver.close(),
         exec: async (sql: string) => {
           if (inTx) throw new Error('Leaked exec to rootDriver inside active transaction');
-          return innerDriver.execSync(sql);
+          return innerDriver.rawDb.exec(sql);
         },
         prepare: (sql: string) => {
           if (inTx) throw new Error('Leaked prepare to rootDriver inside active transaction');
@@ -513,7 +503,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             dialect: asyncTxAwareDriver.dialect,
             isOpen: () => innerDriver.isOpen(),
             close: () => innerDriver.close(),
-            exec: async (sql: string) => innerDriver.execSync(sql),
+            exec: async (sql: string) => innerDriver.rawDb.exec(sql),
             prepare: (sql: string) => wrapPrepared(sql),
             transaction: async (nested: any) => nested(txDriver),
           };
@@ -581,35 +571,27 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
     it('rejects invalid, underscore-prefixed, and SQL-token names on rename in both sync and async updateCollection', async () => {
       // Sync path (SQLite): base collection & view collection
-      expect(() => schema.updateCollection('orders', { name: '_orders' })).toThrow(
-        /cannot start with underscore/i
-      );
-      expect(() => schema.updateCollection('order_summary', { name: '_summary' })).toThrow(
-        /cannot start with underscore/i
-      );
+      await expect(schema.updateCollection('orders', { name: '_orders' })).rejects.toThrow(/cannot start with underscore/i);
+      await expect(schema.updateCollection('order_summary', { name: '_summary' })).rejects.toThrow(/cannot start with underscore/i);
 
       for (const badName of ['orders v2', 'orders; DROP TABLE users--', 'orders-v2', '', '   ']) {
-        expect(() =>
-          schema.updateCollection('orders', { name: badName }, { force: true, cascade: true })
-        ).toThrow(/letters, numbers, and underscores/i);
+        await expect(schema.updateCollection('orders', { name: badName }, { force: true, cascade: true })).rejects.toThrow(/letters, numbers, and underscores/i);
       }
 
       // Dependent views remain untouched after rejected rename attempts
-      expect(schema.getCollection('orders')).toBeDefined();
-      expect(schema.getCollection('order_summary')?.options?.viewQueries?.sqlite).toBe(
+      expect(await schema.getCollection('orders')).toBeDefined();
+      expect((await schema.getCollection('order_summary'))?.options?.viewQueries?.sqlite).toBe(
         'SELECT id, customer, total FROM orders'
       );
 
       // System collection update with unchanged name succeeds; renaming system collection fails
-      const sysCol = schema.registerSystemCollection({
+      const sysCol = await schema.registerSystemCollection({
         name: '_sys_audit',
         type: 'base',
         schema: [{ id: 'f_msg', name: 'msg', type: 'text' }],
       });
       expect(() => schema.updateCollection(sysCol.id, { ...sysCol, name: ' _SYS_AUDIT ' })).not.toThrow();
-      expect(() => schema.updateCollection(sysCol.id, { name: 'accounts' })).toThrow(
-        /Cannot rename system collections/i
-      );
+      await expect(schema.updateCollection(sysCol.id, { name: 'accounts' })).rejects.toThrow(/Cannot rename system collections/i);
 
       // Async path (non-sqlite dialect)
       const innerDriver = new NodeSqliteDriver(':memory:');
@@ -632,7 +614,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         }),
         isOpen: () => innerDriver.isOpen(),
         close: () => innerDriver.close(),
-        exec: async (sql: string) => innerDriver.execSync(sql),
+        exec: async (sql: string) => innerDriver.rawDb.exec(sql),
         prepare: (sql: string) => wrapPrepared(sql),
         transaction: async (fn: (tx: any) => Promise<any>) => innerDriver.transaction(async () => await fn(asyncDriver)),
       };
@@ -677,7 +659,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
     it('preserves dependent view schema overrides and custom options across sync and async cascade replays', async () => {
       // 1. Sync cascade replay (SQLite)
-      schema.createCollection({
+      await schema.createCollection({
         name: 'events',
         type: 'base',
         schema: [
@@ -687,7 +669,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           { id: 'f_note', name: 'secret_note', type: 'text' },
         ],
       });
-      schema.createCollection({
+      await schema.createCollection({
         name: 'events_view',
         type: 'view',
         options: {
@@ -703,7 +685,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           { id: 'dep_note', name: 'secret_note', type: 'text', options: { hidden: true } },
         ],
       });
-      schema.createCollection({
+      await schema.createCollection({
         name: 'events_wildcard_view',
         type: 'view',
         options: {
@@ -714,13 +696,13 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         ],
       });
 
-      schema.updateCollection(
+      await schema.updateCollection(
         'events',
         { name: 'tracked_events' },
         { force: true, cascade: true }
       );
 
-      const replayedSync = schema.getCollection('events_view')!;
+      const replayedSync = (await schema.getCollection('events_view'))!;
       expect(replayedSync.options?.customSyncOpt).toBe('keep-sync');
       expect(replayedSync.options?.viewQueries?.sqlite).toContain('FROM tracked_events');
       expect(replayedSync.schema.find((f) => f.name === 'meta')).toMatchObject({
@@ -742,7 +724,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       });
 
       // Dropping secret_note from events_view with force+cascade keeps events_wildcard_view alive and preserves meta override
-      schema.updateCollection(
+      await schema.updateCollection(
         'events_view',
         {
           options: {
@@ -752,7 +734,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         },
         { force: true, cascade: true }
       );
-      const wildcardAfterDrop = schema.getCollection('events_wildcard_view')!;
+      const wildcardAfterDrop = (await schema.getCollection('events_wildcard_view'))!;
       expect(wildcardAfterDrop).toBeDefined();
       expect(wildcardAfterDrop.schema.map((f) => f.name)).toEqual(['id', 'meta', 'kind', 'source_url']);
       expect(wildcardAfterDrop.schema.find((f) => f.name === 'meta')).toMatchObject({
@@ -782,7 +764,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         }),
         isOpen: () => innerDriver.isOpen(),
         close: () => innerDriver.close(),
-        exec: async (sql: string) => innerDriver.execSync(sql),
+        exec: async (sql: string) => innerDriver.rawDb.exec(sql),
         prepare: (sql: string) => wrapPrepared(sql),
         transaction: async (fn: (tx: any) => Promise<any>) =>
           innerDriver.transaction(async () => await fn(asyncDriver)),
@@ -846,13 +828,13 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
   describe('HTTP API, OpenAPI & Client SDK integration', () => {
     const testDir = path.resolve(__dirname, `../.test_view_deps_http_${Date.now()}`);
-    const port = 8297;
+    const port = 8288;
     let server: NodeStack;
     let client: NodeStackClient;
 
     beforeAll(async () => {
       if (fs.existsSync(testDir)) fs.rmSync(testDir, { recursive: true, force: true });
-      server = new NodeStack({ dataDir: testDir, port, appName: 'View Dep Test' });
+      server = await NodeStack.create({ dataDir: testDir, port, appName: 'View Dep Test' });
       await server.start(port);
 
       client = new NodeStackClient(`http://127.0.0.1:${port}`, {
@@ -885,8 +867,8 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       }
     });
 
-    it('exposes force, cascade, 400, and 409 in OpenAPI spec', () => {
-      const spec = OpenApiGenerator.generateFromCollections(server.schema.getAllCollections(), { title: 'Test' });
+    it('exposes force, cascade, 400, and 409 in OpenAPI spec', async () => {
+      const spec = OpenApiGenerator.generateFromCollections(await server.schema.getAllCollections(), { title: 'Test' });
       const colPath = spec.paths['/api/collections/{collection}'];
       expect(colPath.patch.parameters.map((p: any) => p.name)).toEqual(
         expect.arrayContaining(['force', 'cascade'])
@@ -912,7 +894,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
     it('returns 409 without deleting collection files, then cascades rename & delete via SDK', async () => {
       // Create a dummy asset directory for `items` to verify 409 does not wipe storage files!
-      const itemsCol = server.schema.getCollection('items')!;
+      const itemsCol = (await server.schema.getCollection('items'))!;
       const colStorageDir = path.join(testDir, 'storage', itemsCol.id);
       fs.mkdirSync(colStorageDir, { recursive: true });
       fs.writeFileSync(path.join(colStorageDir, 'keep.txt'), 'still here');
@@ -1017,7 +999,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         type: 'base',
         schema: [{ id: 'f_name', name: 'name', type: 'text', required: true }],
       });
-      const col = server.schema.getCollection('concurrent_base')!;
+      const col = (await server.schema.getCollection('concurrent_base'))!;
       const colStorageDir = path.join(testDir, 'storage', col.id);
       fs.mkdirSync(colStorageDir, { recursive: true });
       fs.writeFileSync(path.join(colStorageDir, 'asset.txt'), 'payload');
@@ -1065,7 +1047,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const viewCreateResult = await createViewPromise;
         // Concurrent view creation must run AFTER deletion finishes and therefore fail validation cleanly
         expect(viewCreateResult.ok).toBe(false);
-        expect(server.schema.getCollection('concurrent_base')).toBeUndefined();
+        expect(await server.schema.getCollection('concurrent_base')).toBeUndefined();
       } finally {
         (server.files as any).deleteCollectionFiles = origDeleteFiles;
       }
@@ -1075,15 +1057,15 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
   describe('CLI collection rename & delete dependency flags', () => {
     const cliDir = path.resolve(__dirname, `../.test_view_deps_cli_${Date.now()}`);
 
-    beforeEach(() => {
+    beforeEach(async () => {
       if (fs.existsSync(cliDir)) fs.rmSync(cliDir, { recursive: true, force: true });
-      const app = new NodeStack({ dataDir: cliDir });
-      app.schema.createCollection({
+      const app = await NodeStack.create({ dataDir: cliDir });
+      await app.schema.createCollection({
         name: 'tasks',
         type: 'base',
         schema: [{ id: 'f1', name: 'title', type: 'text', required: true }],
       });
-      app.schema.createCollection({
+      await app.schema.createCollection({
         name: 'open_tasks',
         type: 'view',
         options: { viewQueries: { sqlite: 'SELECT id, title FROM tasks' } },
@@ -1139,10 +1121,10 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         ]);
         expect(logs.join('\n')).toContain("Collection 'tasks' renamed to 'work_items'!");
 
-        const appCheck = new NodeStack({ dataDir: cliDir });
-        expect(appCheck.schema.getCollection('tasks')).toBeUndefined();
-        expect(appCheck.schema.getCollection('work_items')).toBeDefined();
-        expect(appCheck.schema.getCollection('open_tasks')?.options?.viewQueries?.sqlite).toContain(
+        const appCheck = await NodeStack.create({ dataDir: cliDir });
+        expect(await appCheck.schema.getCollection('tasks')).toBeUndefined();
+        expect(await appCheck.schema.getCollection('work_items')).toBeDefined();
+        expect((await appCheck.schema.getCollection('open_tasks'))?.options?.viewQueries?.sqlite).toContain(
           'FROM work_items'
         );
         await appCheck.close();
@@ -1759,7 +1741,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
       const sourceDriver = new NodeSqliteDriver(':memory:');
       const sourceDb = new DatabaseService(new ConfigService({ dataDir: snapDir }), sourceDriver);
-      sourceDb.initSync();
+      await sourceDb.init();
 
       try {
         const fts = new FtsService(sourceDb);
@@ -1768,7 +1750,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const realtime = new RealtimeService(ruleEngine, schema);
         const records = new RecordService(sourceDb, schema, ruleEngine, new EventBus(), realtime, undefined, fts);
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders',
           type: 'base',
           schema: [{ id: 'f_total', name: 'total', type: 'number', required: true }],
@@ -1777,7 +1759,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         await records.create('orders', { id: 'o1', total: 150 }, { isAdmin: true });
 
         // Created first (earlier `created` timestamp), initially pointing to orders
-        schema.createCollection({
+        await schema.createCollection({
           name: 'view_early',
           type: 'view',
           options: {
@@ -1790,7 +1772,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         });
 
         // Created later
-        schema.createCollection({
+        await schema.createCollection({
           name: 'view_late',
           type: 'view',
           options: {
@@ -1803,7 +1785,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         });
 
         // Edit view_early to depend on view_late (keeping view_early's earlier `created` timestamp)
-        schema.updateCollection('view_early', {
+        await schema.updateCollection('view_early', {
           options: {
             viewQueries: {
               sqlite: 'SELECT id, total FROM view_late',
@@ -1818,9 +1800,9 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         // 1. SQLite restore succeeds
         const sqliteTargetDriver = new NodeSqliteDriver(':memory:');
         const sqliteTargetDb = new DatabaseService(new ConfigService({ dataDir: snapDir }), sqliteTargetDriver);
-        sqliteTargetDb.initSync();
+        await sqliteTargetDb.init();
         await new LogicalSnapshotDriver(sqliteTargetDb).restoreSnapshot(snapDir);
-        const sqliteRows = sqliteTargetDriver.prepareSync('SELECT id, total FROM view_early').all();
+        const sqliteRows = await sqliteTargetDriver.prepare('SELECT id, total FROM view_early').all();
         expect(sqliteRows).toEqual([{ id: 'o1', total: 150 }]);
         await sqliteTargetDb.close();
 
@@ -1892,7 +1874,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
       const driver = new NodeSqliteDriver(':memory:');
       const db = new DatabaseService(new ConfigService({ dataDir: baseDir }), driver);
-      db.initSync();
+      await db.init();
 
       try {
         const fts = new FtsService(db);
@@ -1901,7 +1883,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const realtime = new RealtimeService(ruleEngine, schema);
         const records = new RecordService(db, schema, ruleEngine, new EventBus(), realtime, undefined, fts);
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders',
           type: 'base',
           schema: [{ id: 'f_total', name: 'total', type: 'number', required: true }],
@@ -1914,7 +1896,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         await snapDriver.captureSnapshot(viewlessSnapDir);
 
         // Snapshot 1: includes snap_view
-        schema.createCollection({
+        await schema.createCollection({
           name: 'snap_view',
           type: 'view',
           options: {
@@ -1930,7 +1912,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         // Post-snapshot views created after Snapshot 1:
         // - post_view_dependent depends on snap_view
         // - post_view_independent depends directly on orders
-        schema.createCollection({
+        await schema.createCollection({
           name: 'post_view_dependent',
           type: 'view',
           options: {
@@ -1941,7 +1923,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           },
           listRule: '',
         });
-        schema.createCollection({
+        await schema.createCollection({
           name: 'post_view_independent',
           type: 'view',
           options: {
@@ -1953,8 +1935,8 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           listRule: '',
         });
 
-        const preRestoreLiveViews = db
-          .prepareSync('SELECT * FROM _collections WHERE type = ?')
+        const preRestoreLiveViews = await db
+          .prepare('SELECT * FROM _collections WHERE type = ?')
           .all<any>('view');
 
         // 1. PostgreSQL mock restore of Snapshot 1 drops post_view_dependent before snap_view (no 2BP01)
@@ -2039,21 +2021,21 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
         // 4. SQLite live restore of Snapshot 1 removes post-snapshot views from both _collections and sqlite_master
         await snapDriver.restoreSnapshot(withViewSnapDir);
-        const sqliteViewsAfterSnap1 = driver
-          .prepareSync("SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name ASC")
-          .all<{ name: string }>()
+        const sqliteViewsAfterSnap1 = (await driver
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name ASC")
+          .all<{ name: string }>())
           .map((r) => r.name);
         expect(sqliteViewsAfterSnap1).toEqual(['snap_view']);
-        const trackedAfterSnap1 = driver
-          .prepareSync("SELECT name FROM _collections WHERE type = 'view' ORDER BY name ASC")
-          .all<{ name: string }>()
+        const trackedAfterSnap1 = (await driver
+          .prepare("SELECT name FROM _collections WHERE type = 'view' ORDER BY name ASC")
+          .all<{ name: string }>())
           .map((r) => r.name);
         expect(trackedAfterSnap1).toEqual(['snap_view']);
 
         // 5. SQLite live restore of viewless Snapshot 0 removes snap_view from both _collections and sqlite_master
         await snapDriver.restoreSnapshot(viewlessSnapDir);
-        const sqliteViewsAfterSnap0 = driver
-          .prepareSync("SELECT name FROM sqlite_master WHERE type = 'view'")
+        const sqliteViewsAfterSnap0 = await driver
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'view'")
           .all<{ name: string }>();
         expect(sqliteViewsAfterSnap0).toEqual([]);
       } finally {
@@ -2069,7 +2051,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       fs.mkdirSync(tempDir, { recursive: true });
       const sourceDriver = new NodeSqliteDriver(':memory:');
       const sourceDb = new DatabaseService(new ConfigService({ dataDir: tempDir }), sourceDriver);
-      sourceDb.initSync();
+      await sourceDb.init();
 
       try {
         const fts = new FtsService(sourceDb);
@@ -2078,7 +2060,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const realtime = new RealtimeService(ruleEngine, schema);
         const records = new RecordService(sourceDb, schema, ruleEngine, new EventBus(), realtime, undefined, fts);
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders',
           type: 'base',
           schema: [{ id: 'f_total', name: 'total', type: 'number', required: true }],
@@ -2086,7 +2068,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         });
         await records.create('orders', { id: 'o1', total: 200 }, { isAdmin: true });
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'view_early',
           type: 'view',
           options: {
@@ -2098,7 +2080,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           listRule: '',
         });
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'view_late',
           type: 'view',
           options: {
@@ -2111,7 +2093,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         });
 
         // Edit view_early so it depends on view_late despite earlier `created` timestamp
-        schema.updateCollection('view_early', {
+        await schema.updateCollection('view_early', {
           options: {
             viewQueries: {
               sqlite: 'SELECT id, total FROM view_late',
@@ -2124,7 +2106,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const sqliteTarget = new NodeSqliteDriver(':memory:');
         const migSummary = await DatabaseMigrationService.migrateAppScope(sourceDriver, sqliteTarget);
         expect(migSummary.collectionsCount).toBe(3);
-        const migRows = sqliteTarget.prepareSync('SELECT id, total FROM view_early').all();
+        const migRows = await sqliteTarget.prepare('SELECT id, total FROM view_early').all();
         expect(migRows).toEqual([{ id: 'o1', total: 200 }]);
         await sqliteTarget.close();
 
@@ -2173,7 +2155,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
     function createPostgresSchemaHarness() {
       const backing = new NodeSqliteDriver(':memory:');
       // Create _collections using SQLite dialect, then operate through a PostgresDriver + PostgresDialect
-      backing.execSync(`
+      backing.rawDb.exec(`
         CREATE TABLE IF NOT EXISTS _collections (
           id TEXT PRIMARY KEY,
           name TEXT UNIQUE NOT NULL,
@@ -2250,18 +2232,18 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         for (const child of children) {
           dropCascadeFromCatalog(child, true);
           try {
-            backing.execSync(`DROP VIEW IF EXISTS "${child}"`);
+            backing.rawDb.exec(`DROP VIEW IF EXISTS "${child}"`);
           } catch {}
         }
         if (isView) {
           views.delete(target);
           try {
-            backing.execSync(`DROP VIEW IF EXISTS "${target}"`);
+            backing.rawDb.exec(`DROP VIEW IF EXISTS "${target}"`);
           } catch {}
         } else {
           tables.delete(target);
           try {
-            backing.execSync(`DROP TABLE IF EXISTS "${target}"`);
+            backing.rawDb.exec(`DROP TABLE IF EXISTS "${target}"`);
           } catch {}
         }
       };
@@ -2274,10 +2256,10 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const qSql = rewritePgPlaceholdersToQ(rawSql);
         const trimmed = qSql.trim();
         if (/^(SELECT|WITH|PRAGMA)\b/i.test(trimmed)) {
-          const rows = backing.prepareSync(qSql).all(...(params || []));
+          const rows = backing.rawDb.prepare(qSql).all(...(params || []));
           return { rows, rowCount: rows.length };
         }
-        const info = backing.prepareSync(qSql).run(...(params || []));
+        const info = backing.rawDb.prepare(qSql).run(...(params || []));
         return { rows: [], rowCount: info.changes };
       };
 
@@ -2292,7 +2274,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             preTxTables = new Set(tables);
             preTxViews = cloneViews(views);
             savepointStack.length = 0;
-            backing.execSync('BEGIN');
+            backing.rawDb.exec('BEGIN');
             return { rows: [] };
           }
           if (/^SET\s+(?:LOCAL\s+)?search_path/i.test(trimmed)) {
@@ -2302,7 +2284,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             inTx = false;
             aborted = false;
             savepointStack.length = 0;
-            backing.execSync('COMMIT');
+            backing.rawDb.exec('COMMIT');
             return { rows: [] };
           }
           if (/^ROLLBACK;?$/i.test(trimmed)) {
@@ -2312,7 +2294,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             views = cloneViews(preTxViews);
             savepointStack.length = 0;
             try {
-              backing.execSync('ROLLBACK');
+              backing.rawDb.exec('ROLLBACK');
             } catch {}
             return { rows: [] };
           }
@@ -2323,7 +2305,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
               throw makePgErr('current transaction is aborted, commands ignored until end of transaction block', '25P02');
             }
             savepointStack.push({ name: spMatch[1], tables: new Set(tables), views: cloneViews(views) });
-            backing.execSync(`SAVEPOINT ${spMatch[1]}`);
+            backing.rawDb.exec(`SAVEPOINT ${spMatch[1]}`);
             return { rows: [] };
           }
 
@@ -2335,7 +2317,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             views = cloneViews(savepointStack[idx].views);
             savepointStack.length = idx + 1;
             aborted = false;
-            backing.execSync(`ROLLBACK TO SAVEPOINT ${rollbackSpMatch[1]}`);
+            backing.rawDb.exec(`ROLLBACK TO SAVEPOINT ${rollbackSpMatch[1]}`);
             return { rows: [] };
           }
 
@@ -2347,7 +2329,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             const idx = savepointStack.map((s) => s.name).lastIndexOf(releaseSpMatch[1]);
             if (idx === -1) throw makePgErr(`savepoint "${releaseSpMatch[1]}" does not exist`, '3B001');
             savepointStack.length = idx;
-            backing.execSync(`RELEASE SAVEPOINT ${releaseSpMatch[1]}`);
+            backing.rawDb.exec(`RELEASE SAVEPOINT ${releaseSpMatch[1]}`);
             return { rows: [] };
           }
 
@@ -2359,7 +2341,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           const createTblMatch = trimmed.match(/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"([^"]+)"/i);
           if (createTblMatch) {
             tables.add(createTblMatch[1]);
-            backing.execSync(trimmed.replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL').replace(/\bJSONB\b/gi, 'TEXT').replace(/\bBOOLEAN\b/gi, 'INTEGER'));
+            backing.rawDb.exec(trimmed.replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL').replace(/\bJSONB\b/gi, 'TEXT').replace(/\bBOOLEAN\b/gi, 'INTEGER'));
             return { rows: [] };
           }
 
@@ -2377,7 +2359,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
               dropCascadeFromCatalog(tbl, false);
             } else {
               tables.delete(tbl);
-              backing.execSync(`DROP TABLE IF EXISTS "${tbl}"`);
+              backing.rawDb.exec(`DROP TABLE IF EXISTS "${tbl}"`);
             }
             return { rows: [] };
           }
@@ -2396,7 +2378,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
               dropCascadeFromCatalog(vName, true);
             } else {
               views.delete(vName);
-              backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
+              backing.rawDb.exec(`DROP VIEW IF EXISTS "${vName}"`);
             }
             return { rows: [] };
           }
@@ -2414,7 +2396,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
                 meta.sql = ViewQueryValidator.rewriteCollectionReference(meta.sql, oldName, newName);
               }
             }
-            backing.execSync(trimmed);
+            backing.rawDb.exec(trimmed);
             return { rows: [] };
           }
 
@@ -2437,13 +2419,13 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
               }
             }
             // SQLite has no ALTER VIEW RENAME, so recreate view in SQLite backing store
-            backing.execSync(`DROP VIEW IF EXISTS "${oldName}"`);
-            backing.execSync(`CREATE VIEW "${newName}" AS ${existingMeta.sql}`);
+            backing.rawDb.exec(`DROP VIEW IF EXISTS "${oldName}"`);
+            backing.rawDb.exec(`CREATE VIEW "${newName}" AS ${existingMeta.sql}`);
             // Also refresh any dependent views in SQLite backing store to match Postgres OID rewrite
             for (const [vName, meta] of views.entries()) {
               if (vName !== newName && meta.deps.has(newName)) {
-                backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
-                backing.execSync(`CREATE VIEW "${vName}" AS ${meta.sql}`);
+                backing.rawDb.exec(`DROP VIEW IF EXISTS "${vName}"`);
+                backing.rawDb.exec(`CREATE VIEW "${vName}" AS ${meta.sql}`);
               }
             }
             return { rows: [] };
@@ -2472,8 +2454,8 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
                 throw makePgErr(`relation "${d}" does not exist`, '42P01');
               }
             }
-            backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
-            backing.execSync(`CREATE VIEW "${vName}" AS ${selectSql}`);
+            backing.rawDb.exec(`DROP VIEW IF EXISTS "${vName}"`);
+            backing.rawDb.exec(`CREATE VIEW "${vName}" AS ${selectSql}`);
             views.set(vName, { columns: newCols, sql: selectSql, deps });
             return { rows: [] };
           }
@@ -2482,7 +2464,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           if (/information_schema\.columns/i.test(trimmed)) {
             const vName = String(params?.[0] || '');
             if (!views.has(vName) && !tables.has(vName)) return { rows: [] };
-            const pragmaRows = backing.prepareSync(`PRAGMA table_info("${vName}")`).all() as any[];
+            const pragmaRows = backing.rawDb.prepare(`PRAGMA table_info("${vName}")`).all() as any[];
             return {
               rows: pragmaRows.map((r) => ({
                 name: r.name,
@@ -2780,7 +2762,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       const testDir = path.resolve(__dirname, `../.test_select_star_sqlite_${Date.now()}`);
       fs.mkdirSync(testDir, { recursive: true });
       const db = new DatabaseService(new ConfigService({ dataDir: testDir }), new NodeSqliteDriver(':memory:'));
-      db.initSync();
+      await db.init();
       const fts = new FtsService(db);
       const schema = new SchemaService(db, fts);
       const ruleEngine = new RuleEngine();
@@ -2789,7 +2771,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       const records = new RecordService(db, schema, ruleEngine, eventBus, realtime, undefined, fts);
 
       try {
-        const ordersCol = schema.createCollection({
+        const ordersCol = await schema.createCollection({
           name: 'orders',
           type: 'base',
           schema: [
@@ -2803,7 +2785,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           deleteRule: '',
         });
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders_alias_star',
           type: 'view',
           options: { viewQueries: { sqlite: 'SELECT o.* FROM orders o' } },
@@ -2811,7 +2793,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           viewRule: '',
         });
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders_bare_star',
           type: 'view',
           options: { viewQueries: { sqlite: 'SELECT * FROM orders' } },
@@ -2819,7 +2801,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           viewRule: '',
         });
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders_chained_star',
           type: 'view',
           options: { viewQueries: { sqlite: 'SELECT v.*, v.total * 2 AS doubled FROM orders_alias_star v' } },
@@ -2827,7 +2809,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           viewRule: '',
         });
 
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders_explicit',
           type: 'view',
           options: { viewQueries: { sqlite: 'SELECT id, customer FROM orders' } },
@@ -2836,7 +2818,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         });
 
         // Cross-dialect-only view (no sqlite query) must not break or be deleted when orders adds columns on sqlite
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders_pg_only',
           type: 'view',
           options: { viewQueries: { sqlite: 'SELECT id FROM orders', postgres: 'SELECT o.* FROM orders o' } },
@@ -2844,13 +2826,13 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           viewRule: '',
         });
         // Simulate a view row in _collections with only a postgres query
-        db.prepareSync('UPDATE _collections SET options = ? WHERE name = ?').run(
+        await db.prepare('UPDATE _collections SET options = ? WHERE name = ?').run(
           JSON.stringify({ viewQueries: { postgres: 'SELECT o.* FROM orders o' } }),
           'orders_pg_only'
         );
 
         // Add new columns (bool, json, hidden text, plain text) without force/cascade
-        schema.updateCollection('orders', {
+        await schema.updateCollection('orders', {
           schema: [
             ...ordersCol.schema,
             { id: 'f_vip', name: 'is_vip', type: 'bool', required: true },
@@ -2874,7 +2856,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         );
 
         for (const viewName of ['orders_alias_star', 'orders_bare_star', 'orders_chained_star']) {
-          const viewCol = schema.getCollection(viewName)!;
+          const viewCol = (await schema.getCollection(viewName))!;
           expect(viewCol.schema.find((f) => f.name === 'is_vip')?.type).toBe('bool');
           expect(viewCol.schema.find((f) => f.name === 'meta')?.type).toBe('json');
           expect(viewCol.schema.find((f) => f.name === 'secret_note')).toMatchObject({
@@ -2899,32 +2881,30 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         }
 
         // Explicit-column view remains narrow
-        expect(schema.getCollection('orders_explicit')?.schema.map((f) => f.name)).toEqual(['id', 'customer']);
+        expect((await schema.getCollection('orders_explicit'))?.schema.map((f) => f.name)).toEqual(['id', 'customer']);
         // Cross-dialect-only view remains intact
-        expect(schema.getCollection('orders_pg_only')).toBeDefined();
+        expect(await schema.getCollection('orders_pg_only')).toBeDefined();
 
         // Updating an existing base field to hidden:true propagates to dependent views
-        schema.updateCollection('orders', {
-          schema: schema.getCollection('orders')!.schema.map((f) =>
+        await schema.updateCollection('orders', {
+          schema: (await schema.getCollection('orders'))!.schema.map((f) =>
             f.name === 'notes' ? { ...f, options: { ...(f.options || {}), hidden: true } } : f
           ),
         });
-        expect(schema.getCollection('orders_alias_star')?.schema.find((f) => f.name === 'notes')?.options?.hidden).toBe(
+        expect((await schema.getCollection('orders_alias_star'))?.schema.find((f) => f.name === 'notes')?.options?.hidden).toBe(
           true
         );
         const afterHide = await records.getOne('orders_alias_star', rec.id, undefined, { isAdmin: true });
         expect(afterHide).not.toHaveProperty('notes');
 
         // Renaming WITH column addition still requires force=true
-        expect(() =>
-          schema.updateCollection('orders', {
+        await expect(schema.updateCollection('orders', {
             name: 'orders_renamed',
             schema: [
-              ...schema.getCollection('orders')!.schema,
+              ...(await schema.getCollection('orders'))!.schema,
               { id: 'f_tag', name: 'tag', type: 'text' },
             ],
-          })
-        ).toThrow(/depend on it/);
+          })).rejects.toThrow(/depend on it/);
       } finally {
         await db.close();
         if (fs.existsSync(testDir)) {
@@ -2937,16 +2917,16 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       const testDir = path.resolve(__dirname, `../.test_select_star_conflict_${Date.now()}`);
       fs.mkdirSync(testDir, { recursive: true });
       const db = new DatabaseService(new ConfigService({ dataDir: testDir }), new NodeSqliteDriver(':memory:'));
-      db.initSync();
+      await db.init();
       const schema = new SchemaService(db);
 
       try {
-        const ordersCol = schema.createCollection({
+        const ordersCol = await schema.createCollection({
           name: 'orders',
           type: 'base',
           schema: [{ id: 'f_customer', name: 'customer', type: 'text' }],
         });
-        schema.createCollection({
+        await schema.createCollection({
           name: 'orders_star',
           type: 'view',
           options: {
@@ -2967,17 +2947,15 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         });
 
         try {
-          expect(() =>
-            schema.updateCollection('orders', {
+          await expect(schema.updateCollection('orders', {
               schema: [...ordersCol.schema, { id: 'f_notes', name: 'notes', type: 'text' }],
-            })
-          ).toThrow(/Duplicate column conflict/);
+            })).rejects.toThrow(/Duplicate column conflict/);
         } finally {
           inferSpy.mockRestore();
         }
 
-        expect(schema.getCollection('orders_star')).toBeDefined();
-        expect(schema.getCollection('orders')?.schema.map((f) => f.name)).toEqual(['customer']);
+        expect(await schema.getCollection('orders_star')).toBeDefined();
+        expect((await schema.getCollection('orders'))?.schema.map((f) => f.name)).toEqual(['customer']);
       } finally {
         await db.close();
         if (fs.existsSync(testDir)) {
@@ -2988,7 +2966,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
     it('re-expands pinned PostgreSQL SELECT * / SELECT t.* views (including views with trailing columns) when columns are added', async () => {
       const backing = new NodeSqliteDriver(':memory:');
-      backing.execSync(`
+      backing.rawDb.exec(`
         CREATE TABLE "_collections" (
           id TEXT PRIMARY KEY,
           name TEXT UNIQUE NOT NULL,
@@ -3027,7 +3005,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
       const getRelationCols = (relName: string): string[] => {
         if (views.has(relName)) return views.get(relName)!.columns;
-        const rows = backing.prepareSync(`PRAGMA table_info("${relName}")`).all() as any[];
+        const rows = backing.rawDb.prepare(`PRAGMA table_info("${relName}")`).all() as any[];
         return rows.map((r) => r.name);
       };
 
@@ -3085,7 +3063,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             preTxTables = new Set(tables);
             preTxViews = cloneViews(views);
             savepointStack.length = 0;
-            backing.execSync('BEGIN');
+            backing.rawDb.exec('BEGIN');
             return { rows: [] };
           }
           if (/^SET\s+(?:LOCAL\s+)?search_path/i.test(trimmed)) return { rows: [] };
@@ -3093,7 +3071,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             inTx = false;
             aborted = false;
             savepointStack.length = 0;
-            backing.execSync('COMMIT');
+            backing.rawDb.exec('COMMIT');
             return { rows: [] };
           }
           if (/^ROLLBACK;?$/i.test(trimmed)) {
@@ -3102,14 +3080,14 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             tables = new Set(preTxTables);
             views = cloneViews(preTxViews);
             savepointStack.length = 0;
-            try { backing.execSync('ROLLBACK'); } catch {}
+            try { backing.rawDb.exec('ROLLBACK'); } catch {}
             return { rows: [] };
           }
           const spMatch = trimmed.match(/^SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
           if (spMatch) {
             if (inTx && aborted) throw makePgErr('current transaction is aborted', '25P02');
             savepointStack.push({ name: spMatch[1], tables: new Set(tables), views: cloneViews(views) });
-            backing.execSync(`SAVEPOINT ${spMatch[1]}`);
+            backing.rawDb.exec(`SAVEPOINT ${spMatch[1]}`);
             return { rows: [] };
           }
           const rbSp = trimmed.match(/^ROLLBACK\s+TO\s+SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
@@ -3119,14 +3097,14 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             views = cloneViews(savepointStack[idx].views);
             savepointStack.length = idx + 1;
             aborted = false;
-            backing.execSync(`ROLLBACK TO SAVEPOINT ${rbSp[1]}`);
+            backing.rawDb.exec(`ROLLBACK TO SAVEPOINT ${rbSp[1]}`);
             return { rows: [] };
           }
           const relSp = trimmed.match(/^RELEASE\s+SAVEPOINT\s+([a-zA-Z0-9_]+);?$/i);
           if (relSp) {
             const idx = savepointStack.map((s) => s.name).lastIndexOf(relSp[1]);
             savepointStack.length = idx;
-            backing.execSync(`RELEASE SAVEPOINT ${relSp[1]}`);
+            backing.rawDb.exec(`RELEASE SAVEPOINT ${relSp[1]}`);
             return { rows: [] };
           }
           if (inTx && aborted) throw makePgErr('current transaction is aborted', '25P02');
@@ -3134,12 +3112,12 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           const createTblMatch = trimmed.match(/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"([^"]+)"/i);
           if (createTblMatch) {
             tables.add(createTblMatch[1]);
-            backing.execSync(trimmed.replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL').replace(/\bJSONB\b/gi, 'TEXT').replace(/\bBOOLEAN\b/gi, 'INTEGER'));
+            backing.rawDb.exec(trimmed.replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL').replace(/\bJSONB\b/gi, 'TEXT').replace(/\bBOOLEAN\b/gi, 'INTEGER'));
             return { rows: [] };
           }
           const alterAddMatch = trimmed.match(/^ALTER\s+TABLE\s+"([^"]+)"\s+ADD\s+COLUMN\s+([\s\S]+)$/i);
           if (alterAddMatch) {
-            backing.execSync(
+            backing.rawDb.exec(
               trimmed
                 .replace(/\bDOUBLE\s+PRECISION\b/gi, 'REAL')
                 .replace(/\bJSONB\b/gi, 'TEXT')
@@ -3159,7 +3137,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
               }
             }
             views.delete(vName);
-            backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
+            backing.rawDb.exec(`DROP VIEW IF EXISTS "${vName}"`);
             return { rows: [] };
           }
           const createViewMatch = trimmed.match(/^CREATE\s+OR\s+REPLACE\s+VIEW\s+"([^"]+)"\s+AS\s+([\s\S]+)$/i);
@@ -3177,8 +3155,8 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
               }
             }
             const deps = new Set(ViewQueryValidator.extractReferencedCollections(selectSql, [...tables, ...views.keys()]));
-            backing.execSync(`DROP VIEW IF EXISTS "${vName}"`);
-            backing.execSync(`CREATE VIEW "${vName}" AS ${expandedSql}`);
+            backing.rawDb.exec(`DROP VIEW IF EXISTS "${vName}"`);
+            backing.rawDb.exec(`CREATE VIEW "${vName}" AS ${expandedSql}`);
             views.set(vName, { columns, sql: selectSql, expandedSql, deps });
             return { rows: [] };
           }
@@ -3186,7 +3164,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             const vName = String(params?.[0] || '');
             const meta = views.get(vName);
             if (!meta) return { rows: [] };
-            const pragmaRows = backing.prepareSync(`PRAGMA table_info("${vName}")`).all() as any[];
+            const pragmaRows = backing.rawDb.prepare(`PRAGMA table_info("${vName}")`).all() as any[];
             return {
               rows: pragmaRows.map((r) => ({
                 name: r.name,
@@ -3198,10 +3176,10 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           }
           const qSql = trimmed.replace(/\$(\d+)\b/g, '?');
           if (/^(SELECT|WITH|PRAGMA)\b/i.test(qSql)) {
-            const rows = backing.prepareSync(qSql).all(...(params || []));
+            const rows = backing.rawDb.prepare(qSql).all(...(params || []));
             return { rows, rowCount: rows.length };
           }
-          const info = backing.prepareSync(qSql).run(...(params || []));
+          const info = backing.rawDb.prepare(qSql).run(...(params || []));
           return { rows: [], rowCount: info.changes };
         },
         release: () => {},
@@ -3311,7 +3289,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const [, selectList, , relName, alias, rest] = m;
         const baseCols = staleViewDefs.has(relName)
           ? staleViewDefs.get(relName)!.cachedCols
-          : (innerDriver.prepareSync(`PRAGMA table_info("${relName}")`).all() as any[]).map((r) => r.name);
+          : (innerDriver.rawDb.prepare(`PRAGMA table_info("${relName}")`).all() as any[]).map((r) => r.name);
         const qualifier = alias || relName;
         const items = selectList.split(',').map((s) => s.trim()).filter(Boolean);
         const expandedExprs: string[] = [];
@@ -3340,7 +3318,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const dropMatch = trimmed.match(/DROP\s+VIEW\s+\[([^\]]+)\]/i);
         if (dropMatch) {
           staleViewDefs.delete(dropMatch[1]);
-          innerDriver.execSync(`DROP VIEW IF EXISTS "${dropMatch[1]}"`);
+          innerDriver.rawDb.exec(`DROP VIEW IF EXISTS "${dropMatch[1]}"`);
           return;
         }
         const createViewMatch = trimmed.match(/^CREATE\s+VIEW\s+\[([^\]]+)\]\s+AS\s+([\s\S]+)$/i);
@@ -3348,8 +3326,8 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           const [, vName, selectSql] = createViewMatch;
           const { expandedSql, cols } = expandForMssqlCache(selectSql);
           staleViewDefs.set(vName, { sql: selectSql, cachedCols: cols });
-          innerDriver.execSync(`DROP VIEW IF EXISTS "${vName}"`);
-          innerDriver.execSync(`CREATE VIEW "${vName}" AS ${expandedSql}`);
+          innerDriver.rawDb.exec(`DROP VIEW IF EXISTS "${vName}"`);
+          innerDriver.rawDb.exec(`CREATE VIEW "${vName}" AS ${expandedSql}`);
           return;
         }
         const translated = trimmed
@@ -3361,7 +3339,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
           .replace(/\bNVARCHAR\s*\(\s*MAX\s*\)|\bNVARCHAR\s*\(\s*\d+\s*\)/gi, 'TEXT')
           .replace(/\bFLOAT\b/gi, 'REAL')
           .replace(/\bBIT\b/gi, 'INTEGER');
-        innerDriver.execSync(translated);
+        innerDriver.rawDb.exec(translated);
       };
 
       const wrapPrepared = (sql: string) => {
@@ -3370,7 +3348,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             all: async (vName: string) => {
               const cached = staleViewDefs.get(vName);
               if (!cached) return [];
-              const rows = innerDriver.prepareSync(`PRAGMA table_info("${vName}")`).all() as any[];
+              const rows = innerDriver.rawDb.prepare(`PRAGMA table_info("${vName}")`).all() as any[];
               return rows
                 .filter((r) => cached.cachedCols.includes(r.name))
                 .map((r) => ({ name: r.name, type: r.type || 'nvarchar', IS_NULLABLE: 'YES', default_value: null }));

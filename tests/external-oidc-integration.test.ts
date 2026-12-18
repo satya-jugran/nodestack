@@ -78,7 +78,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       });
     });
 
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 0,
       dev: true,
@@ -173,7 +173,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     });
     expect(patchRes.statusCode).toBe(200);
     expect(JSON.parse(patchRes.body).authConfig.oidc.introspection.clientSecret).toBe('[REDACTED]');
-    const internalScope = await app.apps.getAsync('tenant-a');
+    const internalScope = await app.apps.get('tenant-a');
     expect(internalScope.app.authConfig?.oidc?.introspection?.clientSecret).toBe('very-secret-value');
 
     // Public discovery endpoints
@@ -256,7 +256,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
   });
 
   it('enforces RLS (?=), prevents cross-app replay & super-admin escalation, records audit actorId, and allows scoped API keys', async () => {
-    const scopeA = await app.apps.getAsync('tenant-a');
+    const scopeA = await app.apps.get('tenant-a');
     await scopeA.schema.createCollection({
       name: 'projects',
       type: 'base',
@@ -439,7 +439,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     expect(keyColRes.statusCode).toBe(200);
 
     // Local NodeStack JWT is rejected on external_oidc Tenant A
-    const scopeLocal = await app.apps.getAsync('local-app');
+    const scopeLocal = await app.apps.get('local-app');
     const localUser = await scopeLocal.users.createUser(
       { email: 'local@test.com', password: 'LocalPassword123!' },
       { isAdmin: true }
@@ -498,7 +498,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
   });
 
   it('revalidates Realtime SSE clients on external JWT revocation and key rotation', async () => {
-    const scopeA = await app.apps.getAsync('tenant-a');
+    const scopeA = await app.apps.get('tenant-a');
     const sseToken1 = await mintIdpToken(
       { sub: 'sub_sse_1', scope: 'projects:read', azp: 'spa_1' },
       { jti: 'jti_sse_1' }
@@ -745,8 +745,8 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
   });
 
   it('JIT-provisions _users & _identities on external OIDC, populates @request.auth.id, supports relation -> _users + expand, and recovers caches', async () => {
-    const scopeA = await app.apps.getAsync('tenant-a');
-    const scopeLocal = await app.apps.getAsync('local-app');
+    const scopeA = await app.apps.get('tenant-a');
+    const scopeLocal = await app.apps.get('local-app');
 
     // 1. Both local-app and tenant-a register _users as a protected system collection
     const localUsersCol = await scopeLocal.schema.getCollection('_users');

@@ -11,19 +11,19 @@ describe('Multi-Select & Single-Select Relation Expansion', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = new NodeStack({
+    app = await NodeStack.create({
       dataDir: testDir,
       port: 0,
     });
 
-    const authorsCol = app.schema.createCollection({
+    const authorsCol = await app.schema.createCollection({
       name: 'authors',
       type: 'base',
       rlsEnabled: true,
       schema: [{ id: 'f_author_name', name: 'name', type: 'text', required: true }],
     });
 
-    const tagsCol = app.schema.createCollection({
+    const tagsCol = await app.schema.createCollection({
       name: 'tags',
       type: 'base',
       rlsEnabled: true,
@@ -33,7 +33,7 @@ describe('Multi-Select & Single-Select Relation Expansion', () => {
       ],
     });
 
-    app.schema.createCollection({
+    await app.schema.createCollection({
       name: 'articles',
       type: 'base',
       rlsEnabled: true,
@@ -172,7 +172,7 @@ describe('Multi-Select & Single-Select Relation Expansion', () => {
       title: 'Already Parsed Array',
       tags: [tag1.id, tag2.id],
     };
-    const col = app.schema.getCollectionOrThrow('articles');
+    const col = await app.schema.getCollectionOrThrow('articles');
     await (app.records as any).expandRecord(cleanRecord, col, 'tags');
 
     expect(cleanRecord.expand).toBeDefined();

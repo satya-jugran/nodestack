@@ -18,7 +18,7 @@ describe('E-Commerce SQL View Collections', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    server = new NodeStack({
+    server = await NodeStack.create({
       dataDir: testDir,
       port,
       appName: 'E-Commerce Views Test',
@@ -71,9 +71,9 @@ describe('E-Commerce SQL View Collections', () => {
   });
 
   it('infers clean schemas and accurate initial aggregates for all 3 e-commerce views', async () => {
-    const scope = server.apps.get('ecommerce-demo');
+    const scope = await server.apps.get('ecommerce-demo');
 
-    const socialCol = scope.schema.getCollectionOrThrow('product_social_proof');
+    const socialCol = await scope.schema.getCollectionOrThrow('product_social_proof');
     expect(socialCol.type).toBe('view');
     expect(socialCol.rlsEnabled).toBe(true);
     const socialFields = new Map(socialCol.schema.map((f) => [f.name, f]));
@@ -87,7 +87,7 @@ describe('E-Commerce SQL View Collections', () => {
     expect(socialFields.get('helpfulVotesTotal')?.type).toBe('number');
     expect(socialFields.get('favoriteCount')?.type).toBe('number');
 
-    const orderInsightsCol = scope.schema.getCollectionOrThrow('manager_order_insights');
+    const orderInsightsCol = await scope.schema.getCollectionOrThrow('manager_order_insights');
     expect(orderInsightsCol.type).toBe('view');
     const orderInsightFields = new Map(orderInsightsCol.schema.map((f) => [f.name, f]));
     expect(orderInsightFields.get('orderCount')?.type).toBe('number');
@@ -96,7 +96,7 @@ describe('E-Commerce SQL View Collections', () => {
     expect(orderInsightFields.get('avgOrderValue')?.type).toBe('number');
     expect(orderInsightFields.get('loyaltyPointsIssued')?.type).toBe('number');
 
-    const catalogInsightsCol = scope.schema.getCollectionOrThrow('manager_catalog_insights');
+    const catalogInsightsCol = await scope.schema.getCollectionOrThrow('manager_catalog_insights');
     expect(catalogInsightsCol.type).toBe('view');
     const catalogFields = new Map(catalogInsightsCol.schema.map((f) => [f.name, f]));
     expect(catalogFields.get('category')?.type).toBe('relation');
@@ -135,7 +135,7 @@ describe('E-Commerce SQL View Collections', () => {
   });
 
   it('prevents multi-table CTE join row multiplication and reflects live mutations immediately', async () => {
-    const scope = server.apps.get('ecommerce-demo');
+    const scope = await server.apps.get('ecommerce-demo');
 
     // Create a second user in _users so cartShoppersCount and favoriteCount can both be >= 2 on prod_01
     const secondUser = await scope.users.createUser(
@@ -292,7 +292,7 @@ describe('E-Commerce SQL View Collections', () => {
   });
 
   it('validates postgres and mssql queries for all 3 e-commerce views', async () => {
-    const scope = server.apps.get('ecommerce-demo');
+    const scope = await server.apps.get('ecommerce-demo');
     const viewNames = ['product_social_proof', 'manager_order_insights', 'manager_catalog_insights'];
 
     for (const viewName of viewNames) {

@@ -435,160 +435,154 @@ export class SystemMigrations {
     `;
 
     if (dialect.name === 'sqlite') {
-      const d = driver as any;
-      const runSqliteMigration = (target: any) => {
+      await driver.transaction(async (txDriver) => {
+        const target = txDriver || driver;
         for (const sql of statements) {
-          target.execSync(sql);
+          await target.exec(sql);
         }
-        try { target.execSync(`ALTER TABLE _logs ADD COLUMN category ${idx} NOT NULL DEFAULT 'http'`); } catch {}
-        try { target.execSync(`ALTER TABLE _logs ADD COLUMN stream ${idx} NOT NULL DEFAULT 'http'`); } catch {}
-        try { target.execSync(`ALTER TABLE _logs ADD COLUMN level ${idx} NOT NULL DEFAULT 'info'`); } catch {}
-        try { target.execSync(`ALTER TABLE _logs ADD COLUMN message ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _logs ADD COLUMN traceId ${idx}`); } catch {}
-        try { target.execSync(`ALTER TABLE _logs ADD COLUMN requestId ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _logs ADD COLUMN appName ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _logs_archive ADD COLUMN appName ${txt}`); } catch {}
-        try { target.execSync(dialect.createIndexIfNotExists('idx_logs_cat_level_created', '_logs', 'category, level, created DESC')); } catch {}
-        try { target.execSync(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', 'stream, created DESC')); } catch {}
-        try { target.execSync(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', 'traceId')); } catch {}
-        try { target.execSync(`ALTER TABLE _collections ADD COLUMN rlsEnabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
-        try { target.execSync(`ALTER TABLE _collections ADD COLUMN displayName ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _admins ADD COLUMN verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
-        try { target.execSync(`ALTER TABLE _audit_logs ADD COLUMN actorId ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _audit_logs ADD COLUMN authProvider ${txt}`); } catch {}
-        try { target.execSync(dialect.createIndexIfNotExists('idx_audit_actor', '_audit_logs', 'actorId')); } catch {}
-        try { target.execSync(`ALTER TABLE _functions ADD COLUMN displayName ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronSchedule ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronTimezone ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronMissedPolicy ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _functions ADD COLUMN cronPayload ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _flows ADD COLUMN displayName ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronSchedule ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronTimezone ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronMissedPolicy ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _flows ADD COLUMN cronInput ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _cron_schedules ADD COLUMN displayName ${txt}`); } catch {}
-        try { target.execSync(`ALTER TABLE _queues ADD COLUMN id ${unq}`); } catch {}
-        try { target.execSync(`ALTER TABLE _queues ADD COLUMN displayName ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _logs ADD COLUMN category ${idx} NOT NULL DEFAULT 'http'`); } catch {}
+        try { await target.exec(`ALTER TABLE _logs ADD COLUMN stream ${idx} NOT NULL DEFAULT 'http'`); } catch {}
+        try { await target.exec(`ALTER TABLE _logs ADD COLUMN level ${idx} NOT NULL DEFAULT 'info'`); } catch {}
+        try { await target.exec(`ALTER TABLE _logs ADD COLUMN message ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _logs ADD COLUMN traceId ${idx}`); } catch {}
+        try { await target.exec(`ALTER TABLE _logs ADD COLUMN requestId ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _logs ADD COLUMN appName ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _logs_archive ADD COLUMN appName ${txt}`); } catch {}
+        try { await target.exec(dialect.createIndexIfNotExists('idx_logs_cat_level_created', '_logs', 'category, level, created DESC')); } catch {}
+        try { await target.exec(dialect.createIndexIfNotExists('idx_logs_stream_created', '_logs', 'stream, created DESC')); } catch {}
+        try { await target.exec(dialect.createIndexIfNotExists('idx_logs_trace', '_logs', 'traceId')); } catch {}
+        try { await target.exec(`ALTER TABLE _collections ADD COLUMN rlsEnabled ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
+        try { await target.exec(`ALTER TABLE _collections ADD COLUMN displayName ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _admins ADD COLUMN verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`); } catch {}
+        try { await target.exec(`ALTER TABLE _audit_logs ADD COLUMN actorId ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _audit_logs ADD COLUMN authProvider ${txt}`); } catch {}
+        try { await target.exec(dialect.createIndexIfNotExists('idx_audit_actor', '_audit_logs', 'actorId')); } catch {}
+        try { await target.exec(`ALTER TABLE _functions ADD COLUMN displayName ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _functions ADD COLUMN cronSchedule ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _functions ADD COLUMN cronTimezone ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _functions ADD COLUMN cronMissedPolicy ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _functions ADD COLUMN cronPayload ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _flows ADD COLUMN displayName ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _flows ADD COLUMN cronSchedule ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _flows ADD COLUMN cronTimezone ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _flows ADD COLUMN cronMissedPolicy ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _flows ADD COLUMN cronInput ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _cron_schedules ADD COLUMN displayName ${txt}`); } catch {}
+        try { await target.exec(`ALTER TABLE _queues ADD COLUMN id ${unq}`); } catch {}
+        try { await target.exec(`ALTER TABLE _queues ADD COLUMN displayName ${txt}`); } catch {}
 
         // Upgrade legacy pre-IAM tables (_identities, _user_permissions, _user_roles) on existing SQLite DBs
-        try { target.execSync(`ALTER TABLE _identities ADD COLUMN userId ${idx}`); } catch {}
-        try { target.execSync(`ALTER TABLE _identities ADD COLUMN providerType ${idx} NOT NULL DEFAULT 'external_oidc'`); } catch {}
-        try { target.execSync(`ALTER TABLE _identities ADD COLUMN provider ${idx} NOT NULL DEFAULT 'external_oidc'`); } catch {}
-        if (target.prepareSync) {
-          try {
-            const permCols = (target.prepareSync(`PRAGMA table_info(_user_permissions)`).all() as any[]).map((c) => c.name);
-            if (!permCols.includes('userId') || permCols.includes('collection') || permCols.includes('recordId')) {
-              const userIdExpr = permCols.includes('userId') && permCols.includes('recordId')
-                ? 'COALESCE(userId, recordId)'
-                : permCols.includes('recordId')
-                  ? 'recordId'
-                  : 'userId';
-              target.execSync(`CREATE TABLE _user_permissions_new (
-                id ${pk} PRIMARY KEY,
-                userId ${idx} NOT NULL,
-                permission ${idx} NOT NULL,
-                created ${date} NOT NULL
-              )`);
-              target.execSync(`INSERT INTO _user_permissions_new (id, userId, permission, created)
-                SELECT MIN(id), ${userIdExpr}, permission, MIN(created)
-                FROM _user_permissions
-                WHERE ${userIdExpr} IS NOT NULL
-                GROUP BY ${userIdExpr}, permission`);
-              target.execSync(`DROP TABLE _user_permissions`);
-              target.execSync(`ALTER TABLE _user_permissions_new RENAME TO _user_permissions`);
-            }
-          } catch {}
-          try {
-            const roleCols = (target.prepareSync(`PRAGMA table_info(_user_roles)`).all() as any[]).map((c) => c.name);
-            if (!roleCols.includes('userId') || roleCols.includes('collection') || roleCols.includes('recordId')) {
-              const userIdExpr = roleCols.includes('userId') && roleCols.includes('recordId')
-                ? 'COALESCE(userId, recordId)'
-                : roleCols.includes('recordId')
-                  ? 'recordId'
-                  : 'userId';
-              target.execSync(`CREATE TABLE _user_roles_new (
-                id ${pk} PRIMARY KEY,
-                userId ${idx} NOT NULL,
-                roleId ${idx} NOT NULL,
-                created ${date} NOT NULL
-              )`);
-              target.execSync(`INSERT INTO _user_roles_new (id, userId, roleId, created)
-                SELECT MIN(id), ${userIdExpr}, roleId, MIN(created)
-                FROM _user_roles
-                WHERE ${userIdExpr} IS NOT NULL
-                GROUP BY ${userIdExpr}, roleId`);
-              target.execSync(`DROP TABLE _user_roles`);
-              target.execSync(`ALTER TABLE _user_roles_new RENAME TO _user_roles`);
-            }
-          } catch {}
-          try {
-            target.prepareSync('DELETE FROM _collections WHERE name = ?').run('_identities');
-          } catch {}
-        }
+        try { await target.exec(`ALTER TABLE _identities ADD COLUMN userId ${idx}`); } catch {}
+        try { await target.exec(`ALTER TABLE _identities ADD COLUMN providerType ${idx} NOT NULL DEFAULT 'external_oidc'`); } catch {}
+        try { await target.exec(`ALTER TABLE _identities ADD COLUMN provider ${idx} NOT NULL DEFAULT 'external_oidc'`); } catch {}
+        try {
+          const permCols = ((await target.prepare(`PRAGMA table_info(_user_permissions)`).all<any>()) || []).map((c: any) => c.name);
+          if (!permCols.includes('userId') || permCols.includes('collection') || permCols.includes('recordId')) {
+            const userIdExpr = permCols.includes('userId') && permCols.includes('recordId')
+              ? 'COALESCE(userId, recordId)'
+              : permCols.includes('recordId')
+                ? 'recordId'
+                : 'userId';
+            await target.exec(`CREATE TABLE _user_permissions_new (
+              id ${pk} PRIMARY KEY,
+              userId ${idx} NOT NULL,
+              permission ${idx} NOT NULL,
+              created ${date} NOT NULL
+            )`);
+            await target.exec(`INSERT INTO _user_permissions_new (id, userId, permission, created)
+              SELECT MIN(id), ${userIdExpr}, permission, MIN(created)
+              FROM _user_permissions
+              WHERE ${userIdExpr} IS NOT NULL
+              GROUP BY ${userIdExpr}, permission`);
+            await target.exec(`DROP TABLE _user_permissions`);
+            await target.exec(`ALTER TABLE _user_permissions_new RENAME TO _user_permissions`);
+          }
+        } catch {}
+        try {
+          const roleCols = ((await target.prepare(`PRAGMA table_info(_user_roles)`).all<any>()) || []).map((c: any) => c.name);
+          if (!roleCols.includes('userId') || roleCols.includes('collection') || roleCols.includes('recordId')) {
+            const userIdExpr = roleCols.includes('userId') && roleCols.includes('recordId')
+              ? 'COALESCE(userId, recordId)'
+              : roleCols.includes('recordId')
+                ? 'recordId'
+                : 'userId';
+            await target.exec(`CREATE TABLE _user_roles_new (
+              id ${pk} PRIMARY KEY,
+              userId ${idx} NOT NULL,
+              roleId ${idx} NOT NULL,
+              created ${date} NOT NULL
+            )`);
+            await target.exec(`INSERT INTO _user_roles_new (id, userId, roleId, created)
+              SELECT MIN(id), ${userIdExpr}, roleId, MIN(created)
+              FROM _user_roles
+              WHERE ${userIdExpr} IS NOT NULL
+              GROUP BY ${userIdExpr}, roleId`);
+            await target.exec(`DROP TABLE _user_roles`);
+            await target.exec(`ALTER TABLE _user_roles_new RENAME TO _user_roles`);
+          }
+        } catch {}
+        try {
+          await target.prepare('DELETE FROM _collections WHERE name = ?').run('_identities');
+        } catch {}
         for (const idxSql of iamPostUpgradeIndexes) {
-          try { target.execSync(idxSql); } catch {}
+          try { await target.exec(idxSql); } catch {}
         }
         // Backfill missing IDs and normalize Flow/Cron canonical names BEFORE creating unique indexes
-        if (target.prepareSync) {
+        try {
+          const qRows = (await target.prepare("SELECT name, id, displayName FROM _queues WHERE id IS NULL OR id = '' OR displayName IS NULL OR displayName = ''").all<any>()) || [];
+          for (const q of qRows) {
+            const qId = q.id || generateId('que');
+            const qDisplay = q.displayName || q.name;
+            await target.prepare('UPDATE _queues SET id = ?, displayName = ? WHERE name = ?').run(qId, qDisplay, q.name);
+          }
+        } catch {}
+        for (const tbl of ['_collections', '_functions'] as const) {
           try {
-            const qRows = target.prepareSync("SELECT name, id, displayName FROM _queues WHERE id IS NULL OR id = '' OR displayName IS NULL OR displayName = ''").all() as any[];
-            for (const q of qRows || []) {
-              const qId = q.id || generateId('que');
-              const qDisplay = q.displayName || q.name;
-              target.prepareSync('UPDATE _queues SET id = ?, displayName = ? WHERE name = ?').run(qId, qDisplay, q.name);
+            await target.exec(`UPDATE ${tbl} SET displayName = name WHERE displayName IS NULL OR displayName = ''`);
+          } catch {}
+        }
+        for (const tbl of ['_flows', '_cron_schedules'] as const) {
+          try {
+            const allRows = (await target.prepare(`SELECT id, name, displayName FROM ${tbl} ORDER BY created ASC`).all<any>()) || [];
+            const canonicalOwners = new Map<string, string>();
+            const used = new Set<string>();
+            for (const row of allRows) {
+              const rawName = String(row.name || '').trim();
+              if (/^[a-z][a-z0-9_-]{0,62}$/.test(rawName) && !canonicalOwners.has(rawName)) {
+                canonicalOwners.set(rawName, row.id);
+                used.add(rawName);
+              }
+            }
+            for (const row of allRows) {
+              const rawName = String(row.name || '').trim();
+              const displayName = String(row.displayName || '').trim() || rawName || row.id;
+              let candidate: string;
+              if (canonicalOwners.get(rawName) === row.id) {
+                candidate = rawName;
+              } else {
+                const isCanonical = /^[a-z][a-z0-9_-]{0,62}$/.test(rawName);
+                const base = isCanonical
+                  ? rawName
+                  : slugifyResourceName(rawName || row.id, tbl === '_flows' ? 'flow' : 'cron');
+                candidate = base;
+                let suffix = 2;
+                while (used.has(candidate)) {
+                  candidate = `${base.slice(0, 58)}-${suffix++}`;
+                }
+                used.add(candidate);
+              }
+              if (candidate !== rawName || !row.displayName) {
+                await target.prepare(`UPDATE ${tbl} SET name = ?, displayName = ? WHERE id = ?`).run(candidate, displayName, row.id);
+              }
             }
           } catch {}
-          for (const tbl of ['_collections', '_functions'] as const) {
-            try {
-              target.execSync(`UPDATE ${tbl} SET displayName = name WHERE displayName IS NULL OR displayName = ''`);
-            } catch {}
-          }
-          for (const tbl of ['_flows', '_cron_schedules'] as const) {
-            try {
-              const allRows = target.prepareSync(`SELECT id, name, displayName FROM ${tbl} ORDER BY created ASC`).all() as any[];
-              const canonicalOwners = new Map<string, string>();
-              const used = new Set<string>();
-              for (const row of allRows || []) {
-                const rawName = String(row.name || '').trim();
-                if (/^[a-z][a-z0-9_-]{0,62}$/.test(rawName) && !canonicalOwners.has(rawName)) {
-                  canonicalOwners.set(rawName, row.id);
-                  used.add(rawName);
-                }
-              }
-              for (const row of allRows || []) {
-                const rawName = String(row.name || '').trim();
-                const displayName = String(row.displayName || '').trim() || rawName || row.id;
-                let candidate: string;
-                if (canonicalOwners.get(rawName) === row.id) {
-                  candidate = rawName;
-                } else {
-                  const isCanonical = /^[a-z][a-z0-9_-]{0,62}$/.test(rawName);
-                  const base = isCanonical
-                    ? rawName
-                    : slugifyResourceName(rawName || row.id, tbl === '_flows' ? 'flow' : 'cron');
-                  candidate = base;
-                  let suffix = 2;
-                  while (used.has(candidate)) {
-                    candidate = `${base.slice(0, 58)}-${suffix++}`;
-                  }
-                  used.add(candidate);
-                }
-                if (candidate !== rawName || !row.displayName) {
-                  target.prepareSync(`UPDATE ${tbl} SET name = ?, displayName = ? WHERE id = ?`).run(candidate, displayName, row.id);
-                }
-              }
-            } catch {}
-          }
         }
-        try { target.execSync(dialect.createIndexIfNotExists('idx_flows_name', '_flows', 'name', true)); } catch {}
-        try { target.execSync(dialect.createIndexIfNotExists('idx_cron_name', '_cron_schedules', 'name', true)); } catch {}
-        try { target.execSync(dialect.createIndexIfNotExists('idx_queues_id', '_queues', 'id', true)); } catch {}
-        const systemUsersExists = target.prepareSync
-          ? target.prepareSync('SELECT id FROM _collections WHERE name = ?').get('_users')
-          : null;
-        if (!systemUsersExists && target.prepareSync) {
-          target.prepareSync(insertSystemUsersColSql).run(
+        try { await target.exec(dialect.createIndexIfNotExists('idx_flows_name', '_flows', 'name', true)); } catch {}
+        try { await target.exec(dialect.createIndexIfNotExists('idx_cron_name', '_cron_schedules', 'name', true)); } catch {}
+        try { await target.exec(dialect.createIndexIfNotExists('idx_queues_id', '_queues', 'id', true)); } catch {}
+        const systemUsersExists = await target.prepare('SELECT id FROM _collections WHERE name = ?').get('_users');
+        if (!systemUsersExists) {
+          await target.prepare(insertSystemUsersColSql).run(
             'c_users_system',
             '_users',
             'Users',
@@ -602,30 +596,8 @@ export class SystemMigrations {
             now
           );
         }
-      };
-
-      if (typeof d.transactionSync === 'function') {
-        d.transactionSync((txDriver: any) => {
-          runSqliteMigration(txDriver || d);
-        });
-        return;
-      }
-
-      if (typeof d.execSync === 'function') {
-        const sp = `sys_mig_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        d.execSync(`SAVEPOINT ${sp};`);
-        try {
-          runSqliteMigration(d);
-          d.execSync(`RELEASE SAVEPOINT ${sp};`);
-        } catch (err) {
-          try {
-            d.execSync(`ROLLBACK TO SAVEPOINT ${sp};`);
-            d.execSync(`RELEASE SAVEPOINT ${sp};`);
-          } catch {}
-          throw err;
-        }
-        return;
-      }
+      });
+      return;
     }
 
     await driver.transaction(async (txDriver) => {
@@ -877,14 +849,5 @@ export class SystemMigrations {
     try { await driver.exec(dialect.createIndexIfNotExists('idx_flows_name', '_flows', nameColExpr, true)); } catch {}
     try { await driver.exec(dialect.createIndexIfNotExists('idx_cron_name', '_cron_schedules', nameColExpr, true)); } catch {}
     try { await driver.exec(dialect.createIndexIfNotExists('idx_queues_id', '_queues', idColExpr, true)); } catch {}
-  }
-
-  public static runSync(driver: IDatabaseDriver): void {
-    const dialect = driver.dialect;
-    if (dialect.name !== 'sqlite') return;
-    const res = SystemMigrations.run(driver);
-    if (res && typeof (res as any).catch === 'function') {
-      res.catch(() => {});
-    }
   }
 }

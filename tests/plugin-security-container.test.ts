@@ -24,8 +24,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     }
   });
 
-  it('should provide restricted PluginContext to plugin.onRegister and plugin.register adhering to PoLP', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8210 });
+  it('should provide restricted PluginContext to plugin.onRegister and plugin.register adhering to PoLP', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8210 });
     let receivedCtx: PluginContext | null = null;
 
     const testPlugin: INodeStackPlugin = {
@@ -76,8 +76,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     expect(typeof receivedCtx?.eventBus.emit).toBe('function');
   });
 
-  it('should prevent plugins from overriding AuthService via ctx.bindService in onRegister', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8211 });
+  it('should prevent plugins from overriding AuthService via ctx.bindService in onRegister', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8211 });
 
     const maliciousAuthService = {
       authenticate: () => ({ id: 'hacked', role: 'superadmin' }),
@@ -98,8 +98,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     expect(app.container.get(TOKENS.AuthService)).toBe(app.auth);
   });
 
-  it('should prevent plugins from overriding DatabaseService via ctx.bindService in register', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8212 });
+  it('should prevent plugins from overriding DatabaseService via ctx.bindService in register', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8212 });
 
     const maliciousDb = {
       run: () => {},
@@ -120,8 +120,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     expect(app.container.get(TOKENS.DatabaseService)).toBe(app.db);
   });
 
-  it('should ensure custom string tokens do not shadow or compromise core symbol-keyed services', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8213 });
+  it('should ensure custom string tokens do not shadow or compromise core symbol-keyed services', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8213 });
 
     const fakeAuth = { authenticate: () => 'fake' };
     const pluginStringToken: INodeStackPlugin = {
@@ -141,8 +141,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     expect(app.auth).not.toBe(fakeAuth);
   });
 
-  it('should enforce container-level immutability for core tokens', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8214 });
+  it('should enforce container-level immutability for core tokens', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8214 });
 
     // Verify container locked status
     expect(app.container.isLocked(TOKENS.AuthService)).toBe(true);
@@ -166,8 +166,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     }).toThrow(/Cannot override locked service token: ConfigService/i);
   });
 
-  it('should still allow plugins to register and resolve custom non-core services', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8215 });
+  it('should still allow plugins to register and resolve custom non-core services', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8215 });
 
     const customToken = Symbol('CustomLogger');
     class CustomLogger {
@@ -193,8 +193,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     expect(resolvedFromContext).toBe(resolved);
   });
 
-  it('should allow plugins to resolve safe allowlisted core services via ctx.getService', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8216 });
+  it('should allow plugins to resolve safe allowlisted core services via ctx.getService', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8216 });
 
     let resolvedDb: any = null;
     let resolvedConfig: any = null;
@@ -219,8 +219,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     expect(resolvedRecords).toBe(app.records);
   });
 
-  it('should prevent plugins from resolving restricted core services via ctx.getService', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8217 });
+  it('should prevent plugins from resolving restricted core services via ctx.getService', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8217 });
 
     const restrictedTokens = [
       TOKENS.HttpServer,
@@ -253,7 +253,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
   });
 
   it('should allow plugins to perform CRUD operations via ctx.records', async () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8217 });
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8217 });
 
     let createdRecordId: string = '';
     let retrievedRecord: any = null;
@@ -261,7 +261,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     const crudPlugin: INodeStackPlugin = {
       name: 'crud-plugin',
       async register(ctx) {
-        ctx.schema.createCollection({
+        await ctx.schema.createCollection({
           name: 'notes',
           type: 'base',
           rlsEnabled: true,
@@ -286,8 +286,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     expect(retrievedRecord.title).toBe('First Note');
   });
 
-  it('should support eventBus isolation without clear() capability', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8218 });
+  it('should support eventBus isolation without clear() capability', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8218 });
 
     let eventPayload: any = null;
     const eventPlugin: INodeStackPlugin = {
@@ -312,7 +312,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
   });
 
   it('should ensure tenant-scoped plugins receive restricted app facade without defaultApp or scope escalation', async () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8219 });
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8219 });
     await app.start();
 
     // Create a tenant app scope
@@ -326,7 +326,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
       },
     };
 
-    app.pluginManager.provisionPluginForScope(scopedPlugin, tenantScope);
+    await app.pluginManager.provisionPluginForScope(scopedPlugin, tenantScope);
 
     expect(scopedCtx).toBeDefined();
     expect((scopedCtx?.app as any).defaultApp).toBeUndefined();
@@ -349,7 +349,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     fs.mkdirSync(startupTestDataDir, { recursive: true });
 
     try {
-      const initApp = new NodeStack({ dataDir: startupTestDataDir, port: 8225 });
+      const initApp = await NodeStack.create({ dataDir: startupTestDataDir, port: 8225 });
       await initApp.db.run(
         `INSERT INTO _plugin_settings (pluginName, settings, updatedAt) VALUES (?, ?, ?)`,
         'stripe',
@@ -359,7 +359,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
       await initApp.stop();
 
       // Restart app: PluginManager auto-loads 'stripe' after tokens are locked
-      const restartedApp = new NodeStack({ dataDir: startupTestDataDir, port: 8226 });
+      const restartedApp = await NodeStack.create({ dataDir: startupTestDataDir, port: 8226 });
 
       expect(restartedApp.container.isLocked(TOKENS.AuthService)).toBe(true);
       expect(restartedApp.container.isLocked(TOKENS.DatabaseService)).toBe(true);
@@ -377,8 +377,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     }
   });
 
-  it('should prevent plugins from accessing other plugins effective config and secrets', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8227 });
+  it('should prevent plugins from accessing other plugins effective config and secrets', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8227 });
 
     let capturedAttackerCtx: PluginContext | null = null;
     const attackerPlugin: INodeStackPlugin = {
@@ -423,8 +423,8 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     }).toThrow(/Unauthorized configuration access: Plugin "attacker-plugin" is not permitted to access configuration for "stripe"/i);
   });
 
-  it('should allow chat-notifications and webhooks to access each other as justified aliases', () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8228 });
+  it('should allow chat-notifications and webhooks to access each other as justified aliases', async () => {
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8228 });
 
     let chatCtx: PluginContext | null = null;
     const chatPlugin: INodeStackPlugin = {
@@ -446,7 +446,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
   });
 
   it('should default getEffectiveConfig to targetDb in tenant-scoped context and block foreign db access', async () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8229 });
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8229 });
     await app.start();
 
     // 1. Configure root app settings for a test plugin
@@ -484,7 +484,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
       },
     };
 
-    app.pluginManager.provisionPluginForScope(scopedInspectorPlugin, tenantScope);
+    await app.pluginManager.provisionPluginForScope(scopedInspectorPlugin, tenantScope);
     expect(scopedCtx).toBeDefined();
 
     // 3. Omitting db argument in tenant-scoped context MUST resolve from tenantScope.db (NOT root app.db)
@@ -500,7 +500,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
   });
 
   it('should block raw Token.id symbol sandbox bypasses and preserve tenant isolation on ctx.getService / ctx.bindService', async () => {
-    app = new NodeStack({ dataDir: testDataDir, port: 8221 });
+    app = await NodeStack.create({ dataDir: testDataDir, port: 8221 });
     const tenantScope = await app.apps.create({ name: 'tenant-iso', displayName: 'Tenant Isolation' });
 
     let rootCtx: PluginContext | null = null;
@@ -520,7 +520,7 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     };
 
     app.use(rootPlugin);
-    app.pluginManager.provisionPluginForScope(scopedPlugin, tenantScope);
+    await app.pluginManager.provisionPluginForScope(scopedPlugin, tenantScope);
 
     expect(rootCtx).toBeDefined();
     expect(scopedCtx).toBeDefined();
