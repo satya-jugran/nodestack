@@ -111,7 +111,9 @@ export class Container {
       return self.resolveInternal<T>(token, visiting, trail);
     };
     view.getAll = <T>(token: ServiceIdentifier<T>): T[] =>
-      self.resolveAllInternal<T>(token, visiting, trail);
+      self.resolveAllInternal<T>(token, visiting, trail, true);
+    view.getAllOwn = <T>(token: ServiceIdentifier<T>): T[] =>
+      self.resolveAllInternal<T>(token, visiting, trail, false);
     return view;
   }
 
@@ -267,18 +269,28 @@ export class Container {
    * Resolve all multi-bound contributions under `token` (parent contributions first, then local).
    */
   public getAll<T>(token: ServiceIdentifier<T>): T[] {
-    return this.resolveAllInternal<T>(token, new Set<BindingKey>(), []);
+    return this.resolveAllInternal<T>(token, new Set<BindingKey>(), [], true);
+  }
+
+  /**
+   * Resolve only the multi-bound contributions registered directly on this container scope
+   * (excluding parent scopes). Useful for scope-owned lifecycle participants.
+   */
+  public getAllOwn<T>(token: ServiceIdentifier<T>): T[] {
+    return this.resolveAllInternal<T>(token, new Set<BindingKey>(), [], false);
   }
 
   private resolveAllInternal<T>(
     token: ServiceIdentifier<T>,
     visiting: Set<BindingKey>,
-    trail: string[]
+    trail: string[],
+    includeParent = true
   ): T[] {
     const key = normalizeIdentifierKey(token);
-    const results: T[] = this.parent
-      ? this.parent.resolveAllInternal<T>(token, visiting, trail)
-      : [];
+    const results: T[] =
+      includeParent && this.parent
+        ? this.parent.resolveAllInternal<T>(token, visiting, trail, true)
+        : [];
 
     const localList = this.multiBindings.get(key);
     if (!localList || localList.length === 0) {

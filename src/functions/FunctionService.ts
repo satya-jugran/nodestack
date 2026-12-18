@@ -46,6 +46,9 @@ export interface FunctionServiceOptions {
   apiKeyService?: ApiKeyService;
   authorizationService?: IPolicyEvaluator;
   cronService?: any;
+  resolveFlowService?: () => IWorkflowLauncher | undefined;
+  resolveQueueService?: () => IQueueClient | undefined;
+  resolveCronService?: () => any;
   logService?: LogService;
   isProduction?: () => boolean;
 }
@@ -56,14 +59,44 @@ export class FunctionService {
   private maxRecursionDepth: number;
   private activeExecutions = 0;
   private executionStorage = new AsyncLocalStorage<{ depth: number; activeFns: Set<string> }>();
-  private flowService?: IWorkflowLauncher;
-  private queueService?: IQueueClient;
+  private _flowService?: IWorkflowLauncher;
+  private _queueService?: IQueueClient;
+  private flowServiceExplicit = false;
+  private queueServiceExplicit = false;
   private authService?: AuthService;
   private apiKeyService?: ApiKeyService;
   private authzService?: IPolicyEvaluator;
-  private cronService?: any;
+  private _cronService?: any;
+  private cronServiceExplicit = false;
+  private resolveFlowService?: () => IWorkflowLauncher | undefined;
+  private resolveQueueService?: () => IQueueClient | undefined;
+  private resolveCronService?: () => any;
   private logService?: LogService;
   private isProduction?: () => boolean;
+
+  private get flowService(): IWorkflowLauncher | undefined {
+    return this.flowServiceExplicit ? this._flowService : (this._flowService ?? this.resolveFlowService?.());
+  }
+  private set flowService(value: IWorkflowLauncher | undefined) {
+    this.flowServiceExplicit = true;
+    this._flowService = value;
+  }
+
+  private get queueService(): IQueueClient | undefined {
+    return this.queueServiceExplicit ? this._queueService : (this._queueService ?? this.resolveQueueService?.());
+  }
+  private set queueService(value: IQueueClient | undefined) {
+    this.queueServiceExplicit = true;
+    this._queueService = value;
+  }
+
+  private get cronService(): any {
+    return this.cronServiceExplicit ? this._cronService : (this._cronService ?? this.resolveCronService?.());
+  }
+  private set cronService(value: any) {
+    this.cronServiceExplicit = true;
+    this._cronService = value;
+  }
 
   constructor(
     private db: DatabaseService,
@@ -77,12 +110,15 @@ export class FunctionService {
     this.runner = options.runner || new SandboxedRunner();
     this.maxConcurrent = options.maxConcurrent || 15;
     this.maxRecursionDepth = options.maxRecursionDepth || 5;
-    this.flowService = options.flowService;
-    this.queueService = options.queueService;
+    this._flowService = options.flowService;
+    this._queueService = options.queueService;
     this.authService = options.authService;
     this.apiKeyService = options.apiKeyService;
     this.authzService = options.authorizationService;
-    this.cronService = options.cronService;
+    this._cronService = options.cronService;
+    this.resolveFlowService = options.resolveFlowService;
+    this.resolveQueueService = options.resolveQueueService;
+    this.resolveCronService = options.resolveCronService;
     this.logService = options.logService;
     this.isProduction = options.isProduction;
   }

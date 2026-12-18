@@ -34,6 +34,7 @@ export interface FlowServiceOptions {
   autoRecoverOnStartup?: boolean;
   queueService?: IQueueClient;
   cronService?: any;
+  resolveCronService?: () => any;
   logService?: LogService;
   isProduction?: () => boolean;
 }
@@ -50,8 +51,18 @@ export class FlowService {
   private authzService?: AuthorizationService;
   private recoveryStrategy: 'abort' | 'resume';
   private queueService?: IQueueClient;
-  private cronService?: any;
+  private _cronService?: any;
+  private cronServiceExplicit = false;
+  private resolveCronService?: () => any;
   private logService?: LogService;
+
+  private get cronService(): any {
+    return this.cronServiceExplicit ? this._cronService : (this._cronService ?? this.resolveCronService?.());
+  }
+  private set cronService(value: any) {
+    this.cronServiceExplicit = true;
+    this._cronService = value;
+  }
   private isProduction?: () => boolean;
   private activeAbortControllers = new Map<string, AbortController>();
   private activeExecutionClaims = new Set<string>();
@@ -82,7 +93,8 @@ export class FlowService {
     this.authzService = options.authorizationService;
     this.recoveryStrategy = options.recoveryStrategy || (process.env.FLOW_RECOVERY_STRATEGY as any) || 'abort';
     this.queueService = options.queueService;
-    this.cronService = options.cronService;
+    this._cronService = options.cronService;
+    this.resolveCronService = options.resolveCronService;
     this.logService = options.logService;
     this.isProduction = options.isProduction;
     this.autoRecoverOnStartup = options.autoRecoverOnStartup !== false;

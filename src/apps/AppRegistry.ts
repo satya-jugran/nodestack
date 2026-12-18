@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import { ResourceArn } from '@nodestackapp/contracts';
 import { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
 import { NodeSqliteDriver } from '../database/drivers/NodeSqliteDriver';
 import { ConfigService } from '../core/config/ConfigService';
@@ -12,6 +13,7 @@ import {
   CreateAppDto,
   ExternalOidcConfig,
   REDACTED_SECRET,
+  TenantStatus,
   UpdateAppDto,
 } from './models/App';
 import { AppError, ConflictError, NotFoundError } from '../core/errors/AppError';
@@ -67,6 +69,9 @@ export class AppRegistry {
         id ${pk} PRIMARY KEY,
         name ${unq} UNIQUE NOT NULL,
         displayName ${txt} NOT NULL DEFAULT '',
+        orgId ${txt} NOT NULL DEFAULT 'org_default',
+        region ${txt} NOT NULL DEFAULT 'local',
+        status ${txt} NOT NULL DEFAULT 'active',
         environment ${txt} NOT NULL DEFAULT 'development',
         description ${txt} NOT NULL DEFAULT '',
         icon ${txt} NOT NULL DEFAULT 'cube',
@@ -83,11 +88,17 @@ export class AppRegistry {
       } catch {}
       if (dialect.name === 'postgres') {
         try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "displayName" ${txt} NOT NULL DEFAULT ''`); } catch {}
+        try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "orgId" ${txt} NOT NULL DEFAULT 'org_default'`); } catch {}
+        try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "region" ${txt} NOT NULL DEFAULT 'local'`); } catch {}
+        try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "status" ${txt} NOT NULL DEFAULT 'active'`); } catch {}
         try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "environment" ${txt} NOT NULL DEFAULT 'development'`); } catch {}
         try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "authMode" ${txt} NOT NULL DEFAULT 'local'`); } catch {}
         try { await this.driver.exec(`ALTER TABLE "_apps" ADD COLUMN IF NOT EXISTS "authConfig" ${txt}`); } catch {}
       } else {
         try { await this.driver.exec(dialect.addColumnSql('_apps', `displayName ${txt} NOT NULL DEFAULT ''`)); } catch {}
+        try { await this.driver.exec(dialect.addColumnSql('_apps', `orgId ${txt} NOT NULL DEFAULT 'org_default'`)); } catch {}
+        try { await this.driver.exec(dialect.addColumnSql('_apps', `region ${txt} NOT NULL DEFAULT 'local'`)); } catch {}
+        try { await this.driver.exec(dialect.addColumnSql('_apps', `status ${txt} NOT NULL DEFAULT 'active'`)); } catch {}
         try { await this.driver.exec(dialect.addColumnSql('_apps', `environment ${txt} NOT NULL DEFAULT 'development'`)); } catch {}
         try { await this.driver.exec(dialect.addColumnSql('_apps', `authMode ${txt} NOT NULL DEFAULT 'local'`)); } catch {}
         try { await this.driver.exec(dialect.addColumnSql('_apps', `authConfig ${txt}`)); } catch {}
@@ -118,6 +129,9 @@ export class AppRegistry {
           id TEXT PRIMARY KEY,
           name TEXT UNIQUE NOT NULL,
           displayName TEXT NOT NULL DEFAULT '',
+          orgId TEXT NOT NULL DEFAULT 'org_default',
+          region TEXT NOT NULL DEFAULT 'local',
+          status TEXT NOT NULL DEFAULT 'active',
           environment TEXT NOT NULL DEFAULT 'development',
           description TEXT NOT NULL DEFAULT '',
           icon TEXT NOT NULL DEFAULT 'cube',
@@ -142,6 +156,15 @@ export class AppRegistry {
       `);
       try {
         await this.driver.exec("ALTER TABLE _apps ADD COLUMN displayName TEXT NOT NULL DEFAULT '';");
+      } catch {}
+      try {
+        await this.driver.exec("ALTER TABLE _apps ADD COLUMN orgId TEXT NOT NULL DEFAULT 'org_default';");
+      } catch {}
+      try {
+        await this.driver.exec("ALTER TABLE _apps ADD COLUMN region TEXT NOT NULL DEFAULT 'local';");
+      } catch {}
+      try {
+        await this.driver.exec("ALTER TABLE _apps ADD COLUMN status TEXT NOT NULL DEFAULT 'active';");
       } catch {}
       try {
         await this.driver.exec("ALTER TABLE _apps ADD COLUMN environment TEXT NOT NULL DEFAULT 'development';");
@@ -237,7 +260,16 @@ export class AppRegistry {
       id: 'app_default',
       name: 'default',
       displayName: 'Default App',
+      orgId: 'org_default',
+      region: 'local',
+      status: 'active',
       environment: 'development',
+      nrn: ResourceArn.create({
+        service: 'control',
+        region: 'local',
+        tenant: 'default',
+        resource: 'tenant/default',
+      }).toString(),
       resourceId: formatResourceId('default', 'app', '*'),
       description: 'Default system application',
       icon: 'zap',
@@ -273,8 +305,33 @@ export class AppRegistry {
       return fallback;
     }
     const clean = String(raw).trim().toLowerCase();
-    if (clean !== 'development' && clean !== 'production') {
-      throw new AppError(`Invalid application environment '${raw}'. Allowed: development, production`, 400);
+    if (clean !== 'development' && clean !== 'staging' && clean !== 'production') {
+      throw new AppError(`Invalid application environment '${raw}'. Allowed: development, staging, production`, 400);
+    }
+    return clean;
+  }
+
+  private normalizeStatus(raw: unknown, fallback: TenantStatus = 'active'): TenantStatus {
+    if (raw === undefined || raw === null || raw === '') {
+      return fallback;
+    }
+    const clean = String(raw).trim().toLowerCase();
+    if (clean !== 'active' && clean !== 'suspended' && clean !== 'provisioning' && clean !== 'deleting') {
+      throw new AppError(`Invalid tenant status '${raw}'. Allowed: active, suspended, provisioning, deleting`, 400);
+    }
+    return clean;
+  }
+
+  private normalizeOrgOrRegion(raw: unknown, fallback: string, fieldName: string): string {
+    if (raw === undefined || raw === null || String(raw).trim() === '') {
+      return fallback;
+    }
+    const clean = String(raw).trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/.test(clean)) {
+      throw new AppError(
+        `Invalid ${fieldName} '${raw}'. Must be 1–63 characters using alphanumeric characters, '-' or '_'`,
+        400
+      );
     }
     return clean;
   }
@@ -290,6 +347,9 @@ export class AppRegistry {
       ? validateResourceKey(rawName, 'Application name')
       : validateResourceKey(slugifyResourceName(rawDisplay, 'app'), 'Application name');
     const displayName = rawDisplay || name;
+    const orgId = this.normalizeOrgOrRegion(dto.orgId, 'org_default', 'orgId');
+    const region = this.normalizeOrgOrRegion(dto.region, 'local', 'region');
+    const status = this.normalizeStatus(dto.status, 'active');
     const environment = this.normalizeEnvironment(dto.environment, 'development');
 
     const existing = await this.getApp(name);
@@ -305,9 +365,9 @@ export class AppRegistry {
     const serializedAuthConfig = this.validateAndSerializeAuthConfig(authMode, dto.authConfig);
 
     await this.driver.prepare(`
-      INSERT INTO _apps (id, name, displayName, environment, description, icon, isDefault, authMode, authConfig, created, updated)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
-    `).run(id, name, displayName, environment, description, icon, authMode, serializedAuthConfig, now, now);
+      INSERT INTO _apps (id, name, displayName, orgId, region, status, environment, description, icon, isDefault, authMode, authConfig, created, updated)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+    `).run(id, name, displayName, orgId, region, status, environment, description, icon, authMode, serializedAuthConfig, now, now);
 
     return await this.getAppOrThrow(id);
   }
@@ -318,6 +378,9 @@ export class AppRegistry {
       throw new AppError('Application name is immutable and cannot be changed', 400);
     }
     const displayName = dto.displayName !== undefined ? dto.displayName.trim() : current.displayName;
+    const orgId = dto.orgId !== undefined ? this.normalizeOrgOrRegion(dto.orgId, current.orgId, 'orgId') : current.orgId;
+    const region = dto.region !== undefined ? this.normalizeOrgOrRegion(dto.region, current.region, 'region') : current.region;
+    const status = dto.status !== undefined ? this.normalizeStatus(dto.status, current.status) : current.status;
     const environment =
       dto.environment !== undefined
         ? this.normalizeEnvironment(dto.environment, current.environment)
@@ -335,9 +398,9 @@ export class AppRegistry {
 
     await this.driver.prepare(`
       UPDATE _apps
-      SET displayName = ?, environment = ?, description = ?, icon = ?, authMode = ?, authConfig = ?, updated = ?
+      SET displayName = ?, orgId = ?, region = ?, status = ?, environment = ?, description = ?, icon = ?, authMode = ?, authConfig = ?, updated = ?
       WHERE id = ?
-    `).run(displayName, environment, description, icon, authMode, serializedAuthConfig, now, current.id);
+    `).run(displayName, orgId, region, status, environment, description, icon, authMode, serializedAuthConfig, now, current.id);
 
     return await this.getAppOrThrow(current.id);
   }
@@ -651,7 +714,11 @@ export class AppRegistry {
     }
 
     const environment: AppEnvironment =
-      r.environment === 'production' ? 'production' : 'development';
+      r.environment === 'production' || r.environment === 'staging' ? r.environment : 'development';
+    const status: TenantStatus =
+      r.status === 'suspended' || r.status === 'provisioning' || r.status === 'deleting' ? r.status : 'active';
+    const orgId = String(r.orgId || '').trim() || 'org_default';
+    const region = String(r.region || '').trim() || 'local';
     const canonicalName = String(r.name || 'default');
     const displayName = String(r.displayName || '').trim() || canonicalName;
 
@@ -659,7 +726,16 @@ export class AppRegistry {
       id: r.id,
       name: canonicalName,
       displayName,
+      orgId,
+      region,
+      status,
       environment,
+      nrn: ResourceArn.create({
+        service: 'control',
+        region,
+        tenant: canonicalName,
+        resource: `tenant/${canonicalName}`,
+      }).toString(),
       resourceId: formatResourceId(canonicalName, 'app', '*'),
       description: r.description || '',
       icon: r.icon || 'cube',

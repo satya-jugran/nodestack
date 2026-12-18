@@ -1,11 +1,23 @@
+import * as crypto from 'crypto';
+import type {
+  PolicyEvaluationDecision,
+  PolicyEvaluationRequest,
+  PolicyStatement,
+} from '@nodestackapp/contracts';
 import { DatabaseService } from '../database/DatabaseService';
 import type { ISchemaCatalog } from '../contracts/datastore';
+import type { ICacheStore, IPubSubBus } from '../contracts/distributed';
 import { CollectionModel } from '../schema/models/Collection';
 import { RuleEngine } from '../rules/RuleEngine';
 import type { AuthClaims } from '../contracts/iam';
 import { AppError, ForbiddenError, NotFoundError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
 import { formatResourceId } from '../core/resourceId';
+import { PolicyEvaluator } from '../modules/iam/PolicyEvaluator';
+import { PermissionCatalogRegistry } from '../modules/iam/PermissionCatalogRegistry';
+import { SwitchboardAdapter } from '../modules/iam/SwitchboardAdapter';
+import { PolicyRepository } from '../modules/iam/PolicyRepository';
+import { RoleRepository } from '../modules/iam/RoleRepository';
 import {
   ACCESS_SUBJECT_MODES,
   AccessRowScope,
@@ -44,41 +56,139 @@ import {
 
 const VIEW_DISALLOWED_ACTIONS = new Set(['create', 'update', 'delete', 'import']);
 
+export interface AuthorizationServiceOptions {
+  readonly region?: string;
+  readonly getRegion?: () => string | undefined;
+  readonly cache?: ICacheStore;
+  readonly pubSub?: IPubSubBus;
+  readonly policyEvaluator?: PolicyEvaluator;
+  readonly permissionCatalog?: PermissionCatalogRegistry;
+  readonly policyRepository?: PolicyRepository;
+  readonly roleRepository?: RoleRepository;
+  readonly onChange?: () => void;
+}
+
 export class AuthorizationService {
-  private accessCache: Map<string, ResourceAccessModel> | null = null;
-  private loadPromise: Promise<Map<string, ResourceAccessModel>> | null = null;
-  private userPermCache: Map<string, string[]> = new Map();
-  private cacheVersion = 0;
+  private readonly staticRegion: string;
+  private readonly getRegionFn?: () => string | undefined;
+  private readonly pubSub?: IPubSubBus;
+  private readonly originId: string;
+  private readonly policyEvaluator: PolicyEvaluator;
+  private readonly permissionCatalog: PermissionCatalogRegistry;
+  private readonly policyRepo: PolicyRepository;
+  private readonly roleRepo: RoleRepository;
   private onChangeCallback?: () => void;
+  private unsubscribeInvalidation?: () => void;
 
   constructor(
     private readonly db: DatabaseService,
     private readonly schema: ISchemaCatalog,
     private readonly ruleEngine: RuleEngine,
-    private readonly appName: string = 'default'
-  ) {}
+    private readonly appName: string = 'default',
+    options: AuthorizationServiceOptions = {}
+  ) {
+    this.staticRegion = options.region || 'local';
+    this.getRegionFn = options.getRegion;
+    this.pubSub = options.pubSub;
+    this.originId = options.policyRepository?.getOriginId() || crypto.randomUUID();
+    this.policyEvaluator = options.policyEvaluator ?? new PolicyEvaluator();
+    this.permissionCatalog = options.permissionCatalog ?? new PermissionCatalogRegistry();
+    this.policyRepo =
+      options.policyRepository ??
+      new PolicyRepository(this.db, {
+        appName: this.appName,
+        cache: options.cache,
+        pubSub: options.pubSub,
+        originId: this.originId,
+      });
+    this.roleRepo =
+      options.roleRepository ??
+      new RoleRepository(this.db, {
+        appName: this.appName,
+        cache: options.cache,
+        pubSub: options.pubSub,
+        originId: this.originId,
+      });
+    this.onChangeCallback = options.onChange;
+  }
+
+  private resolveCurrentRegion(): string {
+    return this.getRegionFn?.() || this.staticRegion || 'local';
+  }
+
+  public async init(): Promise<void> {
+    if (!this.pubSub || this.unsubscribeInvalidation) return;
+    this.unsubscribeInvalidation = await this.pubSub.subscribe<{
+      type?: string;
+      originId?: string;
+      userId?: string;
+    }>(this.policyRepo.getInvalidationChannel(), (payload) => {
+      if (payload?.originId && payload.originId === this.originId) {
+        return;
+      }
+      if (payload?.type === 'user_perms_invalidated') {
+        this.roleRepo.clearLocalCache(payload.userId);
+        return;
+      }
+      this.policyRepo.clearLocalCache();
+      this.roleRepo.clearLocalCache();
+      try {
+        this.onChangeCallback?.();
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  public async dispose(): Promise<void> {
+    if (this.unsubscribeInvalidation) {
+      const unsub = this.unsubscribeInvalidation;
+      this.unsubscribeInvalidation = undefined;
+      await Promise.resolve(unsub()).catch(() => {});
+    }
+    this.policyRepo.clearLocalCache();
+    this.roleRepo.clearLocalCache();
+  }
+
+  public getPolicyEvaluator(): PolicyEvaluator {
+    return this.policyEvaluator;
+  }
+
+  public getPermissionCatalogRegistry(): PermissionCatalogRegistry {
+    return this.permissionCatalog;
+  }
+
+  public registerStatements(statements: readonly PolicyStatement[]): void {
+    this.policyEvaluator.registerStatements(statements);
+  }
+
+  public async evaluatePolicy(request: PolicyEvaluationRequest): Promise<PolicyEvaluationDecision> {
+    const allAccess = await this.loadAllAccessConfigs();
+    const switchboardStatements: PolicyStatement[] = [];
+    const translateOpts = { tenant: this.appName, region: this.resolveCurrentRegion() };
+    for (const model of allAccess.values()) {
+      if (!model.enabled) continue;
+      switchboardStatements.push(...SwitchboardAdapter.toPolicyStatements(model, translateOpts));
+    }
+    return this.policyEvaluator.evaluate(request, switchboardStatements);
+  }
 
   public setOnChangeCallback(cb: (() => void) | undefined): void {
     this.onChangeCallback = cb;
   }
 
   public clearCache(): void {
-    this.cacheVersion++;
-    this.accessCache = null;
-    this.loadPromise = null;
-    this.userPermCache.clear();
+    this.policyRepo.clearCache();
+    this.roleRepo.clearCache();
   }
 
   public invalidateUserPermissionsCache(userId?: string): void {
-    if (!userId) {
-      this.userPermCache.clear();
-      return;
-    }
-    this.userPermCache.delete(String(userId).trim());
+    this.roleRepo.invalidateUserPermissionsCache(userId);
   }
 
-  private notifyChange(): void {
-    this.clearCache();
+  private async notifyChange(): Promise<void> {
+    this.roleRepo.clearCache();
+    await this.policyRepo.invalidate(true);
     try {
       this.onChangeCallback?.();
     } catch {
@@ -87,88 +197,11 @@ export class AuthorizationService {
   }
 
   private makeCacheKey(resourceType: PolicyResourceType, resourceName: string): string {
-    const normName = resourceType === 'app' ? '*' : String(resourceName || '').trim().toLowerCase();
-    return `${resourceType}:${normName}`;
-  }
-
-  private mapAccessRow(row: any): ResourceAccessModel {
-    let parsedRules: ResourceAccessRule[] = [];
-    if (Array.isArray(row.rules)) {
-      parsedRules = row.rules;
-    } else if (typeof row.rules === 'string') {
-      try {
-        const raw = JSON.parse(row.rules || '[]');
-        if (Array.isArray(raw)) {
-          parsedRules = raw.map((r: any) => ({
-            id: String(r.id || generateId('rul')),
-            subject: r.subject as AccessSubjectMode,
-            actions: Array.isArray(r.actions) ? r.actions : [],
-            rowScope: r.rowScope === 'filtered' ? 'filtered' : 'all',
-            condition:
-              typeof r.condition === 'string' && r.condition.trim().length > 0 ? r.condition.trim() : null,
-          }));
-        }
-      } catch {
-        parsedRules = [];
-      }
-    }
-
-    const resourceType = row.resourceType as PolicyResourceType;
-    const resourceName = resourceType === 'app' ? '*' : String(row.resourceName || '').trim();
-    const enabled = Boolean(row.enabled);
-
-    return {
-      id: String(row.id),
-      resourceType,
-      resourceName,
-      enabled,
-      rules: parsedRules,
-      canonicalScopes: enabled ? deriveScopesForRules(resourceType, resourceName, parsedRules) : [],
-      system: Boolean(row.system),
-      created: String(row.created || ''),
-      updated: String(row.updated || ''),
-    };
+    return this.policyRepo.makeCacheKey(resourceType, resourceName);
   }
 
   private async loadAllAccessConfigs(): Promise<Map<string, ResourceAccessModel>> {
-    if (this.accessCache !== null) {
-      return this.accessCache;
-    }
-    if (this.loadPromise) {
-      return this.loadPromise;
-    }
-
-    const loadVersion = this.cacheVersion;
-    let promise: Promise<Map<string, ResourceAccessModel>> | null = null;
-    promise = (async () => {
-      try {
-        const rows = await this.db.all<any>(
-          'SELECT * FROM _resource_access ORDER BY resourceType ASC, resourceName ASC'
-        );
-        const map = new Map<string, ResourceAccessModel>();
-        for (const r of rows || []) {
-          const model = this.mapAccessRow(r);
-          map.set(this.makeCacheKey(model.resourceType, model.resourceName), model);
-        }
-        if (this.cacheVersion === loadVersion) {
-          this.accessCache = map;
-        }
-        return map;
-      } catch (err: any) {
-        const msg = String(err?.message || '').toLowerCase();
-        if (msg.includes('no such table') || msg.includes('does not exist') || msg.includes('invalid object name')) {
-          return new Map<string, ResourceAccessModel>();
-        }
-        throw err;
-      } finally {
-        if (this.loadPromise === promise) {
-          this.loadPromise = null;
-        }
-      }
-    })();
-
-    this.loadPromise = promise;
-    return promise;
+    return this.policyRepo.loadAll();
   }
 
   private buildAllowedFields(collection?: CollectionModel): Set<string> {
@@ -359,51 +392,25 @@ export class AuthorizationService {
       targetCollection = col;
     }
 
-    const existingRow = (await this.db
-      .prepare('SELECT id, system FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
-      .get(resourceType, cleanName)) as any;
+    const existingRow = await this.policyRepo.findRaw(resourceType, cleanName);
 
     const enabled = Boolean(dto.enabled);
     const canonicalName = targetCollection ? targetCollection.name : cleanName;
     const normalizedRules = this.normalizeRules(resourceType, dto.rules || [], targetCollection);
     const now = new Date().toISOString();
 
-    if (existingRow) {
-      await this.db
-        .prepare(
-          `UPDATE _resource_access
-           SET resourceName = ?, enabled = ?, rules = ?, updated = ?
-           WHERE id = ?`
-        )
-        .run(
-          canonicalName,
-          enabled ? 1 : 0,
-          JSON.stringify(normalizedRules),
-          now,
-          existingRow.id
-        );
-    } else {
-      const id = generateId('acc');
-      await this.db
-        .prepare(
-          `INSERT INTO _resource_access
-           (id, resourceType, resourceName, enabled, rules, system, created, updated)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          id,
-          resourceType,
-          canonicalName,
-          enabled ? 1 : 0,
-          JSON.stringify(normalizedRules),
-          dto.system ? 1 : 0,
-          now,
-          now
-        );
-    }
+    await this.policyRepo.upsert({
+      existingId: existingRow?.id,
+      resourceType,
+      resourceName: canonicalName,
+      enabled,
+      rules: normalizedRules,
+      system: Boolean(dto.system),
+      now,
+    });
 
     // Invalidate cache BEFORE syncing Collection.rlsEnabled so lifecycle hooks never observe stale cache
-    this.notifyChange();
+    await this.notifyChange();
 
     // Keep Collection.rlsEnabled 1:1 synchronized with the Access Switchboard
     if (targetCollection && !options?.skipCollectionSync && Boolean(targetCollection.rlsEnabled) !== enabled) {
@@ -434,11 +441,9 @@ export class AuthorizationService {
         );
       }
     }
-    await this.db
-      .prepare('DELETE FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
-      .run(resourceType, cleanName);
+    await this.policyRepo.delete(resourceType, cleanName);
 
-    this.notifyChange();
+    await this.notifyChange();
 
     if (resourceType === 'collection' && !options?.skipCollectionSync) {
       const col = await Promise.resolve(this.schema.getCollection(cleanName));
@@ -452,27 +457,23 @@ export class AuthorizationService {
     const cleanName = String(collectionName || '').trim();
     if (!cleanName) return;
     // Query DB directly (never rely on cached map inside an active transaction/lifecycle hook)
-    const existingRow = (await this.db
-      .prepare('SELECT id, enabled FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
-      .get('collection', cleanName)) as any;
+    const existingRow = await this.policyRepo.findRaw('collection', cleanName);
     const now = new Date().toISOString();
 
     if (existingRow) {
       if (Boolean(existingRow.enabled) === Boolean(rlsEnabled)) return;
-      await this.db
-        .prepare('UPDATE _resource_access SET enabled = ?, updated = ? WHERE id = ?')
-        .run(rlsEnabled ? 1 : 0, now, existingRow.id);
-      this.notifyChange();
+      await this.policyRepo.setEnabledById(existingRow.id, rlsEnabled, now);
+      await this.notifyChange();
     } else if (rlsEnabled) {
-      const id = generateId('acc');
-      await this.db
-        .prepare(
-          `INSERT INTO _resource_access
-           (id, resourceType, resourceName, enabled, rules, system, created, updated)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(id, 'collection', cleanName, 1, '[]', 0, now, now);
-      this.notifyChange();
+      await this.policyRepo.upsert({
+        resourceType: 'collection',
+        resourceName: cleanName,
+        enabled: true,
+        rules: [],
+        system: false,
+        now,
+      });
+      await this.notifyChange();
     }
   }
 
@@ -519,10 +520,8 @@ export class AuthorizationService {
 
   public async deleteResourceAccess(resourceType: PolicyResourceType, resourceName: string): Promise<void> {
     try {
-      await this.db
-        .prepare('DELETE FROM _resource_access WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)')
-        .run(resourceType, resourceName);
-      this.notifyChange();
+      await this.policyRepo.delete(resourceType, resourceName);
+      await this.notifyChange();
     } catch {
       // ignore if table not initialized
     }
@@ -536,11 +535,7 @@ export class AuthorizationService {
     if (!oldName || !newName || oldName === newName) return;
     try {
       const now = new Date().toISOString();
-      await this.db
-        .prepare(
-          'UPDATE _resource_access SET resourceName = ?, updated = ? WHERE resourceType = ? AND LOWER(resourceName) = LOWER(?)'
-        )
-        .run(newName, now, resourceType, oldName);
+      await this.policyRepo.rename(resourceType, oldName, newName, now);
       // Rewrite canonical scopes referencing oldName in _user_permissions, _roles, and _api_keys
       // Each table is isolated in its own try/catch so a collision or uninitialized table never aborts the others.
       try {
@@ -603,7 +598,7 @@ export class AuthorizationService {
       } catch {
         // ignore if _api_keys not initialized
       }
-      this.notifyChange();
+      await this.notifyChange();
     } catch {
       // ignore if table not initialized
     }
@@ -873,73 +868,12 @@ export class AuthorizationService {
     return cleanPerms.sort();
   }
 
-  private mapRoleRow(row: any, memberCount?: number): LocalRoleModel {
-    let perms: string[] = [];
-    if (Array.isArray(row.permissions)) {
-      perms = row.permissions.map((p: any) => String(p).trim()).filter(Boolean);
-    } else if (typeof row.permissions === 'string') {
-      try {
-        const parsed = JSON.parse(row.permissions || '[]');
-        if (Array.isArray(parsed)) {
-          perms = parsed.map((p: any) => String(p).trim()).filter(Boolean);
-        }
-      } catch {
-        perms = [];
-      }
-    }
-    return {
-      id: String(row.id),
-      name: String(row.name),
-      description: row.description !== undefined && row.description !== null ? String(row.description) : null,
-      permissions: perms,
-      ...(memberCount !== undefined ? { memberCount } : {}),
-      created: String(row.created || ''),
-      updated: String(row.updated || ''),
-    };
-  }
-
   public async listRoles(): Promise<LocalRoleModel[]> {
-    try {
-      const rows = await this.db.all<any>('SELECT * FROM _roles ORDER BY LOWER(name) ASC');
-      const countRows = await this.safeQueryRows(
-        'SELECT roleId, COUNT(*) AS cnt FROM _user_roles GROUP BY roleId'
-      );
-      const countMap = new Map<string, number>();
-      for (const c of countRows) {
-        countMap.set(String(c.roleId), Number(c.cnt || 0));
-      }
-      return (rows || []).map((r) => this.mapRoleRow(r, countMap.get(String(r.id)) || 0));
-    } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (msg.includes('no such table') || msg.includes('does not exist') || msg.includes('invalid object name')) {
-        return [];
-      }
-      throw err;
-    }
+    return this.roleRepo.listRoles();
   }
 
   public async getRole(idOrName: string): Promise<LocalRoleModel | null> {
-    const clean = String(idOrName || '').trim();
-    if (!clean) return null;
-    try {
-      const row = await this.db.get<any>(
-        'SELECT * FROM _roles WHERE id = ? OR LOWER(name) = LOWER(?)',
-        clean,
-        clean
-      );
-      if (!row) return null;
-      const cntRow = await this.db.get<any>(
-        'SELECT COUNT(*) AS cnt FROM _user_roles WHERE roleId = ?',
-        row.id
-      );
-      return this.mapRoleRow(row, Number(cntRow?.cnt || 0));
-    } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (msg.includes('no such table') || msg.includes('does not exist') || msg.includes('invalid object name')) {
-        return null;
-      }
-      throw err;
-    }
+    return this.roleRepo.getRole(idOrName);
   }
 
   public async createRole(dto: CreateLocalRoleDto): Promise<LocalRoleModel> {
@@ -951,7 +885,7 @@ export class AuthorizationService {
       throw new AppError('Role name must be 80 characters or fewer', 400);
     }
 
-    const existing = await this.db.get<any>('SELECT id FROM _roles WHERE LOWER(name) = LOWER(?)', name);
+    const existing = await this.roleRepo.findRoleByName(name);
     if (existing) {
       throw new AppError(`Role '${name}' already exists`, 409);
     }
@@ -964,13 +898,15 @@ export class AuthorizationService {
     const id = generateId('rol');
     const now = new Date().toISOString();
 
-    await this.db
-      .prepare(
-        'INSERT INTO _roles (id, name, description, permissions, created, updated) VALUES (?, ?, ?, ?, ?, ?)'
-      )
-      .run(id, name, description, JSON.stringify(cleanPerms), now, now);
+    await this.roleRepo.insertRole({
+      id,
+      name,
+      description,
+      permissions: cleanPerms,
+      now,
+    });
 
-    this.notifyChange();
+    await this.notifyChange();
     return {
       id,
       name,
@@ -998,11 +934,7 @@ export class AuthorizationService {
         throw new AppError('Role name must be 80 characters or fewer', 400);
       }
       if (nextName.toLowerCase() !== current.name.toLowerCase()) {
-        const collision = await this.db.get<any>(
-          'SELECT id FROM _roles WHERE LOWER(name) = LOWER(?) AND id != ?',
-          nextName,
-          current.id
-        );
+        const collision = await this.roleRepo.findRoleByName(nextName, current.id);
         if (collision) {
           throw new AppError(`Role '${nextName}' already exists`, 409);
         }
@@ -1022,11 +954,15 @@ export class AuthorizationService {
         : current.permissions;
 
     const now = new Date().toISOString();
-    await this.db
-      .prepare('UPDATE _roles SET name = ?, description = ?, permissions = ?, updated = ? WHERE id = ?')
-      .run(nextName, nextDesc, JSON.stringify(nextPerms), now, current.id);
+    await this.roleRepo.updateRole({
+      id: current.id,
+      name: nextName,
+      description: nextDesc,
+      permissions: nextPerms,
+      now,
+    });
 
-    this.notifyChange();
+    await this.notifyChange();
     const updated = await this.getRole(current.id);
     return updated || { ...current, name: nextName, description: nextDesc, permissions: nextPerms, updated: now };
   }
@@ -1036,29 +972,12 @@ export class AuthorizationService {
     if (!current) {
       throw new NotFoundError(`Role '${idOrName}' not found`);
     }
-    await this.db.prepare('DELETE FROM _user_roles WHERE roleId = ?').run(current.id);
-    await this.db.prepare('DELETE FROM _roles WHERE id = ?').run(current.id);
-    this.notifyChange();
+    await this.roleRepo.deleteRole(current.id);
+    await this.notifyChange();
   }
 
   public async getUserRoles(userId: string): Promise<LocalRoleModel[]> {
-    try {
-      const rows = await this.db.all<any>(
-        `SELECT r.*
-         FROM _user_roles ur
-         INNER JOIN _roles r ON r.id = ur.roleId
-         WHERE ur.userId = ?
-         ORDER BY LOWER(r.name) ASC`,
-        userId
-      );
-      return (rows || []).map((r) => this.mapRoleRow(r));
-    } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (msg.includes('no such table') || msg.includes('does not exist') || msg.includes('invalid object name')) {
-        return [];
-      }
-      throw err;
-    }
+    return this.roleRepo.getUserRoles(userId);
   }
 
   public async setUserAccess(
@@ -1087,29 +1006,9 @@ export class AuthorizationService {
     }
 
     const now = new Date().toISOString();
-    await this.db.transaction(async (tx) => {
-      if (resolvedRoles !== undefined) {
-        await tx.prepare('DELETE FROM _user_roles WHERE userId = ?').run(cleanId);
-        for (const role of resolvedRoles) {
-          const id = generateId('uro');
-          await tx
-            .prepare('INSERT INTO _user_roles (id, userId, roleId, created) VALUES (?, ?, ?, ?)')
-            .run(id, cleanId, role.id, now);
-        }
-      }
+    await this.roleRepo.replaceUserAccess(cleanId, resolvedRoles, cleanPerms, now);
 
-      if (cleanPerms !== undefined) {
-        await tx.prepare('DELETE FROM _user_permissions WHERE userId = ?').run(cleanId);
-        for (const perm of cleanPerms) {
-          const id = generateId('upr');
-          await tx
-            .prepare('INSERT INTO _user_permissions (id, userId, permission, created) VALUES (?, ?, ?, ?)')
-            .run(id, cleanId, perm, now);
-        }
-      }
-    });
-
-    this.notifyChange();
+    await this.notifyChange();
     return this.getUserAccessDetail(cleanId);
   }
 
@@ -1119,19 +1018,7 @@ export class AuthorizationService {
   }
 
   public async getUserDirectPermissions(userId: string): Promise<string[]> {
-    try {
-      const rows = await this.db.all<{ permission: string }>(
-        'SELECT permission FROM _user_permissions WHERE userId = ? ORDER BY permission ASC',
-        userId
-      );
-      return (rows || []).map((r) => String(r.permission).trim()).filter(Boolean);
-    } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (msg.includes('no such table') || msg.includes('does not exist') || msg.includes('invalid object name')) {
-        return [];
-      }
-      throw err;
-    }
+    return this.roleRepo.getUserDirectPermissions(userId);
   }
 
   public async getUserAccessDetail(userId: string): Promise<UserAccessDetail> {
@@ -1159,53 +1046,7 @@ export class AuthorizationService {
    * union(direct _user_permissions, permissions of assigned _roles via _user_roles).
    */
   public async getUserPermissions(userId: string): Promise<string[]> {
-    const key = this.makeUserPermKey(userId);
-    const cached = this.userPermCache.get(key);
-    if (cached !== undefined) {
-      return [...cached];
-    }
-    const loadVersion = this.cacheVersion;
-    const merged = new Set<string>();
-    try {
-      const rows = await this.db.all<{ permission: string }>(
-        'SELECT permission FROM _user_permissions WHERE userId = ? ORDER BY permission ASC',
-        userId
-      );
-      for (const r of rows || []) {
-        const p = String(r.permission || '').trim();
-        if (p) merged.add(p);
-      }
-    } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (!msg.includes('no such table') && !msg.includes('does not exist') && !msg.includes('invalid object name')) {
-        throw err;
-      }
-    }
-    try {
-      const roleRows = await this.db.all<{ permissions: string }>(
-        `SELECT r.permissions
-         FROM _user_roles ur
-         INNER JOIN _roles r ON r.id = ur.roleId
-         WHERE ur.userId = ?`,
-        userId
-      );
-      for (const row of roleRows || []) {
-        const mapped = this.mapRoleRow(row);
-        for (const p of mapped.permissions) {
-          if (p) merged.add(p);
-        }
-      }
-    } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (!msg.includes('no such table') && !msg.includes('does not exist') && !msg.includes('invalid object name')) {
-        throw err;
-      }
-    }
-    const perms = Array.from(merged).sort();
-    if (this.cacheVersion === loadVersion) {
-      this.userPermCache.set(key, perms);
-    }
-    return [...perms];
+    return this.roleRepo.getEffectiveUserPermissions(userId);
   }
 
   public async getEffectiveUserPermissions(userId: string): Promise<string[]> {
@@ -1218,17 +1059,8 @@ export class AuthorizationService {
   }
 
   public async deleteUserPermissions(userId: string): Promise<void> {
-    try {
-      await this.db.prepare('DELETE FROM _user_permissions WHERE userId = ?').run(userId);
-    } catch {
-      // ignore if table not initialized
-    }
-    try {
-      await this.db.prepare('DELETE FROM _user_roles WHERE userId = ?').run(userId);
-    } catch {
-      // ignore if table not initialized
-    }
-    this.notifyChange();
+    await this.roleRepo.deleteUserPermissions(userId);
+    await this.notifyChange();
   }
 
   // ==========================================

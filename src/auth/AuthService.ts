@@ -1,6 +1,5 @@
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
-import * as jwt from 'jsonwebtoken';
 import { DatabaseService } from '../database/DatabaseService';
 import { ConfigService } from '../core/config/ConfigService';
 import { AppError, ConflictError, NotFoundError, UnauthorizedError, ForbiddenError } from '../core/errors/AppError';
@@ -11,10 +10,13 @@ import { OAuthProviderRegistry } from './oauth/OAuthProviderRegistry';
 import { AuthMethodProviderInfo } from './oauth/types';
 import { FileStorageService } from '../files/FileStorageService';
 import { EventBus } from '../core/events/EventBus';
+import type { ICacheStore, IPubSubBus } from '../contracts/distributed';
 import type { IRealtimePublisher, RealtimeIdentityFilter } from '../contracts/messaging';
 import { SsrfGuard } from '../functions/security/SsrfGuard';
 import type { LogService } from '../logger/LogService';
 import type { AuthClaims, IPolicyEvaluator } from '../contracts/iam';
+import { TokenService } from '../modules/iam/TokenService';
+import { SessionService } from '../modules/iam/SessionService';
 import { UserService, SelfUserDto, SYSTEM_USERS_COLLECTION_ID } from './UserService';
 import { IdentityService } from './IdentityService';
 import { COMMON_WEAK_PASSWORDS, validatePasswordStrength } from './passwordPolicy';
@@ -26,6 +28,12 @@ export interface AuthServiceOptions {
   appId?: string;
   appName?: string;
   isControlPlane?: boolean;
+  authzService?: IPolicyEvaluator;
+  logService?: LogService;
+  cache?: ICacheStore;
+  pubSub?: IPubSubBus;
+  tokenService?: TokenService;
+  sessionService?: SessionService;
 }
 
 export interface AuthResult {
@@ -67,10 +75,8 @@ export class AuthService {
   private authzService?: IPolicyEvaluator;
   private eventBus?: EventBus;
   private realtimeService?: IRealtimePublisher;
-  private sessionRevokedListeners: Array<(filter: RealtimeIdentityFilter) => void> = [];
-  private adminTokenKeyCache = new Map<string, { tokenKey: string; isSuperAdmin?: boolean; expiresAt: number }>();
-  private readonly tokenKeyCacheTtlMs = 30_000;
-  private readonly maxTokenKeyCacheSize = 5_000;
+  private readonly tokenService: TokenService;
+  private readonly sessionService: SessionService;
   private registrationLocks = new Map<string, Promise<void>>();
   private verificationCooldowns = new Map<string, number>();
   private logService?: LogService;
@@ -97,6 +103,59 @@ export class AuthService {
     }
     this.eventBus = eventBus;
     this.realtimeService = realtimeService;
+    this.authzService = options?.authzService;
+    this.logService = options?.logService;
+    this.tokenService =
+      options?.tokenService ??
+      new TokenService(this.config, {
+        appName: options?.appName || 'default',
+        cache: options?.cache,
+      });
+    this.sessionService =
+      options?.sessionService ??
+      new SessionService({
+        appName: options?.appName || 'default',
+        pubSub: options?.pubSub,
+        realtimeService: this.realtimeService,
+      });
+
+    // Evict local token/user caches when remote peer nodes broadcast session revocations
+    this.sessionService.onSessionRevoked((filter, isRemote) => {
+      if (!isRemote) return;
+      const isAdminFilter =
+        filter.collection === '_admins' ||
+        filter.principalType === 'admin' ||
+        filter.onlySuperAdmin ||
+        (!filter.collection && !filter.principalType);
+      const isUserFilter =
+        filter.collection === '_users' ||
+        filter.principalType === 'user' ||
+        (!filter.collection && !filter.principalType);
+
+      if (isAdminFilter) {
+        this.tokenService.evictLocalAdminCache(filter.id);
+      }
+      if (isUserFilter) {
+        this.userService.invalidateCache(filter.id);
+      }
+    });
+  }
+
+  public async init(): Promise<void> {
+    await this.sessionService.subscribe();
+  }
+
+  public async dispose(): Promise<void> {
+    await this.sessionService.dispose();
+    this.tokenService.evictLocalAdminCache();
+  }
+
+  public getTokenService(): TokenService {
+    return this.tokenService;
+  }
+
+  public getSessionService(): SessionService {
+    return this.sessionService;
   }
 
   public setEventBus(eventBus: EventBus): void {
@@ -113,6 +172,7 @@ export class AuthService {
 
   public setRealtimeService(realtimeService: IRealtimePublisher): void {
     this.realtimeService = realtimeService;
+    this.sessionService.setRealtimeService(realtimeService);
   }
 
   public getOAuthRegistry(): OAuthProviderRegistry {
@@ -120,60 +180,21 @@ export class AuthService {
   }
 
   public onSessionRevoked(listener: (filter: RealtimeIdentityFilter) => void): void {
-    this.sessionRevokedListeners.push(listener);
+    this.sessionService.onSessionRevoked(listener);
   }
 
   private notifySessionRevoked(filter: RealtimeIdentityFilter): void {
-    try {
-      this.realtimeService?.revokeClientsByIdentity(filter);
-    } catch {
-      // non-fatal
-    }
-    for (const listener of this.sessionRevokedListeners) {
-      try {
-        listener(filter);
-      } catch {
-        // non-fatal
-      }
-    }
-  }
-
-  private getCachedAdminEntry(
-    adminId: string
-  ): { tokenKey: string; isSuperAdmin?: boolean; expiresAt: number } | null {
-    const entry = this.adminTokenKeyCache.get(adminId);
-    if (!entry) return null;
-    if (Date.now() > entry.expiresAt) {
-      this.adminTokenKeyCache.delete(adminId);
-      return null;
-    }
-    this.adminTokenKeyCache.delete(adminId);
-    this.adminTokenKeyCache.set(adminId, entry);
-    return entry;
-  }
-
-  private setCachedAdminEntry(adminId: string, tokenKey: string, isSuperAdmin?: boolean): void {
-    this.adminTokenKeyCache.delete(adminId);
-    if (this.adminTokenKeyCache.size >= this.maxTokenKeyCacheSize) {
-      const oldest = this.adminTokenKeyCache.keys().next().value;
-      if (oldest) this.adminTokenKeyCache.delete(oldest);
-    }
-    this.adminTokenKeyCache.set(adminId, {
-      tokenKey,
-      isSuperAdmin,
-      expiresAt: Date.now() + this.tokenKeyCacheTtlMs,
-    });
+    this.sessionService.notifySessionRevoked(filter);
   }
 
   public invalidateTokenCache(scope?: 'admin' | 'user' | string, id?: string): void {
     if (!scope && !id) {
-      this.adminTokenKeyCache.clear();
+      this.tokenService.invalidateAdminCache();
       this.userService.invalidateCache();
       return;
     }
     if (scope === 'admin' || scope === '_admins') {
-      if (id) this.adminTokenKeyCache.delete(id);
-      else this.adminTokenKeyCache.clear();
+      this.tokenService.invalidateAdminCache(id);
       return;
     }
     if (scope === 'user' || scope === '_users') {
@@ -181,10 +202,10 @@ export class AuthService {
       return;
     }
     if (id) {
-      this.adminTokenKeyCache.delete(id);
+      this.tokenService.invalidateAdminCache(id);
       this.userService.invalidateCache(id);
     } else {
-      this.adminTokenKeyCache.clear();
+      this.tokenService.invalidateAdminCache();
       this.userService.invalidateCache();
     }
   }
@@ -199,18 +220,13 @@ export class AuthService {
   }
 
   public generateToken(claims: AuthClaims, expiresIn: string | number = '7d'): string {
-    return jwt.sign(claims, this.config.jwtSecret, { expiresIn: expiresIn as any });
+    return this.tokenService.sign(claims, expiresIn);
   }
 
   public verifyToken(token: string): AuthClaims;
   public verifyToken(token: string): Promise<AuthClaims>;
   public verifyToken(token: string): any {
-    let decoded: AuthClaims;
-    try {
-      decoded = jwt.verify(token, this.config.jwtSecret) as AuthClaims;
-    } catch {
-      throw new UnauthorizedError('Invalid or expired authentication token');
-    }
+    const decoded = this.tokenService.verify(token);
     return this.verifyDecodedClaims(decoded);
   }
 
@@ -264,7 +280,7 @@ export class AuthService {
         (decoded.appId && decoded.appId !== 'default' && decoded.appId !== 'app_default')
     );
 
-    const cachedEntry = this.getCachedAdminEntry(decoded.id);
+    const cachedEntry = await this.tokenService.getCachedAdminEntry(decoded.id);
     if (cachedEntry !== null) {
       if (cachedEntry.tokenKey !== decoded.tokenKey) {
         throw new UnauthorizedError('Authentication token has been revoked or expired');
@@ -308,7 +324,7 @@ export class AuthService {
     }
 
     const isSuperAdmin = !isTenantBound && Boolean(this.isControlPlane && verifiedInRegistry);
-    this.setCachedAdminEntry(admin.id, admin.tokenKey, isSuperAdmin);
+    this.tokenService.setCachedAdminEntry(admin.id, admin.tokenKey, isSuperAdmin);
     decoded.principalType = 'admin';
     decoded.isSuperAdmin = isSuperAdmin;
     decoded.isTenantScoped = isTenantBound || !this.isControlPlane;
@@ -1131,7 +1147,7 @@ export class AuthService {
       appId: currentAppId,
       appName: currentAppName,
     };
-    return jwt.sign(payload, this.config.jwtSecret, { expiresIn: expiresIn as any });
+    return this.tokenService.signRaw(payload, expiresIn);
   }
 
   public async verifyVerificationToken(token: string): Promise<{
@@ -1142,12 +1158,7 @@ export class AuthService {
     appId?: string;
     appName?: string;
   }> {
-    let decoded: any;
-    try {
-      decoded = jwt.verify(token, this.config.jwtSecret);
-    } catch {
-      throw new UnauthorizedError('Invalid or expired verification token');
-    }
+    const decoded = this.tokenService.verifyRaw<any>(token, 'Invalid or expired verification token');
 
     if (
       !decoded ||

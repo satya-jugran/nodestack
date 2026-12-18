@@ -80,6 +80,7 @@ export interface WebhookStatsResult {
 export interface WebhookServiceOptions {
   fetch?: typeof fetch;
   requestTimeoutMs?: number;
+  logService?: any;
 }
 
 export class WebhookService {
@@ -94,6 +95,7 @@ export class WebhookService {
   ) {
     this.fetchFn = options.fetch;
     this.requestTimeoutMs = options.requestTimeoutMs || 10000;
+    this.logService = options.logService;
   }
 
   public async init(): Promise<void> {

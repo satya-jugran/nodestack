@@ -38,8 +38,10 @@ export class RealtimeService {
   constructor(
     private ruleEngine: RuleEngine,
     private schemaService: ISchemaCatalog,
-    private authz?: IPolicyEvaluator
+    private authz?: IPolicyEvaluator,
+    options?: { authValidator?: RealtimeAuthRevalidator }
   ) {
+    this.defaultAuthValidator = options?.authValidator;
     // Send keepalive pings every 25 seconds
     this.heartbeatInterval = setInterval(() => {
       this.pingAll();

@@ -166,32 +166,34 @@ describe('Sprint 3 Performance & Architecture Tests', () => {
       const admin = await authService.createAdmin('admin_revocation@example.com', 'AdminPass123!');
       const adminAuth = await authService.authenticateAdmin('admin_revocation@example.com', 'AdminPass123!');
       const token = adminAuth.token;
+      const tokenService = authService.getTokenService();
 
-      // Verify and populate adminTokenKeyCache under admin.id
+      // Verify and populate TokenService admin cache under admin.id
       await authService.verifyToken(token);
-      expect((authService as any).adminTokenKeyCache.has(admin.id)).toBe(true);
+      expect((tokenService as any).localAdminCache.has(admin.id)).toBe(true);
 
       // Revoke admin session using email
       await authService.revokeAdminSessions('admin_revocation@example.com');
 
       // The canonical admin ID entry must be invalidated
-      expect((authService as any).adminTokenKeyCache.has(admin.id)).toBe(false);
+      expect((tokenService as any).localAdminCache.has(admin.id)).toBe(false);
       await expect(authService.verifyToken(token)).rejects.toThrow(/revoked or expired/);
     });
 
-    it('should promote entry to most recently used on cache hit for true LRU ordering', () => {
-      // Admin cache LRU promotion
-      (authService as any).setCachedAdminEntry('adm_1', 'val1');
-      (authService as any).setCachedAdminEntry('adm_2', 'val2');
-      (authService as any).setCachedAdminEntry('adm_3', 'val3');
+    it('should promote entry to most recently used on cache hit for true LRU ordering', async () => {
+      // Admin cache LRU promotion via TokenService
+      const tokenService = authService.getTokenService();
+      tokenService.setCachedAdminEntry('adm_1', 'val1');
+      tokenService.setCachedAdminEntry('adm_2', 'val2');
+      tokenService.setCachedAdminEntry('adm_3', 'val3');
 
-      let adminKeys = Array.from((authService as any).adminTokenKeyCache.keys());
+      let adminKeys = Array.from((tokenService as any).localAdminCache.keys());
       expect(adminKeys).toEqual(['adm_1', 'adm_2', 'adm_3']);
 
-      const hit = (authService as any).getCachedAdminEntry('adm_1');
+      const hit = await tokenService.getCachedAdminEntry('adm_1');
       expect(hit?.tokenKey).toBe('val1');
 
-      adminKeys = Array.from((authService as any).adminTokenKeyCache.keys());
+      adminKeys = Array.from((tokenService as any).localAdminCache.keys());
       expect(adminKeys).toEqual(['adm_2', 'adm_3', 'adm_1']);
 
       // User snapshot cache LRU promotion

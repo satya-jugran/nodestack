@@ -1,0 +1,64 @@
+import type { RuntimeRole } from '@nodestackapp/contracts';
+import type { Container } from '../../kernel/di/Container';
+import type { IServiceModule } from '../../kernel/di/IServiceModule';
+import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
+import type { IPermissionContributor } from '../../contracts/iam';
+import type { IQueueClient } from '../../contracts/messaging';
+import type { IWorkflowLauncher } from '../../contracts/workflows';
+import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
+import type { DatabaseService } from '../../database/DatabaseService';
+import type { SchemaService } from '../../schema/SchemaService';
+import type { RecordService } from '../../records/RecordService';
+import type { RuleEngine } from '../../rules/RuleEngine';
+import type { EventBus } from '../../core/events/EventBus';
+import type { AuthService } from '../../auth/AuthService';
+import type { ApiKeyService } from '../../auth/ApiKeyService';
+import type { AuthorizationService } from '../../authz/AuthorizationService';
+import type { LogService } from '../../logger/LogService';
+import { FunctionService } from '../../functions/FunctionService';
+
+const COMPUTE_PERMISSIONS: IPermissionContributor = {
+  service: 'compute',
+  getPermissionDefinitions() {
+    return [
+      {
+        service: 'compute',
+        resourceType: 'function',
+        actions: ['invoke'],
+        description: 'Serverless function invocation',
+      },
+    ];
+  },
+};
+
+export class ComputeModule implements IServiceModule {
+  public readonly name = 'compute';
+  public readonly namespace = 'compute';
+
+  public registerTenant(tenant: Container, _role: RuntimeRole): void {
+    tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, COMPUTE_PERMISSIONS);
+
+    tenant.bindFactory(TOKENS.FunctionService, (c) => {
+      const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
+      const app = ctx.getApp();
+      return new FunctionService(
+        c.get<DatabaseService>(TOKENS.DatabaseService),
+        c.get<SchemaService>(TOKENS.SchemaService),
+        c.get<RecordService>(TOKENS.RecordService),
+        c.get<RuleEngine>(TOKENS.RuleEngine),
+        c.get<EventBus>(TOKENS.EventBus),
+        { id: app.id, name: app.name, displayName: app.displayName },
+        {
+          authService: c.get<AuthService>(TOKENS.AuthService),
+          apiKeyService: c.get<ApiKeyService>(TOKENS.ApiKeyService),
+          authorizationService: c.get<AuthorizationService>(TOKENS.AuthorizationService),
+          logService: c.get<LogService>(TOKENS.LogService),
+          isProduction: ctx.isProduction,
+          resolveQueueService: () => c.tryGet<IQueueClient>(TOKENS.QueueService),
+          resolveFlowService: () => c.tryGet<IWorkflowLauncher>(TOKENS.FlowService),
+          resolveCronService: () => c.tryGet(TOKENS.CronService),
+        }
+      );
+    });
+  }
+}

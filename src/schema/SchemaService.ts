@@ -34,9 +34,13 @@ export class SchemaService {
     private db: DatabaseService,
     private ftsService?: FtsService,
     private appName: string = 'default',
-    options?: { isProduction?: () => boolean }
+    options?: {
+      isProduction?: () => boolean;
+      policyLifecycleHooks?: CollectionPolicyLifecycleHooks;
+    }
   ) {
     this.isProduction = options?.isProduction;
+    this.policyHooks = options?.policyLifecycleHooks;
   }
 
   public setPolicyLifecycleHooks(hooks: CollectionPolicyLifecycleHooks): void {

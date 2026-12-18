@@ -218,6 +218,9 @@ export class DatabaseService {
   }
 
   public async dispose(): Promise<void> {
-    await this.close();
+    if (this.driver.isOpen()) {
+      await this.checkpoint();
+      await this.close();
+    }
   }
 }

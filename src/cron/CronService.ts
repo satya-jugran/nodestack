@@ -27,6 +27,7 @@ export interface CronServiceOptions {
   flowService?: any;
   snapshotService?: any;
   authorizationService?: AuthorizationService;
+  logService?: any;
   appName?: string;
   isProduction?: () => boolean;
 }
@@ -61,6 +62,7 @@ export class CronService {
     this.flowService = options.flowService;
     this.snapshotService = options.snapshotService;
     this.authzService = options.authorizationService;
+    this.logService = options.logService;
     this.appName = options.appName || 'default';
     this.isProduction = options.isProduction;
   }

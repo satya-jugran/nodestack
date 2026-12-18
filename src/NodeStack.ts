@@ -1,7 +1,10 @@
 import chalk from 'chalk';
 import { FastifyInstance, RouteHandlerMethod } from 'fastify';
+import type { RuntimeRole } from '@nodestackapp/contracts';
 import { Container } from './core/container/Container';
-import { TOKENS } from './core/container/Tokens';
+import { MULTI_TOKENS, TOKENS } from './core/container/Tokens';
+import type { ILifecycleParticipant, IServiceModule } from './kernel/di/IServiceModule';
+import { AppError } from './core/errors/AppError';
 import { ConfigService, NodeStackConfigOptions } from './core/config/ConfigService';
 import { DatabaseService } from './database/DatabaseService';
 import { SchemaService } from './schema/SchemaService';
@@ -9,7 +12,6 @@ import { SchemaInferenceService } from './schema/SchemaInferenceService';
 import { TypeGenerator } from './schema/TypeGenerator';
 import { OpenApiGenerator } from './schema/OpenApiGenerator';
 import { DocsService } from './admin/DocsService';
-import { RuleEngine } from './rules/RuleEngine';
 import { AuthService } from './auth/AuthService';
 import { UserService } from './auth/UserService';
 import { IdentityService } from './auth/IdentityService';
@@ -72,15 +74,48 @@ import {
   ServeEventContext,
 } from './core/events/types';
 import { IDatabaseDriver } from './database/drivers/IDatabaseDriver';
+import { ModuleRegistry } from './bootstrap/ModuleRegistry';
+import { createBuiltInModules } from './bootstrap/modules';
+import type { TenantConfigurator } from './control-plane/tenants/TenantContainerBuilder';
+import { DemoProvisioner } from './control-plane/templates/DemoProvisioner';
+import type { QuotaLimitsConfig } from './control-plane/quotas/ConfigQuotaEnforcer';
+import type { IPermissionContributor } from './contracts/iam';
+import type { PermissionCatalogRegistry } from './modules/iam/PermissionCatalogRegistry';
+
+const VALID_RUNTIME_ROLES: readonly RuntimeRole[] = [
+  'all-in-one',
+  'control-plane',
+  'api-gateway',
+  'worker',
+  'scheduler',
+];
+
+function resolveRuntimeRole(explicit?: RuntimeRole): RuntimeRole {
+  const candidate = String(explicit || process.env.NODESTACK_ROLE || 'all-in-one').trim().toLowerCase();
+  if (!VALID_RUNTIME_ROLES.includes(candidate as RuntimeRole)) {
+    throw new AppError(
+      `Invalid RuntimeRole '${candidate}'. Must be one of: ${VALID_RUNTIME_ROLES.join(', ')}`,
+      400
+    );
+  }
+  return candidate as RuntimeRole;
+}
 
 export interface NodeStackOptions extends NodeStackConfigOptions {
   customDriver?: IDatabaseDriver;
   systemDriver?: IDatabaseDriver;
   driverFactory?: DatabaseDriverFactory;
+  role?: RuntimeRole;
+  quotaLimits?: QuotaLimitsConfig;
+  modules?: readonly IServiceModule[];
+  configureHost?: (root: Container) => void;
+  configureTenant?: TenantConfigurator;
 }
 
 export class NodeStack {
+  public readonly role: RuntimeRole;
   public readonly container: Container;
+  public readonly moduleRegistry: ModuleRegistry;
   public readonly config: ConfigService;
   public readonly maintenanceGate: MaintenanceGate;
   public readonly eventBus: EventBus;
@@ -133,6 +168,8 @@ export class NodeStack {
   public readonly driverRegistry: DriverRegistry;
   public readonly databaseConfig: DatabaseConfigService;
   public readonly databaseController: DatabaseController;
+  private readonly tenantConfigurators: TenantConfigurator[] = [];
+  private initStarted = false;
   private initPromise?: Promise<void>;
 
   public static async create(options: NodeStackOptions = {}): Promise<NodeStack> {
@@ -142,128 +179,136 @@ export class NodeStack {
   }
 
   constructor(options: NodeStackOptions = {}) {
-    this.container = new Container();
+    this.role = resolveRuntimeRole(options.role);
+    this.container = new Container(undefined, 'host');
 
-    // 1. Config Service & Instance-Scoped Driver Registry
+    // 1. Config Service & Built-in + Custom Service Modules
     this.config = new ConfigService(options);
     this.container.bindInstance(TOKENS.ConfigService, this.config);
-    this.driverRegistry = new DriverRegistry({
-      dataDir: this.config.dataDir,
-      appsDir: this.config.appsDir,
-      dbPath: this.config.getAppDbPath('default'),
-    });
-    this.container.bindInstance(TOKENS.DriverRegistry, this.driverRegistry);
 
-    // 1.2 System Registry & Multi-App Orchestrator
-    this.registry = new AppRegistry(this.config, options.systemDriver);
-    this.container.bindInstance(TOKENS.AppRegistry, this.registry);
-
-    // 1.25 Control Plane Database & Config
-    this.databaseConfig = new DatabaseConfigService(
-      this.config,
-      options.systemDriver || this.registry.getDriver(),
-      this.driverRegistry
+    this.moduleRegistry = new ModuleRegistry(
+      createBuiltInModules({
+        kernel: { quotaLimits: options.quotaLimits },
+        controlPlane: { systemDriver: options.systemDriver },
+      })
     );
-    this.container.bindInstance(TOKENS.DatabaseConfigService, this.databaseConfig);
+    if (options.modules && options.modules.length > 0) {
+      this.moduleRegistry.registerMany(options.modules);
+    }
+
+    // Register all host-level kernel, control-plane, and custom module bindings
+    this.moduleRegistry.registerHost(this.container, this.role);
+
+    // Apply caller-supplied host container overrides before control-plane / default scope resolution
+    if (options.configureHost) {
+      options.configureHost(this.container);
+    }
+    if (options.configureTenant) {
+      this.tenantConfigurators.push(options.configureTenant);
+    }
+
+    // 1.1 Resolve Host Infrastructure & Control-Plane Services from root container
+    this.driverRegistry = this.container.get<DriverRegistry>(TOKENS.DriverRegistry);
+    this.registry = this.container.get<AppRegistry>(TOKENS.AppRegistry);
+    this.databaseConfig = this.container.get<DatabaseConfigService>(TOKENS.DatabaseConfigService);
+
+    const demoProvisioner = new DemoProvisioner(this.registry);
+    this.container.bindInstance(TOKENS.DemoProvisioner, demoProvisioner);
 
     this.apps = new AppManager(
       this.registry,
       this.config,
       options.customDriver,
-      options.driverFactory
+      options.driverFactory,
+      {
+        rootContainer: this.container,
+        moduleRegistry: this.moduleRegistry,
+        role: this.role,
+        tenantConfigurators: this.tenantConfigurators,
+      },
+      demoProvisioner
     );
     this.container.bindInstance(TOKENS.AppManager, this.apps);
 
-    // 1.3 Prepare Default App Scope in memory (zero DB I/O until init()/start())
+    // 1.3 Prepare Default App Scope in memory via TenantContainerBuilder (zero DB I/O until init()/start())
     this.defaultApp = this.apps.prepareDefaultScope();
 
-    // 1.5 Maintenance Gate (coordinates demo resets & system maintenance with HTTP requests)
+    // 1.5 Bind default-tenant facades onto root container for host-level controllers & plugin sandbox lookups
     this.maintenanceGate = this.defaultApp.maintenanceGate;
     this.container.bindInstance(TOKENS.MaintenanceGate, this.maintenanceGate);
 
-    // 2. Database Service
     this.db = this.defaultApp.db;
     this.container.bindInstance(TOKENS.DatabaseService, this.db);
 
-    // 3. Event Bus
     this.eventBus = this.defaultApp.eventBus;
     this.container.bindInstance(TOKENS.EventBus, this.eventBus);
 
-    // 3.5 FTS Service
     this.fts = this.defaultApp.fts;
     this.container.bindInstance(TOKENS.FtsService, this.fts);
 
-    // 4. Schema Service
     this.schema = this.defaultApp.schema;
     this.container.bindInstance(TOKENS.SchemaService, this.schema);
 
-    // 5. Type Generator
     this.typegen = this.defaultApp.typegen;
     this.container.bindInstance(TOKENS.TypeGenerator, this.typegen);
 
-    // 6. OpenAPI Generator
     this.openapi = this.defaultApp.openapi;
     this.container.bindInstance(TOKENS.OpenApiGenerator, this.openapi);
 
-    // 7. Rule Engine
     const ruleEngine = this.defaultApp.ruleEngine;
     this.container.bindInstance(TOKENS.RuleEngine, ruleEngine);
 
-    // 8. Auth, Users & Identities Services
     this.auth = this.defaultApp.auth;
     this.users = this.defaultApp.users;
     this.identities = this.defaultApp.identities;
     this.container.bindInstance(TOKENS.AuthService, this.auth);
+    this.container.bindInstance(TOKENS.UserService, this.users);
+    this.container.bindInstance(TOKENS.IdentityService, this.identities);
 
-    // 9. File Storage Service
+    this.authz = this.defaultApp.authz;
+    this.apiKeys = this.defaultApp.apiKeys;
+    this.container.bindInstance(TOKENS.AuthorizationService, this.authz);
+    this.container.bindFactory(TOKENS.PolicyEvaluator, () => this.defaultApp.policyEvaluator, false);
+    this.container.bindInstance(TOKENS.ApiKeyService, this.apiKeys);
+
     this.files = this.defaultApp.files;
     this.container.bindInstance(TOKENS.FileStorageService, this.files);
 
-    // 10. Realtime Service
     this.realtime = this.defaultApp.realtime;
     this.container.bindInstance(TOKENS.RealtimeService, this.realtime);
 
-    // 11. Log Service
     this.logs = this.defaultApp.logs;
     this.container.bindInstance(TOKENS.LogService, this.logs);
 
-    // 12. Record Service
     this.records = this.defaultApp.records;
     this.container.bindInstance(TOKENS.RecordService, this.records);
 
-    // 13. Mock Data Service
     this.mockData = this.defaultApp.mockData;
     this.container.bindInstance(TOKENS.MockDataService, this.mockData);
 
-    // 13.5 Starter Templates & Recipes Service
     this.templates = this.defaultApp.templates;
     this.container.bindInstance(TOKENS.TemplateService, this.templates);
 
-    // 13.6 Demo Service ("Reset to Demo State")
     this.snapshots = this.defaultApp.snapshots;
     this.container.bindInstance(TOKENS.SnapshotService, this.snapshots);
 
-    // 14. Analytics Service
     this.analytics = this.defaultApp.analytics;
     this.container.bindInstance(TOKENS.AnalyticsService, this.analytics);
 
-    // 15. Admin UI & Docs Services
+    // Admin UI, Docs & Schema Inference Services
     this.adminUi = new AdminUIService();
     this.container.bindInstance(TOKENS.AdminUIService, this.adminUi);
 
     this.docs = new DocsService(this.openapi, this.config, this.apps);
     this.container.bindInstance(TOKENS.DocsService, this.docs);
 
-    // 16. Schema Inference Service ("Paste JSON → Instant API")
     this.schemaInference = new SchemaInferenceService(this.db, this.schema, this.realtime);
     this.container.bindInstance(TOKENS.SchemaInferenceService, this.schemaInference);
 
-    // 17. Controllers & Middleware
+    // Controllers & Middleware
     this.chaos = new ChaosMiddleware(this.config);
     this.container.bindInstance(TOKENS.ChaosMiddleware, this.chaos);
 
-    this.authz = this.defaultApp.authz;
-    this.apiKeys = this.defaultApp.apiKeys;
     this.policyController = new PolicyController(this.authz, this.apiKeys);
     this.iamUserController = new IamUserController(this.users, this.identities, this.auth);
     this.apiKeyController = new ApiKeyController(this.apiKeys);
@@ -282,55 +327,45 @@ export class NodeStack {
     const snapshotCtrl = new SnapshotController(this.snapshots);
     this.container.bindInstance(TOKENS.SnapshotController, snapshotCtrl);
 
-    // 17.5 Audit Log Service ("Read-Only Audit Trail")
     this.auditLogs = this.defaultApp.auditLogs;
     this.container.bindInstance(TOKENS.AuditLogService, this.auditLogs);
 
     const auditLogCtrl = new AuditLogController(this.auditLogs);
     this.container.bindInstance(TOKENS.AuditLogController, auditLogCtrl);
 
-    // 17.6 Webhook Service ("Outbound Webhooks Manager")
     this.webhooks = this.defaultApp.webhooks;
     this.container.bindInstance(TOKENS.WebhookService, this.webhooks);
 
     const webhookCtrl = new WebhookController(this.webhooks);
     this.container.bindInstance(TOKENS.WebhookController, webhookCtrl);
 
-    // 17.7 Serverless Functions ("NodeStack Functions")
     this.functions = this.defaultApp.functions;
     this.container.bindInstance(TOKENS.FunctionService, this.functions);
 
-    this.functions.setAuthServices(this.auth, this.apiKeys);
     this.functionController = new FunctionController(this.functions, this.auth, this.apiKeys);
     this.container.bindInstance(TOKENS.FunctionController, this.functionController);
 
-    // 17.75 Generic Queue Processor ("NodeStack Queues")
     this.queue = this.defaultApp.queue;
     this.container.bindInstance(TOKENS.QueueService, this.queue);
 
     this.queueController = new QueueController(this.queue);
     this.container.bindInstance(TOKENS.QueueController, this.queueController);
 
-    // 17.8 Functions Flow ("Functions Flow Manager & Engine")
     this.flows = this.defaultApp.flows;
     this.container.bindInstance(TOKENS.FlowService, this.flows);
-    this.functions.setFlowService(this.flows);
 
     this.flowController = new FlowController(this.flows);
     this.container.bindInstance(TOKENS.FlowController, this.flowController);
 
-    // 17.85 Native Cron & Scheduled Triggers ("NodeStack Cron Service")
     this.cron = this.defaultApp.cron;
     this.container.bindInstance(TOKENS.CronService, this.cron);
 
     this.cronController = new CronController(this.cron);
     this.container.bindInstance(TOKENS.CronController, this.cronController);
 
-    // 17.8 Multi-App Management & Resolution
     this.appController = new AppController(this.apps);
     this.appResolution = new AppResolutionMiddleware(this.apps);
 
-    // 17.9 Database Management Controller
     this.databaseController = new DatabaseController(
       this.databaseConfig,
       this.apps,
@@ -340,7 +375,7 @@ export class NodeStack {
     );
     this.container.bindInstance(TOKENS.DatabaseController, this.databaseController);
 
-    // 18. HTTP Server
+    // HTTP Server
     this.server = new HttpServer(
       this.config,
       this.logs,
@@ -375,20 +410,83 @@ export class NodeStack {
     );
     this.container.bindInstance(TOKENS.HttpServer, this.server);
 
-    // 19. Plugin Manager
+    // Plugin Manager (blocks CORE_TOKEN_KEYS unconditionally in bindService even before lockTokens())
     this.pluginManager = new PluginManager(this, this.container);
     this.container.bindInstance(TOKENS.PluginRegistry, this.pluginManager);
+  }
 
-    // 20. Lock all Core Service TOKENS (Principle of Least Privilege / Immutability)
-    this.container.lockTokens(Object.values(TOKENS));
+  private assertConfigurable(operation: string): void {
+    if (this.initStarted) {
+      throw new AppError(
+        `Cannot call ${operation}() after NodeStack.init() has started and core tokens are sealed.`,
+        400
+      );
+    }
   }
 
   /**
-   * Explicitly initialize system registry, databases, default tenant scope, and plugins.
+   * Customize host-level DI bindings (e.g. `ILeaseManager`, `ICacheStore`, `IPubSubBus`, `IQuotaEnforcer`)
+   * prior to `init()`. Throws after `init()` has started.
+   */
+  public configureHost(configure: (root: Container) => void): this {
+    this.assertConfigurable('configureHost');
+    configure(this.container);
+    return this;
+  }
+
+  /**
+   * Customize or decorate per-tenant DI bindings (e.g. `tenant.decorate(TOKENS.PolicyEvaluator, ...)`)
+   * prior to `init()`. Applied to all prepared and future tenant runtimes.
+   */
+  public configureTenant(configure: TenantConfigurator): this {
+    this.assertConfigurable('configureTenant');
+    this.tenantConfigurators.push(configure);
+    for (const scope of this.apps.getCachedScopes()) {
+      configure(scope.container, scope.app);
+    }
+    return this;
+  }
+
+  /**
+   * Register a custom `IServiceModule` prior to `init()`.
+   * Runs `registerHost()` on the root container and `registerTenant()` on all prepared and future tenants.
+   */
+  public useModule(module: IServiceModule): this {
+    this.assertConfigurable('useModule');
+    this.moduleRegistry.register(module);
+    module.registerHost?.(this.container, this.role);
+    for (const scope of this.apps.getCachedScopes()) {
+      module.registerTenant?.(scope.container, this.role);
+      const catalog = scope.container.tryGet<PermissionCatalogRegistry>(TOKENS.PermissionCatalogRegistry);
+      if (catalog) {
+        for (const contributor of scope.container.getAll<IPermissionContributor>(MULTI_TOKENS.PermissionContributor)) {
+          catalog.register(contributor);
+        }
+      }
+    }
+    return this;
+  }
+
+  public shouldRunHttpServer(): boolean {
+    return this.role === 'all-in-one' || this.role === 'api-gateway' || this.role === 'control-plane';
+  }
+
+  public shouldRunWorkers(): boolean {
+    return this.role === 'all-in-one' || this.role === 'worker';
+  }
+
+  public shouldRunScheduler(): boolean {
+    return this.role === 'all-in-one' || this.role === 'scheduler';
+  }
+
+  /**
+   * Explicitly seals core DI tokens, initializes system registry, databases,
+   * default tenant scope, host lifecycle participants, and plugins.
    * Idempotent: safe to call multiple times or concurrently.
    */
   public async init(): Promise<void> {
     if (!this.initPromise) {
+      this.initStarted = true;
       this.initPromise = this.doInit().catch((err) => {
         this.initPromise = undefined;
         throw err;
@@ -398,19 +496,34 @@ export class NodeStack {
   }
 
   private async doInit(): Promise<void> {
-    // 0. Ensure system registry & database config tables are initialized
+    // 0. Seal all Core Service TOKENS before initializing persistence or untrusted plugins
+    const coreTokens = Object.values(TOKENS);
+    this.container.lockTokens(coreTokens);
+    for (const scope of this.apps.getCachedScopes()) {
+      scope.container.lockTokens(coreTokens);
+    }
+
+    // 0.1 Ensure system registry & database config tables are initialized
     await this.registry.init();
     await this.databaseConfig.init();
 
-    // 0.1 Restore any configured non-SQLite database drivers
+    // 0.2 Restore any configured non-SQLite database drivers
     await this.loadActiveDatabaseDriver();
 
-    // 0.2 Ensure default app scope has completed initialization (migrations, FTS, services)
+    // 0.3 Ensure default app scope has completed initialization (migrations, FTS, services)
     if (!this.defaultApp.db.isDatabaseLocked()) {
       await this.apps.init();
     }
 
-    // 0.3 Initialize plugin settings and auto-enabled plugins
+    // 0.4 Initialize host-scoped custom lifecycle participants
+    const hostParticipants = this.container.getAllOwn<ILifecycleParticipant>(MULTI_TOKENS.LifecycleParticipant);
+    for (const participant of hostParticipants) {
+      if (participant?.init) {
+        await participant.init();
+      }
+    }
+
+    // 0.5 Initialize plugin settings and auto-enabled plugins
     await this.pluginManager.init();
   }
 
@@ -584,10 +697,15 @@ export class NodeStack {
     // 1. Ensure any plugins registered via app.use() after init() have completed initialization
     await this.pluginManager.ensureInitialized();
 
-    // 1.1 Ensure built-in demo app is initialized
-    await this.apps.ensureDemoAppInitialized();
+    // 1.1 Ensure built-in demo app is initialized when serving HTTP or control-plane
+    if (this.shouldRunHttpServer()) {
+      await this.apps.ensureDemoAppInitialized();
+    }
 
-    // 1.2 Start QueueService across all registered applications (including default app)
+    // 1.2 Mark host as started and launch role-permitted background services across all registered applications
+    this.apps.setHostStarted(true);
+    const runWorkers = this.shouldRunWorkers();
+    const runScheduler = this.shouldRunScheduler();
     const allApps = await this.apps.registry.getAllApps();
     for (const app of allApps) {
       try {
@@ -596,11 +714,28 @@ export class NodeStack {
           console.warn(`[NodeStack] Skipping background queue and cron startup for locked app '${app.name}'.`);
           continue;
         }
-        await scope.queue.start();
-        await scope.cron.start();
+        if (runWorkers) {
+          await scope.queue.start();
+        }
+        if (runScheduler) {
+          await scope.cron.start();
+        }
+        await scope.startParticipants();
       } catch (err: any) {
         console.warn(`[NodeStack] Failed to start services for app '${app.name}': ${err.message}`);
       }
+    }
+
+    // 1.3 Start host-scoped lifecycle participants
+    const hostParticipants = this.container.getAllOwn<ILifecycleParticipant>(MULTI_TOKENS.LifecycleParticipant);
+    for (const participant of hostParticipants) {
+      if (participant?.start) {
+        await participant.start();
+      }
+    }
+
+    if (!this.shouldRunHttpServer()) {
+      return `role://${this.role}`;
     }
 
     const serveContext: ServeEventContext = {
@@ -621,11 +756,28 @@ export class NodeStack {
   }
 
   public async stop(): Promise<void> {
+    this.apps.setHostStarted(false);
     const errors: any[] = [];
 
     // Phase 1: Stop ingress — close HTTP server so new connections/requests are rejected
+    if (this.shouldRunHttpServer()) {
+      try {
+        await this.server.close();
+      } catch (err: any) {
+        errors.push(err);
+      }
+    }
+
+    // Phase 1.5: Stop host-scoped lifecycle participants in reverse order
     try {
-      await this.server.close();
+      const hostParticipants = this.container.getAllOwn<ILifecycleParticipant>(MULTI_TOKENS.LifecycleParticipant);
+      for (let i = hostParticipants.length - 1; i >= 0; i--) {
+        try {
+          await hostParticipants[i]?.stop?.();
+        } catch (err: any) {
+          errors.push(err);
+        }
+      }
     } catch (err: any) {
       errors.push(err);
     }
@@ -709,6 +861,7 @@ ${chalk.bold.cyan('  ╔══════════════════�
 ${chalk.bold.cyan('  ║')}  ${chalk.bold.white('NodeStack')} ${chalk.dim('— The TypeScript-Native Backend Stack')}      ${chalk.bold.cyan('║')}
 ${chalk.bold.cyan('  ╚═══════════════════════════════════════════════════════╝')}
 
+  ${chalk.green('➜')}  ${chalk.bold('Role:')}       ${chalk.cyan(this.role)}
   ${chalk.green('➜')}  ${chalk.bold('Server:')}     ${chalk.cyan(address)}
   ${chalk.green('➜')}  ${chalk.bold('Admin UI:')}   ${chalk.cyan(`${address}/_/`)}
   ${chalk.green('➜')}  ${chalk.bold('API Docs:')}   ${chalk.cyan(`${address}/_/docs`)}

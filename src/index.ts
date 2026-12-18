@@ -277,10 +277,42 @@ export { PluginManager } from './core/plugins/PluginManager';
 export * from './core/plugins/types';
 export * from './plugins';
 
+// Bootstrap Modules & Control Plane
+export { ModuleRegistry } from './bootstrap/ModuleRegistry';
+export {
+  KernelModule,
+  ControlPlaneModule,
+  DatastoreModule,
+  IamModule,
+  ObservabilityModule,
+  MessagingModule,
+  ComputeModule,
+  WorkflowsModule,
+  SchedulerModule,
+  TemplatesModule,
+  createBuiltInTenantModules,
+  createBuiltInModules,
+  KernelModuleOptions,
+  ControlPlaneModuleOptions,
+  BuiltInModulesOptions,
+} from './bootstrap/modules';
+export {
+  TenantContainerBuilder,
+  TenantConfigurator,
+  BuildTenantContainerInput,
+  BuiltTenantContainer,
+} from './control-plane/tenants/TenantContainerBuilder';
+export { TenantRuntimeContext } from './control-plane/tenants/TenantContext';
+export { ConfigQuotaEnforcer, QuotaLimitsConfig } from './control-plane/quotas/ConfigQuotaEnforcer';
+export { DemoProvisioner, DemoScopeResolver } from './control-plane/templates/DemoProvisioner';
+
+// Universal IAM Engine
+export * from './modules/iam';
+
 // Multi-Application Architecture
 export { AppManager, DatabaseDriverFactory } from './apps/AppManager';
 export { AppRegistry } from './apps/AppRegistry';
-export { AppScope } from './apps/AppScope';
+export { AppScope, TenantRuntime, AppScopeRuntimeOptions } from './apps/AppScope';
 export * from './apps/models/App';
 
 // Generic Queue Processor ("NodeStack Queues")

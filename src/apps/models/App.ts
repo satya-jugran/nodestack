@@ -1,5 +1,6 @@
 export type AppAuthMode = 'local' | 'external_oidc' | 'hybrid';
-export type AppEnvironment = 'development' | 'production';
+export type AppEnvironment = 'development' | 'staging' | 'production';
+export type TenantStatus = 'active' | 'suspended' | 'provisioning' | 'deleting';
 
 export interface ExternalOidcClaimsConfig {
   subject?: string;
@@ -149,8 +150,16 @@ export interface AppModel {
   name: string;
   /** Human-readable display label (always editable) */
   displayName: string;
+  /** Owning organization identifier (default: 'org_default') */
+  orgId: string;
+  /** Deployment region identifier (default: 'local') */
+  region: string;
+  /** Tenant operational status */
+  status: TenantStatus;
   /** Deployment environment mode controlling production safeguards (Super-Admin only) */
   environment: AppEnvironment;
+  /** Canonical 6-segment NodeStack Resource Name (NRN) */
+  nrn?: string;
   resourceId?: string;
   description: string;
   icon: string;
@@ -167,9 +176,15 @@ export interface AppModel {
   };
 }
 
+/** v3 cloud-oriented alias for AppModel */
+export type TenantModel = AppModel;
+
 export interface CreateAppDto {
   name?: string;
   displayName?: string;
+  orgId?: string;
+  region?: string;
+  status?: TenantStatus;
   environment?: AppEnvironment;
   description?: string;
   icon?: string;
@@ -180,6 +195,9 @@ export interface CreateAppDto {
 
 export interface UpdateAppDto {
   displayName?: string;
+  orgId?: string;
+  region?: string;
+  status?: TenantStatus;
   environment?: AppEnvironment;
   description?: string;
   icon?: string;

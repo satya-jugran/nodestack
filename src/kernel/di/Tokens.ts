@@ -1,3 +1,4 @@
+import type { RuntimeRole } from '@nodestackapp/contracts';
 import { createToken } from './Token';
 import type {
   ICacheStore,
@@ -25,11 +26,12 @@ export const TOKENS = {
   PipelineInterceptors: createToken<IPipelineInterceptorChain>('PipelineInterceptors'),
   QuotaEnforcer: createToken<any>('QuotaEnforcer'),
   SecretVault: createToken<any>('SecretVault'),
-  RuntimeRole: createToken<string>('RuntimeRole'),
+  RuntimeRole: createToken<RuntimeRole>('RuntimeRole'),
 
   // Control Plane
   AppRegistry: createToken<any>('AppRegistry'),
   AppManager: createToken<any>('AppManager'),
+  DemoProvisioner: createToken<any>('DemoProvisioner'),
   DriverRegistry: createToken<any>('DriverRegistry'),
   DatabaseConfigService: createToken<any>('DatabaseConfigService'),
   DatabaseController: createToken<any>('DatabaseController'),
@@ -41,6 +43,7 @@ export const TOKENS = {
   AuthMiddleware: createToken<any>('AuthMiddleware'),
 
   // Tenant Data Plane Services
+  TenantContext: createToken<any>('TenantContext'),
   MaintenanceGate: createToken<any>('MaintenanceGate'),
   DatabaseDriver: createToken<any>('DatabaseDriver'),
   DatabaseService: createToken<any>('DatabaseService'),
@@ -49,6 +52,7 @@ export const TOKENS = {
   TypeGenerator: createToken<any>('TypeGenerator'),
   OpenApiGenerator: createToken<any>('OpenApiGenerator'),
   RuleEngine: createToken<any>('RuleEngine'),
+  PermissionCatalogRegistry: createToken<any>('PermissionCatalogRegistry'),
   PolicyEvaluator: createToken<any>('PolicyEvaluator'),
   AuthorizationService: createToken<any>('AuthorizationService'),
   AuthService: createToken<any>('AuthService'),

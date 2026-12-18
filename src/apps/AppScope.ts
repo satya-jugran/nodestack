@@ -1,6 +1,6 @@
 import * as fs from 'fs';
-import * as path from 'path';
-import { AppModel } from './models/App';
+import type { RuntimeRole } from '@nodestackapp/contracts';
+import { AppModel, type TenantModel } from './models/App';
 import { ConfigService } from '../core/config/ConfigService';
 import { DatabaseService } from '../database/DatabaseService';
 import { MaintenanceGate } from '../core/maintenance/MaintenanceGate';
@@ -29,15 +29,35 @@ import { WebhookService } from '../webhooks/WebhookService';
 import { FunctionService } from '../functions/FunctionService';
 import { FlowService } from '../flows/FlowService';
 import { QueueService } from '../queue/QueueService';
-import { SqliteQueueDriver } from '../queue/drivers/SqliteQueueDriver';
 import { CronService } from '../cron/CronService';
 import { AppRegistry } from './AppRegistry';
 import { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
 import { PostgresDriver } from '../database/drivers/PostgresDriver';
 import { MssqlDriver } from '../database/drivers/MssqlDriver';
+import { Container } from '../kernel/di/Container';
+import { MULTI_TOKENS, TOKENS } from '../kernel/di/Tokens';
+import type { ILifecycleParticipant } from '../kernel/di/IServiceModule';
+import type { IPolicyEvaluator } from '../contracts/iam';
+import { ModuleRegistry } from '../bootstrap/ModuleRegistry';
+import { KernelModule } from '../bootstrap/modules/KernelModule';
+import { createBuiltInTenantModules } from '../bootstrap/modules/tenantModules';
+import {
+  TenantContainerBuilder,
+  type TenantConfigurator,
+} from '../control-plane/tenants/TenantContainerBuilder';
+import type { TenantRuntimeContext } from '../control-plane/tenants/TenantContext';
+
+export interface AppScopeRuntimeOptions {
+  readonly rootContainer?: Container;
+  readonly moduleRegistry?: ModuleRegistry;
+  readonly role?: RuntimeRole;
+  readonly tenantConfigurators?: readonly TenantConfigurator[];
+}
 
 export class AppScope {
   public app: AppModel;
+  public readonly container: Container;
+  public readonly tenantContext: TenantRuntimeContext;
   public readonly config: ConfigService;
   public readonly maintenanceGate: MaintenanceGate;
   public readonly eventBus: EventBus;
@@ -68,214 +88,88 @@ export class AppScope {
   public readonly flows: FlowService;
   public readonly cron: CronService;
   private initPromise?: Promise<void>;
+  private ownsRootContainer = false;
+  private standaloneRoot?: Container;
+
+  public get policyEvaluator(): IPolicyEvaluator {
+    return this.container.get<IPolicyEvaluator>(TOKENS.PolicyEvaluator);
+  }
 
   constructor(
-    app: AppModel,
+    app: TenantModel,
     config: ConfigService,
     db: DatabaseService,
-    registry?: AppRegistry
+    registry?: AppRegistry,
+    runtimeOptions: AppScopeRuntimeOptions = {}
   ) {
     this.app = app;
     this.config = config;
     this.db = db;
-    const lockFile = path.join(config.dataDir, `.maintenance_${app.name || 'default'}.lock`);
-    this.maintenanceGate = new MaintenanceGate({ lockFilePath: lockFile });
-    this.eventBus = new EventBus();
-    const isProduction = () => this.app.environment === 'production';
 
-    this.fts = new FtsService(this.db);
-    this.schema = new SchemaService(this.db, this.fts, app.name, { isProduction });
-    this.ruleEngine = new RuleEngine();
-    this.authz = new AuthorizationService(this.db, this.schema, this.ruleEngine, app.name);
-    this.schema.setPolicyLifecycleHooks({
-      onCollectionDeleted: (name) => this.authz.deleteResourceAccess('collection', name),
-      onCollectionRenamed: (oldName, newName) => this.authz.renameResourceAccess('collection', oldName, newName),
-      onCollectionRlsChanged: (name, rlsEnabled) => this.authz.syncCollectionRlsState(name, rlsEnabled),
+    const role: RuntimeRole = runtimeOptions.role ?? 'all-in-one';
+    let rootContainer = runtimeOptions.rootContainer;
+    let moduleRegistry = runtimeOptions.moduleRegistry;
+
+    if (!rootContainer) {
+      this.ownsRootContainer = true;
+      rootContainer = new Container(undefined, 'standalone-host');
+      rootContainer.bindInstance(TOKENS.ConfigService, config);
+      if (registry) {
+        rootContainer.bindInstance(TOKENS.AppRegistry, registry);
+      }
+      const kernelMod = new KernelModule();
+      kernelMod.registerHost(rootContainer, role);
+      this.standaloneRoot = rootContainer;
+    }
+
+    if (!moduleRegistry) {
+      moduleRegistry = new ModuleRegistry(createBuiltInTenantModules());
+    }
+
+    const built = TenantContainerBuilder.build({
+      rootContainer,
+      app,
+      config,
+      db,
+      moduleRegistry,
+      role,
+      registry,
+      tenantConfigurators: runtimeOptions.tenantConfigurators,
     });
-    const appStorageDir = config.getAppStorageDir(app.name);
-    this.files = new FileStorageService(this.config, appStorageDir);
 
-    this.users = new UserService(this.db, this.schema, this.authz, this.files);
-    this.identities = new IdentityService(this.db, this.users, this.authz);
+    this.container = built.container;
+    this.tenantContext = built.context;
 
-    this.typegen = new TypeGenerator(this.schema);
-    const openApiTitle = app.name === 'default'
-      ? `${config?.appName || 'NodeStack'} API`
-      : `${app.displayName || app.name} API`;
-    this.openapi = new OpenApiGenerator(this.schema, {
-      title: openApiTitle,
-      appName: app.name,
-      appDisplayName: app.displayName || app.name,
-    });
+    // Resolve all tenant services cleanly through the hierarchical child DI container (zero setter-injection)
+    this.maintenanceGate = this.container.get<MaintenanceGate>(TOKENS.MaintenanceGate);
+    this.eventBus = this.container.get<EventBus>(TOKENS.EventBus);
+    this.fts = this.container.get<FtsService>(TOKENS.FtsService);
+    this.schema = this.container.get<SchemaService>(TOKENS.SchemaService);
+    this.ruleEngine = this.container.get<RuleEngine>(TOKENS.RuleEngine);
+    this.authz = this.container.get<AuthorizationService>(TOKENS.AuthorizationService);
+    this.files = this.container.get<FileStorageService>(TOKENS.FileStorageService);
+    this.logs = this.container.get<LogService>(TOKENS.LogService);
+    this.realtime = this.container.get<RealtimeService>(TOKENS.RealtimeService);
+    this.users = this.container.get<UserService>(TOKENS.UserService);
+    this.identities = this.container.get<IdentityService>(TOKENS.IdentityService);
+    this.apiKeys = this.container.get<ApiKeyService>(TOKENS.ApiKeyService);
+    this.auth = this.container.get<AuthService>(TOKENS.AuthService);
+    this.typegen = this.container.get<TypeGenerator>(TOKENS.TypeGenerator);
+    this.openapi = this.container.get<OpenApiGenerator>(TOKENS.OpenApiGenerator);
+    this.records = this.container.get<RecordService>(TOKENS.RecordService);
+    this.mockData = this.container.get<MockDataService>(TOKENS.MockDataService);
+    this.snapshots = this.container.get<SnapshotService>(TOKENS.SnapshotService);
+    this.analytics = this.container.get<AnalyticsService>(TOKENS.AnalyticsService);
+    this.auditLogs = this.container.get<AuditLogService>(TOKENS.AuditLogService);
+    this.webhooks = this.container.get<WebhookService>(TOKENS.WebhookService);
+    this.functions = this.container.get<FunctionService>(TOKENS.FunctionService);
+    this.queue = this.container.get<QueueService>(TOKENS.QueueService);
+    this.flows = this.container.get<FlowService>(TOKENS.FlowService);
+    this.cron = this.container.get<CronService>(TOKENS.CronService);
+    this.templates = this.container.get<TemplateService>(TOKENS.TemplateService);
 
-    const isControlPlane = Boolean(app.isDefault || app.name === 'default');
-    this.auth = new AuthService(
-      this.db,
-      this.config,
-      this.users,
-      this.identities,
-      isControlPlane ? registry : undefined,
-      undefined,
-      this.eventBus,
-      undefined,
-      {
-        appId: app.id,
-        appName: app.name,
-        isControlPlane,
-      }
-    );
-    this.apiKeys = new ApiKeyService(this.db, this.config);
-    this.apiKeys.setAuthorizationService(this.authz);
-
-    this.realtime = new RealtimeService(this.ruleEngine, this.schema, this.authz);
-    this.users.setRealtimeService(this.realtime);
-    this.auth.setRealtimeService(this.realtime);
-    this.apiKeys.setRealtimeService(this.realtime);
-    this.realtime.setAuthValidator(async (auth) => {
-      if (!auth) return true;
-      let valid = false;
-      if (auth.isApiKey) {
-        valid = await this.apiKeys.verifyClaims(auth);
-      } else if (auth.authProvider === 'external_oidc') {
-        if (typeof auth.exp === 'number' && Math.floor(Date.now() / 1000) >= auth.exp) {
-          return false;
-        }
-        valid = this.externalAuth ? await this.externalAuth.revalidateClaims(auth) : false;
-        if (valid && auth.id) {
-          const snap = await this.users.getAuthSnapshot(auth.id);
-          if (!snap || snap.disabled) return false;
-        }
-      } else {
-        valid = await this.auth.verifyClaims(auth);
-      }
-      if (!valid) return false;
-      // Refresh local user canonical permissions on open SSE streams so revocations take effect immediately
-      let effectiveAuth = auth;
-      if (!auth.isApiKey && auth.authProvider !== 'external_oidc' && auth.principalType === 'user' && auth.id) {
-        const freshScopes = await this.authz.getUserPermissions(auth.id);
-        auth.scopes = freshScopes;
-        effectiveAuth = auth;
-      }
-      if (effectiveAuth.elevatedByPolicy) {
-        const stillAdmin = await this.authz.isAppAdmin({
-          ...effectiveAuth,
-          isAdmin: false,
-          elevatedByPolicy: false,
-        });
-        if (!stillAdmin) return false;
-      }
-      return true;
-    });
     this.externalAuth = this.createExternalAuthVerifier(app);
-    this.logs = new LogService(this.db, {
-      config: this.config,
-      appName: app.name,
-      enableAutoRetention: true,
-    });
-    this.auth.setLogService(this.logs);
-    this.auth.setAuthorizationService(this.authz);
-    this.authz.setOnChangeCallback(() => {
-      this.auth.invalidateTokenCache();
-      this.users.invalidateCache();
-      this.apiKeys.clearCache();
-    });
-
-    this.records = new RecordService(
-      this.db,
-      this.schema,
-      this.ruleEngine,
-      this.eventBus,
-      this.realtime,
-      this.files,
-      this.fts,
-      this.authz
-    );
-
-    this.mockData = new MockDataService(
-      this.db,
-      this.schema,
-      this.files,
-      this.eventBus,
-      this.realtime,
-      { isProduction }
-    );
-
-    const appDbPath = config.getAppDbPath(app.name);
-    const appSnapshotDir = config.getAppSnapshotDir(app.name);
-    this.snapshots = new SnapshotService(
-      this.config,
-      this.db,
-      this.schema,
-      this.files,
-      this.eventBus,
-      this.realtime,
-      this.maintenanceGate,
-      {
-        dbPath: appDbPath,
-        storageDir: appStorageDir,
-        snapshotsDir: appSnapshotDir,
-      }
-    );
-    this.analytics = new AnalyticsService(this.db, this.config, this.schema, this.realtime, {
-      dbPath: appDbPath,
-      logService: this.logs,
-    });
-    this.auditLogs = new AuditLogService(this.db);
-    this.webhooks = new WebhookService(this.db, this.eventBus);
-    this.webhooks.setLogService(this.logs);
-    this.functions = new FunctionService(
-      this.db,
-      this.schema,
-      this.records,
-      this.ruleEngine,
-      this.eventBus,
-      { id: app.id, name: app.name, displayName: app.displayName },
-      { authService: this.auth, apiKeyService: this.apiKeys, authorizationService: this.authz, logService: this.logs, isProduction }
-    );
-    this.queue = new QueueService(
-      new SqliteQueueDriver(this.db),
-      this.config,
-      this.functions,
-      this.db,
-      { eventBus: this.eventBus, appName: app.name }
-    );
-    this.queue.setLogService(this.logs);
-    this.queue.setAuthorizationService(this.authz);
-    this.functions.setQueueService(this.queue);
-    this.flows = new FlowService(
-      this.db,
-      this.functions,
-      this.eventBus,
-      { id: app.id, name: app.name, displayName: app.displayName },
-      { queueService: this.queue, authorizationService: this.authz, logService: this.logs, isProduction }
-    );
-    this.functions.setFlowService(this.flows);
-
-    this.cron = new CronService(this.db, {
-      config: this.config,
-      eventBus: this.eventBus,
-      functionService: this.functions,
-      flowService: this.flows,
-      snapshotService: this.snapshots,
-      authorizationService: this.authz,
-      appName: app.name,
-      isProduction,
-    });
-    this.cron.setLogService(this.logs);
-    this.cron.setAuthorizationService(this.authz);
-    this.functions.setCronService(this.cron);
-    this.flows.setCronService(this.cron);
-
-    this.templates = new TemplateService(
-      this.db,
-      this.schema,
-      this.files,
-      this.eventBus,
-      this.realtime,
-      this.functions,
-      this.flows,
-      this.authz
-    );
+    this.tenantContext.setExternalAuth(this.externalAuth);
 
     // Resync queues, cron, flow queues, policies, and IAM caches after a snapshot restore / demo reset
     this.eventBus.on('snapshot:restore', async () => {
@@ -352,8 +246,10 @@ export class AppScope {
     const nextOidcJson = JSON.stringify(updatedApp.authConfig?.oidc || null);
 
     this.app = updatedApp;
+    this.tenantContext.setApp(updatedApp);
     this.externalAuth?.dispose();
     this.externalAuth = this.createExternalAuthVerifier(updatedApp);
+    this.tenantContext.setExternalAuth(this.externalAuth);
 
     if (prevAuthMode !== nextAuthMode || prevOidcJson !== nextOidcJson) {
       this.users.invalidateCache();
@@ -396,6 +292,8 @@ export class AppScope {
     this.authz.clearCache();
     this.users.invalidateCache();
     this.identities.clearCache();
+    await this.authz.init();
+    await this.auth.init();
     await this.users.ensureSystemCollection();
     await this.functions.init();
     await this.queue.init();
@@ -404,6 +302,14 @@ export class AppScope {
     await this.logs.init(true);
     const cols = await this.schema.getAllCollections();
     await this.fts.syncAll(cols);
+
+    // Initialize tenant-scoped custom lifecycle participants contributed by modules
+    const participants = this.container.getAllOwn<ILifecycleParticipant>(MULTI_TOKENS.LifecycleParticipant);
+    for (const participant of participants) {
+      if (participant?.init) {
+        await participant.init();
+      }
+    }
   }
 
   public static create(
@@ -411,7 +317,8 @@ export class AppScope {
     config: ConfigService,
     registry?: AppRegistry,
     customDriver?: IDatabaseDriver,
-    driverFactory?: (app: AppModel, defaultDbPath: string) => IDatabaseDriver
+    driverFactory?: (app: AppModel, defaultDbPath: string) => IDatabaseDriver,
+    runtimeOptions?: AppScopeRuntimeOptions
   ): AppScope {
     const appDbPath = config.getAppDbPath(app.name);
 
@@ -450,14 +357,35 @@ export class AppScope {
       db = new DatabaseService(config, undefined, appDbPath);
     }
 
-    return new AppScope(app, config, db, registry);
+    return new AppScope(app, config, db, registry, runtimeOptions);
   }
 
   private _isClosed = false;
+  private participantsStarted = false;
   private onCloseHandlers: Array<() => void> = [];
 
   public get isClosed(): boolean {
     return this._isClosed;
+  }
+
+  /**
+   * Starts tenant-scoped `MULTI_TOKENS.LifecycleParticipant`s idempotently.
+   * Invoked by `NodeStack.start()` for startup tenants and `AppManager.create()` for runtime-created tenants.
+   */
+  public async startParticipants(): Promise<void> {
+    if (this.participantsStarted || this._isClosed) return;
+    this.participantsStarted = true;
+    try {
+      const participants = this.container.getAllOwn<ILifecycleParticipant>(MULTI_TOKENS.LifecycleParticipant);
+      for (const participant of participants) {
+        if (participant?.start) {
+          await participant.start();
+        }
+      }
+    } catch (err) {
+      this.participantsStarted = false;
+      throw err;
+    }
   }
 
   public onClose(handler: () => void): () => void {
@@ -480,6 +408,20 @@ export class AppScope {
       }
     }
     this.onCloseHandlers = [];
+
+    // 0.2 Stop tenant-scoped lifecycle participants in reverse registration order
+    try {
+      const participants = this.container.getAllOwn<ILifecycleParticipant>(MULTI_TOKENS.LifecycleParticipant);
+      for (let i = participants.length - 1; i >= 0; i--) {
+        try {
+          await participants[i]?.stop?.();
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
 
     // 0.4 Dispose CronService
     try {
@@ -509,8 +451,16 @@ export class AppScope {
     }
 
     try {
+      await this.auth.dispose();
+      await this.authz.dispose();
+    } catch {
+      // ignore
+    }
+
+    try {
       this.externalAuth?.dispose();
       this.externalAuth = undefined;
+      this.tenantContext.setExternalAuth(undefined);
       this.users.invalidateCache();
       this.identities.clearCache();
     } catch {
@@ -537,12 +487,32 @@ export class AppScope {
       // ignore
     }
 
-    // 4. Checkpoint and close database driver
+    // 3.5 Dispose child DI container (disposes custom lifecycle participants & tracked instances in LIFO order;
+    // DatabaseService.dispose() checkpoints SQLite WAL while still open and closes the driver cleanly once)
     try {
-      await this.db.checkpoint();
-      await this.db.close();
+      await this.container.dispose();
+    } catch {
+      // ignore
+    }
+
+    if (this.ownsRootContainer && this.standaloneRoot) {
+      try {
+        await this.standaloneRoot.dispose();
+      } catch {
+        // ignore
+      }
+    }
+
+    // 4. Fallback guard: if the database driver is still open, checkpoint and close it once
+    try {
+      if (this.db.getDriver().isOpen()) {
+        await this.db.checkpoint();
+        await this.db.close();
+      }
     } catch {
       // ignore
     }
   }
 }
+
+export { AppScope as TenantRuntime };

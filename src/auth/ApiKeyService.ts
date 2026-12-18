@@ -127,8 +127,14 @@ export class ApiKeyService {
 
   constructor(
     private db: DatabaseService,
-    private config: ConfigService
+    private config: ConfigService,
+    options?: {
+      authorizationService?: AuthorizationService;
+      realtimeService?: RealtimeService;
+    }
   ) {
+    this.authzService = options?.authorizationService;
+    this.realtimeService = options?.realtimeService;
     // Flush usage stats every 5 seconds to reduce write load
     this.usageFlushTimer = setInterval(() => {
       this.flushUsageStats().catch(() => {});

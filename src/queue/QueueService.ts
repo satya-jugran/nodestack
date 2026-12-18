@@ -25,6 +25,8 @@ export interface QueueServiceOptions {
   workerId?: string;
   eventBus?: EventBus;
   appName?: string;
+  logService?: any;
+  authorizationService?: IPolicyEvaluator;
 }
 
 /**
@@ -82,6 +84,8 @@ export class QueueService {
     this.cleanupIntervalMs = options.cleanupIntervalMs ?? 24 * 60 * 60 * 1000;
     this.eventBus = options.eventBus;
     this.appName = options.appName || 'default';
+    this.logService = options.logService;
+    this.authzService = options.authorizationService;
   }
 
   private attachResourceId(q: QueueConfig): QueueConfig {
