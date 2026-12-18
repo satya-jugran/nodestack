@@ -2,8 +2,8 @@ import * as crypto from 'crypto';
 import { DatabaseService } from '../database/DatabaseService';
 import { EventBus } from '../core/events/EventBus';
 import { RecordAfterEventContext } from '../core/events/types';
-import { FunctionService } from '../functions/FunctionService';
-import { QueueService } from '../queue/QueueService';
+import type { IFunctionInvoker } from '../contracts/compute';
+import type { IQueueClient } from '../contracts/messaging';
 import { QueueMessage } from '../queue/types';
 import { FlowEngine } from './FlowEngine';
 import {
@@ -32,7 +32,7 @@ export interface FlowServiceOptions {
   authorizationService?: AuthorizationService;
   recoveryStrategy?: 'abort' | 'resume';
   autoRecoverOnStartup?: boolean;
-  queueService?: QueueService;
+  queueService?: IQueueClient;
   cronService?: any;
   logService?: LogService;
   isProduction?: () => boolean;
@@ -49,7 +49,7 @@ export class FlowService {
   private ruleEngine: RuleEngine;
   private authzService?: AuthorizationService;
   private recoveryStrategy: 'abort' | 'resume';
-  private queueService?: QueueService;
+  private queueService?: IQueueClient;
   private cronService?: any;
   private logService?: LogService;
   private isProduction?: () => boolean;
@@ -69,7 +69,7 @@ export class FlowService {
 
   constructor(
     private db: DatabaseService,
-    private functionService?: FunctionService,
+    private functionService?: IFunctionInvoker,
     private eventBus?: EventBus,
     private appScope: { id: string; name: string; displayName?: string } = { id: 'default', name: 'default' },
     options: FlowServiceOptions = {}
@@ -113,12 +113,12 @@ export class FlowService {
     return `_system:flow:${flowId}`;
   }
 
-  public setQueueService(queueService: QueueService): void {
+  public setQueueService(queueService: IQueueClient): void {
     this.queueService = queueService;
     this.syncAllFlowQueues();
   }
 
-  public getQueueService(): QueueService | undefined {
+  public getQueueService(): IQueueClient | undefined {
     return this.queueService;
   }
 

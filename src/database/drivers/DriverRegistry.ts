@@ -29,32 +29,41 @@ export interface DatabaseConfig {
   };
 }
 
+export interface DriverRegistryOptions {
+  dataDir?: string;
+  appsDir?: string;
+  dbPath?: string;
+}
+
 export type DriverFactory = (config: DatabaseConfig) => IDatabaseDriver | Promise<IDatabaseDriver>;
 
+/**
+ * Instance-scoped database driver registry (zero global mutable static state).
+ * Each NodeStack host owns its own DriverRegistry instance configured with its isolated data paths.
+ */
 export class DriverRegistry {
-  private static factories = new Map<string, DriverFactory>();
-  private static defaultDataDir?: string;
-  private static defaultAppsDir?: string;
-  private static defaultDbPath?: string;
+  private readonly factories = new Map<string, DriverFactory>();
+  private readonly defaultDataDir?: string;
+  private readonly defaultAppsDir?: string;
+  private readonly defaultDbPath?: string;
 
-  public static setDefaultSqlitePaths(paths: { dataDir?: string; appsDir?: string; dbPath?: string }): void {
-    if (paths.dataDir) DriverRegistry.defaultDataDir = paths.dataDir;
-    if (paths.appsDir) DriverRegistry.defaultAppsDir = paths.appsDir;
-    if (paths.dbPath) DriverRegistry.defaultDbPath = paths.dbPath;
+  constructor(options: DriverRegistryOptions = {}) {
+    this.defaultDataDir = options.dataDir ? path.resolve(options.dataDir) : undefined;
+    this.defaultAppsDir = options.appsDir
+      ? path.resolve(options.appsDir)
+      : this.defaultDataDir
+        ? path.join(this.defaultDataDir, 'apps')
+        : undefined;
+    this.defaultDbPath = options.dbPath;
+    this.registerBuiltInProviders();
   }
 
-  public static getDefaultSqlitePaths(): { dataDir?: string; appsDir?: string; dbPath?: string } {
+  public getDefaultSqlitePaths(): DriverRegistryOptions {
     return {
-      dataDir: DriverRegistry.defaultDataDir,
-      appsDir: DriverRegistry.defaultAppsDir,
-      dbPath: DriverRegistry.defaultDbPath,
+      dataDir: this.defaultDataDir,
+      appsDir: this.defaultAppsDir,
+      dbPath: this.defaultDbPath,
     };
-  }
-
-  public static resetDefaultSqlitePaths(): void {
-    DriverRegistry.defaultDataDir = undefined;
-    DriverRegistry.defaultAppsDir = undefined;
-    DriverRegistry.defaultDbPath = undefined;
   }
 
   public static isPathContained(targetPath: string, allowedDir: string): boolean {
@@ -84,11 +93,9 @@ export class DriverRegistry {
     }
 
     const canonicalDataDir = path.resolve(
-      dataDir || DriverRegistry.defaultDataDir || process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || getGlobalDefaultDataDir()
+      dataDir || process.env.NODESTACK_DATA_DIR || getGlobalDefaultDataDir()
     );
-    const canonicalAppsDir = path.resolve(
-      appsDir || DriverRegistry.defaultAppsDir || path.join(canonicalDataDir, 'apps')
-    );
+    const canonicalAppsDir = path.resolve(appsDir || path.join(canonicalDataDir, 'apps'));
 
     const resolvedFilePath = path.isAbsolute(filePath)
       ? path.resolve(filePath)
@@ -123,8 +130,43 @@ export class DriverRegistry {
     return resolvedFilePath;
   }
 
-  static {
-    DriverRegistry.register('sqlite', (config) => {
+  public static validateConfig(config: DatabaseConfig): void {
+    if (!config || typeof config !== 'object') {
+      throw new Error('Database configuration must be a valid object');
+    }
+    const provider = (config.provider || 'sqlite').toLowerCase();
+    if (provider === 'postgres') {
+      const hasConnStr = Boolean(config.connectionString && config.connectionString.trim());
+      const hasHostAndDb = Boolean(
+        config.host && config.host.trim() && config.database && config.database.trim()
+      );
+      if (!hasConnStr && !hasHostAndDb) {
+        throw new Error(
+          "Invalid PostgreSQL configuration: either 'connectionString' or both 'host' and 'database' must be provided."
+        );
+      }
+    } else if (provider === 'mssql') {
+      const hasConnStr = Boolean(config.connectionString && config.connectionString.trim());
+      const hasHostAndDb = Boolean(
+        config.host && config.host.trim() && config.database && config.database.trim()
+      );
+      if (!hasConnStr && !hasHostAndDb) {
+        throw new Error(
+          "Invalid MSSQL configuration: either 'connectionString' or both 'host' and 'database' must be provided."
+        );
+      }
+    } else if (provider === 'sqlite') {
+      if (config.connectionString !== undefined && config.connectionString.trim() === '') {
+        throw new Error("Invalid SQLite configuration: 'connectionString' cannot be an empty string.");
+      }
+      if (config.dbPath !== undefined && config.dbPath.trim() === '') {
+        throw new Error("Invalid SQLite configuration: 'dbPath' cannot be an empty string.");
+      }
+    }
+  }
+
+  private registerBuiltInProviders(): void {
+    this.register('sqlite', (config) => {
       const isExplicitMemory = config.dbPath === ':memory:' || config.connectionString === ':memory:';
       let filePath = config.connectionString;
       let appsDir = config.appsDir;
@@ -132,18 +174,21 @@ export class DriverRegistry {
 
       if (!isExplicitMemory) {
         if (config.dataDir) {
-          if (DriverRegistry.defaultDataDir && !DriverRegistry.isPathContained(config.dataDir, DriverRegistry.defaultDataDir)) {
+          if (
+            this.defaultDataDir &&
+            !DriverRegistry.isPathContained(config.dataDir, this.defaultDataDir)
+          ) {
             throw new Error(
               `SQLite database dataDir must be confined to the configured data directory. Path '${config.dataDir}' is outside allowed directory.`
             );
           }
           dataDir = config.dataDir;
           appsDir = config.appsDir || path.join(dataDir, 'apps');
-        } else if (DriverRegistry.defaultDataDir) {
-          dataDir = DriverRegistry.defaultDataDir;
-          appsDir = appsDir || DriverRegistry.defaultAppsDir || path.join(dataDir, 'apps');
+        } else if (this.defaultDataDir) {
+          dataDir = this.defaultDataDir;
+          appsDir = appsDir || this.defaultAppsDir || path.join(dataDir, 'apps');
         } else {
-          dataDir = process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || getGlobalDefaultDataDir();
+          dataDir = process.env.NODESTACK_DATA_DIR || getGlobalDefaultDataDir();
           appsDir = appsDir || path.join(dataDir, 'apps');
         }
 
@@ -155,15 +200,14 @@ export class DriverRegistry {
             filePath = config.dbPath;
           } else if (config.appsDir) {
             filePath = path.join(canonicalAppsDir, 'default', 'data.db');
-          } else if (!config.dataDir && DriverRegistry.defaultDbPath) {
-            filePath = DriverRegistry.defaultDbPath;
+          } else if (!config.dataDir && this.defaultDbPath) {
+            filePath = this.defaultDbPath;
           } else {
             filePath = path.join(canonicalAppsDir, 'default', 'data.db');
           }
         }
 
         filePath = DriverRegistry.validateSqlitePath(filePath, canonicalDataDir, canonicalAppsDir);
-        dataDir = canonicalDataDir;
         appsDir = canonicalAppsDir;
       } else {
         filePath = filePath || config.dbPath || ':memory:';
@@ -172,7 +216,7 @@ export class DriverRegistry {
       return new NodeSqliteDriver(filePath || ':memory:', { baseDir: appsDir });
     });
 
-    DriverRegistry.register('postgres', (config) => {
+    this.register('postgres', (config) => {
       const ssl = config.ssl !== undefined ? config.ssl : config.options?.ssl;
       const ca = config.ca ?? config.options?.ca;
       if (config.connectionString) {
@@ -199,13 +243,17 @@ export class DriverRegistry {
       });
     });
 
-    DriverRegistry.register('mssql', (config) => {
-      const trustServerCert = config.options?.trustServerCertificate !== undefined
-        ? Boolean(config.options.trustServerCertificate)
-        : true;
-      const encrypt = config.options?.encrypt !== undefined
-        ? Boolean(config.options.encrypt)
-        : (typeof config.ssl === 'boolean' ? config.ssl : true);
+    this.register('mssql', (config) => {
+      const trustServerCert =
+        config.options?.trustServerCertificate !== undefined
+          ? Boolean(config.options.trustServerCertificate)
+          : true;
+      const encrypt =
+        config.options?.encrypt !== undefined
+          ? Boolean(config.options.encrypt)
+          : typeof config.ssl === 'boolean'
+            ? config.ssl
+            : true;
 
       if (config.connectionString) {
         return new MssqlDriver({
@@ -236,57 +284,37 @@ export class DriverRegistry {
     });
   }
 
-  public static register(provider: string, factory: DriverFactory): void {
-    DriverRegistry.factories.set(provider.toLowerCase(), factory);
+  public register(provider: string, factory: DriverFactory): void {
+    this.factories.set(provider.toLowerCase(), factory);
   }
 
-  public static has(provider: string): boolean {
-    return DriverRegistry.factories.has(provider.toLowerCase());
+  public has(provider: string): boolean {
+    return this.factories.has(provider.toLowerCase());
   }
 
-  public static listAvailableProviders(): string[] {
-    return Array.from(DriverRegistry.factories.keys());
+  public listAvailableProviders(): string[] {
+    return Array.from(this.factories.keys());
   }
 
-  public static validateConfig(config: DatabaseConfig): void {
-    if (!config || typeof config !== 'object') {
-      throw new Error('Database configuration must be a valid object');
-    }
-    const provider = (config.provider || 'sqlite').toLowerCase();
-    if (provider === 'postgres') {
-      const hasConnStr = Boolean(config.connectionString && config.connectionString.trim());
-      const hasHostAndDb = Boolean(config.host && config.host.trim() && config.database && config.database.trim());
-      if (!hasConnStr && !hasHostAndDb) {
-        throw new Error(
-          "Invalid PostgreSQL configuration: either 'connectionString' or both 'host' and 'database' must be provided."
-        );
-      }
-    } else if (provider === 'mssql') {
-      const hasConnStr = Boolean(config.connectionString && config.connectionString.trim());
-      const hasHostAndDb = Boolean(config.host && config.host.trim() && config.database && config.database.trim());
-      if (!hasConnStr && !hasHostAndDb) {
-        throw new Error(
-          "Invalid MSSQL configuration: either 'connectionString' or both 'host' and 'database' must be provided."
-        );
-      }
-    } else if (provider === 'sqlite') {
-      if (config.connectionString !== undefined && config.connectionString.trim() === '') {
-        throw new Error("Invalid SQLite configuration: 'connectionString' cannot be an empty string.");
-      }
-      if (config.dbPath !== undefined && config.dbPath.trim() === '') {
-        throw new Error("Invalid SQLite configuration: 'dbPath' cannot be an empty string.");
-      }
-    }
+  public validateSqlitePath(filePath: string, dataDir?: string, appsDir?: string): string {
+    return DriverRegistry.validateSqlitePath(
+      filePath,
+      dataDir || this.defaultDataDir,
+      appsDir || this.defaultAppsDir
+    );
   }
 
-  public static async createDriver(config: DatabaseConfig): Promise<IDatabaseDriver> {
+  public async createDriver(config: DatabaseConfig): Promise<IDatabaseDriver> {
     DriverRegistry.validateConfig(config);
     const provider = (config.provider || 'sqlite').toLowerCase();
     if (provider === 'sqlite') {
       const isExplicitMemory = config.dbPath === ':memory:' || config.connectionString === ':memory:';
       if (!isExplicitMemory) {
         if (config.dataDir) {
-          if (DriverRegistry.defaultDataDir && !DriverRegistry.isPathContained(config.dataDir, DriverRegistry.defaultDataDir)) {
+          if (
+            this.defaultDataDir &&
+            !DriverRegistry.isPathContained(config.dataDir, this.defaultDataDir)
+          ) {
             throw new Error(
               `SQLite database dataDir must be confined to the configured data directory. Path '${config.dataDir}' is outside allowed directory.`
             );
@@ -294,10 +322,17 @@ export class DriverRegistry {
           config.appsDir = config.appsDir || path.join(config.dataDir, 'apps');
           config.dbPath = config.dbPath || path.join(config.appsDir, 'default', 'data.db');
         } else {
-          const defaultDataDir = DriverRegistry.defaultDataDir || process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR || getGlobalDefaultDataDir();
+          const defaultDataDir =
+            this.defaultDataDir || process.env.NODESTACK_DATA_DIR || getGlobalDefaultDataDir();
           config.dataDir = defaultDataDir;
-          config.appsDir = config.appsDir || DriverRegistry.defaultAppsDir || (config.dataDir ? path.join(config.dataDir, 'apps') : undefined);
-          config.dbPath = config.dbPath || (config.appsDir ? path.join(config.appsDir, 'default', 'data.db') : undefined) || DriverRegistry.defaultDbPath;
+          config.appsDir =
+            config.appsDir ||
+            this.defaultAppsDir ||
+            (config.dataDir ? path.join(config.dataDir, 'apps') : undefined);
+          config.dbPath =
+            config.dbPath ||
+            (config.appsDir ? path.join(config.appsDir, 'default', 'data.db') : undefined) ||
+            this.defaultDbPath;
         }
 
         const canonicalDataDir = path.resolve(config.dataDir);
@@ -306,8 +341,13 @@ export class DriverRegistry {
         config.dataDir = canonicalDataDir;
         config.appsDir = canonicalAppsDir;
 
-        const rawPath = config.connectionString || config.dbPath || path.join(canonicalAppsDir, 'default', 'data.db');
-        const validatedPath = DriverRegistry.validateSqlitePath(rawPath, canonicalDataDir, canonicalAppsDir);
+        const rawPath =
+          config.connectionString || config.dbPath || path.join(canonicalAppsDir, 'default', 'data.db');
+        const validatedPath = DriverRegistry.validateSqlitePath(
+          rawPath,
+          canonicalDataDir,
+          canonicalAppsDir
+        );
         if (config.connectionString) {
           config.connectionString = validatedPath;
         }
@@ -315,9 +355,11 @@ export class DriverRegistry {
       }
     }
 
-    const factory = DriverRegistry.factories.get(provider);
+    const factory = this.factories.get(provider);
     if (!factory) {
-      throw new Error(`Unsupported database provider '${config.provider}'. Available: ${DriverRegistry.listAvailableProviders().join(', ')}`);
+      throw new Error(
+        `Unsupported database provider '${config.provider}'. Available: ${this.listAvailableProviders().join(', ')}`
+      );
     }
     return await factory(config);
   }

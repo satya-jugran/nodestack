@@ -19,8 +19,7 @@
   },
   "bin": {
     "nodestack": "bin/nodestack.js",
-    "server": "bin/nodestack.js",
-    "nodebase": "bin/nodebase.js"
+    "server": "bin/nodestack.js"
   },
   "type": "commonjs",
   "files": [
@@ -36,8 +35,9 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "npm run build:server && npm run build:client && npm run build:plugins && npm run docs:build",
-    "build:server": "tsc && node -e \"const fs = require('fs'); fs.mkdirSync('dist/admin/ui', { recursive: true }); fs.cpSync('src/admin/ui', 'dist/admin/ui', { recursive: true }); const { AdminUIBundler } = require('./dist/admin/AdminUIBundler'); fs.writeFileSync('dist/admin/ui/index.html', AdminUIBundler.bundle('dist/admin/ui'));\"",
+    "build": "npm run build:contracts && npm run build:server && npm run build:client && npm run build:plugins && npm run docs:build",
+    "build:contracts": "npm --workspace=packages/contracts run build",
+    "build:server": "npm run build:contracts && tsc && node -e \"const fs = require('fs'); fs.mkdirSync('dist/admin/ui', { recursive: true }); fs.cpSync('src/admin/ui', 'dist/admin/ui', { recursive: true }); const { AdminUIBundler } = require('./dist/admin/AdminUIBundler'); fs.writeFileSync('dist/admin/ui/index.html', AdminUIBundler.bundle('dist/admin/ui'));\"",
     "build:client": "npm --workspace=packages/client run build",
     "build:plugins": "node scripts/build-plugins.js",
     "build:sea": "node scripts/build-sea.js",
@@ -70,6 +70,7 @@
   "license": "MIT",
   "funding": "https://ko-fi.com/satyajugran",
   "dependencies": {
+    "@nodestackapp/contracts": "file:packages/contracts",
     "@fastify/cors": "^10.0.2",
     "@fastify/multipart": "^9.0.3",
     "@fastify/rate-limit": "^10.3.0",

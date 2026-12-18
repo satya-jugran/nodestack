@@ -154,7 +154,7 @@ export function registerDbCommand(program: Command): void {
             }
 
             console.log(chalk.yellow(`\nMigrating schema and data for application '${targetAppSlug}'...\n`));
-            const targetDriver = await DriverRegistry.createDriver(targetConfig);
+            const targetDriver = await app.driverRegistry.createDriver(targetConfig);
             const targetAppDriver = await targetDriver.withSchema(targetAppSlug);
 
             let lastNonTtyPercent = -1;
@@ -190,7 +190,7 @@ export function registerDbCommand(program: Command): void {
           }
 
           await app.databaseConfig.saveConfig(targetConfig, true, targetAppSlug);
-          const newDriver = await DriverRegistry.createDriver(targetConfig);
+          const newDriver = await app.driverRegistry.createDriver(targetConfig);
           await app.apps.switchAppDriver(targetAppSlug, newDriver);
 
           try {

@@ -32,7 +32,7 @@ export function resolveCliContext(cmd: Command): ResolvedCliContext {
   loadEnvFile();
 
   const explicitDir = globals.dir;
-  const envDir = process.env.NODESTACK_DATA_DIR || process.env.NODEBASE_DATA_DIR;
+  const envDir = process.env.NODESTACK_DATA_DIR;
   const explicitConfig = globals.config;
 
   let projectConfig: LoadedProjectConfig | null = null;

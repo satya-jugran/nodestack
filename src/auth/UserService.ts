@@ -1,18 +1,22 @@
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { DatabaseService } from '../database/DatabaseService';
-import { SchemaService } from '../schema/SchemaService';
+import type { ISchemaCatalog } from '../contracts/datastore';
 import { CollectionModel } from '../schema/models/Collection';
 import { FileStorageService } from '../files/FileStorageService';
-import { RealtimeService, RealtimeIdentityFilter } from '../realtime/RealtimeService';
-import type { AuthorizationService } from '../authz/AuthorizationService';
+import type { IRealtimePublisher, RealtimeIdentityFilter } from '../contracts/messaging';
+import type { ExpandedUserDto, IPolicyEvaluator } from '../contracts/iam';
+import {
+  SYSTEM_USERS_COLLECTION,
+  SYSTEM_USERS_COLLECTION_ID,
+} from '../contracts/iam';
 import type { LocalRoleModel } from '../authz/types';
 import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
 import { validatePasswordStrength } from './passwordPolicy';
 
-export const SYSTEM_USERS_COLLECTION = '_users';
-export const SYSTEM_USERS_COLLECTION_ID = 'c_users_system';
+export { SYSTEM_USERS_COLLECTION, SYSTEM_USERS_COLLECTION_ID };
+export type { ExpandedUserDto };
 
 export type UserAuthSource = 'local' | 'oauth2' | 'external_oidc';
 
@@ -43,19 +47,6 @@ export interface UserIdentitySummary {
   lastSeenAt: string | null;
   created: string;
   updated: string;
-}
-
-/**
- * Safe public/profile projection returned when expanding a `relation -> _users` field.
- * `email` is included ONLY when the caller is an Admin or the user themselves.
- */
-export interface ExpandedUserDto {
-  id: string;
-  displayName: string | null;
-  avatar: string | null;
-  verified: boolean;
-  created: string;
-  email?: string | null;
 }
 
 /**
@@ -214,17 +205,17 @@ export class UserService {
 
   constructor(
     private readonly db: DatabaseService,
-    private readonly schema: SchemaService,
-    private authz?: AuthorizationService,
+    private readonly schema: ISchemaCatalog,
+    private authz?: IPolicyEvaluator,
     private files?: FileStorageService,
-    private realtime?: RealtimeService
+    private realtime?: IRealtimePublisher
   ) {}
 
-  public setAuthorizationService(authz: AuthorizationService): void {
+  public setAuthorizationService(authz: IPolicyEvaluator): void {
     this.authz = authz;
   }
 
-  public setRealtimeService(realtime: RealtimeService): void {
+  public setRealtimeService(realtime: IRealtimePublisher): void {
     this.realtime = realtime;
   }
 

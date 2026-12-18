@@ -2,13 +2,20 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { ConflictError, ServiceUnavailableError } from '../errors/AppError';
+import type { ILeaseManager, LeaseHandle } from '../../contracts/distributed';
 
 export interface MaintenanceGateOptions {
   /** Maximum time (ms) to wait for in-flight requests to drain before aborting exclusive work with 503. Default: 5000ms */
   drainTimeoutMs?: number;
   /** Maximum time (ms) a request can wait in queue before timing out with 503. Default: 10000ms */
   requestQueueTimeoutMs?: number;
-  /** Optional file lock path for multi-process / restart-safe cross-instance coordination */
+  /** Optional distributed lease manager for multi-node exclusive coordination */
+  leaseManager?: ILeaseManager;
+  /** Distributed lease key when using leaseManager */
+  leaseKey?: string;
+  /** Distributed lease TTL in ms (default: 60000) */
+  leaseTtlMs?: number;
+  /** Optional file lock path for local cross-process coordination */
   lockFilePath?: string;
 }
 
@@ -35,6 +42,7 @@ export class MaintenanceGate {
   private drainResolvers: Array<() => void> = [];
   private lockFilePath?: string;
   private currentLockToken?: string;
+  private activeLease: LeaseHandle | null = null;
 
   constructor(private options: MaintenanceGateOptions = {}) {
     this.lockFilePath = options.lockFilePath;
@@ -339,10 +347,29 @@ export class MaintenanceGate {
       throw new ConflictError('A demo reset or maintenance operation is already in progress.');
     }
 
+    let acquiredLease: LeaseHandle | null = null;
+    if (this.options.leaseManager) {
+      const leaseKey = this.options.leaseKey || 'maintenance:exclusive';
+      const leaseTtlMs = this.options.leaseTtlMs ?? 60000;
+      acquiredLease = await this.options.leaseManager.acquire(leaseKey, leaseTtlMs);
+      if (!acquiredLease) {
+        throw new ConflictError('A demo reset or maintenance operation is already in progress.');
+      }
+      this.activeLease = acquiredLease;
+    }
+
     let acquiredFileLock = false;
     if (this.lockFilePath) {
-      this.acquireFileLock();
-      acquiredFileLock = true;
+      try {
+        this.acquireFileLock();
+        acquiredFileLock = true;
+      } catch (err) {
+        if (acquiredLease && this.options.leaseManager) {
+          this.activeLease = null;
+          await this.options.leaseManager.release(acquiredLease).catch(() => {});
+        }
+        throw err;
+      }
     }
 
     this.isExecutingExclusive = true;
@@ -355,12 +382,18 @@ export class MaintenanceGate {
       // 2. Perform exclusive action safely (zero active requests)
       return await action();
     } finally {
-      // 3. Guaranteed unlock, lockfile release, and queue flush
-      this.isGated = false;
-      this.isExecutingExclusive = false;
+      // 3. Release locks/leases BEFORE clearing exclusive/gated flags and flushing queued requests
       if (acquiredFileLock && this.lockFilePath) {
         this.releaseFileLock();
       }
+      if (acquiredLease && this.options.leaseManager) {
+        if (this.activeLease?.token === acquiredLease.token) {
+          this.activeLease = null;
+        }
+        await this.options.leaseManager.release(acquiredLease).catch(() => {});
+      }
+      this.isGated = false;
+      this.isExecutingExclusive = false;
       this.flushWaitingQueue();
     }
   }
@@ -421,6 +454,11 @@ export class MaintenanceGate {
     this.isGated = false;
     this.isExecutingExclusive = false;
     this.releaseFileLock();
+    if (this.activeLease && this.options.leaseManager) {
+      const leaseToRelease = this.activeLease;
+      this.activeLease = null;
+      void Promise.resolve(this.options.leaseManager.release(leaseToRelease)).catch(() => {});
+    }
     this.activeRequests.clear();
     this.flushWaitingQueue();
     this.notifyDrain();

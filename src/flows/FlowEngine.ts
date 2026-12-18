@@ -24,7 +24,7 @@ import {
   FailStateHandler,
 } from './runtime/StateHandlers';
 import { FlowPathMapper } from './utils/FlowPathMapper';
-import { FunctionService } from '../functions/FunctionService';
+import type { IFunctionInvoker } from '../contracts/compute';
 import { AppError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
 
@@ -64,7 +64,7 @@ export class FlowEngine {
     input: any,
     options: {
       actor?: any;
-      functionService?: FunctionService;
+      functionService?: IFunctionInvoker;
       executionId?: string;
       flowId?: string;
       executionOptions?: FlowExecutionOptions;

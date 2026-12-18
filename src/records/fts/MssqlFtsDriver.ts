@@ -8,7 +8,7 @@ import {
   FTS_SNIPPET_FIELD_PREFIX,
   getFtsFields,
   getFtsTableName,
-} from '../FtsService';
+} from './FtsHelpers';
 
 export class MssqlFtsDriver implements IFtsDriver {
   constructor(private db: DatabaseService) {}

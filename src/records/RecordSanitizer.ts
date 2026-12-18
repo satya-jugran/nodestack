@@ -1,5 +1,9 @@
 import { CollectionModel } from '../schema/models/Collection';
-import { SYSTEM_USERS_COLLECTION, UserService, ExpandedUserDto } from '../auth/UserService';
+import {
+  SYSTEM_USERS_COLLECTION,
+  ExpandedUserDto,
+  projectExpandedUser,
+} from '../contracts/iam';
 
 const SENSITIVE_AUTH_FIELDS = new Set([
   'passwordHash',
@@ -29,7 +33,7 @@ const SENSITIVE_AUTH_FIELDS = new Set([
 
 export class RecordSanitizer {
   public static projectExpandedUser(raw: Record<string, any>, auth?: any): ExpandedUserDto {
-    return UserService.toExpandedUser(raw as any, auth);
+    return projectExpandedUser(raw, auth);
   }
 
   public static sanitize(

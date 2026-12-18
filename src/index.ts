@@ -1,13 +1,28 @@
 // Main application
-export { NodeStack, NodeStackOptions, NodeBase, NodeBaseOptions } from './NodeStack';
+export { NodeStack, NodeStackOptions } from './NodeStack';
 
-// IoC & Core
-export { Container } from './core/container/Container';
-export { TOKENS, ServiceIdentifier } from './core/container/Tokens';
+// Shared v3 Cloud Contracts (@nodestackapp/contracts)
+export * from '@nodestackapp/contracts';
+
+// IoC & Kernel
+export { Container, Factory, Decorator } from './kernel/di/Container';
+export { Token, ServiceIdentifier, createToken } from './kernel/di/Token';
+export { TOKENS, MULTI_TOKENS } from './kernel/di/Tokens';
+export { IServiceModule, ILifecycleParticipant } from './kernel/di/IServiceModule';
+export { ExecutionContext, ExecutionContextData } from './kernel/context/ExecutionContext';
+export { InMemoryLeaseManager } from './kernel/distributed/InMemoryLeaseManager';
+export { InMemoryCacheStore } from './kernel/distributed/InMemoryCacheStore';
+export { InMemoryPubSubBus } from './kernel/distributed/InMemoryPubSubBus';
+export { InMemoryIdempotencyStore } from './kernel/distributed/InMemoryIdempotencyStore';
+export { InMemoryEventBridge } from './kernel/events/InMemoryEventBridge';
+export { PipelineInterceptorChain } from './kernel/events/PipelineInterceptorChain';
+export { AesGcmCryptoService, ICryptoService, ISecretVault } from './kernel/crypto/AesGcmCryptoService';
+export { IConfigSource, EnvConfigSource, ProjectFileConfigSource } from './kernel/config/ConfigSources';
+export * from './contracts';
+
 export {
   ConfigService,
   NodeStackConfigOptions,
-  NodeBaseConfigOptions,
   CorsConfigOptions,
   CorsOrigin,
 } from './core/config/ConfigService';

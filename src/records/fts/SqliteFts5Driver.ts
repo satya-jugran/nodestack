@@ -9,7 +9,7 @@ import {
   getFtsFields,
   getFtsTableName,
   sanitizeFtsQuery,
-} from '../FtsService';
+} from './FtsHelpers';
 
 export class SqliteFts5Driver implements IFtsDriver {
   constructor(private db: DatabaseService) {}

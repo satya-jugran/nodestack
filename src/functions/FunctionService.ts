@@ -24,29 +24,27 @@ import {
 import { AppError, NotFoundError, ForbiddenError, UnauthorizedError, ValidationError, ConflictError } from '../core/errors/AppError';
 import { FlowValidator } from '../flows/FlowValidator';
 import { CronParser } from '../cron/CronParser';
-import type { FlowService } from '../flows/FlowService';
-import type { QueueService } from '../queue/QueueService';
-import type { AuthService, AuthClaims } from '../auth/AuthService';
+import type { IWorkflowLauncher } from '../contracts/workflows';
+import type { IQueueClient } from '../contracts/messaging';
+import { FunctionConcurrencyLimitError } from '../contracts/compute';
+import type { AuthService } from '../auth/AuthService';
+import type { AuthClaims } from '../contracts/iam';
 import type { ApiKeyService } from '../auth/ApiKeyService';
 import type { LogService } from '../logger/LogService';
-import type { AuthorizationService } from '../authz/AuthorizationService';
+import type { IPolicyEvaluator } from '../contracts/iam';
 import { getLogContext } from '../logger/LogContext';
 
-export class FunctionConcurrencyLimitError extends AppError {
-  constructor(message = 'Serverless function concurrency limit reached. Please retry shortly.') {
-    super(message, 429);
-  }
-}
+export { FunctionConcurrencyLimitError };
 
 export interface FunctionServiceOptions {
   runner?: SandboxedRunner;
   maxConcurrent?: number;
   maxRecursionDepth?: number;
-  flowService?: FlowService;
-  queueService?: QueueService;
+  flowService?: IWorkflowLauncher;
+  queueService?: IQueueClient;
   authService?: AuthService;
   apiKeyService?: ApiKeyService;
-  authorizationService?: AuthorizationService;
+  authorizationService?: IPolicyEvaluator;
   cronService?: any;
   logService?: LogService;
   isProduction?: () => boolean;
@@ -58,11 +56,11 @@ export class FunctionService {
   private maxRecursionDepth: number;
   private activeExecutions = 0;
   private executionStorage = new AsyncLocalStorage<{ depth: number; activeFns: Set<string> }>();
-  private flowService?: FlowService;
-  private queueService?: QueueService;
+  private flowService?: IWorkflowLauncher;
+  private queueService?: IQueueClient;
   private authService?: AuthService;
   private apiKeyService?: ApiKeyService;
-  private authzService?: AuthorizationService;
+  private authzService?: IPolicyEvaluator;
   private cronService?: any;
   private logService?: LogService;
   private isProduction?: () => boolean;
@@ -90,7 +88,7 @@ export class FunctionService {
     this.initTables();
   }
 
-  public setAuthorizationService(authzService: AuthorizationService): void {
+  public setAuthorizationService(authzService: IPolicyEvaluator): void {
     this.authzService = authzService;
   }
 
@@ -461,19 +459,19 @@ export class FunctionService {
     } catch {}
   }
 
-  public setFlowService(flowService: FlowService): void {
+  public setFlowService(flowService: IWorkflowLauncher): void {
     this.flowService = flowService;
   }
 
-  public getFlowService(): FlowService | undefined {
+  public getFlowService(): IWorkflowLauncher | undefined {
     return this.flowService;
   }
 
-  public setQueueService(queueService: QueueService): void {
+  public setQueueService(queueService: IQueueClient): void {
     this.queueService = queueService;
   }
 
-  public getQueueService(): QueueService | undefined {
+  public getQueueService(): IQueueClient | undefined {
     return this.queueService;
   }
 

@@ -1,7 +1,8 @@
 import { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 import findMyWay from 'find-my-way';
 import { Container } from '../container/Container';
-import { TOKENS, ServiceIdentifier } from '../container/Tokens';
+import { TOKENS, MULTI_TOKENS, ServiceIdentifier } from '../container/Tokens';
+import { describeIdentifier, normalizeIdentifierKey } from '../../kernel/di/Token';
 import { AppError, NotFoundError } from '../errors/AppError';
 import {
   INodeStackPlugin,
@@ -19,7 +20,7 @@ import {
   PluginConfigSource,
   AdminNavItem,
 } from './types';
-import type { NodeStack } from '../../NodeStack';
+import type { IPluginHost } from '../../contracts/plugins';
 import { DatabaseService } from '../../database/DatabaseService';
 import { AppScope } from '../../apps/AppScope';
 import { stripePlugin } from '../../plugins/stripe';
@@ -119,7 +120,10 @@ export const OFFICIAL_PLUGINS: OfficialPluginDef[] = [
   },
 ];
 
-const CORE_TOKENS_SET = new Set<any>(Object.values(TOKENS));
+const CORE_TOKEN_KEYS = new Set<symbol | string | Function>([
+  ...Object.values(TOKENS).map(normalizeIdentifierKey),
+  ...Object.values(MULTI_TOKENS).map(normalizeIdentifierKey),
+]);
 
 export const ALLOWED_CORE_SERVICE_TOKENS = new Set<ServiceIdentifier>([
   TOKENS.DatabaseService,
@@ -127,6 +131,15 @@ export const ALLOWED_CORE_SERVICE_TOKENS = new Set<ServiceIdentifier>([
   TOKENS.RecordService,
   TOKENS.ConfigService,
 ]);
+
+const ALLOWED_CORE_TOKEN_KEYS = new Set<symbol | string | Function>(
+  Array.from(ALLOWED_CORE_SERVICE_TOKENS).map(normalizeIdentifierKey)
+);
+
+const DB_TOKEN_KEY = normalizeIdentifierKey(TOKENS.DatabaseService);
+const SCHEMA_TOKEN_KEY = normalizeIdentifierKey(TOKENS.SchemaService);
+const RECORD_TOKEN_KEY = normalizeIdentifierKey(TOKENS.RecordService);
+const CONFIG_TOKEN_KEY = normalizeIdentifierKey(TOKENS.ConfigService);
 
 export class PluginManager {
   private plugins = new Map<string, RegisteredPluginRecord>();
@@ -160,7 +173,7 @@ export class PluginManager {
   }
 
   constructor(
-    private readonly app: NodeStack,
+    private readonly app: IPluginHost,
     private readonly container: Container
   ) {
     this.initSettingsTable();
@@ -277,22 +290,24 @@ export class PluginManager {
 
     // 3. DI helpers: getService (restricted to safe capabilities and custom tokens) and bindService (custom tokens only, core tokens locked)
     const getService = <T>(token: ServiceIdentifier<T>): T => {
-      if (CORE_TOKENS_SET.has(token)) {
-        if (!ALLOWED_CORE_SERVICE_TOKENS.has(token)) {
-          const tokenName = typeof token === 'symbol' ? (token.description || token.toString()) : String(token);
+      const normalizedKey = normalizeIdentifierKey(token);
+      if (CORE_TOKEN_KEYS.has(normalizedKey)) {
+        if (!ALLOWED_CORE_TOKEN_KEYS.has(normalizedKey)) {
+          const tokenName = describeIdentifier(token);
           throw new Error(`[PluginManager] Access to restricted service token is not permitted: ${tokenName}`);
         }
-        if (token === TOKENS.DatabaseService) return targetDb as unknown as T;
-        if (token === TOKENS.SchemaService) return targetSchema as unknown as T;
-        if (token === TOKENS.RecordService) return targetRecords as unknown as T;
-        if (token === TOKENS.ConfigService) return targetConfig as unknown as T;
+        if (normalizedKey === DB_TOKEN_KEY) return targetDb as unknown as T;
+        if (normalizedKey === SCHEMA_TOKEN_KEY) return targetSchema as unknown as T;
+        if (normalizedKey === RECORD_TOKEN_KEY) return targetRecords as unknown as T;
+        if (normalizedKey === CONFIG_TOKEN_KEY) return targetConfig as unknown as T;
       }
       return this.container.get<T>(token);
     };
 
     const bindService = <T>(token: ServiceIdentifier<T>, instance: T): void => {
-      if (this.container.isLocked(token)) {
-        const tokenName = typeof token === 'symbol' ? (token.description || token.toString()) : String(token);
+      const normalizedKey = normalizeIdentifierKey(token);
+      if (this.container.isLocked(token) || CORE_TOKEN_KEYS.has(normalizedKey)) {
+        const tokenName = describeIdentifier(token);
         throw new Error(`[PluginManager] Cannot override core service token: ${tokenName}`);
       }
       this.container.bindInstance<T>(token, instance);

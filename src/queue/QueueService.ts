@@ -12,12 +12,12 @@ import {
   ReclaimOrphanedOptions,
 } from './types';
 import { ConfigService } from '../core/config/ConfigService';
-import { FunctionService, FunctionConcurrencyLimitError } from '../functions/FunctionService';
+import { FunctionConcurrencyLimitError, type IFunctionInvoker } from '../contracts/compute';
 import { DatabaseService } from '../database/DatabaseService';
 import { AppError } from '../core/errors/AppError';
 import { formatResourceId, validateResourceKey } from '../core/resourceId';
 import { EventBus } from '../core/events/EventBus';
-import type { AuthorizationService } from '../authz/AuthorizationService';
+import type { IPolicyEvaluator } from '../contracts/iam';
 
 export interface QueueServiceOptions {
   reclaimIntervalMs?: number;
@@ -46,9 +46,9 @@ export class QueueService {
 
   private workerId: string;
   private isDisposed = false;
-  private authzService?: AuthorizationService;
+  private authzService?: IPolicyEvaluator;
 
-  public setAuthorizationService(authzService: AuthorizationService): void {
+  public setAuthorizationService(authzService: IPolicyEvaluator): void {
     this.authzService = authzService;
   }
   private isClosing = false;
@@ -73,7 +73,7 @@ export class QueueService {
   constructor(
     private driver: IQueueDriver,
     private config?: ConfigService,
-    private functionService?: FunctionService,
+    private functionService?: IFunctionInvoker,
     private db?: DatabaseService,
     options: QueueServiceOptions = {}
   ) {
@@ -117,7 +117,7 @@ export class QueueService {
     return this.driver;
   }
 
-  public setFunctionService(functionService: FunctionService): void {
+  public setFunctionService(functionService: IFunctionInvoker): void {
     this.functionService = functionService;
   }
 

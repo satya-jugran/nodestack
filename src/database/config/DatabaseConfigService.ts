@@ -35,23 +35,31 @@ export interface DatabaseStatus {
 export class DatabaseConfigService {
   private encryptionKey: Buffer;
   private systemDriver: IDatabaseDriver;
+  private driverRegistry: DriverRegistry;
 
   constructor(
     private config: ConfigService,
-    systemDriver?: IDatabaseDriver
+    systemDriver?: IDatabaseDriver,
+    driverRegistry?: DriverRegistry
   ) {
     this.systemDriver = systemDriver || new NodeSqliteDriver(config.systemDbPath);
-    DriverRegistry.setDefaultSqlitePaths({
-      dataDir: this.config.dataDir,
-      appsDir: this.config.appsDir,
-      dbPath: this.config.getAppDbPath('default'),
-    });
+    this.driverRegistry =
+      driverRegistry ||
+      new DriverRegistry({
+        dataDir: this.config.dataDir,
+        appsDir: this.config.appsDir,
+        dbPath: this.config.getAppDbPath('default'),
+      });
     // Derive a stable 32-byte key from jwtSecret / instance secret
     this.encryptionKey = crypto.scryptSync(
       this.config.jwtSecret || 'nodestack-fallback-secret-seed',
       'nodestack-db-config-salt',
       32
     );
+  }
+
+  public getDriverRegistry(): DriverRegistry {
+    return this.driverRegistry;
   }
 
   public async init(): Promise<void> {
@@ -262,7 +270,7 @@ export class DatabaseConfigService {
         }
       }
 
-      tempDriver = await DriverRegistry.createDriver(primaryOnlyConfig);
+      tempDriver = await this.driverRegistry.createDriver(primaryOnlyConfig);
       const pingOk = await tempDriver.ping();
       if (!pingOk) {
         throw new Error('Database ping failed');
@@ -296,7 +304,7 @@ export class DatabaseConfigService {
                 ca: targetConfig.ca,
                 options: targetConfig.options,
               };
-              rDriver = await DriverRegistry.createDriver(rConfig);
+              rDriver = await this.driverRegistry.createDriver(rConfig);
               const rPing = await rDriver.ping();
               if (!rPing) throw new Error('Replica ping returned false');
               return {
@@ -375,7 +383,7 @@ export class DatabaseConfigService {
       provider,
       connected,
       latencyMs,
-      availableProviders: DriverRegistry.listAvailableProviders(),
+      availableProviders: this.driverRegistry.listAvailableProviders(),
       config: this.redactConfig(activeConfig),
       snapshotsSupported: provider === 'sqlite',
     };

@@ -130,20 +130,22 @@ export class NodeStack {
   public readonly defaultApp: AppScope;
   public readonly appController: AppController;
   public readonly appResolution: AppResolutionMiddleware;
+  public readonly driverRegistry: DriverRegistry;
   public readonly databaseConfig: DatabaseConfigService;
   public readonly databaseController: DatabaseController;
 
   constructor(options: NodeStackOptions = {}) {
     this.container = new Container();
 
-    // 1. Config Service
+    // 1. Config Service & Instance-Scoped Driver Registry
     this.config = new ConfigService(options);
     this.container.bindInstance(TOKENS.ConfigService, this.config);
-    DriverRegistry.setDefaultSqlitePaths({
+    this.driverRegistry = new DriverRegistry({
       dataDir: this.config.dataDir,
       appsDir: this.config.appsDir,
       dbPath: this.config.getAppDbPath('default'),
     });
+    this.container.bindInstance(TOKENS.DriverRegistry, this.driverRegistry);
 
     // 1.2 System Registry & Multi-App Orchestrator
     this.registry = new AppRegistry(this.config, options.systemDriver);
@@ -152,7 +154,8 @@ export class NodeStack {
     // 1.25 Control Plane Database & Config
     this.databaseConfig = new DatabaseConfigService(
       this.config,
-      options.systemDriver || this.registry.getDriver()
+      options.systemDriver || this.registry.getDriver(),
+      this.driverRegistry
     );
     this.container.bindInstance(TOKENS.DatabaseConfigService, this.databaseConfig);
 
@@ -325,7 +328,8 @@ export class NodeStack {
       this.databaseConfig,
       this.apps,
       this.db,
-      this.maintenanceGate
+      this.maintenanceGate,
+      this.driverRegistry
     );
     this.container.bindInstance(TOKENS.DatabaseController, this.databaseController);
 
@@ -509,7 +513,7 @@ export class NodeStack {
         try {
           activeDbConfig = await this.databaseConfig.getActiveConfig(app.name);
           if (activeDbConfig && activeDbConfig.provider !== 'sqlite') {
-            const activeDriver = await DriverRegistry.createDriver(activeDbConfig);
+            const activeDriver = await this.driverRegistry.createDriver(activeDbConfig);
             if (activeDriver.ping) {
               const pingOk = await activeDriver.ping();
               if (!pingOk) {
@@ -689,6 +693,3 @@ ${chalk.bold.cyan('  ╚══════════════════�
     console.log(banner);
   }
 }
-
-// Deprecated aliases for backwards compatibility
-export { NodeStack as NodeBase, NodeStackOptions as NodeBaseOptions };

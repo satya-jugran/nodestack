@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import { DatabaseService } from '../database/DatabaseService';
 import { UserService, RawUserRow, UserIdentitySummary } from './UserService';
-import type { AuthorizationService } from '../authz/AuthorizationService';
+import type { IPolicyEvaluator } from '../contracts/iam';
 import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
 
@@ -47,14 +47,14 @@ export class IdentityService {
   constructor(
     private readonly db: DatabaseService,
     private readonly users: UserService,
-    private authz?: AuthorizationService
+    private authz?: IPolicyEvaluator
   ) {
     this.users.onUserDeleted((userId) => {
       this.invalidateByUserId(userId);
     });
   }
 
-  public setAuthorizationService(authz: AuthorizationService): void {
+  public setAuthorizationService(authz: IPolicyEvaluator): void {
     this.authz = authz;
   }
 

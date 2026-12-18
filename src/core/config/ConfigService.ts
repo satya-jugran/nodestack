@@ -52,9 +52,6 @@ export interface NodeStackConfigOptions {
   trustProxy?: boolean;
 }
 
-// Deprecated alias for backwards compatibility
-export type NodeBaseConfigOptions = NodeStackConfigOptions;
-
 export class ConfigService {
   public readonly dataDir: string;
   public readonly dbPath: string;
@@ -90,24 +87,23 @@ export class ConfigService {
   constructor(options: NodeStackConfigOptions = {}) {
     loadEnvFile();
     const discoveredProjectConfig =
-      !options.dataDir && !process.env.NODESTACK_DATA_DIR && !process.env.NODEBASE_DATA_DIR
+      !options.dataDir && !process.env.NODESTACK_DATA_DIR
         ? tryLoadProjectConfig()
         : null;
     this.dataDir = path.resolve(
       options.dataDir ||
         process.env.NODESTACK_DATA_DIR ||
-        process.env.NODEBASE_DATA_DIR ||
         discoveredProjectConfig?.resolvedDataDir ||
         getGlobalDefaultDataDir()
     );
-    this.port = options.port || Number(process.env.NODESTACK_PORT || process.env.NODEBASE_PORT) || 8090;
-    this.host = options.host || process.env.NODESTACK_HOST || process.env.NODEBASE_HOST || '0.0.0.0';
+    this.port = options.port || Number(process.env.NODESTACK_PORT) || 8090;
+    this.host = options.host || process.env.NODESTACK_HOST || '0.0.0.0';
     this.appName = options.appName || 'NodeStack';
     this.dev = options.dev ?? process.env.NODE_ENV !== 'production';
 
     // CORS configuration
-    const envCorsOrigin = process.env.NODESTACK_CORS_ORIGIN || process.env.NODEBASE_CORS_ORIGIN;
-    const envCorsCredentials = process.env.NODESTACK_CORS_CREDENTIALS || process.env.NODEBASE_CORS_CREDENTIALS;
+    const envCorsOrigin = process.env.NODESTACK_CORS_ORIGIN;
+    const envCorsCredentials = process.env.NODESTACK_CORS_CREDENTIALS;
 
     if (options.cors === false) {
       this.cors = false;
@@ -249,7 +245,7 @@ export class ConfigService {
 
     // JWT Secret persistence or generation
     const secretFilePath = path.join(this.dataDir, '.secret');
-    const envSecret = process.env.NODESTACK_JWT_SECRET || process.env.NODEBASE_JWT_SECRET;
+    const envSecret = process.env.NODESTACK_JWT_SECRET;
     if (options.jwtSecret || envSecret) {
       this.jwtSecret = options.jwtSecret || envSecret!;
     } else {

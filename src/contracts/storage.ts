@@ -1,0 +1,35 @@
+export interface ObjectPutOptions {
+  readonly mimeType?: string;
+  readonly metadata?: Record<string, string>;
+  readonly maxSizeBytes?: number;
+  readonly allowedMimeTypes?: readonly string[];
+}
+
+export interface ObjectMetadata {
+  readonly key: string;
+  readonly size: number;
+  readonly mimeType: string;
+  readonly etag?: string;
+  readonly lastModified?: string;
+  readonly metadata?: Record<string, string>;
+}
+
+export interface PresignedUrlOptions {
+  readonly method?: 'GET' | 'PUT';
+  readonly expiresInSeconds?: number;
+  readonly contentType?: string;
+}
+
+/**
+ * Unified Object Storage Driver Port (LocalFS / S3 / Memory).
+ */
+export interface IObjectStorageDriver {
+  readonly name: string;
+  putObject(key: string, body: Buffer, options?: ObjectPutOptions): Promise<ObjectMetadata>;
+  getObject(key: string): Promise<{ body: Buffer; metadata: ObjectMetadata } | null>;
+  headObject(key: string): Promise<ObjectMetadata | null>;
+  deleteObject(key: string): Promise<boolean>;
+  deletePrefix(prefix: string): Promise<number>;
+  listObjects(prefix?: string): Promise<ObjectMetadata[]>;
+  getPresignedUrl?(key: string, options?: PresignedUrlOptions): Promise<string>;
+}

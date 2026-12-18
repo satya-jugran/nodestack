@@ -1,12 +1,12 @@
 import { FlowState } from '../types';
-import { FunctionService } from '../../functions/FunctionService';
+import type { IFunctionInvoker } from '../../contracts/compute';
 
 export interface FlowStateContext {
   flowName: string;
   stateName: string;
   payload: any;
   actor?: any;
-  functionService?: FunctionService;
+  functionService?: IFunctionInvoker;
   loopCounters: Map<string, number>;
   executeSubFlow: (states: Record<string, FlowState>, startAt: string, input: any) => Promise<any>;
   signal?: AbortSignal;

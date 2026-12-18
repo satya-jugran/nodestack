@@ -1,0 +1,99 @@
+import { createToken } from './Token';
+import type {
+  ICacheStore,
+  IEventBridge,
+  IIdempotencyStore,
+  ILeaseManager,
+  IPipelineInterceptorChain,
+  IPubSubBus,
+} from '../../contracts/distributed';
+import type { ILifecycleParticipant } from './IServiceModule';
+
+/**
+ * Core single-binding service tokens.
+ * Note: Token values are phantom-typed `Token<T>` objects whose underlying `id` is a unique symbol.
+ */
+export const TOKENS = {
+  // Kernel & Distributed Primitives
+  ConfigService: createToken<any>('ConfigService'),
+  CryptoService: createToken<any>('CryptoService'),
+  LeaseManager: createToken<ILeaseManager>('LeaseManager'),
+  CacheStore: createToken<ICacheStore>('CacheStore'),
+  PubSubBus: createToken<IPubSubBus>('PubSubBus'),
+  IdempotencyStore: createToken<IIdempotencyStore>('IdempotencyStore'),
+  EventBridge: createToken<IEventBridge>('EventBridge'),
+  PipelineInterceptors: createToken<IPipelineInterceptorChain>('PipelineInterceptors'),
+  QuotaEnforcer: createToken<any>('QuotaEnforcer'),
+  SecretVault: createToken<any>('SecretVault'),
+  RuntimeRole: createToken<string>('RuntimeRole'),
+
+  // Control Plane
+  AppRegistry: createToken<any>('AppRegistry'),
+  AppManager: createToken<any>('AppManager'),
+  DriverRegistry: createToken<any>('DriverRegistry'),
+  DatabaseConfigService: createToken<any>('DatabaseConfigService'),
+  DatabaseController: createToken<any>('DatabaseController'),
+  PluginRegistry: createToken<any>('PluginRegistry'),
+  HttpServer: createToken<any>('HttpServer'),
+  AdminUIService: createToken<any>('AdminUIService'),
+  DocsService: createToken<any>('DocsService'),
+  ChaosMiddleware: createToken<any>('ChaosMiddleware'),
+  AuthMiddleware: createToken<any>('AuthMiddleware'),
+
+  // Tenant Data Plane Services
+  MaintenanceGate: createToken<any>('MaintenanceGate'),
+  DatabaseDriver: createToken<any>('DatabaseDriver'),
+  DatabaseService: createToken<any>('DatabaseService'),
+  SchemaService: createToken<any>('SchemaService'),
+  SchemaInferenceService: createToken<any>('SchemaInferenceService'),
+  TypeGenerator: createToken<any>('TypeGenerator'),
+  OpenApiGenerator: createToken<any>('OpenApiGenerator'),
+  RuleEngine: createToken<any>('RuleEngine'),
+  PolicyEvaluator: createToken<any>('PolicyEvaluator'),
+  AuthorizationService: createToken<any>('AuthorizationService'),
+  AuthService: createToken<any>('AuthService'),
+  UserService: createToken<any>('UserService'),
+  IdentityService: createToken<any>('IdentityService'),
+  ApiKeyService: createToken<any>('ApiKeyService'),
+  RecordService: createToken<any>('RecordService'),
+  FtsService: createToken<any>('FtsService'),
+  MockDataService: createToken<any>('MockDataService'),
+  FileStorageService: createToken<any>('FileStorageService'),
+  ObjectStorageDriver: createToken<any>('ObjectStorageDriver'),
+  RealtimeService: createToken<any>('RealtimeService'),
+  RealtimeBroker: createToken<any>('RealtimeBroker'),
+  LogService: createToken<any>('LogService'),
+  EventBus: createToken<any>('EventBus'),
+  AnalyticsService: createToken<any>('AnalyticsService'),
+  TemplateService: createToken<any>('TemplateService'),
+  TemplateController: createToken<any>('TemplateController'),
+  SnapshotService: createToken<any>('SnapshotService'),
+  SnapshotController: createToken<any>('SnapshotController'),
+  AuditLogService: createToken<any>('AuditLogService'),
+  AuditLogController: createToken<any>('AuditLogController'),
+  WebhookService: createToken<any>('WebhookService'),
+  WebhookController: createToken<any>('WebhookController'),
+  FunctionService: createToken<any>('FunctionService'),
+  FunctionController: createToken<any>('FunctionController'),
+  FlowService: createToken<any>('FlowService'),
+  FlowController: createToken<any>('FlowController'),
+  QueueService: createToken<any>('QueueService'),
+  QueueDriverFactory: createToken<any>('QueueDriverFactory'),
+  QueueController: createToken<any>('QueueController'),
+  CronService: createToken<any>('CronService'),
+  CronController: createToken<any>('CronController'),
+} as const;
+
+/**
+ * Multi-binding extension tokens for Open/Closed module extensibility.
+ */
+export const MULTI_TOKENS = {
+  MigrationContributor: createToken<any>('MigrationContributor'),
+  RouteRegistrar: createToken<any>('RouteRegistrar'),
+  OpenApiContributor: createToken<any>('OpenApiContributor'),
+  PermissionContributor: createToken<any>('PermissionContributor'),
+  CronTargetExecutor: createToken<any>('CronTargetExecutor'),
+  LifecycleParticipant: createToken<ILifecycleParticipant>('LifecycleParticipant'),
+  AdminNavContributor: createToken<any>('AdminNavContributor'),
+  CliCommandContributor: createToken<any>('CliCommandContributor'),
+} as const;

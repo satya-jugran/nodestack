@@ -11,51 +11,16 @@ import { OAuthProviderRegistry } from './oauth/OAuthProviderRegistry';
 import { AuthMethodProviderInfo } from './oauth/types';
 import { FileStorageService } from '../files/FileStorageService';
 import { EventBus } from '../core/events/EventBus';
-import { RealtimeService, RealtimeIdentityFilter } from '../realtime/RealtimeService';
+import type { IRealtimePublisher, RealtimeIdentityFilter } from '../contracts/messaging';
 import { SsrfGuard } from '../functions/security/SsrfGuard';
 import type { LogService } from '../logger/LogService';
-import { AuthorizationService } from '../authz/AuthorizationService';
+import type { AuthClaims, IPolicyEvaluator } from '../contracts/iam';
 import { UserService, SelfUserDto, SYSTEM_USERS_COLLECTION_ID } from './UserService';
 import { IdentityService } from './IdentityService';
 import { COMMON_WEAK_PASSWORDS, validatePasswordStrength } from './passwordPolicy';
 
 export { COMMON_WEAK_PASSWORDS, validatePasswordStrength };
-
-export interface AuthClaims {
-  id: string;
-  email: string;
-  verified?: boolean;
-  displayName?: string | null;
-  avatar?: string | null;
-  principalType?: 'user' | 'admin' | 'api_key';
-  tokenKey: string;
-  isAdmin: boolean;
-  elevatedByPolicy?: boolean;
-  isSuperAdmin?: boolean;
-  isTenantScoped?: boolean;
-  isApiKey?: boolean;
-  apiKeyId?: string;
-  apiKeyName?: string;
-  scopes?: string[];
-  allowedIps?: string[];
-  appId?: string;
-  appName?: string;
-  authProvider?: 'local' | 'external_oidc' | 'api_key';
-  issuer?: string;
-  subject?: string;
-  emailVerified?: boolean;
-  clientId?: string;
-  jti?: string;
-  amr?: string[];
-  actor?: {
-    sub: string;
-    ticket_ref?: string;
-    act?: any;
-  };
-  exp?: number;
-  iat?: number;
-  [key: string]: any;
-}
+export type { AuthClaims };
 
 export interface AuthServiceOptions {
   appId?: string;
@@ -99,9 +64,9 @@ export interface OAuth2LoginInput {
 
 export class AuthService {
   private oauthRegistry: OAuthProviderRegistry;
-  private authzService?: AuthorizationService;
+  private authzService?: IPolicyEvaluator;
   private eventBus?: EventBus;
-  private realtimeService?: RealtimeService;
+  private realtimeService?: IRealtimePublisher;
   private sessionRevokedListeners: Array<(filter: RealtimeIdentityFilter) => void> = [];
   private adminTokenKeyCache = new Map<string, { tokenKey: string; isSuperAdmin?: boolean; expiresAt: number }>();
   private readonly tokenKeyCacheTtlMs = 30_000;
@@ -119,7 +84,7 @@ export class AuthService {
     private registry?: AppRegistry,
     oauthRegistry?: OAuthProviderRegistry,
     eventBus?: EventBus,
-    realtimeService?: RealtimeService,
+    realtimeService?: IRealtimePublisher,
     private options?: AuthServiceOptions
   ) {
     this.isControlPlane =
@@ -142,11 +107,11 @@ export class AuthService {
     this.logService = logService;
   }
 
-  public setAuthorizationService(authzService: AuthorizationService): void {
+  public setAuthorizationService(authzService: IPolicyEvaluator): void {
     this.authzService = authzService;
   }
 
-  public setRealtimeService(realtimeService: RealtimeService): void {
+  public setRealtimeService(realtimeService: IRealtimePublisher): void {
     this.realtimeService = realtimeService;
   }
 

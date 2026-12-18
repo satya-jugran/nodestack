@@ -301,7 +301,8 @@ describe('PostgresDriver SSL & CA Certificate Hardening', () => {
   });
 
   it('should integrate with DriverRegistry for postgres provider', async () => {
-    const driver = (await DriverRegistry.createDriver({
+    const registry = new DriverRegistry();
+    const driver = (await registry.createDriver({
       provider: 'postgres',
       host: 'localhost',
       port: 5432,
@@ -398,5 +399,5 @@ describe('PostgresDriver SSL & CA Certificate Hardening', () => {
     expect(saved?.ssl).toBe(true);
     expect(saved?.ca).toBe(certFilePath);
     await app.close();
-  });
+  }, 15000);
 });

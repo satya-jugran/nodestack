@@ -1,8 +1,8 @@
 import { DatabaseService } from '../database/DatabaseService';
-import { SchemaService } from '../schema/SchemaService';
+import type { ISchemaCatalog } from '../contracts/datastore';
 import { CollectionModel } from '../schema/models/Collection';
 import { RuleEngine } from '../rules/RuleEngine';
-import { AuthClaims } from '../auth/AuthService';
+import type { AuthClaims } from '../contracts/iam';
 import { AppError, ForbiddenError, NotFoundError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
 import { formatResourceId } from '../core/resourceId';
@@ -53,7 +53,7 @@ export class AuthorizationService {
 
   constructor(
     private readonly db: DatabaseService,
-    private readonly schema: SchemaService,
+    private readonly schema: ISchemaCatalog,
     private readonly ruleEngine: RuleEngine,
     private readonly appName: string = 'default'
   ) {}

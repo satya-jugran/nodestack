@@ -10,14 +10,25 @@ import { MaintenanceGate } from '../../core/maintenance/MaintenanceGate';
 
 export class DatabaseController extends BaseController {
   private activeMigrationProgress: MigrationProgress | null = null;
+  private driverRegistry: DriverRegistry;
 
   constructor(
     private dbConfigService: DatabaseConfigService,
     private appManager: AppManager,
     private rootDb: DatabaseService,
-    private maintenanceGate?: MaintenanceGate
+    private maintenanceGate?: MaintenanceGate,
+    driverRegistry?: DriverRegistry
   ) {
     super();
+    this.driverRegistry =
+      driverRegistry ||
+      (typeof dbConfigService?.getDriverRegistry === 'function'
+        ? dbConfigService.getDriverRegistry()
+        : new DriverRegistry({
+            dataDir: appManager?.config?.dataDir,
+            appsDir: appManager?.config?.appsDir,
+            dbPath: appManager?.config?.getAppDbPath?.('default'),
+          }));
   }
 
   private resolveAppName(req: any): string {
@@ -90,9 +101,10 @@ export class DatabaseController extends BaseController {
     }
 
     if (config.provider === 'sqlite') {
-      const activeDataDir = this.appManager?.config?.dataDir || DriverRegistry.getDefaultSqlitePaths().dataDir;
-      const activeAppsDir = this.appManager?.config?.appsDir || DriverRegistry.getDefaultSqlitePaths().appsDir;
-      const activeDbPath = this.appManager?.config?.getAppDbPath(appName) || DriverRegistry.getDefaultSqlitePaths().dbPath;
+      const defaults = this.driverRegistry.getDefaultSqlitePaths();
+      const activeDataDir = this.appManager?.config?.dataDir || defaults.dataDir;
+      const activeAppsDir = this.appManager?.config?.appsDir || defaults.appsDir;
+      const activeDbPath = this.appManager?.config?.getAppDbPath(appName) || defaults.dbPath;
 
       config.dataDir = activeDataDir || config.dataDir;
       config.appsDir = activeAppsDir || config.appsDir;
@@ -161,7 +173,7 @@ export class DatabaseController extends BaseController {
       }
 
       const oldDriver = scope?.db ? scope.db.getRootDriver() : this.rootDb.getRootDriver();
-      const newDriver = await DriverRegistry.createDriver(config);
+      const newDriver = await this.driverRegistry.createDriver(config);
 
       let migrationSummary = null;
       try {

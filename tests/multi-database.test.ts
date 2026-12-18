@@ -152,14 +152,16 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
   // ============================================================
   describe('DriverRegistry', () => {
     it('should list all supported database providers symmetrically', () => {
-      const providers = DriverRegistry.listAvailableProviders();
+      const registry = new DriverRegistry();
+      const providers = registry.listAvailableProviders();
       expect(providers).toContain('sqlite');
       expect(providers).toContain('postgres');
       expect(providers).toContain('mssql');
     });
 
     it('should create and ping SQLite driver seamlessly', async () => {
-      const driver = await DriverRegistry.createDriver({
+      const registry = new DriverRegistry();
+      const driver = await registry.createDriver({
         provider: 'sqlite',
         dbPath: ':memory:',
       });
@@ -624,7 +626,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     // Finding 9: DriverRegistry Respects options.trustServerCertificate
     it('Finding 9: should forward trustServerCertificate and encrypt options in DriverRegistry', async () => {
       let createdOptions: any = null;
-      DriverRegistry.register('mock-mssql', (config) => {
+      const registry = new DriverRegistry();
+      registry.register('mock-mssql', (config) => {
         createdOptions = {
           trustServerCertificate: config.options?.trustServerCertificate !== undefined
             ? Boolean(config.options.trustServerCertificate)
@@ -636,7 +639,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         return { dialect: { name: 'mssql' } } as any;
       });
 
-      await DriverRegistry.createDriver({
+      await registry.createDriver({
         provider: 'mock-mssql',
         options: { trustServerCertificate: false, encrypt: false },
       });
@@ -798,7 +801,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const service = new DatabaseConfigService(config);
 
       let primaryHadReplicas = true;
-      DriverRegistry.register('test-finding-12', (cfg) => {
+      service.getDriverRegistry().register('test-finding-12', (cfg) => {
         if (!cfg.connectionString?.includes('replica')) {
           primaryHadReplicas = Array.isArray(cfg.readReplicas) && cfg.readReplicas.length > 0;
         }
@@ -964,7 +967,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect((storeScope.db.getRootDriver() as any).getPath()).toBe(config.getAppDbPath('store'));
 
       // Create a SQLite target driver via DriverRegistry passing dataDir
-      const targetDriver = await DriverRegistry.createDriver({
+      const driverRegistry = new DriverRegistry({ dataDir: sqliteTestDir });
+      const targetDriver = await driverRegistry.createDriver({
         provider: 'sqlite',
         dataDir: sqliteTestDir,
       }) as NodeSqliteDriver;
@@ -1405,7 +1409,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const sqliteDir = path.join(testDir, 'preserve_sqlite_test');
       const expectedDbPath = path.join(sqliteDir, 'apps', 'default', 'data.db');
 
-      DriverRegistry.setDefaultSqlitePaths({
+      const driverRegistry = new DriverRegistry({
         dataDir: sqliteDir,
         appsDir: path.join(sqliteDir, 'apps'),
         dbPath: expectedDbPath,
@@ -1413,7 +1417,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       // 1. Calling createDriver with provider-only config ({ provider: 'sqlite' }) preserves configured paths
       const targetConfig: DatabaseConfig = { provider: 'sqlite' };
-      const driver = await DriverRegistry.createDriver(targetConfig) as NodeSqliteDriver;
+      const driver = await driverRegistry.createDriver(targetConfig) as NodeSqliteDriver;
 
       expect(driver).toBeDefined();
       expect(driver.getPath()).toBe(expectedDbPath);
@@ -1424,7 +1428,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
       // 2. Explicit :memory: request is still respected
       const memoryConfig: DatabaseConfig = { provider: 'sqlite', dbPath: ':memory:' };
-      const memoryDriver = await DriverRegistry.createDriver(memoryConfig) as NodeSqliteDriver;
+      const memoryDriver = await driverRegistry.createDriver(memoryConfig) as NodeSqliteDriver;
       expect(memoryDriver.getPath()).toBe(':memory:');
       await memoryDriver.close();
 

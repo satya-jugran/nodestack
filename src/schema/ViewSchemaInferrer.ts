@@ -4,7 +4,7 @@ import { ColumnMetadata } from '../database/dialects/ISqlDialect';
 import { AppError } from '../core/errors/AppError';
 import { CollectionModel } from './models/Collection';
 import { FieldType, SchemaField } from './models/Field';
-import { inferFieldType, isDateString } from './SchemaInferenceService';
+import { inferFieldType, isDateString } from './FieldTypeInferrer';
 import { RESTRICTED_AUTH_COLUMNS } from './ViewQueryValidator';
 import { AnalyzedColumn, AnalyzedRelation, analyzeViewQueryLineage } from './view/ViewQueryLineageAnalyzer';
 import {

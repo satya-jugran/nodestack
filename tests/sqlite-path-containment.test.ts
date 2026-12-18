@@ -12,7 +12,6 @@ describe('SQLite Database Path Containment & Arbitrary File Creation Prevention'
   const externalDir = path.resolve(__dirname, '../.test_sqlite_external_data');
 
   beforeEach(() => {
-    DriverRegistry.resetDefaultSqlitePaths();
     if (fs.existsSync(testDir)) {
       try {
         fs.rmSync(testDir, { recursive: true, force: true });
@@ -28,7 +27,6 @@ describe('SQLite Database Path Containment & Arbitrary File Creation Prevention'
   });
 
   afterEach(() => {
-    DriverRegistry.resetDefaultSqlitePaths();
     if (fs.existsSync(testDir)) {
       try {
         fs.rmSync(testDir, { recursive: true, force: true });
@@ -97,10 +95,10 @@ describe('SQLite Database Path Containment & Arbitrary File Creation Prevention'
       const targetDb = path.join(externalDir, 'driver_create_attack.db');
       expect(fs.existsSync(targetDb)).toBe(false);
 
-      DriverRegistry.setDefaultSqlitePaths({ dataDir: testDir });
+      const registry = new DriverRegistry({ dataDir: testDir });
 
       await expect(
-        DriverRegistry.createDriver({
+        registry.createDriver({
           provider: 'sqlite',
           dbPath: targetDb,
         })
@@ -112,10 +110,10 @@ describe('SQLite Database Path Containment & Arbitrary File Creation Prevention'
 
     it('should reject createDriver with external connectionString', async () => {
       const targetDb = path.join(externalDir, 'cs_attack.db');
-      DriverRegistry.setDefaultSqlitePaths({ dataDir: testDir });
+      const registry = new DriverRegistry({ dataDir: testDir });
 
       await expect(
-        DriverRegistry.createDriver({
+        registry.createDriver({
           provider: 'sqlite',
           connectionString: targetDb,
         })
@@ -125,10 +123,10 @@ describe('SQLite Database Path Containment & Arbitrary File Creation Prevention'
     });
 
     it('should reject createDriver when config.dataDir attempts to escape defaultDataDir', async () => {
-      DriverRegistry.setDefaultSqlitePaths({ dataDir: testDir });
+      const registry = new DriverRegistry({ dataDir: testDir });
 
       await expect(
-        DriverRegistry.createDriver({
+        registry.createDriver({
           provider: 'sqlite',
           dataDir: externalDir,
           dbPath: path.join(externalDir, 'bypass.db'),

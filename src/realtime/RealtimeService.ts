@@ -1,25 +1,18 @@
 import { FastifyReply } from 'fastify';
 import * as crypto from 'crypto';
 import { RuleEngine } from '../rules/RuleEngine';
-import { SchemaService } from '../schema/SchemaService';
+import type { ISchemaCatalog } from '../contracts/datastore';
 import { CollectionModel } from '../schema/models/Collection';
 import { RecordSanitizer } from '../records/RecordSanitizer';
 import { AppError, ForbiddenError, UnauthorizedError } from '../core/errors/AppError';
 import { hashSecret, verifySecret } from '../core/crypto/secret';
 import { generateId } from '../core/id';
-import type { AuthorizationService } from '../authz/AuthorizationService';
+import type { IPolicyEvaluator } from '../contracts/iam';
+import type { RealtimeAction, RealtimeIdentityFilter } from '../contracts/messaging';
+
+export type { RealtimeAction, RealtimeIdentityFilter };
 
 export type RealtimeAuthRevalidator = (auth: any) => boolean | Promise<boolean>;
-
-export interface RealtimeIdentityFilter {
-  principalType?: 'user' | 'admin' | 'api_key';
-  collection?: string;
-  id?: string;
-  email?: string;
-  isApiKey?: boolean;
-  onlySuperAdmin?: boolean;
-  authProvider?: 'local' | 'external_oidc' | 'api_key';
-}
 
 export interface RealtimeClient {
   id: string;
@@ -34,8 +27,6 @@ export interface SetSubscriptionsOptions {
   clientSecret?: string;
 }
 
-export type RealtimeAction = 'create' | 'update' | 'delete';
-
 export class RealtimeService {
   private clients = new Map<string, RealtimeClient>();
   private clientValidators = new Map<string, RealtimeAuthRevalidator>();
@@ -46,8 +37,8 @@ export class RealtimeService {
 
   constructor(
     private ruleEngine: RuleEngine,
-    private schemaService: SchemaService,
-    private authz?: AuthorizationService
+    private schemaService: ISchemaCatalog,
+    private authz?: IPolicyEvaluator
   ) {
     // Send keepalive pings every 25 seconds
     this.heartbeatInterval = setInterval(() => {
@@ -58,7 +49,7 @@ export class RealtimeService {
     }
   }
 
-  public setAuthorizationService(authz: AuthorizationService): void {
+  public setAuthorizationService(authz: IPolicyEvaluator): void {
     this.authz = authz;
   }
 

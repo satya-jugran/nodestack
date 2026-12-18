@@ -1,76 +1,16 @@
 import * as crypto from 'crypto';
 import { DatabaseService } from '../database/DatabaseService';
 import { SchemaService } from './SchemaService';
-import { RealtimeService } from '../realtime/RealtimeService';
+import type { IRealtimePublisher } from '../contracts/messaging';
 import { CollectionModel, CollectionType } from './models/Collection';
 import { SchemaField, FieldType } from './models/Field';
 import { AppError, ConflictError, ValidationError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
-import { isReservedFtsFieldName } from '../records/FtsService';
+import { isReservedFtsFieldName } from '../records/fts/FtsHelpers';
 import { RecordValidator } from '../records/RecordValidator';
+import { inferFieldType, isDateString } from './FieldTypeInferrer';
 
-/**
- * Checks whether a given string is a valid ISO 8601 or standard date string.
- */
-export function isDateString(val: any): boolean {
-  if (typeof val !== 'string') return false;
-  const str = val.trim();
-  if (str.length < 8 || str.length > 35) return false;
-  // Disallow pure digits, e.g. "12345678" or decimal numbers
-  if (/^\d+(\.\d+)?$/.test(str)) return false;
-  // Regex for ISO 8601, YYYY-MM-DD, YYYY/MM/DD, etc.
-  const dateRegex = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T\s]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
-  if (!dateRegex.test(str)) return false;
-  const parsed = Date.parse(str);
-  return !isNaN(parsed);
-}
-
-/**
- * Infers the NodeStack FieldType (text, number, bool, date, json)
- * from a list of collected values for a specific field.
- */
-export function inferFieldType(values: any[]): FieldType {
-  const nonNull = values.filter((v) => v !== undefined && v !== null && v !== '');
-  if (nonNull.length === 0) {
-    return 'text';
-  }
-
-  // 1. JSON: if any non-null value is an object or array
-  const hasObjectOrArray = nonNull.some((v) => typeof v === 'object');
-  if (hasObjectOrArray) {
-    return 'json';
-  }
-
-  // 2. Bool: if all values are booleans (or strict boolean strings)
-  const allBool = nonNull.every((v) => typeof v === 'boolean' || v === 'true' || v === 'false');
-  if (allBool) {
-    return 'bool';
-  }
-
-  // 3. Number: if all values are finite numbers or clean numeric values
-  const allNumber = nonNull.every((v) => {
-    if (typeof v === 'number') {
-      return !isNaN(v) && isFinite(v);
-    }
-    if (typeof v === 'string') {
-      const s = v.trim();
-      return /^-?\d+(\.\d+)?$/.test(s) && !/^0\d+/.test(s);
-    }
-    return false;
-  });
-  if (allNumber) {
-    return 'number';
-  }
-
-  // 4. Date: if all values are valid date strings
-  const allDate = nonNull.every((v) => isDateString(v));
-  if (allDate) {
-    return 'date';
-  }
-
-  // 5. Default to text
-  return 'text';
-}
+export { inferFieldType, isDateString };
 
 /**
  * Cleans a raw JSON key into a valid SQLite / NodeStack field identifier.
@@ -280,7 +220,7 @@ export class SchemaInferenceService {
   constructor(
     private db: DatabaseService,
     private schemaService: SchemaService,
-    private realtime?: RealtimeService
+    private realtime?: IRealtimePublisher
   ) {}
 
   /**

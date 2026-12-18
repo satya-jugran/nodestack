@@ -48,7 +48,6 @@ export class SnapshotService {
     private customPaths?: SnapshotServicePaths
   ) {
     this.maintenanceGate = maintenanceGate || new MaintenanceGate();
-    this.ensureMigratedLegacySnapshot();
   }
 
   public getGate(): MaintenanceGate {
@@ -99,83 +98,6 @@ export class SnapshotService {
 
   private get manifestPath(): string {
     return path.join(this.snapshotsDir, 'manifest.json');
-  }
-
-  private get legacySnapshotDir(): string | undefined {
-    if (this.customPaths && 'legacySnapshotDir' in this.customPaths) {
-      return this.customPaths.legacySnapshotDir;
-    }
-    if (this.customPaths && this.customPaths.snapshotDir) {
-      return this.customPaths.snapshotDir;
-    }
-    if (!this.customPaths || (!this.customPaths.snapshotsDir && !this.customPaths.snapshotDir)) {
-      return path.join(this.config.dataDir, '.demo_snapshot');
-    }
-    return undefined;
-  }
-
-  private ensureMigratedLegacySnapshot(): void {
-    try {
-      if (!this.legacySnapshotDir || !fs.existsSync(this.legacySnapshotDir)) return;
-
-      const legacyDb = path.join(this.legacySnapshotDir, 'data.db');
-      const legacyMeta = path.join(this.legacySnapshotDir, 'metadata.json');
-      if (!fs.existsSync(legacyDb) || !fs.existsSync(legacyMeta)) return;
-
-      if (!fs.existsSync(this.snapshotsDir)) {
-        fs.mkdirSync(this.snapshotsDir, { recursive: true });
-      }
-
-      const existing = this.listSnapshots();
-      if (existing.length > 0) return;
-
-      let meta: any = {};
-      try {
-        meta = JSON.parse(fs.readFileSync(legacyMeta, 'utf-8'));
-      } catch {
-        meta = {};
-      }
-
-      const id = meta.id || `snap_${Date.now()}_legacy`;
-      const targetDir = path.join(this.snapshotsDir, id);
-      fs.mkdirSync(targetDir, { recursive: true });
-
-      fs.copyFileSync(legacyDb, path.join(targetDir, 'data.db'));
-      const legacyStorage = path.join(this.legacySnapshotDir, 'storage');
-      const targetStorage = path.join(targetDir, 'storage');
-      fs.mkdirSync(targetStorage, { recursive: true });
-      if (fs.existsSync(legacyStorage)) {
-        fs.cpSync(legacyStorage, targetStorage, { recursive: true });
-      }
-
-      const migratedMetadata: SnapshotMetadata = {
-        id,
-        name: meta.name || 'Initial Clean State',
-        description: meta.description || 'Pristine demo baseline state',
-        createdAt: meta.createdAt || new Date().toISOString(),
-        collections: meta.collections || [],
-        totalCollections: meta.totalCollections || 0,
-        totalRecords: meta.totalRecords || 0,
-        totalFiles: meta.totalFiles || 0,
-        storageSizeBytes: meta.storageSizeBytes || 0,
-        dbSizeBytes: meta.dbSizeBytes || 0,
-        contentHash: meta.contentHash,
-        isActive: true,
-      };
-
-      fs.writeFileSync(
-        path.join(targetDir, 'metadata.json'),
-        JSON.stringify(migratedMetadata, null, 2),
-        'utf-8'
-      );
-
-      this.saveManifest({
-        activeSnapshotId: id,
-        snapshots: [migratedMetadata],
-      });
-    } catch {
-      // ignore
-    }
   }
 
   public hasSnapshot(): boolean {
@@ -525,14 +447,6 @@ export class SnapshotService {
           // ignore
         }
         this.saveManifest({ activeSnapshotId: null, snapshots: [] });
-      }
-
-      if (this.legacySnapshotDir && fs.existsSync(this.legacySnapshotDir)) {
-        try {
-          fs.rmSync(this.legacySnapshotDir, { recursive: true, force: true });
-        } catch {
-          // ignore
-        }
       }
 
       this.eventBus.emit('snapshot:clear', { timestamp: new Date().toISOString() });

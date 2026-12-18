@@ -498,4 +498,52 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
       scopedCtx!.app.plugins?.getEffectiveConfig('tenant-test-plugin', app.db);
     }).toThrow(/Unauthorized database access: Scoped plugins cannot query configuration outside their assigned application scope/i);
   });
+
+  it('should block raw Token.id symbol sandbox bypasses and preserve tenant isolation on ctx.getService / ctx.bindService', async () => {
+    app = new NodeStack({ dataDir: testDataDir, port: 8221 });
+    const tenantScope = await app.apps.create({ name: 'tenant-iso', displayName: 'Tenant Isolation' });
+
+    let rootCtx: PluginContext | null = null;
+    let scopedCtx: PluginContext | null = null;
+
+    const rootPlugin: INodeStackPlugin = {
+      name: 'raw-token-probe-root',
+      onRegister(ctx) {
+        rootCtx = ctx;
+      },
+    };
+    const scopedPlugin: INodeStackPlugin = {
+      name: 'raw-token-probe-scoped',
+      register(ctx) {
+        scopedCtx = ctx;
+      },
+    };
+
+    app.use(rootPlugin);
+    app.pluginManager.provisionPluginForScope(scopedPlugin, tenantScope);
+
+    expect(rootCtx).toBeDefined();
+    expect(scopedCtx).toBeDefined();
+
+    // 1. Raw Token.id symbol MUST NOT bypass restricted core token checks
+    for (const restricted of [TOKENS.HttpServer, TOKENS.AuthService, TOKENS.MaintenanceGate, TOKENS.AppManager]) {
+      expect(() => rootCtx!.getService(restricted.id as any)).toThrow(
+        /Access to restricted service token is not permitted/i
+      );
+      expect(() => scopedCtx!.getService(restricted.id as any)).toThrow(
+        /Access to restricted service token is not permitted/i
+      );
+      expect(() => rootCtx!.bindService(restricted.id as any, { hacked: true })).toThrow(
+        /Cannot override core service token/i
+      );
+    }
+
+    // 2. Raw Token.id symbol for allowed tokens in a non-default tenant MUST resolve to the tenant-scoped service, NEVER root
+    expect(scopedCtx!.getService(TOKENS.DatabaseService.id as any)).toBe(tenantScope.db);
+    expect(scopedCtx!.getService(TOKENS.DatabaseService.id as any)).not.toBe(app.db);
+    expect(scopedCtx!.getService(TOKENS.SchemaService.id as any)).toBe(tenantScope.schema);
+    expect(scopedCtx!.getService(TOKENS.SchemaService.id as any)).not.toBe(app.schema);
+    expect(scopedCtx!.getService(TOKENS.RecordService.id as any)).toBe(tenantScope.records);
+    expect(scopedCtx!.getService(TOKENS.RecordService.id as any)).not.toBe(app.records);
+  });
 });

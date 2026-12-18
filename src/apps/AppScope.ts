@@ -212,7 +212,6 @@ export class AppScope {
       { isProduction }
     );
 
-    const isDefaultApp = Boolean(app.isDefault || app.name === 'default');
     const appDbPath = config.getAppDbPath(app.name);
     const appSnapshotDir = config.getAppSnapshotDir(app.name);
     this.snapshots = new SnapshotService(
@@ -227,7 +226,6 @@ export class AppScope {
         dbPath: appDbPath,
         storageDir: appStorageDir,
         snapshotsDir: appSnapshotDir,
-        legacySnapshotDir: isDefaultApp ? path.join(this.config.dataDir, '.demo_snapshot') : undefined,
       }
     );
     this.analytics = new AnalyticsService(this.db, this.config, this.schema, this.realtime, {

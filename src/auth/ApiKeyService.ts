@@ -189,8 +189,7 @@ export class ApiKeyService {
       this.config?.apiKeySecret ||
       this.config?.jwtSecret ||
       process.env.NODESTACK_API_KEY_SECRET ||
-      process.env.NODESTACK_JWT_SECRET ||
-      process.env.NODEBASE_JWT_SECRET;
+      process.env.NODESTACK_JWT_SECRET;
     if (secret && typeof secret === 'string' && secret.trim()) {
       return secret.trim();
     }
