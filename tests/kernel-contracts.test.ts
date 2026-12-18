@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-  ResourceArn,
+  ResourceName,
   ErrorCode,
   DomainEventTypes,
 } from '@nodestackapp/contracts';
@@ -18,7 +18,7 @@ import { InMemoryLeaseManager } from '../src/kernel/distributed/InMemoryLeaseMan
 import { InMemoryCacheStore } from '../src/kernel/distributed/InMemoryCacheStore';
 import { InMemoryPubSubBus } from '../src/kernel/distributed/InMemoryPubSubBus';
 import { InMemoryIdempotencyStore } from '../src/kernel/distributed/InMemoryIdempotencyStore';
-import { InMemoryEventBridge } from '../src/kernel/events/InMemoryEventBridge';
+import { InMemoryEventRouter } from '../src/kernel/events/InMemoryEventRouter';
 import { PipelineInterceptorChain } from '../src/kernel/events/PipelineInterceptorChain';
 import { AesGcmCryptoService } from '../src/kernel/crypto/AesGcmCryptoService';
 import { ProjectFileConfigSource } from '../src/kernel/config/ConfigSources';
@@ -26,9 +26,9 @@ import { MaintenanceGate } from '../src/core/maintenance/MaintenanceGate';
 import type { ILeaseManager, LeaseHandle } from '../src/contracts/distributed';
 
 describe('NodeStack v3 Kernel & Cloud Contracts (Phase 1)', () => {
-  describe('ResourceArn (NRN)', () => {
+  describe('ResourceName (NRN)', () => {
     it('should create, serialize, and parse canonical 6-segment NRNs', () => {
-      const arn = ResourceArn.create({
+      const arn = ResourceName.create({
         service: 'datastore',
         tenant: 'crm',
         resource: 'collection/orders/record/rec_01J',
@@ -40,12 +40,12 @@ describe('NodeStack v3 Kernel & Cloud Contracts (Phase 1)', () => {
       expect(arn.resourceType).toBe('collection');
       expect(arn.resourceKey).toBe('orders/record/rec_01J');
 
-      const parsed = ResourceArn.parse(arn.toString());
+      const parsed = ResourceName.parse(arn.toString());
       expect(parsed.equals(arn)).toBe(true);
     });
 
     it('should support wildcard pattern matching across segments and paths', () => {
-      const arn = ResourceArn.parse('nrn:ns:storage:us-east-1:crm:bucket/avatars/user-1.png');
+      const arn = ResourceName.parse('nrn:ns:storage:us-east-1:crm:bucket/avatars/user-1.png');
 
       expect(arn.matches('*')).toBe(true);
       expect(arn.matches('nrn:ns:storage:*:crm:bucket/avatars/*')).toBe(true);
@@ -55,28 +55,28 @@ describe('NodeStack v3 Kernel & Cloud Contracts (Phase 1)', () => {
     });
 
     it('should reject empty segments, malformed NRNs, and path traversal', () => {
-      expect(ResourceArn.tryParse('invalid')).toBeNull();
-      expect(ResourceArn.tryParse('nrn:ns:datastore:local')).toBeNull();
-      expect(ResourceArn.tryParse('nrn:ns:datastore:local::collection/orders')).toBeNull();
-      expect(ResourceArn.isValid('nrn::datastore:::collection/orders')).toBe(false);
-      expect(ResourceArn.tryParse('nrn:ns:datastore: :crm:collection/orders')).toBeNull();
+      expect(ResourceName.tryParse('invalid')).toBeNull();
+      expect(ResourceName.tryParse('nrn:ns:datastore:local')).toBeNull();
+      expect(ResourceName.tryParse('nrn:ns:datastore:local::collection/orders')).toBeNull();
+      expect(ResourceName.isValid('nrn::datastore:::collection/orders')).toBe(false);
+      expect(ResourceName.tryParse('nrn:ns:datastore: :crm:collection/orders')).toBeNull();
 
       expect(() =>
-        ResourceArn.create({ service: 'datastore', tenant: '', resource: 'collection/orders' })
+        ResourceName.create({ service: 'datastore', tenant: '', resource: 'collection/orders' })
       ).toThrow(/Invalid NRN tenant/);
       expect(() =>
-        ResourceArn.create({ partition: '', service: 'datastore', tenant: 'crm', resource: 'collection/orders' })
+        ResourceName.create({ partition: '', service: 'datastore', tenant: 'crm', resource: 'collection/orders' })
       ).toThrow(/Invalid NRN partition/);
       expect(() =>
-        ResourceArn.create({ region: '', service: 'datastore', tenant: 'crm', resource: 'collection/orders' })
+        ResourceName.create({ region: '', service: 'datastore', tenant: 'crm', resource: 'collection/orders' })
       ).toThrow(/Invalid NRN region/);
       expect(() =>
-        ResourceArn.create({ service: 'storage', tenant: 'crm', resource: 'bucket/../secret' })
+        ResourceName.create({ service: 'storage', tenant: 'crm', resource: 'bucket/../secret' })
       ).toThrow(/Invalid NRN resource path/);
     });
 
     it('should match adversarial multi-wildcard patterns in linear/polynomial time without ReDoS', () => {
-      const target = ResourceArn.create({
+      const target = ResourceName.create({
         service: 'storage',
         tenant: 'crm',
         resource: 'a'.repeat(80) + 'c',
@@ -337,18 +337,18 @@ describe('NodeStack v3 Kernel & Cloud Contracts (Phase 1)', () => {
       expect(rec?.body).toEqual({ id: '1' });
     });
 
-    it('InMemoryEventBridge should route CloudEvents 1.0 envelopes by wildcard and treat ? literally', async () => {
-      const bridge = new InMemoryEventBridge();
+    it('InMemoryEventRouter should route CloudEvents 1.0 envelopes by wildcard and treat ? literally', async () => {
+      const router = new InMemoryEventRouter();
       const seen: string[] = [];
 
-      bridge.subscribe('nodestack.datastore.*', (ev) => {
+      router.subscribe('nodestack.datastore.*', (ev) => {
         seen.push(`${ev.type}:${ev.tenantId}`);
       });
-      bridge.subscribe('custom.event?v1', (ev) => {
+      router.subscribe('custom.event?v1', (ev) => {
         seen.push(`literal:${ev.type}`);
       });
 
-      await bridge.publish({
+      await router.publish({
         specversion: '1.0',
         id: 'evt_01',
         source: 'nrn:ns:datastore:local:crm:collection/orders',
@@ -360,7 +360,7 @@ describe('NodeStack v3 Kernel & Cloud Contracts (Phase 1)', () => {
       });
 
       // '?' must NOT act as regex optional quantifier matching 'custom.evenv1'
-      await bridge.publish({
+      await router.publish({
         specversion: '1.0',
         id: 'evt_02',
         source: 'nrn:ns:datastore:local:crm:collection/orders',
@@ -371,7 +371,7 @@ describe('NodeStack v3 Kernel & Cloud Contracts (Phase 1)', () => {
         data: {},
       });
 
-      await bridge.publish({
+      await router.publish({
         specversion: '1.0',
         id: 'evt_03',
         source: 'nrn:ns:datastore:local:crm:collection/orders',

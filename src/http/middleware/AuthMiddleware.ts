@@ -1,4 +1,5 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
+import { ErrorCode, type ErrorCodeValue } from '@nodestackapp/contracts';
 import { AuthService, AuthClaims } from '../../auth/AuthService';
 import { UserService } from '../../auth/UserService';
 import { ApiKeyService } from '../../auth/ApiKeyService';
@@ -6,6 +7,7 @@ import { AuthorizationService } from '../../authz/AuthorizationService';
 import { PolicyAction } from '../../authz/types';
 import { peekUnverifiedJwt } from '../../auth/ExternalOidcVerifier';
 import { AppError } from '../../core/errors/AppError';
+import { CloudErrorSerializer } from '../../gateway/CloudErrorSerializer';
 import type { RealtimeAuthRevalidator } from '../../realtime/RealtimeService';
 
 const requestAuthRevalidators = new WeakMap<FastifyRequest, RealtimeAuthRevalidator>();
@@ -170,10 +172,13 @@ export class AuthMiddleware {
         const dpopHeader = req.headers.dpop;
         if (typeof dpopHeader !== 'string' || !dpopHeader.trim()) {
           if (reply && !reply.sent) {
-            reply.status(401).send({
-              statusCode: 401,
-              message: 'DPoP proof header is required when using DPoP authorization scheme',
-            });
+            this.sendAuthError(
+              req,
+              reply,
+              401,
+              ErrorCode.IAM_UNAUTHENTICATED,
+              'DPoP proof header is required when using DPoP authorization scheme'
+            );
           }
           return;
         }
@@ -284,7 +289,7 @@ export class AuthMiddleware {
       }
 
       if (!req.auth) {
-        if (this.isInitialSetupRequest(req) && !(await authService.hasAdmins())) {
+        if (this.isInitialSetupRequest(req) && !(await this.authService.hasAdmins())) {
           return;
         }
         if (reply && !reply.sent) {
@@ -292,11 +297,28 @@ export class AuthMiddleware {
             authError instanceof AppError && (authError.statusCode === 403 || authError.statusCode === 409)
               ? authError.statusCode
               : 401;
+          const message = authError?.message || 'Invalid or expired authentication token';
+          if (req.isV1Api) {
+            const code =
+              (authError instanceof AppError && authError.code) ||
+              (statusCode === 403
+                ? ErrorCode.IAM_ACCESS_DENIED
+                : statusCode === 409
+                  ? ErrorCode.CONFLICT
+                  : ErrorCode.IAM_UNAUTHENTICATED);
+            CloudErrorSerializer.send(reply, req, {
+              statusCode,
+              code,
+              message,
+              details: authError instanceof AppError ? authError.data : undefined,
+            });
+            return;
+          }
           reply.status(statusCode).send({
             statusCode,
             ...(authError instanceof AppError && authError.code ? { code: authError.code } : {}),
             ...(authError instanceof AppError && authError.data ? { data: authError.data } : {}),
-            message: authError?.message || 'Invalid or expired authentication token',
+            message,
           });
           return;
         }
@@ -354,6 +376,25 @@ export class AuthMiddleware {
     }
   }
 
+  private sendAuthError(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    statusCode: number,
+    code: ErrorCodeValue,
+    message: string,
+    extraLegacy?: Record<string, unknown>
+  ): void {
+    if (req.isV1Api) {
+      CloudErrorSerializer.send(reply, req, { statusCode, code, message });
+      return;
+    }
+    reply.status(statusCode).send({
+      statusCode,
+      message,
+      ...(extraLegacy || {}),
+    });
+  }
+
   public requireSuperAdmin() {
     return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
       await this.handle(req, reply);
@@ -361,10 +402,13 @@ export class AuthMiddleware {
       const isAuthorized = Boolean(req.auth?.isSuperAdmin);
 
       if (!isAuthorized) {
-        reply.status(403).send({
-          statusCode: 403,
-          message: 'Only super-admins are authorized to access this resource',
-        });
+        this.sendAuthError(
+          req,
+          reply,
+          403,
+          ErrorCode.IAM_SUPER_ADMIN_REQUIRED,
+          'Only super-admins are authorized to access this resource'
+        );
       }
     };
   }
@@ -376,10 +420,13 @@ export class AuthMiddleware {
       const isAuthorized = Boolean(req.auth?.isAdmin);
 
       if (!isAuthorized) {
-        reply.status(403).send({
-          statusCode: 403,
-          message: 'Only admins are authorized to access this resource',
-        });
+        this.sendAuthError(
+          req,
+          reply,
+          403,
+          ErrorCode.IAM_ADMIN_REQUIRED,
+          'Only admins are authorized to access this resource'
+        );
       }
     };
   }
@@ -390,19 +437,28 @@ export class AuthMiddleware {
     const pathname = (rawUrl.split('?')[0] || '').replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
     const routerPath = (req as any).routerPath || '';
 
+    const isDefaultScope =
+      !req.appScope || Boolean(req.appScope.app?.isDefault || req.appScope.app?.name === 'default');
+
     const isInitialAdminCreation =
       method === 'POST' &&
       (pathname === '/api/admins' ||
         pathname === '/api/admins/create-initial' ||
+        pathname === '/api/v1/control/admins' ||
+        pathname === '/api/v1/control/admins/create-initial' ||
         routerPath === '/api/admins' ||
         routerPath === '/api/admins/create-initial' ||
-        /^\/api\/apps\/[^/]+\/admins(\/create-initial)?$/.test(pathname));
+        routerPath === '/api/v1/control/admins' ||
+        routerPath === '/api/v1/control/admins/create-initial' ||
+        (isDefaultScope && /^\/api\/apps\/[^/]+\/admins(\/create-initial)?$/.test(pathname)));
 
     const isInitialSetupRoute =
       method === 'POST' &&
+      isDefaultScope &&
       (pathname === '/api/templates/apply' ||
         /^\/api\/templates\/[^/]+\/apply$/.test(pathname) ||
         /^\/api\/apps\/[^/]+\/templates(\/[^/]+)?\/apply$/.test(pathname) ||
+        /^\/api\/v1\/tenants\/[^/]+\/datastore\/templates(\/[^/]+)?\/apply$/.test(pathname) ||
         routerPath === '/api/templates/apply' ||
         routerPath === '/api/templates/:template/apply' ||
         routerPath === '/api/apps/:appId/templates/apply' ||
@@ -415,18 +471,21 @@ export class AuthMiddleware {
     return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
       await this.handle(req, reply);
       if (reply.sent) return;
-      const authService = this.getAuthService(req);
-      const hasAdmins = await authService.hasAdmins();
+      // Always check host control-plane admin existence (never empty non-default tenant _admins)
+      const hasAdmins = await this.authService.hasAdmins();
       if (!hasAdmins && this.isInitialSetupRequest(req)) {
         return;
       }
       const isAuthorized = Boolean(req.auth?.isAdmin);
 
       if (!isAuthorized) {
-        reply.status(403).send({
-          statusCode: 403,
-          message: 'Only admins are authorized to access this resource',
-        });
+        this.sendAuthError(
+          req,
+          reply,
+          403,
+          ErrorCode.IAM_ADMIN_REQUIRED,
+          'Only admins are authorized to access this resource'
+        );
       }
     };
   }
@@ -436,10 +495,13 @@ export class AuthMiddleware {
       await this.handle(req, reply);
       if (reply.sent) return;
       if (!req.auth) {
-        reply.status(401).send({
-          statusCode: 401,
-          message: 'Authentication required to access this resource',
-        });
+        this.sendAuthError(
+          req,
+          reply,
+          401,
+          ErrorCode.IAM_UNAUTHENTICATED,
+          'Authentication required to access this resource'
+        );
       }
     };
   }
@@ -480,19 +542,27 @@ export class AuthMiddleware {
             const q = await (req as any).appScope.queue.getQueue(resourceName);
             if (q?.name) {
               if (q.isSystem || q.name.startsWith('_system:')) {
-                return reply.status(403).send({
-                  statusCode: 403,
-                  message: `Cannot access reserved system queue '${resourceName}'`,
-                  error: 'Forbidden',
-                });
+                this.sendAuthError(
+                  req,
+                  reply,
+                  403,
+                  ErrorCode.IAM_ACCESS_DENIED,
+                  `Cannot access reserved system queue '${resourceName}'`,
+                  { error: 'Forbidden' }
+                );
+                return;
               }
               resourceName = q.name;
             } else if (resourceName.startsWith('_system:')) {
-              return reply.status(403).send({
-                statusCode: 403,
-                message: `Cannot access reserved system queue '${resourceName}'`,
-                error: 'Forbidden',
-              });
+              this.sendAuthError(
+                req,
+                reply,
+                403,
+                ErrorCode.IAM_ACCESS_DENIED,
+                `Cannot access reserved system queue '${resourceName}'`,
+                { error: 'Forbidden' }
+              );
+              return;
             }
           } catch {
             // Fall through
@@ -501,21 +571,30 @@ export class AuthMiddleware {
       }
 
       if (!authz) {
-        return reply.status(req.auth ? 403 : 401).send({
-          statusCode: req.auth ? 403 : 401,
-          message: req.auth
+        const status = req.auth ? 403 : 401;
+        this.sendAuthError(
+          req,
+          reply,
+          status,
+          req.auth ? ErrorCode.IAM_ACCESS_DENIED : ErrorCode.IAM_UNAUTHENTICATED,
+          req.auth
             ? `Access denied for '${action}' on ${resourceType} '${resourceName}'`
-            : 'Authentication required to access this resource',
-        });
+            : 'Authentication required to access this resource'
+        );
+        return;
       }
 
       const decision = await authz.authorizeEntity(req.auth, resourceType, resourceName, action);
       if (!decision.allowed) {
         const status = req.auth ? 403 : 401;
-        return reply.status(status).send({
-          statusCode: status,
-          message: decision.reason,
-        });
+        this.sendAuthError(
+          req,
+          reply,
+          status,
+          req.auth ? ErrorCode.IAM_ACCESS_DENIED : ErrorCode.IAM_UNAUTHENTICATED,
+          decision.reason
+        );
+        return;
       }
     };
   }

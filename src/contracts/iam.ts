@@ -88,7 +88,7 @@ export function projectExpandedUser(
  * Used across Datastore, Compute, Workflows, Messaging, Scheduler, Storage, and Gateway.
  */
 export interface IPolicyEvaluator {
-  // Universal v3 AWS-style evaluation (implemented progressively across Phases 1–3)
+  // Universal v3 declarative IAM evaluation
   evaluatePolicy?(request: PolicyEvaluationRequest): Promise<PolicyEvaluationDecision>;
   registerStatements?(statements: readonly PolicyStatement[]): void;
 

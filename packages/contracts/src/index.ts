@@ -1,13 +1,13 @@
 export {
-  ResourceArn,
-  ResourceArnParts,
-  CreateResourceArnInput,
+  ResourceName,
+  ResourceNameParts,
+  CreateResourceNameInput,
   DEFAULT_NRN_PARTITION,
   DEFAULT_NRN_REGION,
   NRN_SEGMENT_REGEX,
   NRN_WILDCARD_SEGMENT_REGEX,
   NRN_RESOURCE_PATH_REGEX,
-} from './ResourceArn';
+} from './ResourceName';
 
 export {
   ErrorCode,

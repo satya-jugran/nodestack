@@ -4,7 +4,7 @@ import {
   PolicyEvaluationRequest,
   PolicyStatement,
   PrincipalMatcher,
-  ResourceArn,
+  ResourceName,
 } from '@nodestackapp/contracts';
 
 /**
@@ -409,15 +409,15 @@ function matchesActions(patterns: readonly string[], action: string): boolean {
   });
 }
 
-function matchesResources(patterns: readonly string[], resourceArn: ResourceArn): boolean {
+function matchesResources(patterns: readonly string[], resourceName: ResourceName): boolean {
   if (!Array.isArray(patterns) || patterns.length === 0) {
     return false;
   }
-  return patterns.some((pattern) => resourceArn.matches(pattern));
+  return patterns.some((pattern) => resourceName.matches(pattern));
 }
 
 /**
- * Universal AWS-style IAM Policy Decision Point (PDP).
+ * Universal declarative IAM Policy Decision Point (PDP).
  *
  * Evaluation order:
  *   1. Explicit Deny (unconditional override — applies even to super-admins)
@@ -455,8 +455,26 @@ export class PolicyEvaluator {
     request: PolicyEvaluationRequest,
     extraStatements: readonly PolicyStatement[] = []
   ): PolicyEvaluationDecision {
-    const resourceArn = ResourceArn.tryParse(request.resource);
-    if (!resourceArn) {
+    if (!request || typeof request !== 'object') {
+      return {
+        allowed: false,
+        effect: 'implicit_deny',
+        reason: 'Denied: policy evaluation request is required',
+        matchedStatementIds: [],
+      };
+    }
+
+    if (!request.principal || typeof request.principal !== 'object') {
+      return {
+        allowed: false,
+        effect: 'implicit_deny',
+        reason: 'Denied: principal is required',
+        matchedStatementIds: [],
+      };
+    }
+
+    const resourceName = ResourceName.tryParse(request.resource);
+    if (!resourceName) {
       return {
         allowed: false,
         effect: 'implicit_deny',
@@ -485,7 +503,7 @@ export class PolicyEvaluator {
       if (!stmt || (stmt.effect !== 'allow' && stmt.effect !== 'deny')) continue;
       if (!matchesPrincipals(stmt.principals, request.principal)) continue;
       if (!matchesActions(stmt.actions, action)) continue;
-      if (!matchesResources(stmt.resources, resourceArn)) continue;
+      if (!matchesResources(stmt.resources, resourceName)) continue;
       if (!matchesConditionOperators(stmt.condition, request.context, request.principal)) continue;
 
       if (stmt.effect === 'deny') {
@@ -548,7 +566,7 @@ export class PolicyEvaluator {
     return {
       allowed: false,
       effect: 'implicit_deny',
-      reason: `Denied: no policy statement allows '${action}' on '${resourceArn.toString()}'`,
+      reason: `Denied: no policy statement allows '${action}' on '${resourceName.toString()}'`,
       matchedStatementIds: [],
     };
   }

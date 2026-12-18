@@ -2,7 +2,7 @@ import type { RuntimeRole } from '@nodestackapp/contracts';
 import { createToken } from './Token';
 import type {
   ICacheStore,
-  IEventBridge,
+  IEventRouter,
   IIdempotencyStore,
   ILeaseManager,
   IPipelineInterceptorChain,
@@ -22,7 +22,7 @@ export const TOKENS = {
   CacheStore: createToken<ICacheStore>('CacheStore'),
   PubSubBus: createToken<IPubSubBus>('PubSubBus'),
   IdempotencyStore: createToken<IIdempotencyStore>('IdempotencyStore'),
-  EventBridge: createToken<IEventBridge>('EventBridge'),
+  EventRouter: createToken<IEventRouter>('EventRouter'),
   PipelineInterceptors: createToken<IPipelineInterceptorChain>('PipelineInterceptors'),
   QuotaEnforcer: createToken<any>('QuotaEnforcer'),
   SecretVault: createToken<any>('SecretVault'),

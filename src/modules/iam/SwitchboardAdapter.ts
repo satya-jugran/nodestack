@@ -3,7 +3,7 @@ import {
   DEFAULT_NRN_REGION,
   PolicyStatement,
   PrincipalMatcher,
-  ResourceArn,
+  ResourceName,
 } from '@nodestackapp/contracts';
 import type { PolicyResourceType, ResourceAccessModel, ResourceAccessRule } from '../../authz/types';
 import { getCanonicalScope, getCanonicalWildcardScope } from '../../authz/canonicalScopes';
@@ -25,7 +25,7 @@ export interface SwitchboardTranslateOptions {
 
 /**
  * Translates Admin UI Switchboard `ResourceAccessModel` entries into
- * canonical AWS-style IAM `PolicyStatement[]` using 6-segment `ResourceArn`s.
+ * canonical IAM `PolicyStatement[]` using 6-segment `ResourceName`s (NRNs).
  */
 export class SwitchboardAdapter {
   public static toServiceNamespace(resourceType: PolicyResourceType): string {
@@ -39,14 +39,14 @@ export class SwitchboardAdapter {
     return `${service}:${cleanAction}`;
   }
 
-  public static toResourceArn(
+  public static toResourceName(
     resourceType: PolicyResourceType,
     resourceName: string,
     options: SwitchboardTranslateOptions
-  ): ResourceArn {
+  ): ResourceName {
     const service = SwitchboardAdapter.toServiceNamespace(resourceType);
     const cleanName = resourceType === 'app' ? '*' : String(resourceName || '*').trim();
-    return ResourceArn.create({
+    return ResourceName.create({
       partition: options.partition ?? DEFAULT_NRN_PARTITION,
       service,
       region: options.region ?? DEFAULT_NRN_REGION,
@@ -61,7 +61,7 @@ export class SwitchboardAdapter {
     rule: ResourceAccessRule,
     options: SwitchboardTranslateOptions
   ): PolicyStatement[] {
-    const arn = SwitchboardAdapter.toResourceArn(resourceType, resourceName, options).toString();
+    const nrn = SwitchboardAdapter.toResourceName(resourceType, resourceName, options).toString();
     const rowScope = resourceType === 'collection' && rule.rowScope === 'filtered' ? 'filtered' : 'all';
 
     if (rule.subject === 'public') {
@@ -71,7 +71,7 @@ export class SwitchboardAdapter {
           effect: 'allow',
           principals: ['public'],
           actions: rule.actions.map((a) => SwitchboardAdapter.toCanonicalAction(resourceType, a)),
-          resources: [arn],
+          resources: [nrn],
           ...(rule.condition
             ? {
                 condition: {
@@ -91,7 +91,7 @@ export class SwitchboardAdapter {
           effect: 'allow',
           principals: ['authenticated'],
           actions: rule.actions.map((a) => SwitchboardAdapter.toCanonicalAction(resourceType, a)),
-          resources: [arn],
+          resources: [nrn],
           ...(rule.condition
             ? {
                 condition: {
@@ -116,7 +116,7 @@ export class SwitchboardAdapter {
         effect: 'allow',
         principals,
         actions: [SwitchboardAdapter.toCanonicalAction(resourceType, action)],
-        resources: [arn],
+        resources: [nrn],
         condition: {
           rowScope,
           ...(rule.condition ? { rule: rule.condition } : {}),

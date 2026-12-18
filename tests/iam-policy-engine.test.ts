@@ -23,7 +23,7 @@ import {
 } from '../src';
 import type { PolicyStatement } from '@nodestackapp/contracts';
 
-describe('Universal AWS-Style IAM Policy Engine (Phase 3)', () => {
+describe('Universal Declarative IAM Policy Engine (Phase 3)', () => {
   describe('PolicyEvaluator — Core Evaluation & Precedence', () => {
     it('enforces Default (Implicit) Deny when no statements match', () => {
       const evaluator = new PolicyEvaluator();

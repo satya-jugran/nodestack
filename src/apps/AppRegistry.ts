@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { ResourceArn } from '@nodestackapp/contracts';
+import { ResourceName } from '@nodestackapp/contracts';
 import { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
 import { NodeSqliteDriver } from '../database/drivers/NodeSqliteDriver';
 import { ConfigService } from '../core/config/ConfigService';
@@ -264,7 +264,7 @@ export class AppRegistry {
       region: 'local',
       status: 'active',
       environment: 'development',
-      nrn: ResourceArn.create({
+      nrn: ResourceName.create({
         service: 'control',
         region: 'local',
         tenant: 'default',
@@ -730,7 +730,7 @@ export class AppRegistry {
       region,
       status,
       environment,
-      nrn: ResourceArn.create({
+      nrn: ResourceName.create({
         service: 'control',
         region,
         tenant: canonicalName,

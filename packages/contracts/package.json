@@ -1,7 +1,7 @@
 {
   "name": "@nodestackapp/contracts",
   "version": "3.0.0-alpha.0",
-  "description": "Shared domain contracts, ResourceArn (NRN), CloudEvents envelopes, IAM policy models, and error codes for NodeStack v3.",
+  "description": "Shared domain contracts, ResourceName (NRN), CloudEvents envelopes, IAM policy models, and error codes for NodeStack v3.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

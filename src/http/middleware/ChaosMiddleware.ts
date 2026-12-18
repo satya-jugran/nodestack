@@ -48,6 +48,13 @@ export class ChaosMiddleware {
     '/api/auth/login',
     '/api/snapshots',
     '/api/realtime',
+    // v3 Control Plane protected paths
+    '/api/v1/control/health',
+    '/api/v1/control/settings',
+    '/api/v1/control/admins/auth-with-password',
+    '/api/v1/control/admins/create-initial',
+    '/api/v1/control/admins/has-admins',
+    '/api/v1/control/admins/me',
   ];
 
   constructor(configServiceOrConfig?: ConfigService | ChaosSimulationConfig) {
@@ -117,10 +124,13 @@ export class ChaosMiddleware {
       return true;
     }
 
-    // 2. Snapshot management & restore routes (root /api/snapshots/* and app-scoped /api/apps/:appId/snapshots/*)
+    // 2. Snapshot management, login & realtime routes (legacy + v3 Data Plane)
     if (
       pathname.startsWith('/api/snapshots/') ||
-      /^\/api\/apps\/[^/]+\/snapshots(\/|$)/.test(pathname)
+      /^\/api\/apps\/[^/]+\/snapshots(\/|$)/.test(pathname) ||
+      /^\/api\/v1\/tenants\/[^/]+\/iam\/auth\/login(\/)?$/.test(pathname) ||
+      /^\/api\/v1\/tenants\/[^/]+\/datastore\/snapshots(\/|$)/.test(pathname) ||
+      /^\/api\/v1\/tenants\/[^/]+\/messaging\/realtime(\/|$)/.test(pathname)
     ) {
       return true;
     }

@@ -6,7 +6,7 @@ import { InMemoryLeaseManager } from '../../kernel/distributed/InMemoryLeaseMana
 import { InMemoryCacheStore } from '../../kernel/distributed/InMemoryCacheStore';
 import { InMemoryPubSubBus } from '../../kernel/distributed/InMemoryPubSubBus';
 import { InMemoryIdempotencyStore } from '../../kernel/distributed/InMemoryIdempotencyStore';
-import { InMemoryEventBridge } from '../../kernel/events/InMemoryEventBridge';
+import { InMemoryEventRouter } from '../../kernel/events/InMemoryEventRouter';
 import { PipelineInterceptorChain } from '../../kernel/events/PipelineInterceptorChain';
 import { AesGcmCryptoService } from '../../kernel/crypto/AesGcmCryptoService';
 import { ConfigQuotaEnforcer, type QuotaLimitsConfig } from '../../control-plane/quotas/ConfigQuotaEnforcer';
@@ -42,8 +42,8 @@ export class KernelModule implements IServiceModule {
     if (!root.hasOwn(TOKENS.IdempotencyStore)) {
       root.bindFactory(TOKENS.IdempotencyStore, () => new InMemoryIdempotencyStore());
     }
-    if (!root.hasOwn(TOKENS.EventBridge)) {
-      root.bindFactory(TOKENS.EventBridge, () => new InMemoryEventBridge());
+    if (!root.hasOwn(TOKENS.EventRouter)) {
+      root.bindFactory(TOKENS.EventRouter, () => new InMemoryEventRouter());
     }
     if (!root.hasOwn(TOKENS.PipelineInterceptors)) {
       root.bindFactory(TOKENS.PipelineInterceptors, () => new PipelineInterceptorChain());

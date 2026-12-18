@@ -71,10 +71,10 @@ export interface IIdempotencyStore {
 }
 
 /**
- * CloudEvents 1.0 asynchronous EventBridge port.
- * Default adapter: InMemoryEventBridge (swappable via DI for external event buses).
+ * CloudEvents 1.0 asynchronous EventRouter port.
+ * Default adapter: InMemoryEventRouter (swappable via DI for external event brokers).
  */
-export interface IEventBridge {
+export interface IEventRouter {
   publish<T = unknown>(event: EventEnvelope<T>): Promise<void>;
   subscribe<T = unknown>(eventTypePattern: string, handler: EventEnvelopeHandler<T>): () => void;
   clear(): void;

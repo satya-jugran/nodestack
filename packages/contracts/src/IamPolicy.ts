@@ -1,5 +1,5 @@
 /**
- * Universal AWS-style IAM policy contracts shared across Server, Client SDK, CLI, and Plugins.
+ * Universal IAM policy contracts shared across Server, Client SDK, CLI, and Plugins.
  */
 
 export type PolicyEffect = 'allow' | 'deny';
@@ -28,7 +28,7 @@ export interface PolicyStatement {
   readonly principals?: readonly PrincipalMatcher[];
   /** Action strings in `<service>:<action>` format, supporting wildcards e.g. `datastore:record:*` */
   readonly actions: readonly string[];
-  /** ResourceArn (NRN) patterns supporting wildcards e.g. `nrn:ns:datastore:*:crm:collection/orders` */
+  /** ResourceName (NRN) patterns supporting wildcards e.g. `nrn:ns:datastore:*:crm:collection/orders` */
   readonly resources: readonly string[];
   readonly condition?: PolicyCondition;
 }
@@ -40,7 +40,7 @@ export interface PolicyDocument {
 
 export interface PolicyEvaluationRequest {
   readonly action: string;
-  readonly resource: string; // Concrete ResourceArn string
+  readonly resource: string; // Concrete ResourceName (NRN) string
   readonly principal: {
     readonly id?: string;
     readonly type: 'anonymous' | 'user' | 'admin' | 'super_admin' | 'api_key' | 'service';

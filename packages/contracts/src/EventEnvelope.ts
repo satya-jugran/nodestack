@@ -4,7 +4,7 @@
 export interface EventEnvelope<T = unknown> {
   readonly specversion: '1.0';
   readonly id: string;
-  readonly source: string; // ResourceArn (NRN)
+  readonly source: string; // ResourceName (NRN)
   readonly type: string;   // e.g. 'nodestack.datastore.record.created'
   readonly tenantId: string;
   readonly region: string;

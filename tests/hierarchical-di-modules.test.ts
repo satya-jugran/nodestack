@@ -415,7 +415,7 @@ describe('Hierarchical DI, Service Modules, RuntimeRole & Multi-Org Tenants (Pha
       ).allowed
     ).toBe(false);
 
-    // Region / orgId length boundary matches ResourceArn max 63 chars (63 succeeds, 64 rejected without DB corruption)
+    // Region / orgId length boundary matches ResourceName max 63 chars (63 succeeds, 64 rejected without DB corruption)
     const max63 = 'r'.repeat(63);
     const over64 = 'r'.repeat(64);
     const validBoundary = await app.apps.create({

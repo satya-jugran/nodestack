@@ -1,4 +1,5 @@
 import { FastifyReply } from 'fastify';
+import { CloudErrorSerializer } from '../../gateway/CloudErrorSerializer';
 
 /**
  * Builds an RFC 6266 / RFC 5987 compliant Content-Disposition header value.
@@ -51,6 +52,15 @@ export abstract class BaseController {
   }
 
   protected error(reply: FastifyReply, message: string, statusCode = 400, data?: any): void {
+    const req = (reply as any).request;
+    if (req?.isV1Api) {
+      CloudErrorSerializer.send(reply, req, {
+        statusCode,
+        message,
+        details: data,
+      });
+      return;
+    }
     reply.status(statusCode).send({
       statusCode,
       message,

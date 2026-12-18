@@ -618,7 +618,7 @@ describe('CORS Security & Credentials Hardening', { timeout: 15000 }, () => {
       await app.server.app.ready();
 
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[HttpServer] Warning: CORS configuration has both permissive origin and credentials enabled')
+        expect.stringContaining('[HttpGateway] Warning: CORS configuration has both permissive origin and credentials enabled')
       );
 
       warnSpy.mockRestore();
@@ -637,7 +637,7 @@ describe('CORS Security & Credentials Hardening', { timeout: 15000 }, () => {
       await app.server.app.ready();
 
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[HttpServer] Warning: CORS configuration has both permissive origin and credentials enabled')
+        expect.stringContaining('[HttpGateway] Warning: CORS configuration has both permissive origin and credentials enabled')
       );
 
       warnSpy.mockRestore();
@@ -655,7 +655,7 @@ describe('CORS Security & Credentials Hardening', { timeout: 15000 }, () => {
       await app.server.app.ready();
 
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[HttpServer] Warning: CORS configuration has both permissive origin and credentials enabled')
+        expect.stringContaining('[HttpGateway] Warning: CORS configuration has both permissive origin and credentials enabled')
       );
 
       warnSpy.mockRestore();

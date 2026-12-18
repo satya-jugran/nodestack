@@ -2,7 +2,13 @@ import * as path from 'path';
 import type { RuntimeRole } from '@nodestackapp/contracts';
 import type { Container } from '../../kernel/di/Container';
 import { TOKENS } from '../../kernel/di/Tokens';
-import type { ICacheStore, ILeaseManager, IPubSubBus } from '../../contracts/distributed';
+import type {
+  ICacheStore,
+  IEventRouter,
+  ILeaseManager,
+  IPipelineInterceptorChain,
+  IPubSubBus,
+} from '../../contracts/distributed';
 import type { AppModel } from '../../apps/models/App';
 import type { AppRegistry } from '../../apps/AppRegistry';
 import type { ConfigService } from '../../core/config/ConfigService';
@@ -112,6 +118,35 @@ export class TenantContainerBuilder {
           rootContainer.get<IPubSubBus>(TOKENS.PubSubBus).subscribe(channel, handler),
       };
       tenantContainer.bindInstance(TOKENS.PubSubBus, pubSubDelegate);
+    }
+
+    if (rootContainer.has(TOKENS.EventRouter)) {
+      const eventRouterDelegate: IEventRouter = {
+        publish: (event) => rootContainer.get<IEventRouter>(TOKENS.EventRouter).publish(event),
+        subscribe: (pattern, handler) =>
+          rootContainer.get<IEventRouter>(TOKENS.EventRouter).subscribe(pattern, handler),
+        clear: () => {
+          // Intentionally no-op on child proxy so tenant teardown never wipes host subscriptions
+        },
+      };
+      tenantContainer.bindInstance(TOKENS.EventRouter, eventRouterDelegate);
+    }
+
+    if (rootContainer.has(TOKENS.PipelineInterceptors)) {
+      const interceptorsDelegate: IPipelineInterceptorChain = {
+        register: (op, targetOrHandler, handler) =>
+          rootContainer
+            .get<IPipelineInterceptorChain>(TOKENS.PipelineInterceptors)
+            .register(op, targetOrHandler as any, handler),
+        execute: (op, target, payload) =>
+          rootContainer
+            .get<IPipelineInterceptorChain>(TOKENS.PipelineInterceptors)
+            .execute(op, target, payload),
+        clear: () => {
+          // Intentionally no-op on child proxy so tenant teardown never wipes host interceptors
+        },
+      };
+      tenantContainer.bindInstance(TOKENS.PipelineInterceptors, interceptorsDelegate);
     }
 
     // Bind MaintenanceGate using a dynamic delegate to the root ILeaseManager so

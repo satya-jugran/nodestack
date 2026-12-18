@@ -1,5 +1,5 @@
 /**
- * Immutable NodeStack Resource Name (NRN / Cloud ARN).
+ * Immutable NodeStack Resource Name (NRN).
  *
  * Canonical 6-segment format:
  *   `nrn:<partition>:<service>:<region>:<tenant>:<resource-path>`
@@ -22,7 +22,7 @@ export const NRN_SEGMENT_REGEX = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 export const NRN_WILDCARD_SEGMENT_REGEX = /^(\*|[a-z0-9][a-z0-9_*?-]{0,62})$/;
 export const NRN_RESOURCE_PATH_REGEX = /^[a-z0-9_*?./:@-]{1,256}$/i;
 
-export interface ResourceArnParts {
+export interface ResourceNameParts {
   readonly partition: string;
   readonly service: string;
   readonly region: string;
@@ -30,7 +30,7 @@ export interface ResourceArnParts {
   readonly resource: string;
 }
 
-export interface CreateResourceArnInput {
+export interface CreateResourceNameInput {
   readonly partition?: string;
   readonly service: string;
   readonly region?: string;
@@ -72,14 +72,14 @@ function globMatch(pattern: string, text: string): boolean {
   return pIdx === pattern.length;
 }
 
-export class ResourceArn implements ResourceArnParts {
+export class ResourceName implements ResourceNameParts {
   public readonly partition: string;
   public readonly service: string;
   public readonly region: string;
   public readonly tenant: string;
   public readonly resource: string;
 
-  private constructor(parts: ResourceArnParts) {
+  private constructor(parts: ResourceNameParts) {
     this.partition = parts.partition;
     this.service = parts.service;
     this.region = parts.region;
@@ -88,7 +88,7 @@ export class ResourceArn implements ResourceArnParts {
     Object.freeze(this);
   }
 
-  public static create(input: CreateResourceArnInput): ResourceArn {
+  public static create(input: CreateResourceNameInput): ResourceName {
     const partition =
       input.partition === undefined
         ? DEFAULT_NRN_PARTITION
@@ -117,14 +117,14 @@ export class ResourceArn implements ResourceArnParts {
       throw new Error(`Invalid NRN resource path: '${resource}'`);
     }
 
-    return new ResourceArn({ partition, service, region, tenant, resource });
+    return new ResourceName({ partition, service, region, tenant, resource });
   }
 
   /**
    * Parses a canonical 6-segment NRN string (`nrn:partition:service:region:tenant:resource`).
    * Rejects empty segments rather than coercing them to defaults. Returns `null` if invalid.
    */
-  public static tryParse(raw: string): ResourceArn | null {
+  public static tryParse(raw: string): ResourceName | null {
     if (typeof raw !== 'string') return null;
     const trimmed = raw.trim();
     if (!trimmed.startsWith('nrn:')) return null;
@@ -144,7 +144,7 @@ export class ResourceArn implements ResourceArnParts {
     if (segments.some((seg) => seg.trim().length === 0)) return null;
 
     try {
-      return ResourceArn.create({
+      return ResourceName.create({
         partition: segments[1],
         service: segments[2],
         region: segments[3],
@@ -156,8 +156,8 @@ export class ResourceArn implements ResourceArnParts {
     }
   }
 
-  public static parse(raw: string): ResourceArn {
-    const parsed = ResourceArn.tryParse(raw);
+  public static parse(raw: string): ResourceName {
+    const parsed = ResourceName.tryParse(raw);
     if (!parsed) {
       throw new Error(`Invalid NodeStack Resource Name (NRN): '${raw}'`);
     }
@@ -165,7 +165,7 @@ export class ResourceArn implements ResourceArnParts {
   }
 
   public static isValid(raw: string): boolean {
-    return ResourceArn.tryParse(raw) !== null;
+    return ResourceName.tryParse(raw) !== null;
   }
 
   public get resourceType(): string {
@@ -186,7 +186,7 @@ export class ResourceArn implements ResourceArnParts {
     return this.toString();
   }
 
-  public equals(other: ResourceArn | string): boolean {
+  public equals(other: ResourceName | string): boolean {
     const otherStr = typeof other === 'string' ? other : other.toString();
     return this.toString() === otherStr;
   }
@@ -195,12 +195,12 @@ export class ResourceArn implements ResourceArnParts {
    * Checks whether this concrete (or patterned) NRN matches a given NRN wildcard pattern.
    * Supports `*` and `?` wildcards per segment as well as global `*` in linear/polynomial time.
    */
-  public matches(pattern: string | ResourceArn): boolean {
+  public matches(pattern: string | ResourceName): boolean {
     const patternStr = typeof pattern === 'string' ? pattern.trim() : pattern.toString();
     if (patternStr === '*' || patternStr === 'nrn:*') {
       return true;
     }
-    const parsedPattern = typeof pattern === 'string' ? ResourceArn.tryParse(patternStr) : pattern;
+    const parsedPattern = typeof pattern === 'string' ? ResourceName.tryParse(patternStr) : pattern;
     if (!parsedPattern) {
       return false;
     }

@@ -25,7 +25,7 @@ import { FileStorageService } from './files/FileStorageService';
 import { RealtimeService } from './realtime/RealtimeService';
 import { LogService } from './logger/LogService';
 import { EventBus } from './core/events/EventBus';
-import { HttpServer } from './http/HttpServer';
+import { HttpGateway } from './gateway/HttpGateway';
 import { AdminUIService } from './admin/AdminUIService';
 import { AuthMiddleware } from './http/middleware/AuthMiddleware';
 import { ChaosMiddleware } from './http/middleware/ChaosMiddleware';
@@ -144,7 +144,7 @@ export class NodeStack {
   public readonly adminUi: AdminUIService;
   public readonly chaos: ChaosMiddleware;
   public readonly authMiddleware: AuthMiddleware;
-  public readonly server: HttpServer;
+  public readonly server: HttpGateway;
   public readonly pluginManager: PluginManager;
   public get plugins(): PluginManager {
     return this.pluginManager;
@@ -375,39 +375,43 @@ export class NodeStack {
     );
     this.container.bindInstance(TOKENS.DatabaseController, this.databaseController);
 
-    // HTTP Server
-    this.server = new HttpServer(
-      this.config,
-      this.logs,
-      this.authMiddleware,
-      authCtrl,
-      collectionCtrl,
-      recordCtrl,
-      fileCtrl,
-      realtimeCtrl,
-      logCtrl,
-      healthCtrl,
-      this.adminUi,
-      this.typegen,
-      this.docs,
-      analyticsCtrl,
-      this.chaos,
-      templateCtrl,
-      snapshotCtrl,
-      this.maintenanceGate,
-      auditLogCtrl,
-      webhookCtrl,
-      this.appController,
-      this.appResolution,
-      this.apiKeyController,
-      this.functionController,
-      this.flowController,
-      this.queueController,
-      this.databaseController,
-      this.cronController,
-      this.policyController,
-      this.iamUserController
-    );
+    // Versioned Control/Data Plane HTTP Gateway
+    this.server = new HttpGateway({
+      rootContainer: this.container,
+      config: this.config,
+      logService: this.logs,
+      adminUiService: this.adminUi,
+      docsService: this.docs,
+      chaosMiddleware: this.chaos,
+      maintenanceGate: this.maintenanceGate,
+      appManager: this.apps,
+      appResolutionMiddleware: this.appResolution,
+      controllers: {
+        authMiddleware: this.authMiddleware,
+        authController: authCtrl,
+        iamUserController: this.iamUserController,
+        policyController: this.policyController,
+        apiKeyController: this.apiKeyController,
+        collectionController: collectionCtrl,
+        recordController: recordCtrl,
+        fileController: fileCtrl,
+        realtimeController: realtimeCtrl,
+        logController: logCtrl,
+        healthController: healthCtrl,
+        analyticsController: analyticsCtrl,
+        templateController: templateCtrl,
+        snapshotController: snapshotCtrl,
+        auditLogController: auditLogCtrl,
+        webhookController: webhookCtrl,
+        functionController: this.functionController,
+        flowController: this.flowController,
+        queueController: this.queueController,
+        cronController: this.cronController,
+        databaseController: this.databaseController,
+        appController: this.appController,
+        typeGenerator: this.typegen,
+      },
+    });
     this.container.bindInstance(TOKENS.HttpServer, this.server);
 
     // Plugin Manager (blocks CORE_TOKEN_KEYS unconditionally in bindService even before lockTokens())
@@ -496,6 +500,9 @@ export class NodeStack {
   }
 
   private async doInit(): Promise<void> {
+    // 0.0 Mount any custom MULTI_TOKENS.RouteRegistrar contributions added via useModule()/configureHost()
+    this.server.mountRouteRegistrars();
+
     // 0. Seal all Core Service TOKENS before initializing persistence or untrusted plugins
     const coreTokens = Object.values(TOKENS);
     this.container.lockTokens(coreTokens);

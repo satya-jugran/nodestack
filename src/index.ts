@@ -14,7 +14,7 @@ export { InMemoryLeaseManager } from './kernel/distributed/InMemoryLeaseManager'
 export { InMemoryCacheStore } from './kernel/distributed/InMemoryCacheStore';
 export { InMemoryPubSubBus } from './kernel/distributed/InMemoryPubSubBus';
 export { InMemoryIdempotencyStore } from './kernel/distributed/InMemoryIdempotencyStore';
-export { InMemoryEventBridge } from './kernel/events/InMemoryEventBridge';
+export { InMemoryEventRouter } from './kernel/events/InMemoryEventRouter';
 export { PipelineInterceptorChain } from './kernel/events/PipelineInterceptorChain';
 export { AesGcmCryptoService, ICryptoService, ISecretVault } from './kernel/crypto/AesGcmCryptoService';
 export { IConfigSource, EnvConfigSource, ProjectFileConfigSource } from './kernel/config/ConfigSources';
@@ -248,8 +248,32 @@ export {
   formatBytes,
 } from './analytics/AnalyticsService';
 
-// HTTP & Middleware
+// HTTP Gateway & Middleware
 export { HttpServer } from './http/HttpServer';
+export {
+  HttpGateway,
+  HttpGatewayOptions,
+  BaseController,
+  CloudErrorSerializer,
+  statusCodeToErrorCode,
+  ExecutionContextMiddleware,
+  CorsConfigurator,
+  TenantScopeMiddleware,
+  MaintenanceMiddleware,
+  HostGuardMiddleware,
+  IdempotencyMiddleware,
+  RequestLoggerMiddleware,
+  ControlPlaneRouteRegistrar,
+  IamRouteRegistrar,
+  DatastoreRouteRegistrar,
+  StorageRouteRegistrar,
+  ComputeRouteRegistrar,
+  WorkflowsRouteRegistrar,
+  MessagingRouteRegistrar,
+  SchedulerRouteRegistrar,
+  ObservabilityRouteRegistrar,
+  createBuiltInRouteRegistrars,
+} from './gateway';
 export { AuthMiddleware } from './http/middleware/AuthMiddleware';
 export {
   ChaosMiddleware,

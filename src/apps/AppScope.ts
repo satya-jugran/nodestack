@@ -1,6 +1,15 @@
 import * as fs from 'fs';
-import type { RuntimeRole } from '@nodestackapp/contracts';
+import {
+  DomainEventTypes,
+  ErrorCode,
+  ResourceName,
+  type RuntimeRole,
+} from '@nodestackapp/contracts';
 import { AppModel, type TenantModel } from './models/App';
+import { AppError } from '../core/errors/AppError';
+import { generateId } from '../core/id';
+import { ExecutionContext } from '../kernel/context/ExecutionContext';
+import type { IEventRouter, IPipelineInterceptorChain } from '../contracts/distributed';
 import { ConfigService } from '../core/config/ConfigService';
 import { DatabaseService } from '../database/DatabaseService';
 import { MaintenanceGate } from '../core/maintenance/MaintenanceGate';
@@ -172,7 +181,7 @@ export class AppScope {
     this.tenantContext.setExternalAuth(this.externalAuth);
 
     // Resync queues, cron, flow queues, policies, and IAM caches after a snapshot restore / demo reset
-    this.eventBus.on('snapshot:restore', async () => {
+    this.eventBus.on('snapshot:restore', async (payload) => {
       try {
         this.authz.clearCache();
         this.users.invalidateCache();
@@ -185,6 +194,59 @@ export class AppScope {
       } catch (err: any) {
         console.warn(`[AppScope] Failed to reconcile after snapshot:restore: ${err.message}`);
       }
+      await this.publishDomainEvent(DomainEventTypes.SNAPSHOT_RESTORED, 'snapshot/restore', payload);
+    });
+
+    // Bridge synchronous pre-mutation pipeline interceptors (can mutate payload or cancel writes)
+    const runPreMutationInterceptor = async (operation: string, ctx: any) => {
+      const interceptors = this.container.tryGet<IPipelineInterceptorChain>(TOKENS.PipelineInterceptors);
+      if (!interceptors) return;
+      const target = typeof ctx?.collection === 'string' ? ctx.collection : ctx?.collection?.name || '*';
+      const result = await interceptors.execute(operation, target, ctx);
+      if (result.isCanceled) {
+        throw new AppError(
+          result.cancelReason || `Operation '${operation}' rejected by pipeline interceptor`,
+          400,
+          undefined,
+          ErrorCode.VALIDATION_ERROR
+        );
+      }
+    };
+
+    this.eventBus.onRecordBeforeCreate(async (ctx) => {
+      await runPreMutationInterceptor('record:beforeCreate', ctx);
+    });
+    this.eventBus.onRecordBeforeUpdate(async (ctx) => {
+      await runPreMutationInterceptor('record:beforeUpdate', ctx);
+    });
+    this.eventBus.onRecordBeforeDelete(async (ctx) => {
+      await runPreMutationInterceptor('record:beforeDelete', ctx);
+    });
+
+    // Bridge asynchronous CloudEvents 1.0 domain events onto IEventRouter
+    this.eventBus.onRecordAfterCreate(async (ctx) => {
+      await this.publishDomainEvent(
+        DomainEventTypes.RECORD_CREATED,
+        `collection/${ctx.collection}`,
+        { collection: ctx.collection, record: ctx.record },
+        ctx.auth?.id
+      );
+    });
+    this.eventBus.onRecordAfterUpdate(async (ctx) => {
+      await this.publishDomainEvent(
+        DomainEventTypes.RECORD_UPDATED,
+        `collection/${ctx.collection}`,
+        { collection: ctx.collection, record: ctx.record },
+        ctx.auth?.id
+      );
+    });
+    this.eventBus.onRecordAfterDelete(async (ctx) => {
+      await this.publishDomainEvent(
+        DomainEventTypes.RECORD_DELETED,
+        `collection/${ctx.collection}`,
+        { collection: ctx.collection, record: ctx.record },
+        ctx.auth?.id
+      );
     });
 
     // Wire up audit logs listeners for this app
@@ -228,6 +290,46 @@ export class AppScope {
     this.eventBus.onRecordAfterDelete(async (ctx) => {
       await this.functions.handleRecordEvent('delete', { ...ctx, isBefore: false });
     });
+  }
+
+  private async publishDomainEvent<T>(
+    type: string,
+    resourcePath: string,
+    data: T,
+    actorId?: string
+  ): Promise<void> {
+    const router = this.container.tryGet<IEventRouter>(TOKENS.EventRouter);
+    if (!router) return;
+    const execCtx = ExecutionContext.current();
+    const tenantName = this.app.name || 'default';
+    const region = this.app.region || 'local';
+    let source: string;
+    try {
+      source = ResourceName.create({
+        service: 'datastore',
+        region,
+        tenant: tenantName,
+        resource: resourcePath,
+      }).toString();
+    } catch {
+      source = `nrn:ns:datastore:${region}:${tenantName}:resource/unknown`;
+    }
+    try {
+      await router.publish({
+        specversion: '1.0',
+        id: generateId('evt'),
+        source,
+        type,
+        tenantId: tenantName,
+        region,
+        time: new Date().toISOString(),
+        ...(execCtx?.traceId ? { traceId: execCtx.traceId } : {}),
+        ...(actorId || execCtx?.actorId ? { actorId: actorId || execCtx?.actorId } : {}),
+        data,
+      });
+    } catch {
+      // non-fatal event fan-out
+    }
   }
 
   private createExternalAuthVerifier(app: AppModel): ExternalOidcVerifier | undefined {

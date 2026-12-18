@@ -34,7 +34,8 @@ export type IdPrefix =
   | 'log' // Request / App Log
   | 'trc' // Trace / Request ID
   | 'cli' // Realtime Client
-  | 'dbc'; // Database Config
+  | 'dbc' // Database Config
+  | 'evt'; // Domain Event Envelope
 
 export const ID_PREFIXES: readonly IdPrefix[] = [
   'app',
@@ -66,6 +67,7 @@ export const ID_PREFIXES: readonly IdPrefix[] = [
   'trc',
   'cli',
   'dbc',
+  'evt',
 ] as const;
 
 // Lowercase Crockford Base32 alphabet (excludes i, l, o, u to avoid visual ambiguity)

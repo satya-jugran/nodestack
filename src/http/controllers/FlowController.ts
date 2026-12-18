@@ -155,10 +155,14 @@ export class FlowController extends BaseController {
         this.ok(reply, execution);
       } else {
         const executionId = (req.body as any)?.executionId || FlowService.generateExecutionId();
+        const tenantId = (req.params as any)?.tenantId;
         const appId = (req.params as any)?.appId;
-        const pollUrl = appId
-          ? `/api/apps/${appId}/flows/executions/${executionId}`
-          : `/api/flows/executions/${executionId}`;
+        const pollUrl =
+          req.isV1Api && tenantId
+            ? `/api/v1/tenants/${encodeURIComponent(String(tenantId))}/workflows/flows/executions/${executionId}`
+            : appId
+              ? `/api/apps/${appId}/flows/executions/${executionId}`
+              : `/api/flows/executions/${executionId}`;
 
         const dispatched = await service.executeFlow(flow.id, req.body || {}, (req as any).auth, {
           wait: false,

@@ -259,7 +259,7 @@ export class RecordController extends BaseController {
   ): Promise<void> {
     const mockData = this.getMockData(req);
     if (!mockData) {
-      return reply.status(500).send({ message: 'MockDataService is not initialized' });
+      return this.error(reply, 'MockDataService is not initialized', 500);
     }
     if ((req as any)?.appScope?.app?.environment === 'production') {
       throw new ForbiddenError(

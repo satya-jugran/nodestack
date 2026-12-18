@@ -1,3 +1,4 @@
+import { ErrorCode } from '@nodestackapp/contracts';
 import type {
   InterceptorContext,
   IPipelineInterceptorChain,
@@ -69,7 +70,12 @@ export class PipelineInterceptorChain implements IPipelineInterceptorChain {
       if (entry.target && entry.target !== '*' && entry.target !== target) continue;
       await entry.handler(ctx);
       if (canceled) {
-        throw new AppError(cancelReason || 'Operation canceled by interceptor', 400);
+        throw new AppError(
+          cancelReason || 'Operation canceled by interceptor',
+          400,
+          undefined,
+          ErrorCode.VALIDATION_ERROR
+        );
       }
     }
 

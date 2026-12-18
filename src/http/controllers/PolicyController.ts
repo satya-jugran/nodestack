@@ -158,7 +158,7 @@ export class PolicyController extends BaseController {
     const authz = this.getAuthz(req);
     const role = await authz.getRole(req.params.id);
     if (!role) {
-      reply.status(404).send({ statusCode: 404, message: `Role '${req.params.id}' not found` });
+      this.error(reply, `Role '${req.params.id}' not found`, 404);
       return;
     }
     this.ok(reply, role);

@@ -1,4 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
+import { ErrorCode } from '@nodestackapp/contracts';
+import { CloudErrorSerializer } from '../../gateway/CloudErrorSerializer';
 import { BaseController } from './BaseController';
 import { AppError, ForbiddenError, UnauthorizedError } from '../../core/errors/AppError';
 import { FunctionService } from '../../functions/FunctionService';
@@ -233,20 +235,40 @@ export class FunctionController extends BaseController {
       }
 
       if (result.status === 'timeout') {
+        const msg = result.error || 'Function execution timed out';
+        if (req.isV1Api) {
+          CloudErrorSerializer.send(reply, req, {
+            statusCode: 504,
+            code: ErrorCode.SERVICE_UNAVAILABLE,
+            message: msg,
+            details: { durationMs: result.durationMs },
+          });
+          return;
+        }
         reply.status(504).send({
           statusCode: 504,
           error: 'Gateway Timeout',
-          message: result.error || 'Function execution timed out',
+          message: msg,
           durationMs: result.durationMs,
         });
         return;
       }
 
       if (result.status === 'error') {
-        reply.status(result.statusCode || 500).send({
-          statusCode: result.statusCode || 500,
+        const statusCode = result.statusCode || 500;
+        const msg = result.error || 'Function execution failed';
+        if (req.isV1Api) {
+          CloudErrorSerializer.send(reply, req, {
+            statusCode,
+            message: msg,
+            details: { durationMs: result.durationMs },
+          });
+          return;
+        }
+        reply.status(statusCode).send({
+          statusCode,
           error: 'Internal Server Error',
-          message: result.error || 'Function execution failed',
+          message: msg,
           durationMs: result.durationMs,
         });
         return;
