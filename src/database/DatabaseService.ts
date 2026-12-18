@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { IDatabaseDriver, IPreparedStatement, RunResult } from './drivers/IDatabaseDriver';
 import { NodeSqliteDriver } from './drivers/NodeSqliteDriver';
 import { SystemMigrations } from './migrations/SystemMigrations';
+import type { MigrationRunner } from './migrations/MigrationRunner';
 import { ConfigService } from '../core/config/ConfigService';
 import { ServiceUnavailableError } from '../core/errors/AppError';
 import { ISqlDialect } from './dialects/ISqlDialect';
@@ -11,6 +12,8 @@ export class DatabaseService {
   private isLocked = false;
   private lockReason?: string;
   private txStorage = new AsyncLocalStorage<IDatabaseDriver>();
+  private migrationRunner?: MigrationRunner;
+  private migrationScopeKey = 'default';
 
   constructor(
     private config: ConfigService,
@@ -24,7 +27,16 @@ export class DatabaseService {
     }
   }
 
+  public setMigrationRunner(runner: MigrationRunner, scopeKey = 'default'): void {
+    this.migrationRunner = runner;
+    this.migrationScopeKey = scopeKey;
+  }
+
   public async init(): Promise<void> {
+    if (this.migrationRunner) {
+      await this.migrationRunner.run(this.driver, this.migrationScopeKey);
+      return;
+    }
     return await SystemMigrations.run(this.driver);
   }
 

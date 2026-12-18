@@ -1020,8 +1020,8 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       });
 
       // Temporarily saturate active executions up to maxConcurrent
-      const max = (app.functions as any).maxConcurrent;
-      (app.functions as any).activeExecutions = max;
+      const limiter = app.functions.getConcurrencyLimiter() as any;
+      limiter.activeExecutions = app.functions.getMaxConcurrent();
 
       try {
         await expect(
@@ -1031,7 +1031,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
           })
         ).rejects.toThrow(/Serverless function concurrency limit reached/);
       } finally {
-        (app.functions as any).activeExecutions = 0;
+        limiter.activeExecutions = 0;
         await app.functions.deleteFunction(concFn.id);
       }
     });
@@ -2168,7 +2168,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       expect(testRes.error).toMatch(/Circular recursion detected.*test-fn-reentrant-hook.*already active in call stack/);
 
       // Also verify direct cyclic invocation in testFunction throws 508 AppError
-      const storage = (app.functions as any).executionStorage;
+      const storage = (app.functions.getConcurrencyLimiter() as any).executionStorage;
       await expect(
         storage.run(
           { depth: 1, activeFns: new Set([hookLoopFn.id]) },

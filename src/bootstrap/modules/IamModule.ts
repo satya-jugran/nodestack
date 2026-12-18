@@ -3,6 +3,8 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
+import { IamMigrationContributor } from '../../database/migrations/contributors/IamMigrationContributor';
+import { IamOpenApiContributor } from '../../gateway/openapi/contributors/IamOpenApiContributor';
 import type { ICacheStore, IPubSubBus } from '../../contracts/distributed';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
 import type { ConfigService } from '../../core/config/ConfigService';
@@ -54,6 +56,8 @@ export class IamModule implements IServiceModule {
 
   public registerTenant(tenant: Container, _role: RuntimeRole): void {
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, IAM_PERMISSIONS);
+    tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new IamMigrationContributor());
+    tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new IamOpenApiContributor());
 
     tenant.bindFactory(TOKENS.PermissionCatalogRegistry, (c) => {
       const contributors = c.getAll<IPermissionContributor>(MULTI_TOKENS.PermissionContributor);

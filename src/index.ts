@@ -354,3 +354,39 @@ export { FlowPathMapper } from './flows/utils/FlowPathMapper';
 export { ConcurrencyPool } from './flows/utils/ConcurrencyPool';
 export * from './flows/types';
 export * from './flows/runtime/IStateHandler';
+
+// Decentralized Migrations & OpenAPI Aggregation
+export { MigrationRunner, MigrationRunnerOptions } from './database/migrations/MigrationRunner';
+export { createBuiltInMigrationContributors } from './database/migrations/contributors';
+export { OpenApiAggregator, OpenApiBuildContext } from './gateway/openapi/OpenApiAggregator';
+export { createBuiltInOpenApiContributors } from './gateway/openapi/contributors';
+
+// Domain Module Repositories, Executors & Strategies
+export { FieldFakerRegistry, IFieldFakerStrategy, FieldFakerResult, FieldFakerHelpers } from './modules/datastore/FieldFakerRegistry';
+export { MssqlQueryQualifier } from './modules/datastore/MssqlQueryQualifier';
+export { CollectionRepository } from './modules/datastore/CollectionRepository';
+export { SchemaDdlExecutor } from './modules/datastore/SchemaDdlExecutor';
+export { ViewCollectionManager } from './modules/datastore/ViewCollectionManager';
+export { FunctionRepository } from './modules/compute/FunctionRepository';
+export { FunctionLogRepository } from './modules/compute/FunctionLogRepository';
+export { ConcurrencyLimiter } from './modules/compute/ConcurrencyLimiter';
+export { HostBridgeFactory } from './modules/compute/HostBridgeFactory';
+export { FlowRepository } from './modules/workflows/FlowRepository';
+export { FlowExecutionRepository } from './modules/workflows/FlowExecutionRepository';
+export { FlowRecoveryManager } from './modules/workflows/FlowRecoveryManager';
+export { FlowQueueWorker } from './modules/workflows/FlowQueueWorker';
+export { FlowExecutionDispatcher } from './modules/workflows/FlowExecutionDispatcher';
+export { ScheduleRepository } from './modules/scheduler/ScheduleRepository';
+export { CronSchedulerLoop } from './modules/scheduler/CronSchedulerLoop';
+export {
+  CronTargetExecutorRegistry,
+  FunctionCronTargetExecutor,
+  FlowCronTargetExecutor,
+  SnapshotCronTargetExecutor,
+  HttpCronTargetExecutor,
+} from './modules/scheduler/executors/CronTargetExecutors';
+export { DynamicRouteTable } from './control-plane/plugins/DynamicRouteTable';
+export { PluginRegistry, OFFICIAL_PLUGINS, OfficialPluginDef, OfficialPluginMetadata } from './control-plane/plugins/PluginRegistry';
+export { PluginSettingsRepository } from './control-plane/plugins/PluginSettingsRepository';
+export { PluginContextFactory, ALLOWED_CORE_SERVICE_TOKENS } from './control-plane/plugins/PluginContextFactory';
+export { PluginConfigRouteRegistrar } from './control-plane/plugins/PluginConfigRouteRegistrar';

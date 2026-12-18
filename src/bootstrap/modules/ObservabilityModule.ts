@@ -3,6 +3,8 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
+import { ObservabilityMigrationContributor } from '../../database/migrations/contributors/ObservabilityMigrationContributor';
+import { ObservabilityOpenApiContributor } from '../../gateway/openapi/contributors/ObservabilityOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
 import type { ConfigService } from '../../core/config/ConfigService';
 import type { DatabaseService } from '../../database/DatabaseService';
@@ -38,6 +40,8 @@ export class ObservabilityModule implements IServiceModule {
 
   public registerTenant(tenant: Container, _role: RuntimeRole): void {
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, OBSERVABILITY_PERMISSIONS);
+    tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new ObservabilityMigrationContributor());
+    tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new ObservabilityOpenApiContributor());
 
     tenant.bindFactory(TOKENS.LogService, (c) => {
       const db = c.get<DatabaseService>(TOKENS.DatabaseService);

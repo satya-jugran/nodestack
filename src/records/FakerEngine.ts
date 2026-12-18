@@ -1,13 +1,13 @@
 import * as crypto from 'crypto';
 import * as zlib from 'zlib';
-import { SchemaField, FieldType } from '../schema/models/Field';
+import { SchemaField } from '../schema/models/Field';
+import {
+  FieldFakerRegistry,
+  type FakerContext,
+  type GeneratedFilePayload,
+} from '../modules/datastore/FieldFakerRegistry';
 
-export interface GeneratedFilePayload {
-  filename: string;
-  originalName: string;
-  buffer: Buffer;
-  mimeType: string;
-}
+export type { FakerContext, GeneratedFilePayload };
 
 function crc32(buf: Buffer): number {
   let table = (crc32 as any).table;
@@ -34,15 +34,6 @@ function makePngChunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([len, typeAndData, crcBuf]);
 }
 
-export interface FakerContext {
-  index: number;
-  total: number;
-  collectionName: string;
-  recordId: string;
-  downloadFiles?: boolean;
-  relationPool?: Map<string, string[]>; // collectionId/name -> record IDs
-}
-
 const FIRST_NAMES = [
   'Sarah', 'Marcus', 'Elena', 'Alex', 'Liam', 'Sophia', 'David', 'Emma',
   'Lucas', 'Olivia', 'James', 'Mia', 'Noah', 'Ava', 'Ethan', 'Isabella',
@@ -63,56 +54,6 @@ const LAST_NAMES = [
 ];
 
 const DOMAINS = ['example.com', 'techcorp.io', 'cloudstack.dev', 'acmemail.org', 'startup.co', 'venturelab.net'];
-
-const COMPANIES = [
-  'Acme Corporation', 'Nexus Digital', 'Apex Technologies', 'Starlight Systems',
-  'Vanguard Media', 'Catalyst Innovations', 'Bluefin Dynamics', 'Pulse Creative',
-  'Hyperion Labs', 'Crestview Analytics', 'AeroFlow Software', 'OmniPlatform Group'
-];
-
-const JOB_TITLES = [
-  'Senior Product Designer', 'Fullstack Engineer', 'Head of Engineering',
-  'Product Manager', 'DevOps Specialist', 'Marketing Director', 'Lead Data Scientist',
-  'Frontend Architect', 'Security Engineer', 'Solutions Architect', 'Growth Lead'
-];
-
-const ARTICLE_TITLES = [
-  'Top 10 Principles for Modern Interface Design',
-  'Building Scalable Realtime Microservices with NodeStack',
-  'The Future of Edge Computing and Embedded Databases',
-  'Essential Product Strategies for Fast-Moving Startups',
-  'Mastering Fullstack TypeScript in 2026',
-  'Designing High-Conversion Developer Workflows',
-  'A Deep Dive into SQLite and Single-Process Architectures',
-  'Continuous Delivery & Zero-Downtime Deployment Best Practices',
-  'How Modern Teams Balance Velocity and Reliability',
-  'Creating Resilient Offline-First Web Applications'
-];
-
-const SENTENCES = [
-  'Focused on building high-performance systems and intuitive user interfaces.',
-  'Passionate about developer tooling, reactive state architecture, and API design.',
-  'Dedicated to creating seamless digital experiences that scale effortlessly.',
-  'Advocating for modern TypeScript standards, automated testing, and simplicity.',
-  'Specializing in embedded database optimization, realtime sync, and clean UX.',
-  'Leading engineering teams through hyper-growth while maintaining technical excellence.'
-];
-
-const CITIES = [
-  'San Francisco', 'Austin', 'New York', 'Seattle', 'Berlin',
-  'London', 'Tokyo', 'Toronto', 'Amsterdam', 'Singapore', 'Stockholm', 'Dublin'
-];
-
-const COUNTRIES = [
-  'United States', 'Germany', 'United Kingdom', 'Japan', 'Canada',
-  'Netherlands', 'Australia', 'France', 'Sweden', 'Ireland'
-];
-
-const STREETS = [
-  '742 Evergreen Terrace', '221B Baker Street', '10 Downing Street',
-  '350 Fifth Avenue', '456 Innovation Way', '128 Technology Drive',
-  '88 Market Street', '101 Silicon Boulevard', '19 High Street'
-];
 
 const GRADIENTS: [string, string][] = [
   ['#3b82f6', '#1d4ed8'], // Blue
@@ -458,6 +399,8 @@ export class FakerEngine {
     };
   }
 
+  private static readonly fieldRegistry = new FieldFakerRegistry();
+
   /**
    * Generates realistic value for a field based on schema type and semantic name
    */
@@ -466,259 +409,19 @@ export class FakerEngine {
     context: FakerContext,
     recordAcc: Record<string, any>
   ): Promise<{ value: any; filePayload?: GeneratedFilePayload }> {
-    const rawName = field.name.toLowerCase();
-    const cleanName = rawName.replace(/[^a-z0-9]/g, '');
-
-    // 1. SELECT field
-    if (field.type === 'select') {
-      const allowed = field.options?.values || ['draft', 'published', 'archived'];
-      if (field.options?.maxSelect && field.options.maxSelect > 1) {
-        const count = this.randomInt(1, Math.min(allowed.length, field.options.maxSelect));
-        const shuffled = [...allowed].sort(() => 0.5 - Math.random());
-        return { value: shuffled.slice(0, count).join(',') };
-      }
-      return { value: this.sample(allowed) };
-    }
-
-    // 2. EMAIL field or text field representing email
-    if (field.type === 'email' || (field.type === 'text' && (cleanName === 'email' || cleanName.includes('mail')))) {
-      const nameHint = recordAcc.name || recordAcc.full_name || recordAcc.title;
-      return { value: this.email(nameHint) };
-    }
-
-    // 3. FILE field (avatar, cover, attachment)
-    if (field.type === 'file') {
-      const isAvatar =
-        cleanName.includes('avatar') ||
-        cleanName.includes('photo') ||
-        cleanName.includes('profile') ||
-        cleanName.includes('userimage');
-
-      const nameHint = recordAcc.name || recordAcc.full_name || recordAcc.title || `user_${context.index}`;
-      const seed = `rec_${context.recordId}_${cleanName}_${context.index}`;
-
-      const allowedMimes = field.options?.mimeTypes || [];
-      let preferredFormat: 'png' | 'svg' = 'png';
-      if (allowedMimes.length > 0) {
-        if (allowedMimes.includes('image/svg+xml') && !allowedMimes.includes('image/png') && !allowedMimes.includes('image/jpeg')) {
-          preferredFormat = 'svg';
-        } else {
-          preferredFormat = 'png';
-        }
-      } else {
-        preferredFormat = 'png';
-      }
-
-      if (isAvatar) {
-        const filePayload = await this.fetchOrGenerateAvatar(nameHint, seed, context.downloadFiles, preferredFormat);
-        return { value: filePayload.filename, filePayload };
-      } else {
-        const filePayload = this.generatePlaceholderImage(nameHint, seed, preferredFormat);
-        return { value: filePayload.filename, filePayload };
-      }
-    }
-
-    // 4. RELATION field
-    if (field.type === 'relation') {
-      const targetColId = field.options?.collectionId;
-      if (targetColId && context.relationPool) {
-        const candidateIds = context.relationPool.get(targetColId) || [];
-        if (candidateIds.length > 0) {
-          return { value: this.sample(candidateIds) };
-        }
-      }
-      return { value: null };
-    }
-
-    // 5. NUMBER field
-    if (field.type === 'number') {
-      const min = field.options?.min !== undefined ? Number(field.options.min) : undefined;
-      const max = field.options?.max !== undefined ? Number(field.options.max) : undefined;
-
-      // Price / currency
-      if (
-        cleanName.includes('price') ||
-        cleanName.includes('cost') ||
-        cleanName.includes('amount') ||
-        cleanName.includes('fee') ||
-        cleanName.includes('salary') ||
-        cleanName.includes('rate')
-      ) {
-        return { value: this.price(min ?? 9.99, max ?? 499.0) };
-      }
-
-      // Age
-      if (cleanName === 'age') {
-        return { value: this.randomInt(min ?? 18, max ?? 70) };
-      }
-
-      // Rating / score
-      if (cleanName.includes('rating') || cleanName.includes('score')) {
-        return { value: this.randomFloat(min ?? 3.5, max ?? 5.0, 1) };
-      }
-
-      // Quantity / stock / count / views / likes
-      if (
-        cleanName.includes('stock') ||
-        cleanName.includes('qty') ||
-        cleanName.includes('quantity') ||
-        cleanName.includes('inventory')
-      ) {
-        return { value: this.randomInt(min ?? 0, max ?? 150) };
-      }
-
-      if (
-        cleanName.includes('views') ||
-        cleanName.includes('likes') ||
-        cleanName.includes('clicks') ||
-        cleanName.includes('count')
-      ) {
-        return { value: this.randomInt(min ?? 10, max ?? 2500) };
-      }
-
-      if (cleanName.includes('year')) {
-        return { value: this.randomInt(min ?? 2020, max ?? 2026) };
-      }
-
-      return { value: this.randomInt(min ?? 1, max ?? 100) };
-    }
-
-    // 6. BOOLEAN field
-    if (field.type === 'bool') {
-      if (
-        cleanName.includes('active') ||
-        cleanName.includes('published') ||
-        cleanName.includes('verified') ||
-        cleanName.includes('enabled')
-      ) {
-        return { value: Math.random() < 0.75 };
-      }
-      return { value: Math.random() < 0.5 };
-    }
-
-    // 7. DATE field
-    if (field.type === 'date') {
-      const now = Date.now();
-      const pastDays = this.randomInt(1, 180);
-      const isFuture = cleanName.includes('due') || cleanName.includes('expire') || cleanName.includes('deadline');
-      const timeOffset = pastDays * 24 * 60 * 60 * 1000 * (isFuture ? 1 : -1);
-      return { value: new Date(now + timeOffset).toISOString() };
-    }
-
-    // 8. URL field
-    if (field.type === 'url' || cleanName.includes('website') || cleanName.includes('link')) {
-      const domain = this.sample(DOMAINS);
-      return { value: `https://${domain}/${cleanName}/${context.index + 1}` };
-    }
-
-    // 9. JSON field
-    if (field.type === 'json') {
-      if (cleanName.includes('tag')) {
-        return { value: ['nodestack', 'sqlite', 'backend', 'fastify'].slice(0, this.randomInt(1, 4)) };
-      }
-      if (cleanName.includes('setting') || cleanName.includes('pref') || cleanName.includes('config')) {
-        return {
-          value: {
-            theme: this.sample(['dark', 'light', 'system']),
-            notifications: Math.random() > 0.3,
-            emailDigest: this.sample(['daily', 'weekly', 'never']),
-          },
-        };
-      }
-      if (cleanName.includes('address')) {
-        return {
-          value: {
-            street: this.sample(STREETS),
-            city: this.sample(CITIES),
-            country: this.sample(COUNTRIES),
-            zip: `${this.randomInt(10000, 99999)}`,
-          },
-        };
-      }
-      return {
-        value: {
-          views: this.randomInt(50, 1500),
-          featured: Math.random() < 0.3,
-          category: this.sample(['technology', 'lifestyle', 'productivity', 'design']),
-        },
-      };
-    }
-
-    // 10. TEXT field semantic matching
-    if (
-      cleanName === 'name' ||
-      cleanName === 'fullname' ||
-      cleanName === 'author' ||
-      cleanName === 'authorname' ||
-      cleanName === 'customer' ||
-      cleanName === 'customername' ||
-      cleanName === 'user' ||
-      cleanName === 'username'
-    ) {
-      return { value: this.fullName() };
-    }
-
-    if (cleanName === 'firstname') {
-      return { value: this.firstName() };
-    }
-
-    if (cleanName === 'lastname') {
-      return { value: this.lastName() };
-    }
-
-    if (cleanName.includes('company') || cleanName.includes('organization') || cleanName.includes('org')) {
-      return { value: this.sample(COMPANIES) };
-    }
-
-    if (cleanName.includes('role') || cleanName.includes('job') || cleanName.includes('position') || cleanName.includes('title') && cleanName.includes('job')) {
-      return { value: this.sample(JOB_TITLES) };
-    }
-
-    if (cleanName.includes('title') || cleanName.includes('headline') || cleanName.includes('subject')) {
-      return { value: this.sample(ARTICLE_TITLES) };
-    }
-
-    if (
-      cleanName.includes('description') ||
-      cleanName.includes('bio') ||
-      cleanName.includes('about') ||
-      cleanName.includes('summary') ||
-      cleanName.includes('notes') ||
-      cleanName.includes('content')
-    ) {
-      return { value: this.sample(SENTENCES) };
-    }
-
-    if (cleanName.includes('street') || cleanName.includes('address')) {
-      return { value: this.sample(STREETS) };
-    }
-
-    if (cleanName.includes('city')) {
-      return { value: this.sample(CITIES) };
-    }
-
-    if (cleanName.includes('country')) {
-      return { value: this.sample(COUNTRIES) };
-    }
-
-    if (cleanName.includes('zip') || cleanName.includes('postal')) {
-      return { value: `${this.randomInt(10000, 99999)}` };
-    }
-
-    if (cleanName.includes('phone') || cleanName.includes('mobile') || cleanName.includes('tel')) {
-      return { value: `+1 (555) ${this.randomInt(100, 999)}-${this.randomInt(1000, 9999)}` };
-    }
-
-    if (cleanName.includes('slug')) {
-      const phrase = this.sample(ARTICLE_TITLES).toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      return { value: `${phrase}-${context.index + 1}` };
-    }
-
-    if (cleanName.includes('status')) {
-      return { value: this.sample(['active', 'pending', 'completed', 'archived']) };
-    }
-
-    // Default text fallback
-    return { value: `${field.name.charAt(0).toUpperCase() + field.name.slice(1)} ${context.index + 1}` };
+    return this.fieldRegistry.generate(field, context, recordAcc, {
+      sample: (arr) => this.sample(arr as any[]),
+      randomInt: (min, max) => this.randomInt(min, max),
+      randomFloat: (min, max, decimals) => this.randomFloat(min, max, decimals),
+      fullName: () => this.fullName(),
+      firstName: () => this.firstName(),
+      lastName: () => this.lastName(),
+      email: (hint) => this.email(hint),
+      price: (min, max) => this.price(min, max),
+      fetchOrGenerateAvatar: (name, seed, download, fmt) =>
+        this.fetchOrGenerateAvatar(name, seed, download, fmt),
+      generatePlaceholderImage: (title, seed, fmt) =>
+        this.generatePlaceholderImage(title, seed, fmt),
+    });
   }
 }

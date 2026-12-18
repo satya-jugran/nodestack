@@ -1,14 +1,23 @@
-import * as crypto from 'crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { DatabaseService } from '../database/DatabaseService';
-import { CollectionModel, CollectionOptions, CreateCollectionDto, UpdateCollectionDto, ViewDialect } from './models/Collection';
-import { SchemaField, FieldType } from './models/Field';
-import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../core/errors/AppError';
+import type { DatabaseService } from '../database/DatabaseService';
+import type {
+  CollectionModel,
+  CreateCollectionDto,
+  UpdateCollectionDto,
+  ViewDialect,
+} from './models/Collection';
+import type { SchemaField } from './models/Field';
+import { AppError, ConflictError, ForbiddenError } from '../core/errors/AppError';
 import { generateId } from '../core/id';
-import { formatResourceId, validateCollectionName as validateCanonicalCollectionName } from '../core/resourceId';
-import { FtsService, isReservedFtsFieldName } from '../records/FtsService';
-import { ViewQueryValidator } from './ViewQueryValidator';
-import { ViewSchemaDiff, ViewSchemaInferrer } from './ViewSchemaInferrer';
+import { validateCollectionName as validateCanonicalCollectionName } from '../core/resourceId';
+import type { FtsService } from '../records/FtsService';
+import { ViewSchemaInferrer } from './ViewSchemaInferrer';
+import { CollectionRepository } from '../modules/datastore/CollectionRepository';
+import { SchemaDdlExecutor } from '../modules/datastore/SchemaDdlExecutor';
+import {
+  ViewCollectionManager,
+  type ViewPreviewResult,
+} from '../modules/datastore/ViewCollectionManager';
 
 export interface CollectionPolicyLifecycleHooks {
   onCollectionDeleted?: (name: string) => Promise<void>;
@@ -16,24 +25,24 @@ export interface CollectionPolicyLifecycleHooks {
   onCollectionRlsChanged?: (name: string, rlsEnabled: boolean) => Promise<void>;
 }
 
-class PreviewRollbackSignal<T> extends Error {
-  constructor(public readonly result: T) {
-    super('Preview transaction rollback');
-  }
-}
-
+/**
+ * Serialized Datastore Schema facade composing `CollectionRepository`,
+ * `SchemaDdlExecutor`, and `ViewCollectionManager`.
+ */
 export class SchemaService {
   private schemaMutationQueue: Promise<void> = Promise.resolve();
-  private serializedStorage = new AsyncLocalStorage<boolean>();
+  private readonly serializedStorage = new AsyncLocalStorage<boolean>();
   private pendingSerializedOps = 0;
   private policyHooks?: CollectionPolicyLifecycleHooks;
-
-  private isProduction?: () => boolean;
+  private readonly isProduction?: () => boolean;
+  private readonly repo: CollectionRepository;
+  private readonly ddl: SchemaDdlExecutor;
+  private readonly views: ViewCollectionManager;
 
   constructor(
-    private db: DatabaseService,
+    private readonly db: DatabaseService,
     private ftsService?: FtsService,
-    private appName: string = 'default',
+    appName = 'default',
     options?: {
       isProduction?: () => boolean;
       policyLifecycleHooks?: CollectionPolicyLifecycleHooks;
@@ -41,16 +50,19 @@ export class SchemaService {
   ) {
     this.isProduction = options?.isProduction;
     this.policyHooks = options?.policyLifecycleHooks;
+    this.repo = new CollectionRepository(db, appName);
+    this.ddl = new SchemaDdlExecutor(db);
+    this.views = new ViewCollectionManager(db, this.repo, this.ddl);
   }
 
   public setPolicyLifecycleHooks(hooks: CollectionPolicyLifecycleHooks): void {
     this.policyHooks = hooks;
   }
 
-  /**
-   * Serializes async schema operations (such as file cleanup + collection drops or concurrent HTTP/CLI mutations)
-   * so dependency checks and destructive filesystem/schema mutations execute under one serialized lock.
-   */
+  public setFtsService(ftsService: FtsService): void {
+    this.ftsService = ftsService;
+  }
+
   public runSerialized<T>(fn: () => Promise<T> | T): Promise<T> {
     if (this.serializedStorage.getStore()) {
       return Promise.resolve().then(fn);
@@ -67,182 +79,71 @@ export class SchemaService {
     return run;
   }
 
-  public setFtsService(ftsService: FtsService): void {
-    this.ftsService = ftsService;
-  }
-
   public async getAllCollections(): Promise<CollectionModel[]> {
-    const rows = await this.db.all<any>('SELECT * FROM _collections ORDER BY name ASC');
-    return (rows || []).map((x: any) => this.mapRowToCollection(x));
+    return this.repo.getAll();
   }
 
   public async getCollection(nameOrId: string): Promise<CollectionModel | undefined> {
-    const row = await this.db.get<any>(
-      'SELECT * FROM _collections WHERE id = ? OR name = ?',
-      nameOrId,
-      nameOrId
-    );
-    return row ? this.mapRowToCollection(row) : undefined;
+    return this.repo.getByNameOrId(nameOrId);
   }
 
   public async getCollectionOrThrow(nameOrId: string): Promise<CollectionModel> {
-    const col = await this.getCollection(nameOrId);
-    if (!col) {
-      throw new NotFoundError(`Collection '${nameOrId}' not found`);
-    }
-    return col;
+    return this.repo.getOrThrow(nameOrId);
   }
 
-  private validateCollectionName(rawName: unknown, isSystem = false): string {
-    return validateCanonicalCollectionName(rawName, isSystem);
-  }
-
-  private resolveRenameTargetName(current: CollectionModel, rawName: unknown): string | undefined {
-    if (rawName === undefined) {
-      return undefined;
-    }
-    if (typeof rawName !== 'string') {
-      throw new AppError('Collection name must only contain alphanumeric characters and underscores', 400);
-    }
-    const normalizedName = rawName.trim().toLowerCase();
-    if (normalizedName === current.name) {
-      return undefined;
-    }
-    if (current.system) {
-      throw new AppError('Cannot rename system collections', 400);
-    }
-    if (this.isProduction?.()) {
-      throw new ForbiddenError(
-        `Cannot rename collection '${current.name}' while the application is in production mode. Update displayName or switch the application to development mode.`,
-        { code: 'PRODUCTION_IMMUTABLE' }
-      );
-    }
-    return this.validateCollectionName(normalizedName, false);
+  public static sortViewsTopologically<T extends { name: string; type?: string; options?: any }>(
+    views: T[],
+    dialectName?: string
+  ): T[] {
+    return ViewCollectionManager.sortViewsTopologically(views, dialectName);
   }
 
   public async createCollection(dto: CreateCollectionDto): Promise<CollectionModel> {
-    const prepareCreateParams = () => {
-      const isSystem = Boolean(dto.system);
-      const cleanName = this.validateCollectionName(dto.name, isSystem);
-
-      if (dto.id !== undefined && dto.id !== null && String(dto.id).trim() !== '') {
-        const cleanId = String(dto.id).trim();
-        if (!/^[a-zA-Z0-9_-]+$/.test(cleanId)) {
-          throw new AppError('Collection ID must only contain alphanumeric characters, underscores, and hyphens', 400);
-        }
-      }
-
-      const id = (dto.id && String(dto.id).trim()) || generateId('col');
-      const now = new Date().toISOString();
-      const rawType = dto.type || 'base';
-      if ((rawType as string) === 'auth') {
-        throw new AppError(
-          "Collection type 'auth' has been removed. Users are managed via the unified IAM '_users' system table and /api/auth/* endpoints.",
-          400
-        );
-      }
-      if (rawType !== 'base' && rawType !== 'view') {
-        throw new AppError(
-          `Invalid collection type '${String(rawType)}'. Supported types are 'base' and 'view'.`,
-          400
-        );
-      }
-      const type = rawType;
-      const indexes = dto.indexes || [];
-      const options = dto.options || {};
-
-      if (type === 'view') {
-        if (indexes.length > 0) {
-          throw new AppError('View collections cannot define physical indexes', 400);
-        }
-      } else if (dto.schema && Array.isArray(dto.schema)) {
-        this.validateSchemaFields(dto.schema);
-      }
-
-      const schema = (dto.schema || []).map((f) => ({
-        ...f,
-        id: f.id || generateId('fld'),
-      }));
-
-      const effectiveRlsEnabled = Boolean(dto.rlsEnabled);
-      const displayName =
-        dto.displayName !== undefined && dto.displayName !== null && String(dto.displayName).trim() !== ''
-          ? String(dto.displayName).trim()
-          : cleanName;
-
-      return {
-        isSystem,
-        cleanName,
-        displayName,
-        id,
-        now,
-        type,
-        indexes,
-        options,
-        schema,
-        effectiveRlsEnabled,
-      };
-    };
-
-    return this.runSerialized(async (): Promise<CollectionModel> => {
-      const {
-        isSystem,
-        cleanName,
-        displayName,
-        id,
-        now,
-        type,
-        indexes,
-        options,
-        schema,
-        effectiveRlsEnabled,
-      } = prepareCreateParams();
-
-      const existing = await this.getCollection(cleanName);
-      if (existing) {
-        throw new ConflictError(`Collection with name '${cleanName}' already exists`);
+    return this.runSerialized(async () => {
+      const params = this.prepareCreateParams(dto);
+      if (await this.getCollection(params.cleanName)) {
+        throw new ConflictError(`Collection with name '${params.cleanName}' already exists`);
       }
 
       return this.db.transaction(async () => {
-        let finalSchema = schema;
-        if (type === 'view') {
+        let finalSchema = params.schema;
+        if (params.type === 'view') {
           const existingCols = await this.getAllCollections();
-          const authCols = this.getAuthCollectionNames(existingCols);
-          const viewSql = this.validateViewQueriesForOptions(options, this.db.dialect?.name, cleanName, authCols);
-          await this.recreateSqlViewAsync(cleanName, cleanName, viewSql, { inTransaction: true });
+          const authCols = this.views.getAuthCollectionNames(existingCols);
+          const viewSql = this.views.validateViewQueriesForOptions(
+            params.options,
+            this.db.dialect?.name,
+            params.cleanName,
+            authCols
+          );
+          await this.ddl.recreateSqlView(params.cleanName, params.cleanName, viewSql, {
+            inTransaction: true,
+          });
           finalSchema = await ViewSchemaInferrer.infer({
             db: this.db,
-            viewName: cleanName,
+            viewName: params.cleanName,
             selectSql: viewSql,
             existingCollections: existingCols,
             overrides: dto.schema,
           });
         } else {
-          // 1. Create SQL table
-          await this.createSqlTable(cleanName, schema);
+          await this.ddl.createSqlTable(params.cleanName, params.schema);
         }
 
-        // 2. Insert into _collections
-        await this.db.prepare(`
-          INSERT INTO _collections (
-            id, name, displayName, type, system, schema, indexes, rlsEnabled, options, created, updated
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          id,
-          cleanName,
-          displayName,
-          type,
-          isSystem ? 1 : 0,
-          JSON.stringify(finalSchema),
-          JSON.stringify(indexes),
-          effectiveRlsEnabled ? 1 : 0,
-          JSON.stringify(options),
-          now,
-          now
-        );
+        const created = await this.repo.insert({
+          id: params.id,
+          name: params.cleanName,
+          displayName: params.displayName,
+          type: params.type,
+          system: params.isSystem,
+          schema: finalSchema,
+          indexes: params.indexes,
+          rlsEnabled: params.effectiveRlsEnabled,
+          options: params.options,
+          now: params.now,
+        });
 
-        const created = await this.getCollectionOrThrow(id);
-        if (this.ftsService && type !== 'view') {
+        if (this.ftsService && params.type !== 'view') {
           await this.ftsService.syncCollection(created);
         }
         return created;
@@ -251,8 +152,8 @@ export class SchemaService {
   }
 
   public async registerSystemCollection(dto: CreateCollectionDto): Promise<CollectionModel> {
-    return this.runSerialized(async (): Promise<CollectionModel> => {
-      const cleanName = this.validateCollectionName(dto.name, true);
+    return this.runSerialized(async () => {
+      const cleanName = validateCanonicalCollectionName(dto.name, true);
       const existing = await this.getCollection(cleanName);
 
       if (existing) {
@@ -261,28 +162,17 @@ export class SchemaService {
             `Cannot register system collection '${cleanName}': a non-system collection with this name already exists.`
           );
         }
-
-        const declaredFields = dto.schema || [];
         const currentSchema = existing.schema || [];
-        const currentNames = new Set(currentSchema.map((f: any) => f.name.toLowerCase()));
-        const fieldsToAdd: SchemaField[] = [];
-
-        for (const field of declaredFields) {
-          if (!currentNames.has(field.name.toLowerCase())) {
-            fieldsToAdd.push({
-              ...field,
-              id: field.id || generateId('fld'),
-            });
-          }
-        }
+        const currentNames = new Set(currentSchema.map((f) => f.name.toLowerCase()));
+        const fieldsToAdd = (dto.schema || [])
+          .filter((f) => !currentNames.has(f.name.toLowerCase()))
+          .map((f) => ({ ...f, id: f.id || generateId('fld') }));
 
         if (fieldsToAdd.length > 0) {
-          const mergedSchema = [...currentSchema, ...fieldsToAdd];
           return await this.updateCollection(existing.id, {
-            schema: mergedSchema,
+            schema: [...currentSchema, ...fieldsToAdd],
           });
         }
-
         return existing;
       }
 
@@ -298,7 +188,7 @@ export class SchemaService {
   public async findDependentViews(nameOrId: string): Promise<CollectionModel[]> {
     const col = await this.getCollectionOrThrow(nameOrId);
     const allCols = await this.getAllCollections();
-    return this.computeDependentViews(allCols, col.name);
+    return this.views.computeDependentViews(allCols, col.name);
   }
 
   public async assertNoViewDependents(
@@ -313,13 +203,12 @@ export class SchemaService {
     if (force && !(operation === 'delete' && !cascade && this.db.dialect?.name === 'postgres')) {
       return;
     }
-    const allCols = await this.getAllCollections();
-    const dependents = this.computeDependentViews(allCols, col.name);
+    const dependents = this.views.computeDependentViews(await this.getAllCollections(), col.name);
     if (dependents.length > 0) {
       if (!force) {
-        throw this.buildViewDependencyConflict(col.name, operation, dependents);
+        throw this.views.buildViewDependencyConflict(col.name, operation, dependents);
       }
-      throw this.buildPostgresCascadeRequiredConflict(col.name, 'delete', dependents);
+      throw this.views.buildPostgresCascadeRequiredConflict(col.name, 'delete', dependents);
     }
   }
 
@@ -328,13 +217,12 @@ export class SchemaService {
     dto: UpdateCollectionDto,
     options?: { force?: boolean; cascade?: boolean }
   ): Promise<CollectionModel> {
-    const runUpdateAsync = async (): Promise<CollectionModel> => {
-
+    return this.runSerialized(async () => {
       const force = this.resolveStrictBooleanFlag('force', options?.force, dto.force);
       const cascade = this.resolveStrictBooleanFlag('cascade', options?.cascade, dto.cascade);
       this.validateForceAndCascade(force, cascade);
 
-      const current = await Promise.resolve(this.getCollectionOrThrow(nameOrId));
+      const current = await this.getCollectionOrThrow(nameOrId);
       let targetName = current.name;
       const now = new Date().toISOString();
 
@@ -346,98 +234,92 @@ export class SchemaService {
         }
       }
 
-      const initialAllCols = await this.getAllCollections();
-      const {
-        isRename,
-        isViewQueryEdit,
-        dependents,
-        shouldRefreshDependents,
-        refreshableDependents,
-        deleteIncompatible,
-      } = this.resolveUpdateDependencyPlan(current, dto, cleanNewName, initialAllCols, force, cascade);
+      const plan = this.views.resolveUpdateDependencyPlan(
+        current,
+        dto,
+        cleanNewName,
+        await this.getAllCollections(),
+        force,
+        cascade
+      );
 
       let newSchema = dto.schema !== undefined ? dto.schema : current.schema;
       if (dto.schema && current.type !== 'view') {
-        this.validateSchemaFields(dto.schema);
+        this.ddl.validateSchemaFields(dto.schema);
       }
 
       const rlsEnabled = dto.rlsEnabled !== undefined ? Boolean(dto.rlsEnabled) : current.rlsEnabled;
       const optionsVal = dto.options !== undefined ? dto.options : current.options;
       const indexes = dto.indexes !== undefined ? dto.indexes : current.indexes;
-
       if (current.type === 'view' && Array.isArray(indexes) && indexes.length > 0) {
         throw new AppError('View collections cannot define physical indexes', 400);
       }
 
       return this.db.transaction(async () => {
-        if (shouldRefreshDependents && refreshableDependents.length > 0) {
-          for (const dep of [...refreshableDependents].reverse()) {
-            await this.db.exec(this.db.dialect.dropViewIfExists(dep.name));
+        if (plan.shouldRefreshDependents && plan.refreshableDependents.length > 0) {
+          for (const dep of [...plan.refreshableDependents].reverse()) {
+            await this.ddl.dropView(dep.name);
           }
         }
 
         if (current.type === 'view') {
-          if (cleanNewName && cleanNewName !== current.name) {
-            targetName = cleanNewName;
-          }
+          if (cleanNewName && cleanNewName !== current.name) targetName = cleanNewName;
           const allCols = await this.getAllCollections();
-          const authCols = this.getAuthCollectionNames(allCols);
-          const viewSql = this.validateViewQueriesForOptions(optionsVal, this.db.dialect?.name, cleanNewName || current.name, authCols);
-          await this.recreateSqlViewAsync(current.name, targetName, viewSql, {
-            inTransaction: true,
-            dependents,
-            allowDropOnIncompatibleReplace: !(dependents.length > 0 && !cascade),
-            skipReplaceIfRenameOnly: isRename && !isViewQueryEdit,
-          });
+          const viewSql = this.views.validateViewQueriesForOptions(
+            optionsVal,
+            this.db.dialect?.name,
+            cleanNewName || current.name,
+            this.views.getAuthCollectionNames(allCols)
+          );
+          await this.ddl.recreateSqlView(
+            current.name,
+            targetName,
+            viewSql,
+            {
+              inTransaction: true,
+              dependents: plan.dependents,
+              allowDropOnIncompatibleReplace: !(plan.dependents.length > 0 && !cascade),
+              skipReplaceIfRenameOnly: plan.isRename && !plan.isViewQueryEdit,
+            },
+            (t, op, deps, reason) =>
+              this.views.buildPostgresCascadeRequiredConflict(t, op, deps, reason)
+          );
           newSchema = await ViewSchemaInferrer.infer({
             db: this.db,
             viewName: targetName,
             selectSql: viewSql,
-            existingCollections: allCols.filter((c: CollectionModel) => c.id !== current.id),
+            existingCollections: allCols.filter((c) => c.id !== current.id),
             overrides: dto.schema !== undefined ? dto.schema : current.schema,
             ignoreMissingOverrides: dto.schema === undefined,
           });
         } else {
           if (cleanNewName && cleanNewName !== current.name) {
-            if (this.ftsService) {
-              await this.ftsService.dropCollectionFts(current.name);
-            }
-            await this.db.exec(this.db.dialect.renameTableSql(current.name, cleanNewName));
+            if (this.ftsService) await this.ftsService.dropCollectionFts(current.name);
+            await this.ddl.renameTable(current.name, cleanNewName);
             targetName = cleanNewName;
           }
-
           if (dto.schema) {
-            await this.syncTableColumns(targetName, current.schema, newSchema);
+            await this.ddl.syncTableColumns(targetName, current.schema, newSchema);
           }
         }
 
         const nextDisplayName =
           dto.displayName !== undefined
-            ? (String(dto.displayName || '').trim() || targetName)
-            : (current.displayName === current.name && targetName !== current.name
-                ? targetName
-                : current.displayName);
+            ? String(dto.displayName || '').trim() || targetName
+            : current.displayName === current.name && targetName !== current.name
+              ? targetName
+              : current.displayName;
 
-        await this.db.prepare(`
-          UPDATE _collections SET
-            name = ?,
-            displayName = ?,
-            schema = ?,
-            indexes = ?,
-            rlsEnabled = ?,
-            options = ?,
-            updated = ?
-          WHERE id = ?
-        `).run(
-          targetName,
-          nextDisplayName,
-          JSON.stringify(newSchema),
-          JSON.stringify(indexes),
-          rlsEnabled ? 1 : 0,
-          JSON.stringify(optionsVal),
+        const updated = await this.repo.updateRow({
+          id: current.id,
+          name: targetName,
+          displayName: nextDisplayName,
+          schema: newSchema,
+          indexes,
+          rlsEnabled,
+          options: optionsVal,
           now,
-          current.id
-        );
+        });
 
         if (targetName !== current.name) {
           await this.policyHooks?.onCollectionRenamed?.(current.name, targetName);
@@ -445,25 +327,28 @@ export class SchemaService {
         if (Boolean(rlsEnabled) !== Boolean(current.rlsEnabled)) {
           await this.policyHooks?.onCollectionRlsChanged?.(targetName, Boolean(rlsEnabled));
         }
-
-        const updated = await this.getCollectionOrThrow(current.id);
         if (this.ftsService && updated.type !== 'view') {
           await this.ftsService.syncCollection(updated);
         }
 
-        if (shouldRefreshDependents && refreshableDependents.length > 0) {
-          await this.replayDependentViewsAsync(refreshableDependents, current.name, targetName, isRename, now, {
-            deleteIncompatible,
-          });
+        if (plan.shouldRefreshDependents && plan.refreshableDependents.length > 0) {
+          await this.views.replayDependentViews(
+            plan.refreshableDependents,
+            current.name,
+            targetName,
+            plan.isRename,
+            now,
+            { deleteIncompatible: plan.deleteIncompatible }
+          );
         } else if (
           this.db.dialect?.name === 'postgres' &&
-          isRename &&
-          dependents.length > 0 &&
+          plan.isRename &&
+          plan.dependents.length > 0 &&
           force &&
           !cascade
         ) {
-          await this.syncPostgresDependentViewQueriesOnRenameAsync(
-            dependents,
+          await this.views.syncPostgresDependentViewQueriesOnRename(
+            plan.dependents,
             current.name,
             targetName,
             now
@@ -472,9 +357,7 @@ export class SchemaService {
 
         return updated;
       });
-    };
-
-    return this.runSerialized(runUpdateAsync);
+    });
   }
 
   public async deleteCollection(
@@ -485,7 +368,7 @@ export class SchemaService {
       beforeDrop?: (col: CollectionModel, dependents: CollectionModel[]) => Promise<void> | void;
     }
   ): Promise<void> {
-    return this.runSerialized(async (): Promise<void> => {
+    return this.runSerialized(async () => {
       if (nameOrId.startsWith('_')) {
         throw new AppError('Cannot delete system collection', 400);
       }
@@ -497,9 +380,11 @@ export class SchemaService {
       if (current.system) {
         throw new AppError('Cannot delete system collection', 400);
       }
-      const allCols = await this.getAllCollections();
-      const dependents = this.computeDependentViews(allCols, current.name);
-      this.assertDeletableDependents(current, dependents, force, cascade);
+      const dependents = this.views.computeDependentViews(
+        await this.getAllCollections(),
+        current.name
+      );
+      this.views.assertDeletableDependents(current, dependents, force, cascade);
 
       if (options?.beforeDrop) {
         await options.beforeDrop(current, dependents);
@@ -508,26 +393,31 @@ export class SchemaService {
       await this.db.transaction(async () => {
         if (dependents.length > 0 && force && cascade) {
           for (const dep of [...dependents].reverse()) {
-            await this.db.exec(this.db.dialect.dropViewIfExists(dep.name));
-            await this.db.prepare('DELETE FROM _collections WHERE id = ?').run(dep.id);
+            await this.ddl.dropView(dep.name);
+            await this.repo.deleteRow(dep.id);
             await this.policyHooks?.onCollectionDeleted?.(dep.name);
           }
         }
         if (this.ftsService && current.type !== 'view') {
           await this.ftsService.dropCollectionFts(current.name);
         }
-        const dropSql = current.type === 'view'
-          ? this.db.dialect.dropViewIfExists(current.name, cascade)
-          : this.db.dialect.dropTableIfExists(current.name, cascade);
         try {
-          await this.db.exec(dropSql);
+          if (current.type === 'view') {
+            await this.ddl.dropView(current.name, cascade);
+          } else {
+            await this.ddl.dropTable(current.name, cascade);
+          }
         } catch (err: any) {
           if (this.db.dialect?.name === 'postgres' && err?.code === '2BP01') {
-            throw this.buildPostgresCascadeRequiredConflict(current.name, 'delete', dependents);
+            throw this.views.buildPostgresCascadeRequiredConflict(
+              current.name,
+              'delete',
+              dependents
+            );
           }
           throw err;
         }
-        await this.db.prepare('DELETE FROM _collections WHERE id = ?').run(current.id);
+        await this.repo.deleteRow(current.id);
         await this.policyHooks?.onCollectionDeleted?.(current.name);
       });
     });
@@ -538,366 +428,83 @@ export class SchemaService {
     viewQueries?: Partial<Record<ViewDialect, string>>;
     dialect?: ViewDialect;
     limit?: number;
-  }): Promise<{
-    valid: boolean;
-    staticOnly?: boolean;
-    activeDialect: string;
-    error?: string;
-    schema: SchemaField[];
-    rows: Array<Record<string, any>>;
-    schemaDiff?: ViewSchemaDiff;
-    ruleWarnings?: string[];
-  }> {
-    return this.runSerialized(async () => {
-      const dialect = this.db.dialect;
-      const activeDialect = (dialect?.name || 'sqlite') as ViewDialect;
-      const targetDialect = (params.dialect || activeDialect) as ViewDialect;
-      const limit = Math.max(1, Math.min(50, Number(params.limit) || 25));
-      const cleanViewName = params.name ? params.name.trim().toLowerCase() : undefined;
-      const rawQuery = params.viewQueries?.[targetDialect] || '';
-
-      const existingColsForAuth = await this.getAllCollections();
-      const authCols = this.getAuthCollectionNames(existingColsForAuth);
-
-      let validatedSql: string;
-      try {
-        validatedSql = ViewQueryValidator.validate(rawQuery, targetDialect, cleanViewName, authCols);
-      } catch (err: any) {
-        return {
-          valid: false,
-          staticOnly: targetDialect !== activeDialect,
-          activeDialect,
-          error: err?.message || 'Invalid view query',
-          schema: [],
-          rows: [],
-        };
-      }
-
-      if (targetDialect !== activeDialect) {
-        return {
-          valid: true,
-          staticOnly: true,
-          activeDialect,
-          schema: [],
-          rows: [],
-        };
-      }
-
-      const tempViewName = `_nodestack_preview_${crypto.randomBytes(4).toString('hex')}`;
-      const previewSelect = dialect.paginate(
-        `SELECT * FROM ${dialect.quoteIdentifier(tempViewName)}`,
-        limit,
-        0
-      );
-
-      const buildDiffAndWarnings = (existingCols: CollectionModel[], inferred: SchemaField[]) => {
-        if (!cleanViewName) return {};
-        const existing = existingCols.find((c) => c.name === cleanViewName && c.type === 'view');
-        if (!existing) return {};
-        const schemaDiff = ViewSchemaInferrer.diffSchemas(existing.schema, inferred);
-        return { schemaDiff, ruleWarnings: [] as string[] };
-      };
-
-      type PreviewResult = {
-        valid: boolean;
-        staticOnly?: boolean;
-        activeDialect: string;
-        error?: string;
-        schema: SchemaField[];
-        rows: Array<Record<string, any>>;
-        schemaDiff?: ViewSchemaDiff;
-        ruleWarnings?: string[];
-      };
-
-      try {
-        await this.db.transaction(async () => {
-          let result: PreviewResult;
-          try {
-            const existingCols = await this.getAllCollections();
-            await this.recreateSqlViewAsync(tempViewName, tempViewName, validatedSql, {
-              inTransaction: true,
-            });
-            const inferred = await ViewSchemaInferrer.infer({
-              db: this.db,
-              viewName: tempViewName,
-              selectSql: validatedSql,
-              existingCollections: existingCols,
-            });
-            const rows = (await this.db.all<Record<string, any>>(previewSelect)) || [];
-            result = {
-              valid: true,
-              activeDialect,
-              schema: inferred,
-              rows,
-              ...buildDiffAndWarnings(existingCols, inferred),
-            };
-          } catch (err: any) {
-            result = {
-              valid: false,
-              activeDialect,
-              error: err?.message || 'Failed to execute view query',
-              schema: [],
-              rows: [],
-            };
-          }
-          throw new PreviewRollbackSignal(result);
-        });
-      } catch (err: any) {
-        if (err instanceof PreviewRollbackSignal) {
-          return err.result;
-        }
-        return {
-          valid: false,
-          activeDialect,
-          error: err?.message || 'Failed to execute view query',
-          schema: [],
-          rows: [],
-        };
-      }
-      return {
-        valid: false,
-        activeDialect,
-        error: 'Failed to execute view query',
-        schema: [],
-        rows: [],
-      };
-    });
+  }): Promise<ViewPreviewResult> {
+    return this.runSerialized(() => this.views.previewViewQuery(params));
   }
 
-  private getAuthCollectionNames(_collections?: CollectionModel[]): Set<string> {
-    return new Set<string>(['_users']);
-  }
+  private prepareCreateParams(dto: CreateCollectionDto) {
+    const isSystem = Boolean(dto.system);
+    const cleanName = validateCanonicalCollectionName(dto.name, isSystem);
 
-  private validateViewQueriesForOptions(
-    options: CollectionOptions,
-    activeDialectName: string,
-    viewName: string,
-    authCols?: Set<string>
-  ): string {
-    const activeQuery = ViewQueryValidator.resolveViewQuery(options, activeDialectName);
-    const validatedActive = ViewQueryValidator.validate(activeQuery, activeDialectName, viewName, authCols);
-
-    const viewQueries = options?.viewQueries;
-    if (viewQueries && typeof viewQueries === 'object') {
-      for (const d of ['sqlite', 'postgres', 'mssql'] as ViewDialect[]) {
-        if (d === activeDialectName) continue;
-        const sql = viewQueries[d];
-        if (typeof sql === 'string' && sql.trim()) {
-          ViewQueryValidator.validate(sql, d, viewName, authCols);
-        }
-      }
-    }
-
-    return validatedActive;
-  }
-
-  private validateSchemaFields(schema: SchemaField[]): void {
-    const names = new Set<string>();
-    const reservedNames = new Set(['id', 'created', 'updated']);
-
-    for (const f of schema) {
-      const clean = f.name?.trim().toLowerCase();
-      if (!clean || !/^[a-zA-Z0-9_]+$/.test(clean)) {
-        throw new AppError(`Field name '${f.name}' is invalid. Only letters, numbers, and underscores allowed.`, 400);
-      }
-      if ((f.fts === true || f.options?.fts === true) && (clean === 'rank' || clean === 'rowid')) {
-        throw new ConflictError(
-          `Field '${f.name}' cannot have FTS indexing enabled because it is a reserved SQLite FTS5 column name`
+    if (dto.id !== undefined && dto.id !== null && String(dto.id).trim() !== '') {
+      if (!/^[a-zA-Z0-9_-]+$/.test(String(dto.id).trim())) {
+        throw new AppError(
+          'Collection ID must only contain alphanumeric characters, underscores, and hyphens',
+          400
         );
       }
-      if (reservedNames.has(clean)) {
-        throw new ConflictError(`Field name '${f.name}' collides with reserved system field`);
-      }
-      if (isReservedFtsFieldName(clean)) {
-        throw new ConflictError(`Field name '${f.name}' is reserved for search metadata`);
-      }
-      if (names.has(clean)) {
-        throw new AppError(`Duplicate field name '${f.name}' in collection schema`, 400);
-      }
-      names.add(clean);
     }
-  }
 
-  private async recreateSqlViewAsync(
-    oldName: string,
-    targetName: string,
-    selectSql: string,
-    options?: {
-      inTransaction?: boolean;
-      dependents?: CollectionModel[];
-      allowDropOnIncompatibleReplace?: boolean;
-      skipReplaceIfRenameOnly?: boolean;
+    const rawType = dto.type || 'base';
+    if ((rawType as string) === 'auth') {
+      throw new AppError(
+        "Collection type 'auth' has been removed. Users are managed via the unified IAM '_users' system table and /api/auth/* endpoints.",
+        400
+      );
     }
-  ): Promise<void> {
-    const run = async () => {
-      const dialect = this.db.dialect;
-      if (dialect?.name === 'postgres') {
-        await this.recreatePostgresSqlViewAsync(oldName, targetName, selectSql, options);
-        return;
-      }
+    if (rawType !== 'base' && rawType !== 'view') {
+      throw new AppError(
+        `Invalid collection type '${String(rawType)}'. Supported types are 'base' and 'view'.`,
+        400
+      );
+    }
 
-      await this.db.exec(dialect.dropViewIfExists(oldName));
-      if (oldName !== targetName) {
-        await this.db.exec(dialect.dropViewIfExists(targetName));
+    const indexes = dto.indexes || [];
+    if (rawType === 'view') {
+      if (indexes.length > 0) {
+        throw new AppError('View collections cannot define physical indexes', 400);
       }
-      // Execute CREATE VIEW in its own batch (required by MSSQL)
-      await this.db.exec(dialect.createViewSql(targetName, selectSql));
-      // Force engine to resolve tables, columns, and functions at save time
-      await this.db.all(`SELECT * FROM ${dialect.quoteIdentifier(targetName)} WHERE 1 = 0`);
+    } else if (dto.schema && Array.isArray(dto.schema)) {
+      this.ddl.validateSchemaFields(dto.schema);
+    }
+
+    const displayName =
+      dto.displayName !== undefined && dto.displayName !== null && String(dto.displayName).trim() !== ''
+        ? String(dto.displayName).trim()
+        : cleanName;
+
+    return {
+      isSystem,
+      cleanName,
+      displayName,
+      id: (dto.id && String(dto.id).trim()) || generateId('col'),
+      now: new Date().toISOString(),
+      type: rawType as 'base' | 'view',
+      indexes,
+      options: dto.options || {},
+      schema: (dto.schema || []).map((f) => ({ ...f, id: f.id || generateId('fld') })),
+      effectiveRlsEnabled: Boolean(dto.rlsEnabled),
     };
-
-    if (typeof (this.db as any).withPrimary === 'function') {
-      return await (this.db as any).withPrimary(run);
-    }
-    return await run();
   }
 
-  private async recreatePostgresSqlViewAsync(
-    oldName: string,
-    targetName: string,
-    selectSql: string,
-    options?: {
-      inTransaction?: boolean;
-      dependents?: CollectionModel[];
-      allowDropOnIncompatibleReplace?: boolean;
-      skipReplaceIfRenameOnly?: boolean;
-    }
-  ): Promise<void> {
-    const dialect = this.db.dialect;
-    const isRename = oldName !== targetName;
-
-    if (isRename) {
-      if (typeof dialect.renameViewSql === 'function') {
-        await this.db.exec(dialect.renameViewSql(oldName, targetName));
-      } else {
-        await this.db.exec(dialect.dropViewIfExists(oldName));
-        await this.db.exec(dialect.dropViewIfExists(targetName));
-      }
-    }
-
-    if (!(isRename && options?.skipReplaceIfRenameOnly)) {
-      if (options?.inTransaction) {
-        await this.replacePostgresViewInSavepoint(oldName, targetName, selectSql, options);
-      } else {
-        await this.db.exec(dialect.createViewSql(targetName, selectSql));
-      }
-    }
-
-    // Force engine to resolve tables, columns, and functions at save time
-    await this.db.all(`SELECT * FROM ${dialect.quoteIdentifier(targetName)} WHERE 1 = 0`);
-  }
-
-  private async replacePostgresViewInSavepoint(
-    oldName: string,
-    targetName: string,
-    selectSql: string,
-    options?: {
-      dependents?: CollectionModel[];
-      allowDropOnIncompatibleReplace?: boolean;
-    }
-  ): Promise<void> {
-    const dialect = this.db.dialect;
-    await this.db.exec('SAVEPOINT nodestack_view_replace');
-    try {
-      await this.db.exec(dialect.createViewSql(targetName, selectSql));
-      await this.db.exec('RELEASE SAVEPOINT nodestack_view_replace');
-      return;
-    } catch (err: any) {
-      await this.db.exec('ROLLBACK TO SAVEPOINT nodestack_view_replace');
-      await this.db.exec('RELEASE SAVEPOINT nodestack_view_replace');
-      if (err?.code !== '42P16') {
-        throw err;
-      }
-    }
-
-    if (options?.allowDropOnIncompatibleReplace === false) {
-      throw this.buildPostgresCascadeRequiredConflict(
-        oldName,
-        'modify',
-        options?.dependents || [],
-        `Cannot modify existing columns of PostgreSQL view '${oldName}' in-place while dependent SQL view(s) exist without cascade=true`
+  private resolveRenameTargetName(current: CollectionModel, rawName: unknown): string | undefined {
+    if (rawName === undefined) return undefined;
+    if (typeof rawName !== 'string') {
+      throw new AppError(
+        'Collection name must only contain alphanumeric characters and underscores',
+        400
       );
     }
-
-    try {
-      await this.db.exec(dialect.dropViewIfExists(targetName));
-    } catch (dropErr: any) {
-      if (dropErr?.code === '2BP01') {
-        throw this.buildPostgresCascadeRequiredConflict(
-          oldName,
-          'modify',
-          options?.dependents || [],
-          `Cannot drop and recreate PostgreSQL view '${oldName}' while dependent SQL view(s) exist without cascade=true`
-        );
-      }
-      throw dropErr;
+    const normalizedName = rawName.trim().toLowerCase();
+    if (normalizedName === current.name) return undefined;
+    if (current.system) throw new AppError('Cannot rename system collections', 400);
+    if (this.isProduction?.()) {
+      throw new ForbiddenError(
+        `Cannot rename collection '${current.name}' while the application is in production mode. Update displayName or switch the application to development mode.`,
+        { code: 'PRODUCTION_IMMUTABLE' }
+      );
     }
-    await this.db.exec(dialect.createViewSql(targetName, selectSql));
-  }
-
-  private async createSqlTable(name: string, schema: SchemaField[]): Promise<void> {
-    const dialect = this.db.dialect;
-    const pkType = dialect.mapFieldType('text', { isPrimaryKey: true });
-    const dateType = dialect.mapFieldType('date');
-
-    const columns: string[] = [`${dialect.quoteIdentifier('id')} ${pkType} PRIMARY KEY`];
-
-    for (const field of schema) {
-      const colDef = this.fieldToColumnDef(field);
-      columns.push(colDef);
-    }
-
-    columns.push(`${dialect.quoteIdentifier('created')} ${dateType} NOT NULL`);
-    columns.push(`${dialect.quoteIdentifier('updated')} ${dateType} NOT NULL`);
-
-    const sql = dialect.createTableIfNotExists(name, columns.join(', '));
-    await this.db.exec(sql);
-  }
-
-  private async syncTableColumns(
-    tableName: string,
-    oldSchema: SchemaField[],
-    newSchema: SchemaField[]
-  ): Promise<void> {
-    const oldFieldNames = new Set(oldSchema.map((f) => f.name.toLowerCase()));
-
-    for (const field of newSchema) {
-      if (!oldFieldNames.has(field.name.toLowerCase())) {
-        const colDef = this.fieldToColumnDef(field);
-        try {
-          const sql = this.db.dialect.addColumnSql(tableName, colDef);
-          await this.db.exec(sql);
-        } catch (e: any) {
-          console.warn(`Column ${field.name} warning:`, e.message);
-        }
-      }
-    }
-  }
-
-  private fieldToColumnDef(field: SchemaField): string {
-    const dialect = this.db.dialect;
-    const sqlType = dialect.mapFieldType(field.type, { isUnique: field.unique });
-    let def = `${dialect.quoteIdentifier(field.name)} ${sqlType}`;
-    if (field.required) {
-      def += ` NOT NULL DEFAULT ${this.requiredFieldDefault(field.type)}`;
-    }
-    if (field.unique) {
-      def += ' UNIQUE';
-    }
-    return def;
-  }
-
-  private requiredFieldDefault(type: string): string {
-    switch (type) {
-      case 'number':
-        return '0';
-      case 'bool':
-        return this.db.dialect.booleanLiteral(false);
-      case 'json':
-        return "'{}'";
-      default:
-        return "''";
-    }
+    return validateCanonicalCollectionName(normalizedName, false);
   }
 
   private resolveStrictBooleanFlag(
@@ -919,549 +526,5 @@ export class SchemaService {
     if (cascade && !force) {
       throw new AppError("Option 'cascade=true' requires 'force=true'", 400);
     }
-  }
-
-  private buildViewDependencyConflict(
-    targetName: string,
-    operation: 'delete' | 'rename' | 'modify',
-    dependents: CollectionModel[]
-  ): ConflictError {
-    const depNames = dependents.map((d) => d.name);
-    return new ConflictError(
-      `Cannot ${operation} '${targetName}' because ${depNames.length} view(s) depend on it: ${depNames.join(', ')}. Pass force=true to proceed.`,
-      {
-        code: 'VIEW_DEPENDENCY_CONFLICT',
-        operation,
-        target: targetName,
-        dependentViews: depNames,
-        requiresForce: true,
-        supportsCascade: true,
-      }
-    );
-  }
-
-  private buildPostgresCascadeRequiredConflict(
-    targetName: string,
-    operation: 'delete' | 'modify',
-    dependents: CollectionModel[],
-    reason?: string
-  ): ConflictError {
-    const depNames = dependents.map((d) => d.name);
-    const depSuffix = depNames.length > 0 ? `: ${depNames.join(', ')}` : '';
-    const detail =
-      reason ||
-      `Cannot ${operation} '${targetName}' on PostgreSQL without cascade=true because dependent SQL view(s) exist${depSuffix}`;
-    return new ConflictError(
-      `${detail}. Pass force=true and cascade=true to cascade-update or delete dependent views.`,
-      {
-        code: 'VIEW_DEPENDENCY_CASCADE_REQUIRED',
-        operation,
-        target: targetName,
-        dependentViews: depNames,
-        requiresForce: true,
-        requiresCascade: true,
-        supportsCascade: true,
-        dialect: 'postgres',
-      }
-    );
-  }
-
-  private assertDeletableDependents(
-    current: CollectionModel,
-    dependents: CollectionModel[],
-    force: boolean,
-    cascade: boolean
-  ): void {
-    if (dependents.length === 0) return;
-    if (!force) {
-      throw this.buildViewDependencyConflict(current.name, 'delete', dependents);
-    }
-    if (!cascade && this.db.dialect?.name === 'postgres') {
-      throw this.buildPostgresCascadeRequiredConflict(current.name, 'delete', dependents);
-    }
-  }
-
-  private async syncPostgresDependentViewQueriesOnRenameAsync(
-    dependents: CollectionModel[],
-    oldTargetName: string,
-    newTargetName: string,
-    now: string
-  ): Promise<void> {
-    for (const dep of dependents) {
-      const pgSql = dep.options?.viewQueries?.postgres;
-      if (typeof pgSql !== 'string' || !pgSql.trim()) continue;
-
-      const rewrittenPgSql = ViewQueryValidator.rewriteCollectionReference(
-        pgSql,
-        oldTargetName,
-        newTargetName
-      );
-      if (rewrittenPgSql === pgSql) continue;
-
-      const nextOptions: CollectionOptions = {
-        ...(dep.options || {}),
-        viewQueries: {
-          ...(dep.options?.viewQueries || {}),
-          postgres: rewrittenPgSql,
-        },
-      };
-
-      await this.db
-        .prepare('UPDATE _collections SET options = ?, updated = ? WHERE id = ?')
-        .run(JSON.stringify(nextOptions), now, dep.id);
-    }
-  }
-
-  private hasViewQueriesChanged(
-    prev?: Partial<Record<ViewDialect, string>>,
-    next?: Partial<Record<ViewDialect, string>>
-  ): boolean {
-    if (next === undefined) return false;
-    for (const d of ['sqlite', 'postgres', 'mssql'] as ViewDialect[]) {
-      const prevSql = typeof prev?.[d] === 'string' ? prev[d]!.trim() : '';
-      const nextSql = typeof next?.[d] === 'string' ? next[d]!.trim() : '';
-      if (prevSql !== nextSql) return true;
-    }
-    return false;
-  }
-
-  private hasBaseSchemaChanges(oldSchema: SchemaField[], newSchema?: SchemaField[]): boolean {
-    if (!Array.isArray(newSchema)) return false;
-    const oldByLower = new Map<string, SchemaField>();
-    for (const f of oldSchema || []) {
-      if (f?.name) {
-        oldByLower.set(f.name.trim().toLowerCase(), f);
-      }
-    }
-    for (const f of newSchema) {
-      const clean = f?.name?.trim().toLowerCase();
-      if (!clean) continue;
-      const prev = oldByLower.get(clean);
-      if (!prev) {
-        return true;
-      }
-      const prevHidden = Boolean((prev as any).hidden || (prev as any).private || prev.options?.hidden || prev.options?.private);
-      const nextHidden = Boolean((f as any).hidden || (f as any).private || f.options?.hidden || f.options?.private);
-      if (prev.type !== f.type || prevHidden !== nextHidden) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private filterActiveDialectViews(dependents: CollectionModel[]): CollectionModel[] {
-    const dialectName = this.db.dialect?.name;
-    return dependents.filter((dep) =>
-      Boolean(ViewQueryValidator.resolveViewQuery(dep.options, dialectName).trim())
-    );
-  }
-
-  /**
-   * Computes view dependency handling for collection updates: renames and view-query edits
-   * require force=true when dependents exist, whereas additive base-schema changes automatically
-   * refresh active-dialect dependent views so SELECT * projections do not drift silently.
-   */
-  private resolveUpdateDependencyPlan(
-    current: CollectionModel,
-    dto: UpdateCollectionDto,
-    cleanNewName: string | undefined,
-    allCols: CollectionModel[],
-    force: boolean,
-    cascade: boolean
-  ): {
-    isRename: boolean;
-    isViewQueryEdit: boolean;
-    depOperation: 'rename' | 'modify' | null;
-    dependents: CollectionModel[];
-    shouldRefreshDependents: boolean;
-    refreshableDependents: CollectionModel[];
-    deleteIncompatible: boolean;
-  } {
-    const isRename = Boolean(cleanNewName && cleanNewName !== current.name);
-    const isViewQueryEdit =
-      current.type === 'view' &&
-      this.hasViewQueriesChanged(current.options?.viewQueries, dto.options?.viewQueries);
-    const isBaseSchemaChange =
-      current.type !== 'view' &&
-      this.hasBaseSchemaChanges(current.schema, dto.schema);
-    const depOperation: 'rename' | 'modify' | null = isRename
-      ? 'rename'
-      : isViewQueryEdit
-        ? 'modify'
-        : null;
-
-    const shouldRefreshDependents =
-      Boolean(depOperation && force && cascade) || (isBaseSchemaChange && !isRename);
-    const dependents =
-      depOperation || shouldRefreshDependents
-        ? this.computeDependentViews(allCols, current.name)
-        : [];
-    if (depOperation && dependents.length > 0 && !force) {
-      throw this.buildViewDependencyConflict(current.name, depOperation, dependents);
-    }
-
-    const deleteIncompatible = Boolean(depOperation && force && cascade);
-    const refreshableDependents = deleteIncompatible
-      ? dependents
-      : this.filterActiveDialectViews(dependents);
-
-    return {
-      isRename,
-      isViewQueryEdit,
-      depOperation,
-      dependents,
-      shouldRefreshDependents,
-      refreshableDependents,
-      deleteIncompatible,
-    };
-  }
-
-  private static parseCollectionOptions(rawOptions: any): CollectionOptions {
-    if (!rawOptions) return {};
-    if (typeof rawOptions === 'string') {
-      try {
-        const parsed = JSON.parse(rawOptions || '{}');
-        return parsed && typeof parsed === 'object' ? parsed : {};
-      } catch {
-        return {};
-      }
-    }
-    return typeof rawOptions === 'object' ? rawOptions : {};
-  }
-
-  private static getViewQueryStrings(opts: CollectionOptions, dialectName?: string): string[] {
-    if (dialectName) {
-      const resolved = ViewQueryValidator.resolveViewQuery(opts, dialectName);
-      if (resolved && resolved.trim()) {
-        return [resolved];
-      }
-    }
-    const queries = opts?.viewQueries;
-    if (!queries || typeof queries !== 'object') return [];
-    return Object.values(queries).filter((sql): sql is string => typeof sql === 'string' && sql.trim().length > 0);
-  }
-
-  private static buildViewDependencyGraph<T extends { name: string; type?: string; options?: any }>(
-    collections: T[],
-    dialectName?: string
-  ): {
-    viewByName: Map<string, T>;
-    directDepsOf: Map<string, Set<string>>;
-    parentsOf: Map<string, Set<string>>;
-  } {
-    const knownCollections = new Set(
-      collections.map((c) => String(c.name || '').trim().toLowerCase()).filter(Boolean)
-    );
-    const viewByName = new Map<string, T>();
-    const directDepsOf = new Map<string, Set<string>>();
-    const parentsOf = new Map<string, Set<string>>();
-
-    for (const col of collections) {
-      if (col.type !== undefined && col.type !== 'view') continue;
-      const vLower = String(col.name || '').trim().toLowerCase();
-      if (!vLower) continue;
-      viewByName.set(vLower, col);
-      const vParents = new Set<string>();
-      const opts = SchemaService.parseCollectionOptions(col.options);
-      for (const sql of SchemaService.getViewQueryStrings(opts, dialectName)) {
-        for (const ref of ViewQueryValidator.extractReferencedCollections(sql, knownCollections)) {
-          if (ref === vLower) continue;
-          vParents.add(ref);
-          if (!directDepsOf.has(ref)) directDepsOf.set(ref, new Set<string>());
-          directDepsOf.get(ref)!.add(vLower);
-        }
-      }
-      parentsOf.set(vLower, vParents);
-    }
-
-    return { viewByName, directDepsOf, parentsOf };
-  }
-
-  private static kahnOrderSubgraph(
-    nodes: Set<string>,
-    parentsOf: Map<string, Set<string>>,
-    directDepsOf: Map<string, Set<string>>
-  ): string[] {
-    const inDegree = new Map<string, number>();
-    for (const node of nodes) {
-      let deg = 0;
-      for (const p of parentsOf.get(node) || []) {
-        if (nodes.has(p)) deg++;
-      }
-      inDegree.set(node, deg);
-    }
-
-    const ready = Array.from(nodes)
-      .filter((n) => (inDegree.get(n) || 0) === 0)
-      .sort();
-    const ordered: string[] = [];
-
-    while (ready.length > 0) {
-      const cur = ready.shift()!;
-      ordered.push(cur);
-      for (const child of Array.from(directDepsOf.get(cur) || []).sort()) {
-        if (!nodes.has(child)) continue;
-        const nextDeg = (inDegree.get(child) || 0) - 1;
-        inDegree.set(child, nextDeg);
-        if (nextDeg === 0) {
-          ready.push(child);
-          ready.sort();
-        }
-      }
-    }
-
-    if (ordered.length < nodes.size) {
-      for (const node of Array.from(nodes).sort()) {
-        if (!ordered.includes(node)) ordered.push(node);
-      }
-    }
-
-    return ordered;
-  }
-
-  /**
-   * Topologically sorts view collections (parent-before-child) using Kahn's algorithm
-   * so dependent views are created after the views they reference.
-   */
-  public static sortViewsTopologically<T extends { name: string; type?: string; options?: any }>(
-    views: T[],
-    dialectName?: string
-  ): T[] {
-    if (views.length <= 1) return [...views];
-    const { viewByName, directDepsOf, parentsOf } = SchemaService.buildViewDependencyGraph(views, dialectName);
-    const nodes = new Set(viewByName.keys());
-    const ordered = SchemaService.kahnOrderSubgraph(nodes, parentsOf, directDepsOf);
-    const result = ordered.map((name) => viewByName.get(name)!).filter(Boolean);
-    if (result.length < views.length) {
-      const seen = new Set(result);
-      for (const view of views) {
-        if (!seen.has(view)) result.push(view);
-      }
-    }
-    return result;
-  }
-
-  private computeDependentViews(allCols: CollectionModel[], targetName: string): CollectionModel[] {
-    const cleanTarget = targetName.trim().toLowerCase();
-    const { viewByName, directDepsOf, parentsOf } = SchemaService.buildViewDependencyGraph(
-      allCols,
-      this.db.dialect?.name
-    );
-
-    const reachable = new Set<string>();
-    const bfsQueue = Array.from(directDepsOf.get(cleanTarget) || []).sort();
-    for (const name of bfsQueue) {
-      if (!reachable.has(name)) {
-        reachable.add(name);
-      }
-    }
-    for (let i = 0; i < bfsQueue.length; i++) {
-      const cur = bfsQueue[i];
-      for (const child of Array.from(directDepsOf.get(cur) || []).sort()) {
-        if (!reachable.has(child)) {
-          reachable.add(child);
-          bfsQueue.push(child);
-        }
-      }
-    }
-
-    if (reachable.size === 0) return [];
-
-    // Topological sort (parent-before-child) via Kahn's algorithm on the reachable subgraph
-    const ordered = SchemaService.kahnOrderSubgraph(reachable, parentsOf, directDepsOf);
-    return ordered.map((name) => viewByName.get(name)!).filter(Boolean);
-  }
-
-  private buildRewrittenViewOptions(
-    dep: CollectionModel,
-    oldName: string,
-    newName: string
-  ): CollectionOptions {
-    const nextOptions: CollectionOptions = { ...(dep.options || {}) };
-    if (dep.options?.viewQueries) {
-      const rewritten: Partial<Record<ViewDialect, string>> = {};
-      for (const [dialectKey, sql] of Object.entries(dep.options.viewQueries)) {
-        if (typeof sql === 'string' && sql.trim()) {
-          rewritten[dialectKey as ViewDialect] = ViewQueryValidator.rewriteCollectionReference(
-            sql,
-            oldName,
-            newName
-          );
-        }
-      }
-      nextOptions.viewQueries = rewritten;
-    }
-    return nextOptions;
-  }
-
-  private depReferencesRemoved(dep: CollectionModel, removedSet: Set<string>, known: Set<string>): boolean {
-    if (removedSet.size === 0) return false;
-    for (const sql of Object.values(dep.options?.viewQueries || {})) {
-      if (typeof sql !== 'string' || !sql.trim()) continue;
-      for (const ref of ViewQueryValidator.extractReferencedCollections(sql, known)) {
-        if (removedSet.has(ref)) return true;
-      }
-    }
-    return false;
-  }
-
-  private isDependentViewIncompatibilityError(err: unknown): boolean {
-    if (!err || typeof err !== 'object') return false;
-    const anyErr = err as any;
-
-    // Never swallow JS runtime/programming errors as view incompatibility
-    if (
-      err instanceof TypeError ||
-      err instanceof ReferenceError ||
-      err instanceof RangeError ||
-      err instanceof SyntaxError
-    ) {
-      return false;
-    }
-
-    // NodeStack validation & schema-inference 4xx errors (e.g. ValidationError, SchemaDrift, invalid rule field)
-    if (err instanceof AppError) {
-      return err.statusCode >= 400 && err.statusCode < 500;
-    }
-
-    // SQLite compilation / missing table or column errors (exclude BUSY, LOCKED, IOERR, etc.)
-    if (anyErr.code === 'ERR_SQLITE_ERROR' || anyErr.code === 'SQLITE_ERROR') {
-      return anyErr.errcode === undefined || anyErr.errcode === 1;
-    }
-
-    // PostgreSQL SQLSTATE codes for missing columns/tables/functions, datatype mismatch, ambiguous/invalid SQL defs
-    if (typeof anyErr.code === 'string') {
-      const pgIncompatCodes = new Set([
-        '42703', // undefined_column
-        '42P01', // undefined_table
-        '42883', // undefined_function
-        '42804', // datatype_mismatch
-        '42P10', // invalid_column_reference
-        '42P16', // invalid_table_definition
-        '42702', // ambiguous_column
-        '42601', // syntax_error
-      ]);
-      if (pgIncompatCodes.has(anyErr.code)) {
-        return true;
-      }
-    }
-
-    // MSSQL / Tedious SQL error numbers for missing columns/objects, ambiguity, or view definition errors
-    if (typeof anyErr.number === 'number') {
-      const mssqlIncompatNumbers = new Set([
-        102,  // Incorrect syntax near
-        156,  // Incorrect syntax near keyword
-        207,  // Invalid column name
-        208,  // Invalid object name
-        209,  // Ambiguous column name
-        241,  // Conversion failed (date/time)
-        245,  // Conversion failed
-        4511, // Create View failed (missing column name)
-        8114, // Error converting data type
-      ]);
-      if (mssqlIncompatNumbers.has(anyErr.number)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  private async replayDependentViewsAsync(
-    dependents: CollectionModel[],
-    oldTargetName: string,
-    newTargetName: string,
-    isRename: boolean,
-    now: string,
-    options?: { deleteIncompatible?: boolean }
-  ): Promise<void> {
-    const deleteIncompatible = options?.deleteIncompatible !== false;
-    const removedSet = new Set<string>();
-    const initialCols = (await this.db.all<any>('SELECT * FROM _collections ORDER BY name ASC')).map(
-      (r: any) => this.mapRowToCollection(r)
-    );
-    const collectionsById = new Map<string, CollectionModel>(initialCols.map((c) => [c.id, c]));
-    const initialKnown = new Set(initialCols.map((c) => c.name.toLowerCase()));
-    for (const d of dependents) initialKnown.add(d.name.toLowerCase());
-    const usePgSavepoint = this.db.dialect?.name === 'postgres';
-
-    for (const dep of dependents) {
-      if (this.depReferencesRemoved(dep, removedSet, initialKnown)) {
-        await this.db.exec(this.db.dialect.dropViewIfExists(dep.name));
-        await this.db.prepare('DELETE FROM _collections WHERE id = ?').run(dep.id);
-        collectionsById.delete(dep.id);
-        removedSet.add(dep.name.toLowerCase());
-        continue;
-      }
-
-      const nextOptions = isRename
-        ? this.buildRewrittenViewOptions(dep, oldTargetName, newTargetName)
-        : { ...(dep.options || {}) };
-
-      if (usePgSavepoint) {
-        await this.db.exec('SAVEPOINT nodestack_dep_replay');
-      }
-      try {
-        const allColsNow = Array.from(collectionsById.values());
-        const authCols = this.getAuthCollectionNames(allColsNow);
-        const viewSql = this.validateViewQueriesForOptions(
-          nextOptions,
-          this.db.dialect?.name,
-          dep.name,
-          authCols
-        );
-        await this.recreateSqlViewAsync(dep.name, dep.name, viewSql, { inTransaction: true });
-        const nextSchema = await ViewSchemaInferrer.infer({
-          db: this.db,
-          viewName: dep.name,
-          selectSql: viewSql,
-          existingCollections: allColsNow.filter((c) => c.id !== dep.id),
-          overrides: dep.schema,
-          ignoreMissingOverrides: true,
-        });
-        await this.db
-          .prepare('UPDATE _collections SET schema = ?, options = ?, updated = ? WHERE id = ?')
-          .run(JSON.stringify(nextSchema), JSON.stringify(nextOptions), now, dep.id);
-        collectionsById.set(dep.id, {
-          ...dep,
-          schema: nextSchema,
-          options: nextOptions,
-          updated: now,
-        });
-        if (usePgSavepoint) {
-          await this.db.exec('RELEASE SAVEPOINT nodestack_dep_replay');
-        }
-      } catch (err) {
-        if (usePgSavepoint) {
-          await this.db.exec('ROLLBACK TO SAVEPOINT nodestack_dep_replay');
-          await this.db.exec('RELEASE SAVEPOINT nodestack_dep_replay');
-        }
-        if (!deleteIncompatible || !this.isDependentViewIncompatibilityError(err)) {
-          throw err;
-        }
-        await this.db.exec(this.db.dialect.dropViewIfExists(dep.name));
-        await this.db.prepare('DELETE FROM _collections WHERE id = ?').run(dep.id);
-        collectionsById.delete(dep.id);
-        removedSet.add(dep.name.toLowerCase());
-      }
-    }
-  }
-
-  private mapRowToCollection(row: any): CollectionModel {
-    const displayName = String(row.displayName || '').trim() || row.name;
-    return {
-      id: row.id,
-      name: row.name,
-      displayName,
-      resourceId: formatResourceId(this.appName, 'collection', row.name),
-      type: row.type,
-      system: Boolean(row.system),
-      schema: typeof row.schema === 'string' ? JSON.parse(row.schema || '[]') : row.schema || [],
-      indexes: typeof row.indexes === 'string' ? JSON.parse(row.indexes || '[]') : row.indexes || [],
-      rlsEnabled: Boolean(row.rlsEnabled),
-      options: typeof row.options === 'string' ? JSON.parse(row.options || '{}') : row.options || {},
-      created: row.created,
-      updated: row.updated,
-    };
   }
 }

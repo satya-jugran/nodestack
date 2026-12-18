@@ -9,6 +9,7 @@ import type {
   IPipelineInterceptorChain,
   IPubSubBus,
 } from '../../contracts/distributed';
+import type { IQuotaEnforcer } from '../../contracts/quotas';
 import type { AppModel } from '../../apps/models/App';
 import type { AppRegistry } from '../../apps/AppRegistry';
 import type { ConfigService } from '../../core/config/ConfigService';
@@ -164,6 +165,26 @@ export class TenantContainerBuilder {
             rootContainer.get<ILeaseManager>(TOKENS.LeaseManager).isHeld(resource),
         }
       : undefined;
+
+    if (leaseDelegate) {
+      tenantContainer.bindInstance(TOKENS.LeaseManager, leaseDelegate);
+    }
+
+    if (rootContainer.has(TOKENS.QuotaEnforcer)) {
+      const quotaDelegate: IQuotaEnforcer = {
+        check: (tenantId, metric, amount) =>
+          rootContainer.get<IQuotaEnforcer>(TOKENS.QuotaEnforcer).check(tenantId, metric, amount),
+        assertAllowed: (tenantId, metric, amount) =>
+          rootContainer.get<IQuotaEnforcer>(TOKENS.QuotaEnforcer).assertAllowed(tenantId, metric, amount),
+        recordUsage: (tenantId, metric, delta) =>
+          rootContainer.get<IQuotaEnforcer>(TOKENS.QuotaEnforcer).recordUsage?.(tenantId, metric, delta) ??
+          Promise.resolve(),
+        getUsage: (tenantId) =>
+          rootContainer.get<IQuotaEnforcer>(TOKENS.QuotaEnforcer).getUsage?.(tenantId) ??
+          Promise.resolve({}),
+      };
+      tenantContainer.bindInstance(TOKENS.QuotaEnforcer, quotaDelegate);
+    }
 
     tenantContainer.bindInstance(
       TOKENS.MaintenanceGate,

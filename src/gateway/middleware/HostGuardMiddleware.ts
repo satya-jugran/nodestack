@@ -18,6 +18,7 @@ export class HostGuardMiddleware {
     const isPublicV1ControlRoute =
       urlPath === '/api/v1/control/health' ||
       urlPath === '/api/v1/control/settings' ||
+      urlPath === '/api/v1/control/openapi.json' ||
       urlPath.startsWith('/api/v1/control/admins/');
 
     const isLegacyHostEndpoint =

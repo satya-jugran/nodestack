@@ -3,6 +3,9 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
+import type { ILeaseManager, IPubSubBus } from '../../contracts/distributed';
+import { WorkflowsMigrationContributor } from '../../database/migrations/contributors/WorkflowsMigrationContributor';
+import { WorkflowsOpenApiContributor } from '../../gateway/openapi/contributors/WorkflowsOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
 import type { DatabaseService } from '../../database/DatabaseService';
 import type { EventBus } from '../../core/events/EventBus';
@@ -32,6 +35,8 @@ export class WorkflowsModule implements IServiceModule {
 
   public registerTenant(tenant: Container, _role: RuntimeRole): void {
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, WORKFLOWS_PERMISSIONS);
+    tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new WorkflowsMigrationContributor());
+    tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new WorkflowsOpenApiContributor());
 
     tenant.bindFactory(TOKENS.FlowService, (c) => {
       const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
@@ -43,6 +48,8 @@ export class WorkflowsModule implements IServiceModule {
         { id: app.id, name: app.name, displayName: app.displayName },
         {
           queueService: c.get<QueueService>(TOKENS.QueueService),
+          leaseManager: c.tryGet<ILeaseManager>(TOKENS.LeaseManager),
+          pubSub: c.tryGet<IPubSubBus>(TOKENS.PubSubBus),
           authorizationService: c.get<AuthorizationService>(TOKENS.AuthorizationService),
           logService: c.get<LogService>(TOKENS.LogService),
           isProduction: ctx.isProduction,

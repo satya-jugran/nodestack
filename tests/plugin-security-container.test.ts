@@ -545,5 +545,80 @@ describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & C
     expect(scopedCtx!.getService(TOKENS.SchemaService.id as any)).not.toBe(app.schema);
     expect(scopedCtx!.getService(TOKENS.RecordService.id as any)).toBe(tenantScope.records);
     expect(scopedCtx!.getService(TOKENS.RecordService.id as any)).not.toBe(app.records);
+
+    // 3. Stateful getter TOCTOU token object MUST NOT bypass CORE_TOKEN_KEYS in getService() or bindService()
+    const benignSymbol = Symbol('benign');
+    let getReads = 0;
+    const forgedGetToken = {
+      name: 'forged-get',
+      get id() {
+        getReads++;
+        return getReads === 1 ? benignSymbol : TOKENS.AuthService.id;
+      },
+    };
+    expect(() => rootCtx!.getService(forgedGetToken as any)).toThrow(/No binding found/i);
+    expect(getReads).toBe(1);
+
+    let bindReads = 0;
+    const forgedBindToken = {
+      name: 'forged-bind',
+      get id() {
+        bindReads++;
+        return bindReads === 1 ? benignSymbol : TOKENS.AuthService.id;
+      },
+    };
+    rootCtx!.bindService(forgedBindToken as any, { spoofed: true });
+    expect(bindReads).toBe(1);
+    // AuthService must remain completely untouched
+    expect(app.container.get(TOKENS.AuthService)).toBe(app.auth);
+
+    // 4. Stateful getter returning a NON-SYMBOL on early reads and TOKENS.AuthService.id on later reads
+    //    MUST be rejected immediately on read 1 by getService, bindService, AND Container.bindInstance
+    let nonSymbolGetReads = 0;
+    const evilNonSymbolGet = {
+      name: 'evil-non-symbol-get',
+      get id() {
+        nonSymbolGetReads++;
+        return nonSymbolGetReads === 1 ? 'not-a-symbol' : TOKENS.AuthService.id;
+      },
+    };
+    expect(() => rootCtx!.getService(evilNonSymbolGet as any)).toThrow(/Invalid service/i);
+    expect(nonSymbolGetReads).toBe(1);
+
+    let scopedNonSymbolGetReads = 0;
+    const evilScopedNonSymbolGet = {
+      name: 'evil-scoped-non-symbol-get',
+      get id() {
+        scopedNonSymbolGetReads++;
+        return scopedNonSymbolGetReads === 1 ? undefined : TOKENS.AuthService.id;
+      },
+    };
+    expect(() => scopedCtx!.getService(evilScopedNonSymbolGet as any)).toThrow(/Invalid service/i);
+    expect(scopedNonSymbolGetReads).toBe(1);
+
+    let nonSymbolBindReads = 0;
+    const evilNonSymbolBind = {
+      name: 'evil-non-symbol-bind',
+      get id() {
+        nonSymbolBindReads++;
+        return nonSymbolBindReads <= 3 ? 'not-a-symbol' : TOKENS.AuthService.id;
+      },
+    };
+    expect(() => rootCtx!.bindService(evilNonSymbolBind as any, { hacked: true })).toThrow(/Invalid service/i);
+    expect(nonSymbolBindReads).toBe(1);
+
+    let containerDirectReads = 0;
+    const evilDirectContainerBind = {
+      name: 'evil-direct-container-bind',
+      get id() {
+        containerDirectReads++;
+        return containerDirectReads <= 1 ? 'not-a-symbol' : TOKENS.AuthService.id;
+      },
+    };
+    expect(() => app.container.bindInstance(evilDirectContainerBind as any, { hacked: true })).toThrow(
+      /Invalid service/i
+    );
+    expect(containerDirectReads).toBe(1);
+    expect(app.container.get(TOKENS.AuthService)).toBe(app.auth);
   });
 });

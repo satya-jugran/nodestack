@@ -1,7 +1,9 @@
 import type { RuntimeRole } from '@nodestackapp/contracts';
 import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
-import { TOKENS } from '../../kernel/di/Tokens';
+import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
+import { PluginsMigrationContributor } from '../../database/migrations/contributors/PluginsMigrationContributor';
+import { ControlPlaneOpenApiContributor } from '../../gateway/openapi/contributors/ControlPlaneOpenApiContributor';
 import { InMemoryLeaseManager } from '../../kernel/distributed/InMemoryLeaseManager';
 import { InMemoryCacheStore } from '../../kernel/distributed/InMemoryCacheStore';
 import { InMemoryPubSubBus } from '../../kernel/distributed/InMemoryPubSubBus';
@@ -29,6 +31,8 @@ export class KernelModule implements IServiceModule {
 
   public registerHost(root: Container, role: RuntimeRole): void {
     root.bindInstance(TOKENS.RuntimeRole, role);
+    root.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new PluginsMigrationContributor());
+    root.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new ControlPlaneOpenApiContributor());
 
     if (!root.hasOwn(TOKENS.LeaseManager)) {
       root.bindFactory(TOKENS.LeaseManager, () => new InMemoryLeaseManager());

@@ -44,6 +44,8 @@ export class DocsService {
     server.get('/_/openapi.json', sendOpenApiJson);
     server.get('/api/apps/:appId/openapi.json', sendOpenApiJson);
     server.get('/api/apps/:appId/openapi', sendOpenApiJson);
+    server.get('/api/v1/control/openapi.json', sendOpenApiJson);
+    server.get('/api/v1/tenants/:tenantId/openapi.json', sendOpenApiJson);
 
     // 2. Interactive Docs Viewer HTML (Scalar / Swagger UI)
     const sendDocsHtml = async (

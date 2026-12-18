@@ -3,6 +3,10 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
+import type { ILeaseManager } from '../../contracts/distributed';
+import type { ICronTargetExecutor } from '../../contracts/scheduler';
+import { SchedulerMigrationContributor } from '../../database/migrations/contributors/SchedulerMigrationContributor';
+import { SchedulerOpenApiContributor } from '../../gateway/openapi/contributors/SchedulerOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
 import type { ConfigService } from '../../core/config/ConfigService';
 import type { DatabaseService } from '../../database/DatabaseService';
@@ -34,6 +38,8 @@ export class SchedulerModule implements IServiceModule {
 
   public registerTenant(tenant: Container, _role: RuntimeRole): void {
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, SCHEDULER_PERMISSIONS);
+    tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new SchedulerMigrationContributor());
+    tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new SchedulerOpenApiContributor());
 
     tenant.bindFactory(TOKENS.CronService, (c) => {
       const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
@@ -45,6 +51,8 @@ export class SchedulerModule implements IServiceModule {
         snapshotService: c.get<SnapshotService>(TOKENS.SnapshotService),
         authorizationService: c.get<AuthorizationService>(TOKENS.AuthorizationService),
         logService: c.get<LogService>(TOKENS.LogService),
+        leaseManager: c.tryGet<ILeaseManager>(TOKENS.LeaseManager),
+        customExecutors: () => c.getAll<ICronTargetExecutor>(MULTI_TOKENS.CronTargetExecutor),
         appName: ctx.getApp().name,
         isProduction: ctx.isProduction,
       });

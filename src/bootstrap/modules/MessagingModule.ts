@@ -3,6 +3,8 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
+import { MessagingMigrationContributor } from '../../database/migrations/contributors/MessagingMigrationContributor';
+import { MessagingOpenApiContributor } from '../../gateway/openapi/contributors/MessagingOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
 import type { ConfigService } from '../../core/config/ConfigService';
 import type { DatabaseService } from '../../database/DatabaseService';
@@ -46,6 +48,8 @@ export class MessagingModule implements IServiceModule {
 
   public registerTenant(tenant: Container, _role: RuntimeRole): void {
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, MESSAGING_PERMISSIONS);
+    tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new MessagingMigrationContributor());
+    tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new MessagingOpenApiContributor());
 
     tenant.bindFactory(TOKENS.RealtimeService, (c) => {
       const ruleEngine = c.get<RuleEngine>(TOKENS.RuleEngine);

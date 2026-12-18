@@ -46,6 +46,9 @@ import { MssqlDriver } from '../database/drivers/MssqlDriver';
 import { Container } from '../kernel/di/Container';
 import { MULTI_TOKENS, TOKENS } from '../kernel/di/Tokens';
 import type { ILifecycleParticipant } from '../kernel/di/IServiceModule';
+import type { IMigrationContributor } from '../contracts/datastore';
+import type { ILeaseManager } from '../contracts/distributed';
+import { MigrationRunner } from '../database/migrations/MigrationRunner';
 import type { IPolicyEvaluator } from '../contracts/iam';
 import { ModuleRegistry } from '../bootstrap/ModuleRegistry';
 import { KernelModule } from '../bootstrap/modules/KernelModule';
@@ -380,15 +383,30 @@ export class AppScope {
     await fs.promises.mkdir(appDir, { recursive: true });
     await fs.promises.mkdir(appStorageDir, { recursive: true });
 
+    const migrationContributors = this.container.getAll<IMigrationContributor>(
+      MULTI_TOKENS.MigrationContributor
+    );
+    const leaseManager = this.container.tryGet<ILeaseManager>(TOKENS.LeaseManager);
+    if (migrationContributors.length > 0) {
+      this.db.setMigrationRunner(
+        new MigrationRunner(migrationContributors, { leaseManager }),
+        this.app.name
+      );
+    }
+
+    let switchedDriver = false;
     if (this.app.name !== 'default' && this.db.getRootDriver()?.withSchema) {
       const cleanSchema = `app_${this.app.name.replace(/[^a-zA-Z0-9_]/g, '_')}`;
       const currentSchema = (this.db.getRootDriver() as any).getSchemaName?.();
       if (currentSchema && currentSchema !== cleanSchema) {
         const schemaDriver = await this.db.getRootDriver().withSchema(this.app.name);
         await this.db.switchDriver(schemaDriver);
+        switchedDriver = true;
       }
     }
-    await this.db.init();
+    if (!switchedDriver) {
+      await this.db.init();
+    }
     this.fts.refreshDriver();
     this.cron?.onDriverSwitched(this.db);
     this.authz.clearCache();

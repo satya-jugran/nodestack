@@ -3,6 +3,9 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
+import type { IQuotaEnforcer } from '../../contracts/quotas';
+import { ComputeMigrationContributor } from '../../database/migrations/contributors/ComputeMigrationContributor';
+import { ComputeOpenApiContributor } from '../../gateway/openapi/contributors/ComputeOpenApiContributor';
 import type { IQueueClient } from '../../contracts/messaging';
 import type { IWorkflowLauncher } from '../../contracts/workflows';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
@@ -37,6 +40,8 @@ export class ComputeModule implements IServiceModule {
 
   public registerTenant(tenant: Container, _role: RuntimeRole): void {
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, COMPUTE_PERMISSIONS);
+    tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new ComputeMigrationContributor());
+    tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new ComputeOpenApiContributor());
 
     tenant.bindFactory(TOKENS.FunctionService, (c) => {
       const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
@@ -52,6 +57,7 @@ export class ComputeModule implements IServiceModule {
           authService: c.get<AuthService>(TOKENS.AuthService),
           apiKeyService: c.get<ApiKeyService>(TOKENS.ApiKeyService),
           authorizationService: c.get<AuthorizationService>(TOKENS.AuthorizationService),
+          quotaEnforcer: c.tryGet<IQuotaEnforcer>(TOKENS.QuotaEnforcer),
           logService: c.get<LogService>(TOKENS.LogService),
           isProduction: ctx.isProduction,
           resolveQueueService: () => c.tryGet<IQueueClient>(TOKENS.QueueService),

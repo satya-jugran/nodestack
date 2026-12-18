@@ -13,7 +13,7 @@ export type { Token, Constructor, ServiceIdentifier };
 export type Factory<T> = (container: Container) => T;
 export type Decorator<T> = (instance: T, container: Container) => T;
 
-type BindingKey = symbol | string | Function;
+type BindingKey = symbol | string | Constructor;
 
 interface Binding<T> {
   readonly type: 'instance' | 'class' | 'factory';
@@ -85,13 +85,14 @@ export class Container {
     return this.lockedTokens.has(normalizeIdentifierKey(token));
   }
 
-  private checkNotLocked(token: ServiceIdentifier): void {
+  private checkNotLocked(token: ServiceIdentifier): BindingKey {
     const key = normalizeIdentifierKey(token);
     if (this.lockedTokens.has(key)) {
       throw new Error(
-        `[IoC Container:${this.scopeName}] Cannot override locked service token: ${describeIdentifier(token)}`
+        `[IoC Container:${this.scopeName}] Cannot override locked service token: ${describeIdentifier(key)}`
       );
     }
+    return key;
   }
 
   private trackCreatedInstance(instance: unknown): void {
@@ -105,10 +106,11 @@ export class Container {
     const view = Object.create(self) as Container;
     view.get = <T>(token: ServiceIdentifier<T>): T => self.resolveInternal<T>(token, visiting, trail);
     view.tryGet = <T>(token: ServiceIdentifier<T>): T | undefined => {
-      if (!self.hasBinding(token)) {
+      const key = normalizeIdentifierKey(token) as ServiceIdentifier<T>;
+      if (!self.hasBinding(key)) {
         return undefined;
       }
-      return self.resolveInternal<T>(token, visiting, trail);
+      return self.resolveInternal<T>(key, visiting, trail);
     };
     view.getAll = <T>(token: ServiceIdentifier<T>): T[] =>
       self.resolveAllInternal<T>(token, visiting, trail, true);
@@ -129,8 +131,7 @@ export class Container {
    * Bind a pre-built instance directly to a token.
    */
   public bindInstance<T>(token: ServiceIdentifier<T>, instance: T): this {
-    this.checkNotLocked(token);
-    const key = normalizeIdentifierKey(token);
+    const key = this.checkNotLocked(token);
     this.bindings.set(key, {
       type: 'instance',
       value: instance,
@@ -153,8 +154,7 @@ export class Container {
     factory: Factory<T>,
     isSingleton = true
   ): this {
-    this.checkNotLocked(token);
-    const key = normalizeIdentifierKey(token);
+    const key = this.checkNotLocked(token);
     this.bindings.set(key, {
       type: 'factory',
       factory,
@@ -173,8 +173,7 @@ export class Container {
     dependencies: readonly ServiceIdentifier[] = [],
     isSingleton = true
   ): this {
-    this.checkNotLocked(token);
-    const key = normalizeIdentifierKey(token);
+    const key = this.checkNotLocked(token);
     this.bindings.set(key, {
       type: 'class',
       ctor,
@@ -189,8 +188,7 @@ export class Container {
    * Register an additional multi-bound instance under a shared token.
    */
   public bindMultiInstance<T>(token: ServiceIdentifier<T>, instance: T): this {
-    this.checkNotLocked(token);
-    const key = normalizeIdentifierKey(token);
+    const key = this.checkNotLocked(token);
     const list = this.multiBindings.get(key) || [];
     list.push({ type: 'instance', value: instance, isSingleton: true });
     this.multiBindings.set(key, list);
@@ -206,8 +204,7 @@ export class Container {
     factory: Factory<T>,
     isSingleton = true
   ): this {
-    this.checkNotLocked(token);
-    const key = normalizeIdentifierKey(token);
+    const key = this.checkNotLocked(token);
     const list = this.multiBindings.get(key) || [];
     list.push({ type: 'factory', factory, isSingleton });
     this.multiBindings.set(key, list);
@@ -223,8 +220,7 @@ export class Container {
     dependencies: readonly ServiceIdentifier[] = [],
     isSingleton = true
   ): this {
-    this.checkNotLocked(token);
-    const key = normalizeIdentifierKey(token);
+    const key = this.checkNotLocked(token);
     const list = this.multiBindings.get(key) || [];
     list.push({ type: 'class', ctor, dependencies, isSingleton });
     this.multiBindings.set(key, list);
@@ -238,8 +234,7 @@ export class Container {
    * lifetime and never transfers disposal ownership of an unchanged parent singleton to the child.
    */
   public decorate<T>(token: ServiceIdentifier<T>, decorator: Decorator<T>): this {
-    this.checkNotLocked(token);
-    const key = normalizeIdentifierKey(token);
+    const key = this.checkNotLocked(token);
     const list = this.decorators.get(key) || [];
     list.push(decorator);
     this.decorators.set(key, list);
@@ -259,10 +254,11 @@ export class Container {
    * Returns `undefined` for multi-bound-only tokens (use `getAll()` for multi-bindings).
    */
   public tryGet<T>(token: ServiceIdentifier<T>): T | undefined {
-    if (!this.hasBinding(token)) {
+    const key = normalizeIdentifierKey(token) as ServiceIdentifier<T>;
+    if (!this.hasBinding(key)) {
       return undefined;
     }
-    return this.get<T>(token);
+    return this.get<T>(key);
   }
 
   /**
@@ -289,7 +285,7 @@ export class Container {
     const key = normalizeIdentifierKey(token);
     const results: T[] =
       includeParent && this.parent
-        ? this.parent.resolveAllInternal<T>(token, visiting, trail, true)
+        ? this.parent.resolveAllInternal<T>(key as ServiceIdentifier<T>, visiting, trail, true)
         : [];
 
     const localList = this.multiBindings.get(key);
@@ -326,7 +322,7 @@ export class Container {
     trail: string[]
   ): T {
     const key = normalizeIdentifierKey(token);
-    const label = describeIdentifier(token);
+    const label = describeIdentifier(key);
 
     if (this.singletons.has(key)) {
       return this.singletons.get(key);
@@ -341,9 +337,13 @@ export class Container {
     const localDecorators = this.decorators.get(key);
 
     if (!localBinding) {
-      if (this.parent && this.parent.hasBinding(token)) {
+      if (this.parent && this.parent.hasBinding(key)) {
         const ancestorMeta = this.parent.resolveBindingOwner(key);
-        const parentInstance = this.parent.resolveInternal<T>(token, visiting, trail);
+        const parentInstance = this.parent.resolveInternal<T>(
+          key as ServiceIdentifier<T>,
+          visiting,
+          trail
+        );
         if (!localDecorators || localDecorators.length === 0) {
           return parentInstance;
         }
@@ -376,7 +376,12 @@ export class Container {
     visiting.add(key);
     trail.push(label);
     try {
-      let instance = this.instantiateBinding<T>(localBinding, token, visiting, trail);
+      let instance = this.instantiateBinding<T>(
+        localBinding,
+        key as ServiceIdentifier<T>,
+        visiting,
+        trail
+      );
 
       if (localDecorators && localDecorators.length > 0) {
         const view = this.createResolutionView(visiting, trail);
@@ -425,10 +430,11 @@ export class Container {
    * Check whether a single-binding exists in this container or any ancestor scope.
    */
   public hasBinding(token: ServiceIdentifier): boolean {
-    if (this.hasOwnBinding(token)) {
+    const key = normalizeIdentifierKey(token);
+    if (this.bindings.has(key)) {
       return true;
     }
-    return this.parent ? this.parent.hasBinding(token) : false;
+    return this.parent ? this.parent.hasBinding(key) : false;
   }
 
   /**
@@ -442,10 +448,11 @@ export class Container {
    * Check whether a token (single or multi) is bound in this container or any ancestor scope.
    */
   public has(token: ServiceIdentifier): boolean {
-    if (this.hasOwn(token)) {
+    const key = normalizeIdentifierKey(token);
+    if (this.bindings.has(key) || this.multiBindings.has(key)) {
       return true;
     }
-    return this.parent ? this.parent.has(token) : false;
+    return this.parent ? this.parent.has(key) : false;
   }
 
   /**

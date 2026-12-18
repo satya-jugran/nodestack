@@ -3,6 +3,9 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
+import type { IOpenApiContributor } from '../../contracts/http';
+import { DatastoreMigrationContributor } from '../../database/migrations/contributors/DatastoreMigrationContributor';
+import { DatastoreOpenApiContributor } from '../../gateway/openapi/contributors/DatastoreOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
 import type { ConfigService } from '../../core/config/ConfigService';
 import type { DatabaseService } from '../../database/DatabaseService';
@@ -55,6 +58,8 @@ export class DatastoreModule implements IServiceModule {
   public registerTenant(tenant: Container, _role: RuntimeRole): void {
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, DATASTORE_PERMISSIONS);
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, STORAGE_PERMISSIONS);
+    tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new DatastoreMigrationContributor());
+    tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new DatastoreOpenApiContributor());
 
     tenant.bindFactory(TOKENS.FtsService, (c) => {
       const db = c.get<DatabaseService>(TOKENS.DatabaseService);
@@ -98,11 +103,15 @@ export class DatastoreModule implements IServiceModule {
         app.name === 'default'
           ? `${config?.appName || 'NodeStack'} API`
           : `${app.displayName || app.name} API`;
-      return new OpenApiGenerator(schema, {
-        title: openApiTitle,
-        appName: app.name,
-        appDisplayName: app.displayName || app.name,
-      });
+      return new OpenApiGenerator(
+        schema,
+        {
+          title: openApiTitle,
+          appName: app.name,
+          appDisplayName: app.displayName || app.name,
+        },
+        () => c.getAll<IOpenApiContributor>(MULTI_TOKENS.OpenApiContributor)
+      );
     });
 
     tenant.bindFactory(TOKENS.RecordService, (c) => {
