@@ -98,6 +98,10 @@ export class SchemaService {
     return ViewCollectionManager.sortViewsTopologically(views, dialectName);
   }
 
+  public validateSchemaFields(schema: SchemaField[]): void {
+    this.ddl.validateSchemaFields(schema);
+  }
+
   public async createCollection(dto: CreateCollectionDto): Promise<CollectionModel> {
     return this.runSerialized(async () => {
       const params = this.prepareCreateParams(dto);

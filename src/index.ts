@@ -390,3 +390,13 @@ export { PluginRegistry, OFFICIAL_PLUGINS, OfficialPluginDef, OfficialPluginMeta
 export { PluginSettingsRepository } from './control-plane/plugins/PluginSettingsRepository';
 export { PluginContextFactory, ALLOWED_CORE_SERVICE_TOKENS } from './control-plane/plugins/PluginContextFactory';
 export { PluginConfigRouteRegistrar } from './control-plane/plugins/PluginConfigRouteRegistrar';
+
+// Pluggable Object Storage & Messaging Adapters (Phase 6)
+export { SigV4Signer, SigV4Credentials, SigV4EndpointTarget, SigV4PresignInput, SigV4SignRequestInput } from './modules/storage/SigV4Signer';
+export { normalizeStorageKey, inferMimeTypeFromKey } from './modules/storage/storageKey';
+export { LocalFsStorageDriver } from './modules/storage/drivers/LocalFsStorageDriver';
+export { MemoryStorageDriver } from './modules/storage/drivers/MemoryStorageDriver';
+export { S3StorageDriver, S3StorageDriverOptions } from './modules/storage/drivers/S3StorageDriver';
+export { ObjectStorageService, ObjectStorageServiceOptions } from './modules/storage/ObjectStorageService';
+export { SqliteQueueDriverFactory } from './modules/messaging/SqliteQueueDriverFactory';
+export { PubSubRealtimeBroker } from './modules/messaging/PubSubRealtimeBroker';

@@ -124,21 +124,40 @@ export class FileController extends BaseController {
 
     const isDeclared = declaredFilenames.has(safeFilename);
 
-    let filePath: string;
-    try {
-      filePath = files.getFilePath(col.id, recordId, filename);
-    } catch (err) {
-      // Dynamic healing: ONLY heal if requested filename matches a declared file field on this record!
-      if (isDeclared && (safeFilename.startsWith('avatar_') || safeFilename.startsWith('image_'))) {
-        const safeName = record.name || record.title || safeFilename;
-        const isPng = safeFilename.toLowerCase().endsWith('.png');
-        const buf = isPng
-          ? FakerEngine.generateLocalPngAvatar(safeName, safeFilename)
-          : FakerEngine.generateLocalSvgAvatar(safeName, safeFilename);
+    const driver = files.getDriver();
+    let localFilePath: string | null = null;
+    let objectBody: Buffer | null = null;
 
-        filePath = await files.writeRecordFile(col.id, recordId, safeFilename, buf);
-      } else {
-        throw err;
+    if (typeof driver.resolveLocalFilePath === 'function') {
+      try {
+        localFilePath = files.getFilePath(col.id, recordId, filename);
+      } catch {
+        // Hybrid drivers may return null for non-local objects; fall back to readRecordFile below
+        localFilePath = null;
+      }
+    }
+
+    if (!localFilePath) {
+      try {
+        const obj = await files.readRecordFile(col.id, recordId, filename);
+        objectBody = obj.body;
+      } catch (err) {
+        // Dynamic healing: ONLY heal if requested filename matches a declared file field on this record!
+        if (isDeclared && (safeFilename.startsWith('avatar_') || safeFilename.startsWith('image_'))) {
+          const safeName = record.name || record.title || safeFilename;
+          const isPng = safeFilename.toLowerCase().endsWith('.png');
+          const buf = isPng
+            ? FakerEngine.generateLocalPngAvatar(safeName, safeFilename)
+            : FakerEngine.generateLocalSvgAvatar(safeName, safeFilename);
+          const written = await files.writeRecordFile(col.id, recordId, safeFilename, buf);
+          if (typeof driver.resolveLocalFilePath === 'function' && fs.existsSync(written)) {
+            localFilePath = written;
+          } else {
+            objectBody = buf;
+          }
+        } else {
+          throw err;
+        }
       }
     }
 
@@ -171,7 +190,10 @@ export class FileController extends BaseController {
       this.setContentDisposition(reply, safeFilename);
     }
 
-    const stream = fs.createReadStream(filePath);
-    return reply.send(stream);
+    if (localFilePath) {
+      const stream = fs.createReadStream(localFilePath);
+      return reply.send(stream);
+    }
+    return reply.send(objectBody);
   }
 }

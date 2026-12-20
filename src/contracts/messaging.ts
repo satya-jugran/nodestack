@@ -47,6 +47,23 @@ export interface IRealtimePublisher {
   [key: string]: any;
 }
 
+import type { IQueueDriver } from '../queue/drivers/IQueueDriver';
+import type { DatabaseService } from '../database/DatabaseService';
+import type { ConfigService } from '../core/config/ConfigService';
+
+export interface QueueDriverFactoryContext {
+  readonly tenantId: string;
+  readonly db: DatabaseService;
+  readonly config: ConfigService;
+}
+
+/**
+ * Pluggable factory creating per-tenant `IQueueDriver` instances.
+ */
+export interface IQueueDriverFactory {
+  createDriver(ctx: QueueDriverFactoryContext): IQueueDriver;
+}
+
 export interface IRealtimeBroker {
   publish(topic: string, message: unknown): Promise<void>;
   subscribe(topic: string, handler: (message: unknown) => Promise<void> | void): () => void;

@@ -5,6 +5,7 @@ import { TOKENS } from '../../kernel/di/Tokens';
 import type { ConfigService } from '../../core/config/ConfigService';
 import type { IDatabaseDriver } from '../../database/drivers/IDatabaseDriver';
 import type { DriverRegistry } from '../../database/drivers/DriverRegistry';
+import type { ICryptoService, ISecretVault } from '../../kernel/crypto/AesGcmCryptoService';
 import { AppRegistry } from '../../apps/AppRegistry';
 import { DatabaseConfigService } from '../../database/config/DatabaseConfigService';
 import type { ModuleRegistry } from '../ModuleRegistry';
@@ -41,7 +42,9 @@ export class ControlPlaneModule implements IServiceModule {
         return new DatabaseConfigService(
           config,
           this.options.systemDriver || registry.getDriver(),
-          driverRegistry
+          driverRegistry,
+          () => c.get<ISecretVault>(TOKENS.SecretVault),
+          () => c.get<ICryptoService>(TOKENS.CryptoService)
         );
       });
     }

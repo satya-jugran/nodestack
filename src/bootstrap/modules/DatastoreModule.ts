@@ -4,6 +4,13 @@ import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
 import type { IOpenApiContributor } from '../../contracts/http';
+import type {
+  IObjectStorageDriver,
+  IObjectStorageDriverFactory,
+} from '../../contracts/storage';
+import type { IQuotaEnforcer } from '../../contracts/quotas';
+import type { IEventRouter } from '../../contracts/distributed';
+import { LocalFsStorageDriver } from '../../modules/storage/drivers/LocalFsStorageDriver';
 import { DatastoreMigrationContributor } from '../../database/migrations/contributors/DatastoreMigrationContributor';
 import { DatastoreOpenApiContributor } from '../../gateway/openapi/contributors/DatastoreOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
@@ -85,10 +92,50 @@ export class DatastoreModule implements IServiceModule {
       });
     });
 
+    tenant.bindFactory(TOKENS.ObjectStorageDriver, (c) => {
+      const hostDriver = c.getParent()?.tryGet<IObjectStorageDriver>(TOKENS.ObjectStorageDriver);
+      if (hostDriver) {
+        // Non-disposing proxy so closing a single tenant never disposes a shared host storage driver
+        const hostDriverDelegate: IObjectStorageDriver = {
+          get name() {
+            return hostDriver.name;
+          },
+          putObject: (key, body, options) => hostDriver.putObject(key, body, options),
+          getObject: (key) => hostDriver.getObject(key),
+          headObject: (key) => hostDriver.headObject(key),
+          deleteObject: (key) => hostDriver.deleteObject(key),
+          deletePrefix: (prefix) => hostDriver.deletePrefix(prefix),
+          listObjects: (prefix) => hostDriver.listObjects(prefix),
+          ...(typeof hostDriver.getPresignedUrl === 'function'
+            ? { getPresignedUrl: (key, options) => hostDriver.getPresignedUrl!(key, options) }
+            : {}),
+          ...(typeof hostDriver.resolveLocalFilePath === 'function'
+            ? { resolveLocalFilePath: (key) => hostDriver.resolveLocalFilePath!(key) }
+            : {}),
+        };
+        return hostDriverDelegate;
+      }
+      const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
+      const factory = c.tryGet<IObjectStorageDriverFactory>(TOKENS.ObjectStorageDriverFactory);
+      if (factory) {
+        return factory.createDriver({
+          tenantId: ctx.getApp().name,
+          storageDir: ctx.appStorageDir,
+        });
+      }
+      return new LocalFsStorageDriver(ctx.appStorageDir);
+    });
+
     tenant.bindFactory(TOKENS.FileStorageService, (c) => {
       const config = c.get<ConfigService>(TOKENS.ConfigService);
       const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
-      return new FileStorageService(config, ctx.appStorageDir);
+      return new FileStorageService(config, ctx.appStorageDir, {
+        driver: () => c.get<IObjectStorageDriver>(TOKENS.ObjectStorageDriver),
+        tenantId: ctx.getApp().name,
+        getRegion: () => ctx.getApp().region || 'local',
+        quotaEnforcer: c.tryGet<IQuotaEnforcer>(TOKENS.QuotaEnforcer),
+        eventRouter: c.tryGet<IEventRouter>(TOKENS.EventRouter),
+      });
     });
 
     tenant.bindFactory(TOKENS.TypeGenerator, (c) => {

@@ -10,6 +10,9 @@ import type {
   IPubSubBus,
 } from '../../contracts/distributed';
 import type { IQuotaEnforcer } from '../../contracts/quotas';
+import type { IObjectStorageDriverFactory } from '../../contracts/storage';
+import type { IQueueDriverFactory } from '../../contracts/messaging';
+import type { ICryptoService, ISecretVault } from '../../kernel/crypto/AesGcmCryptoService';
 import type { AppModel } from '../../apps/models/App';
 import type { AppRegistry } from '../../apps/AppRegistry';
 import type { ConfigService } from '../../core/config/ConfigService';
@@ -184,6 +187,58 @@ export class TenantContainerBuilder {
           Promise.resolve({}),
       };
       tenantContainer.bindInstance(TOKENS.QuotaEnforcer, quotaDelegate);
+    }
+
+    if (rootContainer.has(TOKENS.ObjectStorageDriverFactory)) {
+      const storageFactoryDelegate: IObjectStorageDriverFactory = {
+        createDriver: (driverCtx) =>
+          rootContainer
+            .get<IObjectStorageDriverFactory>(TOKENS.ObjectStorageDriverFactory)
+            .createDriver(driverCtx),
+      };
+      tenantContainer.bindInstance(TOKENS.ObjectStorageDriverFactory, storageFactoryDelegate);
+    }
+
+    if (rootContainer.has(TOKENS.QueueDriverFactory)) {
+      const queueFactoryDelegate: IQueueDriverFactory = {
+        createDriver: (driverCtx) =>
+          rootContainer
+            .get<IQueueDriverFactory>(TOKENS.QueueDriverFactory)
+            .createDriver(driverCtx),
+      };
+      tenantContainer.bindInstance(TOKENS.QueueDriverFactory, queueFactoryDelegate);
+    }
+
+    if (rootContainer.has(TOKENS.CryptoService)) {
+      const cryptoDelegate: ICryptoService = {
+        hashSecret: (s) => rootContainer.get<ICryptoService>(TOKENS.CryptoService).hashSecret(s),
+        hmacSecret: (s, k) => rootContainer.get<ICryptoService>(TOKENS.CryptoService).hmacSecret(s, k),
+        verifySecret: (c, h, k) =>
+          rootContainer.get<ICryptoService>(TOKENS.CryptoService).verifySecret(c, h, k),
+        timingSafeEqual: (a, b) =>
+          rootContainer.get<ICryptoService>(TOKENS.CryptoService).timingSafeEqual(a, b),
+        deriveEncryptionKey: (m, ctx) =>
+          rootContainer.get<ICryptoService>(TOKENS.CryptoService).deriveEncryptionKey(m, ctx),
+        encrypt: (p, m, ctx) =>
+          rootContainer.get<ICryptoService>(TOKENS.CryptoService).encrypt(p, m, ctx),
+        decrypt: (ct, m, ctx) =>
+          rootContainer.get<ICryptoService>(TOKENS.CryptoService).decrypt(ct, m, ctx),
+        isEncrypted: (v) => rootContainer.get<ICryptoService>(TOKENS.CryptoService).isEncrypted(v),
+      };
+      tenantContainer.bindInstance(TOKENS.CryptoService, cryptoDelegate);
+    }
+
+    if (rootContainer.has(TOKENS.SecretVault)) {
+      const vaultDelegate: ISecretVault = {
+        getOrCreateMasterSecret: (p, env) =>
+          rootContainer.get<ISecretVault>(TOKENS.SecretVault).getOrCreateMasterSecret(p, env),
+        encryptSecret: (p, ctx) =>
+          rootContainer.get<ISecretVault>(TOKENS.SecretVault).encryptSecret(p, ctx),
+        decryptSecret: (ct, ctx) =>
+          rootContainer.get<ISecretVault>(TOKENS.SecretVault).decryptSecret(ct, ctx),
+        isEncrypted: (v) => rootContainer.get<ISecretVault>(TOKENS.SecretVault).isEncrypted(v),
+      };
+      tenantContainer.bindInstance(TOKENS.SecretVault, vaultDelegate);
     }
 
     tenantContainer.bindInstance(

@@ -185,6 +185,9 @@ export class NodeStack {
     // 1. Config Service & Built-in + Custom Service Modules
     this.config = new ConfigService(options);
     this.container.bindInstance(TOKENS.ConfigService, this.config);
+    if (options.secretVault) {
+      this.container.bindInstance(TOKENS.SecretVault, options.secretVault);
+    }
 
     this.moduleRegistry = new ModuleRegistry(
       createBuiltInModules({

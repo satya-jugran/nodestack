@@ -1,9 +1,17 @@
-import * as fs from 'fs';
-import * as path from 'path';
-import * as crypto from 'crypto';
-import { ConfigService } from '../core/config/ConfigService';
+import * as path from 'node:path';
+import * as crypto from 'node:crypto';
+import type { ConfigService } from '../core/config/ConfigService';
+import type {
+  IObjectStorageDriver,
+  ObjectMetadata,
+  PresignedUrlOptions,
+} from '../contracts/storage';
+import type { IQuotaEnforcer } from '../contracts/quotas';
+import type { IEventRouter } from '../contracts/distributed';
 import { AppError, NotFoundError } from '../core/errors/AppError';
-import { FieldOptions } from '../schema/models/Field';
+import type { FieldOptions } from '../schema/models/Field';
+import { LocalFsStorageDriver } from '../modules/storage/drivers/LocalFsStorageDriver';
+import { ObjectStorageService } from '../modules/storage/ObjectStorageService';
 
 export interface SavedFileMeta {
   filename: string;
@@ -12,29 +20,58 @@ export interface SavedFileMeta {
   mimeType: string;
 }
 
+export interface FileStorageServiceOptions {
+  readonly driver?: IObjectStorageDriver | (() => IObjectStorageDriver);
+  readonly tenantId?: string;
+  readonly getRegion?: () => string;
+  readonly quotaEnforcer?: IQuotaEnforcer;
+  readonly eventRouter?: IEventRouter;
+}
+
+/**
+ * Collection-aware File Storage facade backed by a pluggable `IObjectStorageDriver`
+ * (LocalFS by default, swappable via DI to Memory or S3-compatible object storage),
+ * with `IQuotaEnforcer` (`storage.bytes`) and CloudEvents 1.0 lifecycle emission.
+ */
 export class FileStorageService {
   private _baseDir?: string;
+  private readonly defaultLocalDriver: LocalFsStorageDriver;
+  private readonly objectStorage: ObjectStorageService;
+  private readonly customDriverProvided: boolean;
 
   constructor(
     private config?: ConfigService | { storageDir: string } | string,
-    private customStorageDir?: string
+    private customStorageDir?: string,
+    options: FileStorageServiceOptions = {}
   ) {
     if (typeof config === 'string') {
       this._baseDir = config;
     }
+    this.defaultLocalDriver = new LocalFsStorageDriver(this.baseDir);
+    this.customDriverProvided = Boolean(options.driver);
+
+    const driverResolver = options.driver
+      ? typeof options.driver === 'function'
+        ? options.driver
+        : () => options.driver as IObjectStorageDriver
+      : () => {
+          this.defaultLocalDriver.setBaseDir(this.baseDir);
+          return this.defaultLocalDriver;
+        };
+
+    this.objectStorage = new ObjectStorageService(driverResolver, {
+      tenantId: options.tenantId,
+      getRegion: options.getRegion,
+      quotaEnforcer: options.quotaEnforcer,
+      eventRouter: options.eventRouter,
+    });
   }
 
   public get baseDir(): string {
-    if (this._baseDir) {
-      return this._baseDir;
-    }
-    if (this.customStorageDir) {
-      return this.customStorageDir;
-    }
+    if (this._baseDir) return this._baseDir;
+    if (this.customStorageDir) return this.customStorageDir;
     if (this.config) {
-      if (typeof this.config === 'string') {
-        return this.config;
-      }
+      if (typeof this.config === 'string') return this.config;
       if (typeof (this.config as any).storageDir === 'string') {
         return (this.config as any).storageDir;
       }
@@ -45,10 +82,21 @@ export class FileStorageService {
   public set baseDir(dir: string) {
     this._baseDir = dir;
     this.customStorageDir = dir;
+    if (!this.customDriverProvided) {
+      this.defaultLocalDriver.setBaseDir(dir);
+    }
   }
 
   public get storageDir(): string {
     return this.baseDir;
+  }
+
+  public getDriver(): IObjectStorageDriver {
+    return this.objectStorage.getDriver();
+  }
+
+  public getObjectStorage(): ObjectStorageService {
+    return this.objectStorage;
   }
 
   public validatePathComponent(component: string, name = 'Path component'): string {
@@ -84,19 +132,15 @@ export class FileStorageService {
     return safe;
   }
 
-  private isContained(targetPath: string): boolean {
-    if (typeof targetPath !== 'string' || targetPath.includes('\0')) {
-      return false;
+  private buildRecordObjectKey(collectionId: string, recordId: string, filename: string): string {
+    const safeCol = this.sanitizeId(collectionId, 'collectionId');
+    const safeRec = this.sanitizeId(recordId, 'recordId');
+    this.validatePathComponent(filename, 'filename');
+    const safeFilename = path.basename(filename);
+    if (!safeFilename || safeFilename === '.' || safeFilename === '..') {
+      throw new AppError('Invalid filename', 400);
     }
-    const resolvedBase = path.resolve(this.baseDir);
-    const resolvedTarget = path.resolve(targetPath);
-    const resolvedBaseWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
-    const rel = path.relative(resolvedBase, resolvedTarget);
-    return (
-      (resolvedTarget === resolvedBase || resolvedTarget.startsWith(resolvedBaseWithSep)) &&
-      !rel.startsWith('..') &&
-      !path.isAbsolute(rel)
-    );
+    return `${safeCol}/${safeRec}/${safeFilename}`;
   }
 
   /**
@@ -125,30 +169,13 @@ export class FileStorageService {
         ? ['appId', 'collection', 'recordId', 'filename']
         : ['collection', 'recordId', 'filename'];
 
-    // 1. Validate all path components for /, \, .., null bytes
-    for (let i = 0; i < components.length; i++) {
-      this.validatePathComponent(components[i], componentNames[i]);
+    const safeSegments = components.map((c, i) => this.validatePathComponent(c, componentNames[i]));
+    const key = safeSegments.join('/');
+    const obj = await this.objectStorage.getObject(key);
+    if (!obj) {
+      throw new NotFoundError(`File '${safeSegments[safeSegments.length - 1]}' not found`);
     }
-
-    // 2. Use path.resolve() and verify the result starts with this.baseDir
-    const resolvedBase = path.resolve(this.baseDir);
-    const filePath = path.resolve(this.baseDir, ...components);
-    const resolvedBaseWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
-
-    if (filePath !== resolvedBase && !filePath.startsWith(resolvedBaseWithSep)) {
-      throw new AppError('Path traversal detected in target file path', 400);
-    }
-
-    const rel = path.relative(resolvedBase, filePath);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) {
-      throw new AppError('Path traversal detected in target file path', 400);
-    }
-
-    if (!fs.existsSync(filePath)) {
-      throw new NotFoundError(`File '${components[components.length - 1]}' not found`);
-    }
-
-    return fs.promises.readFile(filePath);
+    return obj.body;
   }
 
   /**
@@ -171,51 +198,27 @@ export class FileStorageService {
     arg1: string,
     arg2: string,
     arg3: string,
-    arg4: Buffer | string | string,
+    arg4: Buffer | string,
     arg5?: Buffer | string
   ): Promise<string> {
-    let components: string[];
-    let componentNames: string[];
-    let data: Buffer | string;
+    const hasAppId = arg5 !== undefined;
+    const components = hasAppId ? [arg1, arg2, arg3, arg4 as string] : [arg1, arg2, arg3];
+    const componentNames = hasAppId
+      ? ['appId', 'collection', 'recordId', 'filename']
+      : ['collection', 'recordId', 'filename'];
+    const data = hasAppId ? arg5! : arg4;
 
-    if (arg5 !== undefined) {
-      components = [arg1, arg2, arg3, arg4 as string];
-      componentNames = ['appId', 'collection', 'recordId', 'filename'];
-      data = arg5;
-    } else {
-      components = [arg1, arg2, arg3];
-      componentNames = ['collection', 'recordId', 'filename'];
-      data = arg4 as (Buffer | string);
-    }
+    const safeSegments = components.map((c, i) => this.validatePathComponent(c, componentNames[i]));
+    const key = safeSegments.join('/');
+    const buf = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    await this.objectStorage.putObject(key, buf);
 
-    // 1. Validate all path components for /, \, .., null bytes
-    for (let i = 0; i < components.length; i++) {
-      this.validatePathComponent(components[i], componentNames[i]);
-    }
-
-    // 2. Use path.resolve() and verify the result starts with this.baseDir
-    const resolvedBase = path.resolve(this.baseDir);
-    const filePath = path.resolve(this.baseDir, ...components);
-    const resolvedBaseWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
-
-    if (filePath !== resolvedBase && !filePath.startsWith(resolvedBaseWithSep)) {
-      throw new AppError('Path traversal detected in target file path', 400);
-    }
-
-    const rel = path.relative(resolvedBase, filePath);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) {
-      throw new AppError('Path traversal detected in target file path', 400);
-    }
-
-    const dir = path.dirname(filePath);
-    await fs.promises.mkdir(dir, { recursive: true });
-    await fs.promises.writeFile(filePath, data);
-
-    return filePath;
+    const localPath = this.getDriver().resolveLocalFilePath?.(key);
+    return localPath || key;
   }
 
   /**
-   * Save a buffer or stream to the storage directory
+   * Save an uploaded file buffer through the configured `IObjectStorageDriver`.
    */
   public async saveFile(
     collectionId: string,
@@ -225,26 +228,18 @@ export class FileStorageService {
     mimeType: string,
     options?: FieldOptions
   ): Promise<SavedFileMeta> {
-    // Validate size
     if (options?.maxSize && buffer.length > options.maxSize) {
       throw new AppError(`File exceeds maximum allowed size of ${options.maxSize} bytes`, 400);
     }
-
-    // Validate mime type
-    if (options?.mimeTypes && options.mimeTypes.length > 0) {
-      if (!options.mimeTypes.includes(mimeType)) {
-        throw new AppError(`Invalid file mime type: ${mimeType}. Allowed: ${options.mimeTypes.join(', ')}`, 400);
-      }
+    if (options?.mimeTypes && options.mimeTypes.length > 0 && !options.mimeTypes.includes(mimeType)) {
+      throw new AppError(
+        `Invalid file mime type: ${mimeType}. Allowed: ${options.mimeTypes.join(', ')}`,
+        400
+      );
     }
 
     const safeCol = this.sanitizeId(collectionId, 'collectionId');
     const safeRec = this.sanitizeId(recordId, 'recordId');
-    const dir = path.join(this.storageDir, safeCol, safeRec);
-    if (!this.isContained(dir)) {
-      throw new AppError('Path traversal detected in record storage directory', 400);
-    }
-    await fs.promises.mkdir(dir, { recursive: true });
-
     const ext = path.extname(originalName) || '';
     const randomSuffix = crypto.randomBytes(4).toString('hex');
     const safeBaseName = path
@@ -252,12 +247,14 @@ export class FileStorageService {
       .replace(/[^a-zA-Z0-9_-]/g, '_')
       .slice(0, 30);
     const filename = `${safeBaseName}_${randomSuffix}${ext}`;
+    const key = `${safeCol}/${safeRec}/${filename}`;
 
-    const filePath = path.join(dir, filename);
-    if (!this.isContained(filePath)) {
-      throw new AppError('Path traversal detected in target file path', 400);
-    }
-    await fs.promises.writeFile(filePath, buffer);
+    await this.objectStorage.putObject(key, buffer, {
+      mimeType,
+      maxSizeBytes: options?.maxSize,
+      allowedMimeTypes: options?.mimeTypes,
+      metadata: { originalName },
+    });
 
     return {
       filename,
@@ -268,8 +265,7 @@ export class FileStorageService {
   }
 
   /**
-   * Directly write a file to a record's storage directory (e.g., dynamically generated avatars or assets)
-   * with strict ID validation and containment checking.
+   * Directly write a file to a record's object key prefix (e.g., generated avatars/assets).
    */
   public async writeRecordFile(
     collectionId: string,
@@ -277,56 +273,58 @@ export class FileStorageService {
     filename: string,
     buffer: Buffer
   ): Promise<string> {
-    const safeCol = this.sanitizeId(collectionId, 'collectionId');
-    const safeRec = this.sanitizeId(recordId, 'recordId');
-    this.validatePathComponent(filename, 'filename');
-    const safeFilename = path.basename(filename);
-    if (!safeFilename || safeFilename === '.' || safeFilename === '..') {
-      throw new AppError('Invalid filename', 400);
-    }
-
-    const dir = path.join(this.storageDir, safeCol, safeRec);
-    const filePath = path.join(dir, safeFilename);
-    if (!this.isContained(filePath)) {
-      throw new AppError('Path traversal detected in record file path', 400);
-    }
-
-    await fs.promises.mkdir(dir, { recursive: true });
-    await fs.promises.writeFile(filePath, buffer);
-    return filePath;
+    const key = this.buildRecordObjectKey(collectionId, recordId, filename);
+    await this.objectStorage.putObject(key, buffer);
+    const localPath = this.getDriver().resolveLocalFilePath?.(key);
+    return localPath || key;
   }
 
   /**
-   * Get the absolute path to a stored file
+   * Read a record file from any `IObjectStorageDriver` (LocalFS, Memory, S3, or custom).
+   */
+  public async readRecordFile(
+    collectionId: string,
+    recordId: string,
+    filename: string
+  ): Promise<{ body: Buffer; metadata: ObjectMetadata }> {
+    const key = this.buildRecordObjectKey(collectionId, recordId, filename);
+    const obj = await this.objectStorage.getObject(key);
+    if (!obj) {
+      throw new NotFoundError(`File '${filename}' not found`);
+    }
+    return obj;
+  }
+
+  /**
+   * Resolve local filesystem path when backed by `LocalFsStorageDriver`.
+   * Throws `NotFoundError` when missing or when backed by a non-local object storage driver.
    */
   public getFilePath(collectionId: string, recordId: string, filename: string): string {
-    const safeCol = this.sanitizeId(collectionId, 'collectionId');
-    const safeRec = this.sanitizeId(recordId, 'recordId');
-    this.validatePathComponent(filename, 'filename');
-    const safeFilename = path.basename(filename);
-    if (!safeFilename || safeFilename === '.' || safeFilename === '..') {
+    const key = this.buildRecordObjectKey(collectionId, recordId, filename);
+    const localPath = this.getDriver().resolveLocalFilePath?.(key);
+    if (!localPath) {
       throw new NotFoundError(`File '${filename}' not found`);
     }
-    const filePath = path.join(this.storageDir, safeCol, safeRec, safeFilename);
-    if (!this.isContained(filePath) || !fs.existsSync(filePath)) {
-      throw new NotFoundError(`File '${filename}' not found`);
-    }
-    return filePath;
+    return localPath;
   }
 
   /**
-   * Delete a stored file
+   * Generate a presigned URL if supported by the active `IObjectStorageDriver` (e.g. `S3StorageDriver`).
    */
+  public async getPresignedUrl(
+    collectionId: string,
+    recordId: string,
+    filename: string,
+    options?: PresignedUrlOptions
+  ): Promise<string> {
+    const key = this.buildRecordObjectKey(collectionId, recordId, filename);
+    return this.objectStorage.getPresignedUrl(key, options);
+  }
+
   public async deleteFile(collectionId: string, recordId: string, filename: string): Promise<void> {
     try {
-      const safeCol = this.sanitizeId(collectionId, 'collectionId');
-      const safeRec = this.sanitizeId(recordId, 'recordId');
-      this.validatePathComponent(filename, 'filename');
-      const safeFilename = path.basename(filename);
-      const filePath = path.join(this.storageDir, safeCol, safeRec, safeFilename);
-      if (this.isContained(filePath) && fs.existsSync(filePath)) {
-        await fs.promises.unlink(filePath);
-      }
+      const key = this.buildRecordObjectKey(collectionId, recordId, filename);
+      await this.objectStorage.deleteObject(key);
     } catch (err: any) {
       if (err instanceof AppError && err.statusCode === 400) {
         return;
@@ -335,17 +333,11 @@ export class FileStorageService {
     }
   }
 
-  /**
-   * Delete all files for a record
-   */
   public async deleteRecordFiles(collectionId: string, recordId: string): Promise<void> {
     try {
       const safeCol = this.sanitizeId(collectionId, 'collectionId');
       const safeRec = this.sanitizeId(recordId, 'recordId');
-      const dir = path.join(this.storageDir, safeCol, safeRec);
-      if (this.isContained(dir) && fs.existsSync(dir)) {
-        await fs.promises.rm(dir, { recursive: true, force: true });
-      }
+      await this.objectStorage.deletePrefix(`${safeCol}/${safeRec}`);
     } catch (err: any) {
       if (err instanceof AppError && err.statusCode === 400) {
         return;
@@ -354,14 +346,8 @@ export class FileStorageService {
     }
   }
 
-  /**
-   * Delete all files for an entire collection
-   */
   public async deleteCollectionFiles(collectionId: string): Promise<void> {
     const safeCol = this.sanitizeId(collectionId, 'collectionId');
-    const dir = path.join(this.storageDir, safeCol);
-    if (this.isContained(dir) && fs.existsSync(dir)) {
-      await fs.promises.rm(dir, { recursive: true, force: true });
-    }
+    await this.objectStorage.deletePrefix(safeCol);
   }
 }

@@ -68,17 +68,33 @@ export class QueueService {
   private logService?: any;
   private appName: string;
 
+  private resolvedDriver?: IQueueDriver;
+  private readonly driverProvider: () => IQueueDriver;
+
+  private get driver(): IQueueDriver {
+    if (!this.resolvedDriver) {
+      this.resolvedDriver = this.driverProvider();
+    }
+    return this.resolvedDriver;
+  }
+
   public get inFlightJobCount(): number {
     return this.inFlightJobs.size;
   }
 
   constructor(
-    private driver: IQueueDriver,
+    driverOrFactory: IQueueDriver | (() => IQueueDriver),
     private config?: ConfigService,
     private functionService?: IFunctionInvoker,
     private db?: DatabaseService,
     options: QueueServiceOptions = {}
   ) {
+    if (typeof driverOrFactory === 'function') {
+      this.driverProvider = driverOrFactory;
+    } else {
+      this.resolvedDriver = driverOrFactory;
+      this.driverProvider = () => driverOrFactory;
+    }
     this.workerId = options.workerId || `worker_${crypto.randomBytes(4).toString('hex')}`;
     this.reclaimIntervalMs = options.reclaimIntervalMs ?? 15000;
     this.cleanupIntervalMs = options.cleanupIntervalMs ?? 24 * 60 * 60 * 1000;
@@ -992,9 +1008,11 @@ export class QueueService {
       this.isDisposed = true;
       this.isClosing = false;
 
-      try {
-        await this.driver.close();
-      } catch {}
+      if (this.resolvedDriver) {
+        try {
+          await this.resolvedDriver.close();
+        } catch {}
+      }
     })();
 
     try {

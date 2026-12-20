@@ -3,8 +3,12 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
+import type { IPubSubBus } from '../../contracts/distributed';
+import type { IQueueDriverFactory, IRealtimeBroker } from '../../contracts/messaging';
 import { MessagingMigrationContributor } from '../../database/migrations/contributors/MessagingMigrationContributor';
 import { MessagingOpenApiContributor } from '../../gateway/openapi/contributors/MessagingOpenApiContributor';
+import { PubSubRealtimeBroker } from '../../modules/messaging/PubSubRealtimeBroker';
+import { SqliteQueueDriverFactory } from '../../modules/messaging/SqliteQueueDriverFactory';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
 import type { ConfigService } from '../../core/config/ConfigService';
 import type { DatabaseService } from '../../database/DatabaseService';
@@ -20,7 +24,6 @@ import type { FunctionService } from '../../functions/FunctionService';
 import { RealtimeService } from '../../realtime/RealtimeService';
 import { WebhookService } from '../../webhooks/WebhookService';
 import { QueueService } from '../../queue/QueueService';
-import { SqliteQueueDriver } from '../../queue/drivers/SqliteQueueDriver';
 
 const MESSAGING_PERMISSIONS: IPermissionContributor = {
   service: 'messaging',
@@ -51,6 +54,20 @@ export class MessagingModule implements IServiceModule {
     tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new MessagingMigrationContributor());
     tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new MessagingOpenApiContributor());
 
+    tenant.bindFactory(TOKENS.RealtimeBroker, (c) => {
+      const hostBroker = c.getParent()?.tryGet<IRealtimeBroker>(TOKENS.RealtimeBroker);
+      if (hostBroker) {
+        // Non-disposing proxy so closing a single tenant never tears down the shared host broker
+        const hostBrokerDelegate: IRealtimeBroker = {
+          publish: (topic, message) => hostBroker.publish(topic, message),
+          subscribe: (topic, handler) => hostBroker.subscribe(topic, handler),
+        };
+        return hostBrokerDelegate;
+      }
+      const pubSub = c.tryGet<IPubSubBus>(TOKENS.PubSubBus);
+      return pubSub ? new PubSubRealtimeBroker(pubSub) : undefined;
+    });
+
     tenant.bindFactory(TOKENS.RealtimeService, (c) => {
       const ruleEngine = c.get<RuleEngine>(TOKENS.RuleEngine);
       const schema = c.get<SchemaService>(TOKENS.SchemaService);
@@ -58,6 +75,8 @@ export class MessagingModule implements IServiceModule {
       const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
 
       return new RealtimeService(ruleEngine, schema, authz, {
+        broker: () => c.tryGet<IRealtimeBroker>(TOKENS.RealtimeBroker),
+        appName: ctx.getApp().name,
         authValidator: async (auth) => {
           if (!auth) return true;
           const apiKeys = c.get<ApiKeyService>(TOKENS.ApiKeyService);
@@ -113,10 +132,20 @@ export class MessagingModule implements IServiceModule {
 
     tenant.bindFactory(TOKENS.QueueService, (c) => {
       const db = c.get<DatabaseService>(TOKENS.DatabaseService);
+      const config = c.get<ConfigService>(TOKENS.ConfigService);
       const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
       return new QueueService(
-        new SqliteQueueDriver(db),
-        c.get<ConfigService>(TOKENS.ConfigService),
+        () => {
+          const factory =
+            c.tryGet<IQueueDriverFactory>(TOKENS.QueueDriverFactory) ||
+            new SqliteQueueDriverFactory();
+          return factory.createDriver({
+            tenantId: ctx.getApp().name,
+            db,
+            config,
+          });
+        },
+        config,
         c.get<FunctionService>(TOKENS.FunctionService),
         db,
         {

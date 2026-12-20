@@ -387,7 +387,7 @@ export class AppScope {
       MULTI_TOKENS.MigrationContributor
     );
     const leaseManager = this.container.tryGet<ILeaseManager>(TOKENS.LeaseManager);
-    if (migrationContributors.length > 0) {
+    if (migrationContributors.length > 0 && typeof this.db.setMigrationRunner === 'function') {
       this.db.setMigrationRunner(
         new MigrationRunner(migrationContributors, { leaseManager }),
         this.app.name
@@ -418,6 +418,7 @@ export class AppScope {
     await this.functions.init();
     await this.queue.init();
     await this.flows.init();
+    this.realtime.init();
     await this.webhooks.init();
     await this.logs.init(true);
     const cols = await this.schema.getAllCollections();

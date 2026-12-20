@@ -3,7 +3,10 @@ import * as fs from 'fs';
 import * as crypto from 'crypto';
 import { loadEnvFile, getBoolEnv } from './EnvLoader';
 import { tryLoadProjectConfig, getGlobalDefaultDataDir } from './ProjectConfig';
-import { loadOrCreateSecret } from '../crypto/secret';
+import {
+  AesGcmCryptoService,
+  type ISecretVault,
+} from '../../kernel/crypto/AesGcmCryptoService';
 
 export type CorsOrigin =
   | boolean
@@ -50,6 +53,7 @@ export interface NodeStackConfigOptions {
   corsOrigin?: string | string[];
   oidcAllowedInternalHosts?: string[];
   trustProxy?: boolean;
+  secretVault?: ISecretVault;
 }
 
 export class ConfigService {
@@ -83,6 +87,7 @@ export class ConfigService {
   public readonly cors?: boolean | CorsConfigOptions;
   public readonly oidcAllowedInternalHosts: string[];
   public readonly trustProxy: boolean;
+  private readonly secretVault: ISecretVault;
 
   constructor(options: NodeStackConfigOptions = {}) {
     loadEnvFile();
@@ -243,16 +248,27 @@ export class ConfigService {
     // API Key secret override if specified
     this.apiKeySecret = options.apiKeySecret || process.env.NODESTACK_API_KEY_SECRET;
 
-    // JWT Secret persistence or generation
+    // Master secret vault (KMS-ready via ISecretVault, defaults to local AesGcmCryptoService)
+    this.secretVault = options.secretVault || new AesGcmCryptoService(() => this.jwtSecret);
+
+    // JWT Secret persistence or generation via ISecretVault
     const secretFilePath = path.join(this.dataDir, '.secret');
-    const envSecret = process.env.NODESTACK_JWT_SECRET;
-    if (options.jwtSecret || envSecret) {
-      this.jwtSecret = options.jwtSecret || envSecret!;
+    if (options.jwtSecret) {
+      this.jwtSecret = options.jwtSecret;
+    } else if (options.secretVault) {
+      // Fail fast on explicitly provided external/KMS secret vaults (never silently fall back to an ephemeral key)
+      this.jwtSecret = this.secretVault.getOrCreateMasterSecret(
+        secretFilePath,
+        'NODESTACK_JWT_SECRET'
+      );
     } else {
       try {
-        this.jwtSecret = loadOrCreateSecret(secretFilePath);
+        this.jwtSecret = this.secretVault.getOrCreateMasterSecret(
+          secretFilePath,
+          'NODESTACK_JWT_SECRET'
+        );
       } catch {
-        // Fallback to in-memory secret if filesystem is read-only
+        // Fallback to in-memory secret only for default local vault on read-only filesystems
         this.jwtSecret = crypto.randomBytes(32).toString('hex');
       }
     }
@@ -269,6 +285,10 @@ export class ConfigService {
       options.trustProxy !== undefined
         ? Boolean(options.trustProxy)
         : getBoolEnv('NODESTACK_TRUST_PROXY', false);
+  }
+
+  public getSecretVault(): ISecretVault {
+    return this.secretVault;
   }
 
   public get snapshotsDir(): string {

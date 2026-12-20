@@ -21,7 +21,7 @@ export interface PresignedUrlOptions {
 }
 
 /**
- * Unified Object Storage Driver Port (LocalFS / S3 / Memory).
+ * Unified Object Storage Driver Port (LocalFS / S3-compatible / Memory).
  */
 export interface IObjectStorageDriver {
   readonly name: string;
@@ -32,4 +32,18 @@ export interface IObjectStorageDriver {
   deletePrefix(prefix: string): Promise<number>;
   listObjects(prefix?: string): Promise<ObjectMetadata[]>;
   getPresignedUrl?(key: string, options?: PresignedUrlOptions): Promise<string>;
+  /** Optional local filesystem path resolver for zero-copy streaming on LocalFS drivers */
+  resolveLocalFilePath?(key: string): string | null;
+}
+
+export interface ObjectStorageDriverContext {
+  readonly tenantId: string;
+  readonly storageDir: string;
+}
+
+/**
+ * Pluggable factory creating per-tenant `IObjectStorageDriver` instances.
+ */
+export interface IObjectStorageDriverFactory {
+  createDriver(ctx: ObjectStorageDriverContext): IObjectStorageDriver;
 }

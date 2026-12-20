@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { INodeStackPlugin, NodeStackPluginContext, AdminNavItem, AdminCustomView } from '../core/plugins/types';
+import { SigV4Signer } from '../modules/storage/SigV4Signer';
 
 export interface S3StoragePluginOptions {
   bucket?: string;
@@ -96,99 +97,20 @@ export class S3StorageService {
     const expiresIn = options?.expiresIn || 3600;
     const method = options?.method || 'PUT';
 
-    // Format ISO8601 basic timestamps for SigV4
-    const now = new Date();
-    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
-    const dateStamp = amzDate.substring(0, 8);
+    const target = SigV4Signer.resolveEndpointTarget({
+      bucket,
+      region,
+      endpoint: this.options.endpoint,
+      forcePathStyle: this.options.forcePathStyle,
+      key,
+    });
 
-    // Resolve host & canonical URI path based on endpoint and path-style
-    let protocol = 'https:';
-    let host = '';
-    let canonicalUri = '';
-
-    if (this.options.endpoint) {
-      const u = new URL(this.options.endpoint);
-      protocol = u.protocol;
-      const isPathStyle = this.options.forcePathStyle ?? true;
-
-      if (isPathStyle) {
-        host = u.host;
-        const basePath = u.pathname.replace(/\/+$/, '');
-        canonicalUri = `${basePath}/${encodeURIComponent(bucket)}/${key
-          .split('/')
-          .map(encodeURIComponent)
-          .join('/')}`;
-      } else {
-        host = `${bucket}.${u.host}`;
-        const basePath = u.pathname.replace(/\/+$/, '');
-        canonicalUri = `${basePath}/${key.split('/').map(encodeURIComponent).join('/')}`;
-      }
-    } else {
-      const isPathStyle = this.options.forcePathStyle ?? false;
-      if (isPathStyle) {
-        host = `s3.${region}.amazonaws.com`;
-        canonicalUri = `/${encodeURIComponent(bucket)}/${key
-          .split('/')
-          .map(encodeURIComponent)
-          .join('/')}`;
-      } else {
-        host = `${bucket}.s3.${region}.amazonaws.com`;
-        canonicalUri = `/${key.split('/').map(encodeURIComponent).join('/')}`;
-      }
-    }
-
-    if (!canonicalUri.startsWith('/')) {
-      canonicalUri = '/' + canonicalUri;
-    }
-
-    // Query parameters for SigV4 query-string authentication (sorted alphabetically)
-    const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
-    const queryParams: Record<string, string> = {
-      'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
-      'X-Amz-Credential': `${accessKeyId}/${credentialScope}`,
-      'X-Amz-Date': amzDate,
-      'X-Amz-Expires': String(expiresIn),
-      'X-Amz-SignedHeaders': 'host',
-    };
-
-    const canonicalQueryString = Object.keys(queryParams)
-      .sort()
-      .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(queryParams[k])}`)
-      .join('&');
-
-    const canonicalHeaders = `host:${host}\n`;
-    const signedHeaders = 'host';
-    const payloadHash = 'UNSIGNED-PAYLOAD';
-
-    // Canonical request
-    const canonicalRequest = [
+    const { url: uploadUrl } = SigV4Signer.presignUrl({
       method,
-      canonicalUri,
-      canonicalQueryString,
-      canonicalHeaders,
-      signedHeaders,
-      payloadHash,
-    ].join('\n');
-
-    const hashedCanonicalRequest = crypto.createHash('sha256').update(canonicalRequest).digest('hex');
-
-    // String to sign
-    const stringToSign = [
-      'AWS4-HMAC-SHA256',
-      amzDate,
-      credentialScope,
-      hashedCanonicalRequest,
-    ].join('\n');
-
-    // SigV4 signing key calculation
-    const kDate = crypto.createHmac('sha256', 'AWS4' + secretAccessKey).update(dateStamp).digest();
-    const kRegion = crypto.createHmac('sha256', kDate).update(region).digest();
-    const kService = crypto.createHmac('sha256', kRegion).update('s3').digest();
-    const signingKey = crypto.createHmac('sha256', kService).update('aws4_request').digest();
-
-    const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
-
-    const uploadUrl = `${protocol}//${host}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
+      target,
+      credentials: { accessKeyId, secretAccessKey, region },
+      expiresInSeconds: expiresIn,
+    });
 
     return {
       key,

@@ -8,7 +8,11 @@ import { AppError, ForbiddenError, UnauthorizedError } from '../core/errors/AppE
 import { hashSecret, verifySecret } from '../core/crypto/secret';
 import { generateId } from '../core/id';
 import type { IPolicyEvaluator } from '../contracts/iam';
-import type { RealtimeAction, RealtimeIdentityFilter } from '../contracts/messaging';
+import type {
+  IRealtimeBroker,
+  RealtimeAction,
+  RealtimeIdentityFilter,
+} from '../contracts/messaging';
 
 export type { RealtimeAction, RealtimeIdentityFilter };
 
@@ -34,14 +38,29 @@ export class RealtimeService {
   private readonly maxRevokedClientIds = 5000;
   private defaultAuthValidator?: RealtimeAuthRevalidator;
   private heartbeatInterval?: NodeJS.Timeout;
+  private readonly brokerResolver?: () => IRealtimeBroker | undefined;
+  private readonly appName: string;
+  private readonly originId = crypto.randomUUID();
+  private brokerUnsubscribers: Array<() => void> = [];
+  private brokerSubscribed = false;
 
   constructor(
     private ruleEngine: RuleEngine,
     private schemaService: ISchemaCatalog,
     private authz?: IPolicyEvaluator,
-    options?: { authValidator?: RealtimeAuthRevalidator }
+    options?: {
+      authValidator?: RealtimeAuthRevalidator;
+      broker?: IRealtimeBroker | (() => IRealtimeBroker | undefined);
+      appName?: string;
+    }
   ) {
     this.defaultAuthValidator = options?.authValidator;
+    this.brokerResolver = options?.broker
+      ? typeof options.broker === 'function'
+        ? options.broker
+        : () => options.broker as IRealtimeBroker
+      : undefined;
+    this.appName = options?.appName || 'default';
     // Send keepalive pings every 25 seconds
     this.heartbeatInterval = setInterval(() => {
       this.pingAll();
@@ -49,6 +68,49 @@ export class RealtimeService {
     if (this.heartbeatInterval && typeof this.heartbeatInterval.unref === 'function') {
       this.heartbeatInterval.unref();
     }
+  }
+
+  public init(): void {
+    this.ensureBrokerSubscribed();
+  }
+
+  private resolveBroker(): IRealtimeBroker | undefined {
+    return this.brokerResolver?.();
+  }
+
+  private ensureBrokerSubscribed(): void {
+    if (this.brokerSubscribed) return;
+    const broker = this.resolveBroker();
+    if (!broker) return;
+    this.brokerSubscribed = true;
+
+    const recordTopic = `realtime:records:${this.appName}`;
+    const systemTopic = `realtime:system:${this.appName}`;
+
+    this.brokerUnsubscribers.push(
+      broker.subscribe(recordTopic, async (payload: any) => {
+        if (!payload || payload.originId === this.originId) return;
+        if (payload.action && payload.collectionName && payload.record) {
+          try {
+            await this.deliverLocalBroadcast(payload.action, payload.collectionName, payload.record);
+          } catch {
+            // Isolate per-tenant/node subscriber errors so peer subscribers remain unaffected
+          }
+        }
+      })
+    );
+    this.brokerUnsubscribers.push(
+      broker.subscribe(systemTopic, (payload: any) => {
+        if (!payload || payload.originId === this.originId) return;
+        if (typeof payload.event === 'string') {
+          try {
+            this.deliverLocalSystemEvent(payload.event, payload.data || {});
+          } catch {
+            // Isolate per-tenant/node subscriber errors
+          }
+        }
+      })
+    );
   }
 
   public setAuthorizationService(authz: IPolicyEvaluator): void {
@@ -64,6 +126,7 @@ export class RealtimeService {
     auth?: any,
     revalidateAuth?: RealtimeAuthRevalidator
   ): string {
+    this.ensureBrokerSubscribed();
     const id = generateId('cli');
     const clientSecret = crypto.randomBytes(32).toString('hex');
     const client: RealtimeClient = {
@@ -481,6 +544,27 @@ export class RealtimeService {
   }
 
   public async broadcast(action: RealtimeAction, collectionName: string, record: Record<string, any>): Promise<void> {
+    await this.deliverLocalBroadcast(action, collectionName, record);
+    const broker = this.resolveBroker();
+    if (broker) {
+      try {
+        await broker.publish(`realtime:records:${this.appName}`, {
+          originId: this.originId,
+          action,
+          collectionName,
+          record,
+        });
+      } catch {
+        // Best-effort cross-node fan-out
+      }
+    }
+  }
+
+  private async deliverLocalBroadcast(
+    action: RealtimeAction,
+    collectionName: string,
+    record: Record<string, any>
+  ): Promise<void> {
     const collection = await this.schemaService.getCollection(collectionName);
     if (!collection) return;
 
@@ -536,6 +620,20 @@ export class RealtimeService {
   }
 
   public broadcastSystemEvent(event: string, data: Record<string, any> = {}): void {
+    this.deliverLocalSystemEvent(event, data);
+    const broker = this.resolveBroker();
+    if (broker) {
+      void broker
+        .publish(`realtime:system:${this.appName}`, {
+          originId: this.originId,
+          event,
+          data,
+        })
+        .catch(() => {});
+    }
+  }
+
+  private deliverLocalSystemEvent(event: string, data: Record<string, any>): void {
     const payload = JSON.stringify(data);
     const frame = `event: ${event}\ndata: ${payload}\n\n`;
     for (const [, client] of Array.from(this.clients.entries())) {
@@ -553,6 +651,15 @@ export class RealtimeService {
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
     }
+    for (const unsub of this.brokerUnsubscribers) {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    }
+    this.brokerUnsubscribers = [];
+    this.brokerSubscribed = false;
     for (const [, client] of Array.from(this.clients.entries())) {
       client.subscriptions.clear();
       try {

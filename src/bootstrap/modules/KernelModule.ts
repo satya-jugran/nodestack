@@ -13,6 +13,9 @@ import { PipelineInterceptorChain } from '../../kernel/events/PipelineIntercepto
 import { AesGcmCryptoService } from '../../kernel/crypto/AesGcmCryptoService';
 import { ConfigQuotaEnforcer, type QuotaLimitsConfig } from '../../control-plane/quotas/ConfigQuotaEnforcer';
 import { DriverRegistry } from '../../database/drivers/DriverRegistry';
+import { LocalFsStorageDriver } from '../../modules/storage/drivers/LocalFsStorageDriver';
+import { SqliteQueueDriverFactory } from '../../modules/messaging/SqliteQueueDriverFactory';
+import type { IObjectStorageDriverFactory } from '../../contracts/storage';
 import type { ConfigService } from '../../core/config/ConfigService';
 
 export interface KernelModuleOptions {
@@ -53,10 +56,22 @@ export class KernelModule implements IServiceModule {
       root.bindFactory(TOKENS.PipelineInterceptors, () => new PipelineInterceptorChain());
     }
     if (!root.hasOwn(TOKENS.CryptoService)) {
-      root.bindFactory(TOKENS.CryptoService, () => new AesGcmCryptoService());
+      root.bindFactory(TOKENS.CryptoService, (c) => {
+        const config = c.tryGet<ConfigService>(TOKENS.ConfigService);
+        return new AesGcmCryptoService(() => config?.jwtSecret || '');
+      });
     }
     if (!root.hasOwn(TOKENS.SecretVault)) {
       root.bindFactory(TOKENS.SecretVault, (c) => c.get(TOKENS.CryptoService));
+    }
+    if (!root.hasOwn(TOKENS.ObjectStorageDriverFactory)) {
+      const defaultStorageFactory: IObjectStorageDriverFactory = {
+        createDriver: (ctx) => new LocalFsStorageDriver(ctx.storageDir),
+      };
+      root.bindInstance(TOKENS.ObjectStorageDriverFactory, defaultStorageFactory);
+    }
+    if (!root.hasOwn(TOKENS.QueueDriverFactory)) {
+      root.bindFactory(TOKENS.QueueDriverFactory, () => new SqliteQueueDriverFactory());
     }
     if (!root.hasOwn(TOKENS.QuotaEnforcer)) {
       const limits = this.options.quotaLimits;

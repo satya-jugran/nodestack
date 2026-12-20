@@ -2,6 +2,11 @@ import * as crypto from 'crypto';
 import { IDatabaseDriver } from '../drivers/IDatabaseDriver';
 import { DatabaseConfig, DriverRegistry } from '../drivers/DriverRegistry';
 import { ConfigService } from '../../core/config/ConfigService';
+import {
+  AesGcmCryptoService,
+  type ICryptoService,
+  type ISecretVault,
+} from '../../kernel/crypto/AesGcmCryptoService';
 import { generateId } from '../../core/id';
 import { NodeSqliteDriver } from '../drivers/NodeSqliteDriver';
 
@@ -33,14 +38,19 @@ export interface DatabaseStatus {
 }
 
 export class DatabaseConfigService {
-  private encryptionKey: Buffer;
+  private static readonly DB_CONFIG_SECRET_CONTEXT = 'nodestack-db-config-v1';
+  private readonly defaultVault: AesGcmCryptoService;
+  private readonly secretVaultResolver?: () => ISecretVault;
+  private readonly cryptoServiceResolver?: () => ICryptoService;
   private systemDriver: IDatabaseDriver;
   private driverRegistry: DriverRegistry;
 
   constructor(
     private config: ConfigService,
     systemDriver?: IDatabaseDriver,
-    driverRegistry?: DriverRegistry
+    driverRegistry?: DriverRegistry,
+    secretVault?: ISecretVault | (() => ISecretVault),
+    cryptoService?: ICryptoService | (() => ICryptoService)
   ) {
     this.systemDriver = systemDriver || new NodeSqliteDriver(config.systemDbPath);
     this.driverRegistry =
@@ -50,12 +60,27 @@ export class DatabaseConfigService {
         appsDir: this.config.appsDir,
         dbPath: this.config.getAppDbPath('default'),
       });
-    // Derive a stable 32-byte key from jwtSecret / instance secret
-    this.encryptionKey = crypto.scryptSync(
-      this.config.jwtSecret || 'nodestack-fallback-secret-seed',
-      'nodestack-db-config-salt',
-      32
+    this.defaultVault = new AesGcmCryptoService(
+      () => this.config.jwtSecret || 'nodestack-fallback-secret-seed'
     );
+    this.secretVaultResolver = secretVault
+      ? typeof secretVault === 'function'
+        ? secretVault
+        : () => secretVault
+      : undefined;
+    this.cryptoServiceResolver = cryptoService
+      ? typeof cryptoService === 'function'
+        ? cryptoService
+        : () => cryptoService
+      : undefined;
+  }
+
+  private resolveSecretVault(): ISecretVault {
+    return this.secretVaultResolver?.() || this.defaultVault;
+  }
+
+  private resolveCryptoService(): ICryptoService {
+    return this.cryptoServiceResolver?.() || this.defaultVault;
   }
 
   public getDriverRegistry(): DriverRegistry {
@@ -89,23 +114,35 @@ export class DatabaseConfigService {
   }
 
   public encryptConfig(plainConfig: DatabaseConfig): { encryptedConfig: string; iv: string; authTag: string } {
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', this.encryptionKey, iv);
-    const text = JSON.stringify(plainConfig);
-    let encrypted = cipher.update(text, 'utf8', 'hex');
-    encrypted += cipher.final('hex');
-    const authTag = cipher.getAuthTag().toString('hex');
+    const sealed = this.resolveSecretVault().encryptSecret(
+      JSON.stringify(plainConfig),
+      DatabaseConfigService.DB_CONFIG_SECRET_CONTEXT
+    );
     return {
-      encryptedConfig: encrypted,
-      iv: iv.toString('hex'),
-      authTag,
+      encryptedConfig: sealed,
+      iv: 'vault-v1',
+      authTag: 'vault-v1',
     };
   }
 
   public decryptConfig(encryptedHex: string, ivHex: string, authTagHex: string): DatabaseConfig {
+    const vault = this.resolveSecretVault();
+    if (ivHex === 'vault-v1' || vault.isEncrypted(encryptedHex)) {
+      const plaintext = vault.decryptSecret(
+        encryptedHex,
+        DatabaseConfigService.DB_CONFIG_SECRET_CONTEXT
+      );
+      return JSON.parse(plaintext);
+    }
+
+    // Legacy raw AES-256-GCM hex envelope compatibility for existing _db_configs rows
+    const legacyKey = this.resolveCryptoService().deriveEncryptionKey(
+      this.config.jwtSecret || 'nodestack-fallback-secret-seed',
+      'nodestack-db-config-salt'
+    );
     const decipher = crypto.createDecipheriv(
       'aes-256-gcm',
-      this.encryptionKey,
+      legacyKey,
       Buffer.from(ivHex, 'hex')
     );
     decipher.setAuthTag(Buffer.from(authTagHex, 'hex'));

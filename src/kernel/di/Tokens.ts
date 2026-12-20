@@ -64,6 +64,7 @@ export const TOKENS = {
   MockDataService: createToken<any>('MockDataService'),
   FileStorageService: createToken<any>('FileStorageService'),
   ObjectStorageDriver: createToken<any>('ObjectStorageDriver'),
+  ObjectStorageDriverFactory: createToken<any>('ObjectStorageDriverFactory'),
   RealtimeService: createToken<any>('RealtimeService'),
   RealtimeBroker: createToken<any>('RealtimeBroker'),
   LogService: createToken<any>('LogService'),
