@@ -2,12 +2,12 @@ import type { RuntimeRole } from '@nodestackapp/contracts';
 import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { TOKENS } from '../../kernel/di/Tokens';
-import type { ConfigService } from '../../core/config/ConfigService';
-import type { IDatabaseDriver } from '../../database/drivers/IDatabaseDriver';
-import type { DriverRegistry } from '../../database/drivers/DriverRegistry';
+import type { ConfigService } from '../../kernel/config/ConfigService';
+import type { IDatabaseDriver } from '../../modules/datastore/database/drivers/IDatabaseDriver';
+import type { DriverRegistry } from '../../modules/datastore/database/drivers/DriverRegistry';
 import type { ICryptoService, ISecretVault } from '../../kernel/crypto/AesGcmCryptoService';
-import { AppRegistry } from '../../apps/AppRegistry';
-import { DatabaseConfigService } from '../../database/config/DatabaseConfigService';
+import { AppRegistry } from '../../control-plane/tenants/AppRegistry';
+import { DatabaseConfigService } from '../../modules/datastore/database/config/DatabaseConfigService';
 import type { ModuleRegistry } from '../ModuleRegistry';
 import type { TenantConfigurator } from '../../control-plane/tenants/TenantContainerBuilder';
 

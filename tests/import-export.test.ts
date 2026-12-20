@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { CsvHelper } from '../src/records/CsvHelper';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { CsvHelper } from '../src/modules/datastore/records/CsvHelper';
 
 describe('CSV & JSON Import / Export Integration Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_import_export_data');

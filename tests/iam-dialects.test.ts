@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { SqliteDialect } from '../src/database/dialects/SqliteDialect';
-import { PostgresDialect } from '../src/database/dialects/PostgresDialect';
-import { MssqlDialect } from '../src/database/dialects/MssqlDialect';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
+import { SqliteDialect } from '../src/modules/datastore/database/dialects/SqliteDialect';
+import { PostgresDialect } from '../src/modules/datastore/database/dialects/PostgresDialect';
+import { MssqlDialect } from '../src/modules/datastore/database/dialects/MssqlDialect';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { SystemMigrations } from '../src/modules/datastore/database/migrations/SystemMigrations';
 
 describe('Unified IAM — Cross-Dialect Filtered Unique Index DDL & Legacy Upgrade Migrations', () => {
   it('generates filtered UNIQUE index SQL for _users(email) WHERE email IS NOT NULL across SQLite, PostgreSQL, and MSSQL', () => {

@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
 import type { RuntimeRole } from '@nodestackapp/contracts';
-import { NodeStack } from '../../NodeStack';
+import { NodeStack } from '../../bootstrap/NodeStack';
 import { resolveCliContext } from '../context';
 
 const VALID_ROLES = new Set<RuntimeRole>(['all-in-one', 'control-plane', 'api-gateway', 'worker', 'scheduler']);

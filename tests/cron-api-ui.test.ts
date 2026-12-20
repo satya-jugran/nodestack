@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { AdminUIBundler } from '../src/admin/AdminUIBundler';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { AdminUIBundler } from '../src/gateway/admin/AdminUIBundler';
 import { NodeStackClient } from '../packages/client/src/Client';
 
 describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
@@ -353,7 +353,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
   describe('4. Admin UI Bundler Verification', () => {
     it('AdminUIBundler should inline cron.js, sidebar navigation, and schedules view', () => {
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       expect(bundledHtml).toBeDefined();
@@ -384,7 +384,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('selectNav("schedules") should make page-view-schedules visible in Admin UI without runtime errors', async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -453,7 +453,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('selectApp should refresh schedules view and sidebar count when switching apps', async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -503,7 +503,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('target type snapshot should not appear in drawer or filters when database is not sqlite', async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -553,7 +553,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('schedule cards should display human description, quick history button, and search/filter controls', async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -628,7 +628,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('openRunDetailDrawer should open slide-over panel with formatted output and latency', async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -671,7 +671,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('renderModalTargetPickerHtml should clean up target names and badge disabled functions', async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -694,7 +694,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('renderScheduleDrawer and schedule card should support Group 3 Power Feature controls and badges', async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -794,7 +794,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
 
     it('fetchDemoStatus should parse array responses from GET /api/cron/schedules and populate state.snapshotSchedule', async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {

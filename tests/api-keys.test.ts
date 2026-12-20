@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 import { NodeStackClient } from '../packages/client/src/Client';
 
 describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {

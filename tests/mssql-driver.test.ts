@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import * as driverLoader from '../src/database/drivers/DriverPackageLoader';
-import { MssqlDriver } from '../src/database/drivers/MssqlDriver';
+import * as driverLoader from '../src/modules/datastore/database/drivers/DriverPackageLoader';
+import { MssqlDriver } from '../src/modules/datastore/database/drivers/MssqlDriver';
 
 describe('MssqlDriver Unhandled Promise Rejection & Connection Handling', () => {
   let unhandledRejections: any[] = [];

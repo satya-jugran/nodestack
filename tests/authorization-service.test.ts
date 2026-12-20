@@ -3,12 +3,12 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import * as os from 'os';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 import {
   getCanonicalScope,
   isValidCanonicalScopeString,
   matchesCanonicalScope,
-} from '../src/authz/canonicalScopes';
+} from '../src/modules/iam/authz/canonicalScopes';
 
 describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
   let tmpDir: string;

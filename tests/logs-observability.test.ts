@@ -2,12 +2,12 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import { NodeStack } from '../src/NodeStack';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { DatabaseService } from '../src/database/DatabaseService';
-import { LogService } from '../src/logger/LogService';
-import { LogRetentionService } from '../src/logger/LogRetentionService';
-import { AdminUIBundler } from '../src/admin/AdminUIBundler';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { DatabaseService } from '../src/modules/datastore/database/DatabaseService';
+import { LogService } from '../src/modules/observability/logger/LogService';
+import { LogRetentionService } from '../src/modules/observability/logger/LogRetentionService';
+import { AdminUIBundler } from '../src/gateway/admin/AdminUIBundler';
 
 describe('Observability Logs Subsystem', () => {
   const testDir = path.resolve(__dirname, '../.test_logs_cw_data');
@@ -465,7 +465,7 @@ describe('Observability Logs Subsystem', () => {
     });
 
     it('should bundle Observability UI with Metrics, Logs, and Audit Trail tabs and page-scoped actions', () => {
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
       expect(bundled).toContain('.cw-toolbar');
       expect(bundled).toContain('renderMetricsContentShell');
@@ -486,7 +486,7 @@ describe('Observability Logs Subsystem', () => {
 
     it('should default Observability to Metrics tab and switch actions and breadcrumbs across Metrics, Logs, and Audit Trail', { timeout: 15000 }, async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
       const dom = new JSDOM(bundled, {
         runScripts: 'dangerously',
@@ -549,7 +549,7 @@ describe('Observability Logs Subsystem', () => {
 
     it('should safely handle malicious traceId and category values via data attributes without XSS execution', { timeout: 15000 }, async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
       const payloadTrace = `tr_evil'); window.__xssTriggered = true; //`;
 
@@ -671,7 +671,7 @@ describe('Observability Logs Subsystem', () => {
 
       // UI toolbar controls send durationOp and durationMs
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
       const requestedUrls: string[] = [];
 
@@ -716,7 +716,7 @@ describe('Observability Logs Subsystem', () => {
 
     it('should allow selecting multiple log groups via checkboxes in the Group dropdown and query comma-separated categories', { timeout: 15000 }, async () => {
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
       const requestedUrls: string[] = [];
 
@@ -848,7 +848,7 @@ describe('Observability Logs Subsystem', () => {
 
       // 2. Client-side Live Tail: fetch with Authorization + x-nodestack-app headers, no token in URL
       const { JSDOM } = await import('jsdom');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
       const tailRequests: Array<{ url: string; headers: Record<string, string> }> = [];
       const ssePayload = `event: connected\ndata: {"ok":true}\n\nevent: log\ndata: ${JSON.stringify({

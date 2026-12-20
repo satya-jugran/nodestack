@@ -1,9 +1,9 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import * as path from 'path';
 import * as fs from 'fs';
-import { RuleEngine } from '../src/rules/RuleEngine';
-import { NodeStack } from '../src/NodeStack';
-import { ForbiddenError } from '../src/core/errors/AppError';
+import { RuleEngine } from '../src/modules/datastore/rules/RuleEngine';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { ForbiddenError } from '../src/kernel/errors/AppError';
 
 describe('RuleEngine', () => {
   const engine = new RuleEngine();

@@ -47,3 +47,12 @@ export interface ObjectStorageDriverContext {
 export interface IObjectStorageDriverFactory {
   createDriver(ctx: ObjectStorageDriverContext): IObjectStorageDriver;
 }
+
+/**
+ * Minimal cross-module file storage cleanup port used by IAM/Datastore without
+ * coupling directly to concrete `FileStorageService`.
+ */
+export interface IFileStorageService {
+  deleteRecordFiles(collectionId: string, recordId: string): Promise<void>;
+  [key: string]: any;
+}

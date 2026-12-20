@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { EventBus } from '../src/core/events/EventBus';
+import { EventBus } from '../src/kernel/events/EventBus';
 
 describe('EventBus Error Isolation Tests', () => {
   it('should continue executing remaining listeners when an onRecordAfterCreate listener throws', async () => {
@@ -182,7 +182,7 @@ describe('EventBus Error Isolation Tests', () => {
 
   describe('NodeStack RecordService Integration with EventBus', () => {
     it('should complete DB write and fire webhooks even if audit/prior listener throws in onRecordAfterCreate', async () => {
-      const { NodeStack } = await import('../src/NodeStack');
+      const { NodeStack } = await import('../src/bootstrap/NodeStack');
       const fs = await import('fs');
       const path = await import('path');
 

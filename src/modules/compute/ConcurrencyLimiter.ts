@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IQuotaEnforcer } from '../../contracts/quotas';
 import { FunctionConcurrencyLimitError } from '../../contracts/compute';
-import { AppError } from '../../core/errors/AppError';
+import { AppError } from '../../kernel/errors/AppError';
 
 export { FunctionConcurrencyLimitError };
 

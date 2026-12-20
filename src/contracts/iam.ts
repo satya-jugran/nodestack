@@ -7,6 +7,23 @@ import type {
 export const SYSTEM_USERS_COLLECTION = '_users';
 export const SYSTEM_USERS_COLLECTION_ID = 'c_users_system';
 
+export type PolicyResourceType =
+  | 'collection'
+  | 'function'
+  | 'flow'
+  | 'queue'
+  | 'cron'
+  | 'app';
+
+export const POLICY_RESOURCE_TYPES: readonly PolicyResourceType[] = [
+  'collection',
+  'function',
+  'flow',
+  'queue',
+  'cron',
+  'app',
+] as const;
+
 export interface AuthClaims {
   id: string;
   email: string;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ILeaseManager, LeaseHandle } from '../../contracts/distributed';
-import type { CronRunLog, CronRunStatus, CronSchedule } from '../../cron/types';
-import { generateId } from '../../core/id';
+import type { CronRunLog, CronRunStatus, CronSchedule } from './cron/types';
+import { generateId } from '../../kernel/id';
 import { getNextCronOccurrence, type ScheduleRepository } from './ScheduleRepository';
 import type {
   CronTargetExecutorRegistry,

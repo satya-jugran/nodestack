@@ -2,27 +2,27 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } 
 import * as fs from 'fs';
 import * as path from 'path';
 import { JSDOM } from 'jsdom';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 import { runCli } from '../src/cli/cli';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { AppError } from '../src/core/errors/AppError';
-import { DatabaseService } from '../src/database/DatabaseService';
-import { SchemaService } from '../src/schema/SchemaService';
-import { FtsService } from '../src/records/FtsService';
-import { RecordService } from '../src/records/RecordService';
-import { RuleEngine } from '../src/rules/RuleEngine';
-import { EventBus } from '../src/core/events/EventBus';
-import { RealtimeService } from '../src/realtime/RealtimeService';
-import { ViewQueryValidator } from '../src/schema/ViewQueryValidator';
-import { ViewSchemaInferrer } from '../src/schema/ViewSchemaInferrer';
-import { OpenApiGenerator } from '../src/schema/OpenApiGenerator';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
-import { PostgresDialect } from '../src/database/dialects/PostgresDialect';
-import { DatabaseMigrationService } from '../src/database/migration/DatabaseMigrationService';
-import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
-import { LogicalSnapshotDriver } from '../src/snapshots/drivers/LogicalSnapshotDriver';
-import { AdminUIBundler } from '../src/admin/AdminUIBundler';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { AppError } from '../src/kernel/errors/AppError';
+import { DatabaseService } from '../src/modules/datastore/database/DatabaseService';
+import { SchemaService } from '../src/modules/datastore/schema/SchemaService';
+import { FtsService } from '../src/modules/datastore/records/FtsService';
+import { RecordService } from '../src/modules/datastore/records/RecordService';
+import { RuleEngine } from '../src/modules/datastore/rules/RuleEngine';
+import { EventBus } from '../src/kernel/events/EventBus';
+import { RealtimeService } from '../src/modules/messaging/realtime/RealtimeService';
+import { ViewQueryValidator } from '../src/modules/datastore/schema/ViewQueryValidator';
+import { ViewSchemaInferrer } from '../src/modules/datastore/schema/ViewSchemaInferrer';
+import { OpenApiGenerator } from '../src/modules/datastore/schema/OpenApiGenerator';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { PostgresDriver } from '../src/modules/datastore/database/drivers/PostgresDriver';
+import { PostgresDialect } from '../src/modules/datastore/database/dialects/PostgresDialect';
+import { DatabaseMigrationService } from '../src/modules/datastore/database/migration/DatabaseMigrationService';
+import { SystemMigrations } from '../src/modules/datastore/database/migrations/SystemMigrations';
+import { LogicalSnapshotDriver } from '../src/modules/datastore/snapshots/drivers/LogicalSnapshotDriver';
+import { AdminUIBundler } from '../src/gateway/admin/AdminUIBundler';
 import { NodeStackClient, ClientResponseError, MemoryAuthStore } from '../packages/client/src';
 
 describe('SQL View Dependency Validation, Force & Cascade', () => {
@@ -1137,7 +1137,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
   });
 
   describe('Admin UI dependency confirmation popups & cascade checkbox (JSDOM)', () => {
-    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
 
     async function createUiDom(fetchMock: any) {
       const bundledHtml = AdminUIBundler.bundle(uiDir);

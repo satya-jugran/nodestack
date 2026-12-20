@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { FakerEngine } from '../src/records/FakerEngine';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { FakerEngine } from '../src/modules/datastore/records/FakerEngine';
 import { NodeStackClient } from '../packages/client/src/Client';
 import { runCli } from '../src/cli/cli';
 
@@ -398,7 +398,7 @@ describe('1-Click Mock Data Generator (Faker Engine) Tests', () => {
 
   describe('Web Admin UI Bundler Verification', () => {
     it('should bundle openMockDataModal and UI components into dist/admin/ui/index.html', () => {
-      const bundledHtmlPath = path.resolve(__dirname, '../dist/admin/ui/index.html');
+      const bundledHtmlPath = path.resolve(__dirname, '../dist/gateway/admin/ui/index.html');
       expect(fs.existsSync(bundledHtmlPath)).toBe(true);
 
       const html = fs.readFileSync(bundledHtmlPath, 'utf-8');

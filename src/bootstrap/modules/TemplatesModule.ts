@@ -2,15 +2,15 @@ import type { RuntimeRole } from '@nodestackapp/contracts';
 import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { TOKENS } from '../../kernel/di/Tokens';
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { SchemaService } from '../../schema/SchemaService';
-import type { FileStorageService } from '../../files/FileStorageService';
-import type { EventBus } from '../../core/events/EventBus';
-import type { RealtimeService } from '../../realtime/RealtimeService';
-import type { FunctionService } from '../../functions/FunctionService';
-import type { FlowService } from '../../flows/FlowService';
-import type { AuthorizationService } from '../../authz/AuthorizationService';
-import { TemplateService } from '../../templates/TemplateService';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
+import type { SchemaService } from '../../modules/datastore/schema/SchemaService';
+import type { FileStorageService } from '../../modules/storage/files/FileStorageService';
+import type { EventBus } from '../../kernel/events/EventBus';
+import type { RealtimeService } from '../../modules/messaging/realtime/RealtimeService';
+import type { FunctionService } from '../../modules/compute/functions/FunctionService';
+import type { FlowService } from '../../modules/workflows/flows/FlowService';
+import type { AuthorizationService } from '../../modules/iam/authz/AuthorizationService';
+import { TemplateService } from '../../control-plane/templates/TemplateService';
 
 export class TemplatesModule implements IServiceModule {
   public readonly name = 'templates';

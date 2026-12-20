@@ -1,15 +1,15 @@
 import * as crypto from 'node:crypto';
-import type { DatabaseService } from '../../database/DatabaseService';
+import type { DatabaseService } from './database/DatabaseService';
 import type {
   CollectionModel,
   CollectionOptions,
   UpdateCollectionDto,
   ViewDialect,
-} from '../../schema/models/Collection';
-import type { SchemaField } from '../../schema/models/Field';
-import { AppError, ConflictError } from '../../core/errors/AppError';
-import { ViewQueryValidator } from '../../schema/ViewQueryValidator';
-import { ViewSchemaDiff, ViewSchemaInferrer } from '../../schema/ViewSchemaInferrer';
+} from './schema/models/Collection';
+import type { SchemaField } from './schema/models/Field';
+import { AppError, ConflictError } from '../../kernel/errors/AppError';
+import { ViewQueryValidator } from './schema/ViewQueryValidator';
+import { ViewSchemaDiff, ViewSchemaInferrer } from './schema/ViewSchemaInferrer';
 import { CollectionRepository } from './CollectionRepository';
 import type { SchemaDdlExecutor } from './SchemaDdlExecutor';
 

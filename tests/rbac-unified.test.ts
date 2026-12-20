@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { JSDOM } from 'jsdom';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 import { NodeStackClient, MemoryAuthStore } from '../packages/client/src';
 import { runCli } from '../src/cli/cli';
 
@@ -656,7 +656,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
 
   describe('4. Admin UI JSDOM Verification (API Keys Manager, Secure Defaults, Custom Rules & Protected Fields)', () => {
     it('renders #nav-api-keys, 4-subsystem scope matrix, admin UI defaults, standalone rule editor, and role preset', async () => {
-      const bundledHtmlPath = path.resolve('dist/admin/ui/index.html');
+      const bundledHtmlPath = path.resolve('dist/gateway/admin/ui/index.html');
       const html = fs.readFileSync(bundledHtmlPath, 'utf8');
 
       const dom = new JSDOM(html, {

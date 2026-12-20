@@ -22,7 +22,7 @@ import { InMemoryEventRouter } from '../src/kernel/events/InMemoryEventRouter';
 import { PipelineInterceptorChain } from '../src/kernel/events/PipelineInterceptorChain';
 import { AesGcmCryptoService } from '../src/kernel/crypto/AesGcmCryptoService';
 import { ProjectFileConfigSource } from '../src/kernel/config/ConfigSources';
-import { MaintenanceGate } from '../src/core/maintenance/MaintenanceGate';
+import { MaintenanceGate } from '../src/kernel/maintenance/MaintenanceGate';
 import type { ILeaseManager, LeaseHandle } from '../src/contracts/distributed';
 
 describe('NodeStack v3 Kernel & Cloud Contracts (Phase 1)', () => {

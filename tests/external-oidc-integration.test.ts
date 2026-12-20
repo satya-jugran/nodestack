@@ -3,8 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as http from 'http';
 import { createHash } from 'node:crypto';
-import { NodeStack } from '../src/NodeStack';
-import { loadJose } from '../src/auth/ExternalOidcVerifier';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { loadJose } from '../src/modules/iam/auth/ExternalOidcVerifier';
 
 describe('External OIDC / JWKS End-to-End Integration', () => {
   const testDir = path.resolve(__dirname, '../.tmp_test_external_oidc_e2e');

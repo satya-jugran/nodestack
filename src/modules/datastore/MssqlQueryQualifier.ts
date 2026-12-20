@@ -11,8 +11,8 @@ import {
   stripCommentsAndStringLiteralsOnly,
   tokenizeSql,
   type SqlToken,
-} from '../../schema/view/ViewQueryLexer';
-import { extractCteNames } from '../../schema/view/ViewQueryReferenceExtractor';
+} from './schema/view/ViewQueryLexer';
+import { extractCteNames } from './schema/view/ViewQueryReferenceExtractor';
 
 const SKIP_TABLE_KEYWORDS = new Set(['VALUES', 'SELECT', 'SET']);
 

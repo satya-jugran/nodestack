@@ -5,8 +5,8 @@ import {
   PrincipalMatcher,
   ResourceName,
 } from '@nodestackapp/contracts';
-import type { PolicyResourceType, ResourceAccessModel, ResourceAccessRule } from '../../authz/types';
-import { getCanonicalScope, getCanonicalWildcardScope } from '../../authz/canonicalScopes';
+import type { PolicyResourceType, ResourceAccessModel, ResourceAccessRule } from './authz/types';
+import { getCanonicalScope, getCanonicalWildcardScope } from './authz/canonicalScopes';
 
 export const RESOURCE_TYPE_TO_SERVICE: Record<PolicyResourceType, string> = {
   collection: 'datastore',

@@ -2,12 +2,12 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import * as path from 'path';
 import * as readline from 'readline';
-import { loadEnvFile } from '../core/config/EnvLoader';
+import { loadEnvFile } from '../kernel/config/EnvLoader';
 import {
   LoadedProjectConfig,
   getGlobalDefaultDataDir,
   loadProjectConfig,
-} from '../core/config/ProjectConfig';
+} from '../kernel/config/ProjectConfig';
 
 export type DataDirSource = 'flag' | 'env' | 'project-config' | 'global-default';
 

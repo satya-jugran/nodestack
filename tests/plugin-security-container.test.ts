@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { INodeStackPlugin, NodeStackPluginContext, PluginContext } from '../src/core/plugins/types';
-import { TOKENS } from '../src/core/container/Tokens';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { INodeStackPlugin, NodeStackPluginContext, PluginContext } from '../src/control-plane/plugins/types';
+import { TOKENS } from '../src/kernel/di/Tokens';
 
 describe('Plugin Security: Principle of Least Privilege (PoLP) PluginContext & Core Token Protection', () => {
   const testDataDir = path.join(__dirname, '.test_plugin_security_data_' + Date.now());

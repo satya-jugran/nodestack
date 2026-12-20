@@ -1,5 +1,5 @@
 import type { IOpenApiContributor } from '../../contracts/http';
-import type { CollectionModel } from '../../schema/models/Collection';
+import type { CollectionModel } from '../../modules/datastore/schema/models/Collection';
 
 export interface OpenApiBuildContext {
   readonly title?: string;

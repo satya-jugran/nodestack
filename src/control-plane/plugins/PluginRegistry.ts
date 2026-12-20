@@ -1,17 +1,17 @@
-import { NotFoundError } from '../../core/errors/AppError';
+import { NotFoundError } from '../../kernel/errors/AppError';
 import type {
   AdminNavItem,
   INodeStackPlugin,
   NodeStackPlugin,
   PluginMetadata,
   RegisteredPluginRecord,
-} from '../../core/plugins/types';
-import type { DatabaseService } from '../../database/DatabaseService';
-import { stripePlugin } from '../../plugins/stripe';
-import { s3StoragePlugin } from '../../plugins/s3';
-import { resendPlugin } from '../../plugins/resend';
-import { chatNotificationsPlugin } from '../../plugins/chat-notifications';
-import { algoliaPlugin } from '../../plugins/algolia';
+} from './types';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
+import { stripePlugin } from './official/stripe';
+import { s3StoragePlugin } from './official/s3';
+import { resendPlugin } from './official/resend';
+import { chatNotificationsPlugin } from './official/chat-notifications';
+import { algoliaPlugin } from './official/algolia';
 
 export interface OfficialPluginMetadata {
   id: string;

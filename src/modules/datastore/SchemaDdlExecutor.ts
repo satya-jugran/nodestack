@@ -1,8 +1,8 @@
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { CollectionModel } from '../../schema/models/Collection';
-import type { SchemaField } from '../../schema/models/Field';
-import { AppError, ConflictError } from '../../core/errors/AppError';
-import { isReservedFtsFieldName } from '../../records/FtsService';
+import type { DatabaseService } from './database/DatabaseService';
+import type { CollectionModel } from './schema/models/Collection';
+import type { SchemaField } from './schema/models/Field';
+import { AppError, ConflictError } from '../../kernel/errors/AppError';
+import { isReservedFtsFieldName } from './records/FtsService';
 
 export interface RecreateViewOptions {
   inTransaction?: boolean;

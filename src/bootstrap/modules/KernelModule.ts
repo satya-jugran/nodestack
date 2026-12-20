@@ -2,7 +2,7 @@ import type { RuntimeRole } from '@nodestackapp/contracts';
 import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
-import { PluginsMigrationContributor } from '../../database/migrations/contributors/PluginsMigrationContributor';
+import { PluginsMigrationContributor } from '../../modules/datastore/database/migrations/contributors/PluginsMigrationContributor';
 import { ControlPlaneOpenApiContributor } from '../../gateway/openapi/contributors/ControlPlaneOpenApiContributor';
 import { InMemoryLeaseManager } from '../../kernel/distributed/InMemoryLeaseManager';
 import { InMemoryCacheStore } from '../../kernel/distributed/InMemoryCacheStore';
@@ -12,11 +12,11 @@ import { InMemoryEventRouter } from '../../kernel/events/InMemoryEventRouter';
 import { PipelineInterceptorChain } from '../../kernel/events/PipelineInterceptorChain';
 import { AesGcmCryptoService } from '../../kernel/crypto/AesGcmCryptoService';
 import { ConfigQuotaEnforcer, type QuotaLimitsConfig } from '../../control-plane/quotas/ConfigQuotaEnforcer';
-import { DriverRegistry } from '../../database/drivers/DriverRegistry';
+import { DriverRegistry } from '../../modules/datastore/database/drivers/DriverRegistry';
 import { LocalFsStorageDriver } from '../../modules/storage/drivers/LocalFsStorageDriver';
 import { SqliteQueueDriverFactory } from '../../modules/messaging/SqliteQueueDriverFactory';
 import type { IObjectStorageDriverFactory } from '../../contracts/storage';
-import type { ConfigService } from '../../core/config/ConfigService';
+import type { ConfigService } from '../../kernel/config/ConfigService';
 
 export interface KernelModuleOptions {
   readonly quotaLimits?: QuotaLimitsConfig;

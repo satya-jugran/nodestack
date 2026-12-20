@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { AdminUIBundler } from '../src/admin/AdminUIBundler';
-import { formatBytes } from '../src/analytics/AnalyticsService';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { AdminUIBundler } from '../src/gateway/admin/AdminUIBundler';
+import { formatBytes } from '../src/modules/observability/analytics/AnalyticsService';
 
 describe('Analytics & Metrics Subsystem', () => {
   const testDir = path.resolve(__dirname, '../.test_analytics_data');
@@ -283,7 +283,7 @@ describe('Analytics & Metrics Subsystem', () => {
     });
 
     it('should bundle analytics.css and analytics.js in AdminUIBundler', () => {
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundled = AdminUIBundler.bundle(uiDir);
 
       expect(bundled).toBeDefined();

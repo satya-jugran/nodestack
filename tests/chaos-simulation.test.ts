@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { ChaosMiddleware } from '../src/http/middleware/ChaosMiddleware';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { ChaosMiddleware } from '../src/gateway/http/middleware/ChaosMiddleware';
 import { NodeStackClient, ClientResponseError, MemoryAuthStore } from '../packages/client/src';
 
 describe('Latency & Chaos Simulation (For Testing Frontend States)', () => {

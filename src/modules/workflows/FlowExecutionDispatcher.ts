@@ -1,15 +1,15 @@
 import * as crypto from 'node:crypto';
 import type { IFunctionInvoker } from '../../contracts/compute';
 import type { IQueueClient } from '../../contracts/messaging';
-import type { FlowEngine } from '../../flows/FlowEngine';
+import type { FlowEngine } from './flows/FlowEngine';
 import type {
   FlowCheckpoint,
   FlowConfig,
   FlowExecution,
   FlowExecutionOptions,
   FlowStepTransitionEvent,
-} from '../../flows/types';
-import { AppError, ConflictError } from '../../core/errors/AppError';
+} from './flows/types';
+import { AppError, ConflictError } from '../../kernel/errors/AppError';
 import type { FlowExecutionRepository } from './FlowExecutionRepository';
 import type { FlowQueueWorker } from './FlowQueueWorker';
 import type { FlowRecoveryManager } from './FlowRecoveryManager';

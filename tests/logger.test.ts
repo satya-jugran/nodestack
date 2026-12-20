@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { DatabaseService } from '../src/database/DatabaseService';
-import { LogService } from '../src/logger/LogService';
-import { LogController } from '../src/http/controllers/LogController';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { DatabaseService } from '../src/modules/datastore/database/DatabaseService';
+import { LogService } from '../src/modules/observability/logger/LogService';
+import { LogController } from '../src/gateway/http/controllers/LogController';
 
 describe('LogService In-Memory Buffering & Write Batching Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_logger_data');

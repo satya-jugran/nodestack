@@ -1,9 +1,9 @@
-import { getBoolEnv, getIntEnv, getStringEnv, loadEnvFile } from '../../core/config/EnvLoader';
+import { getBoolEnv, getIntEnv, getStringEnv, loadEnvFile } from './EnvLoader';
 import {
   LoadedProjectConfig,
   loadProjectConfig,
   tryLoadProjectConfig,
-} from '../../core/config/ProjectConfig';
+} from './ProjectConfig';
 
 export interface IConfigSource {
   readonly name: string;

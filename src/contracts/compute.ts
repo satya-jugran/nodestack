@@ -2,7 +2,7 @@ import { ConcurrencyLimitError } from '../kernel/errors/AppError';
 import type {
   FunctionConfig,
   FunctionExecutionResult,
-} from '../functions/types';
+} from '../modules/compute/functions/types';
 
 /**
  * Raised when serverless function concurrency limits are exceeded.

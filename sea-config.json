@@ -3,7 +3,7 @@
   "output": "dist/sea-prep.blob",
   "disableExperimentalSEAWarning": true,
   "assets": {
-    "admin.html": "dist/admin/ui/index.html",
-    "icon.svg": "src/admin/ui/icon.svg"
+    "admin.html": "dist/gateway/admin/ui/index.html",
+    "icon.svg": "src/gateway/admin/ui/icon.svg"
   }
 }

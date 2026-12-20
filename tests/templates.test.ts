@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { STARTER_TEMPLATES } from '../src/templates/definitions';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { STARTER_TEMPLATES } from '../src/control-plane/templates/definitions';
 import { runCli } from '../src/cli/cli';
 
 describe('Starter Templates / Recipes Tests', () => {

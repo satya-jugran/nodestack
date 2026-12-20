@@ -1,5 +1,5 @@
-import type { AppModel } from '../../apps/models/App';
-import type { ExternalOidcVerifier } from '../../auth/ExternalOidcVerifier';
+import type { AppModel } from './models/App';
+import type { ExternalOidcVerifier } from '../../modules/iam/auth/ExternalOidcVerifier';
 
 /**
  * Per-tenant runtime metadata and mutable state carrier bound to `TOKENS.TenantContext`

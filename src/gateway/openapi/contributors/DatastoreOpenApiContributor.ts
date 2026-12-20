@@ -1,6 +1,6 @@
 import type { IOpenApiContributor } from '../../../contracts/http';
-import type { CollectionModel } from '../../../schema/models/Collection';
-import type { SchemaField } from '../../../schema/models/Field';
+import type { CollectionModel } from '../../../modules/datastore/schema/models/Collection';
+import type { SchemaField } from '../../../modules/datastore/schema/models/Field';
 import { addDualPath, ensureTag, type OpenApiBuildContext } from '../OpenApiAggregator';
 
 export class DatastoreOpenApiContributor implements IOpenApiContributor {

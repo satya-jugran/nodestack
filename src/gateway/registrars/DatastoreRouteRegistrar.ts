@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ErrorCode } from '@nodestackapp/contracts';
 import type { RouteRegistrationContext } from '../../contracts/http';
-import { ForbiddenError } from '../../core/errors/AppError';
+import { ForbiddenError } from '../../kernel/errors/AppError';
 import { CloudErrorSerializer } from '../CloudErrorSerializer';
 import type { GatewayControllerBundle, IBuiltInRouteRegistrar } from './types';
 

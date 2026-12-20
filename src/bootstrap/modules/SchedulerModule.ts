@@ -5,18 +5,18 @@ import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
 import type { ILeaseManager } from '../../contracts/distributed';
 import type { ICronTargetExecutor } from '../../contracts/scheduler';
-import { SchedulerMigrationContributor } from '../../database/migrations/contributors/SchedulerMigrationContributor';
+import { SchedulerMigrationContributor } from '../../modules/datastore/database/migrations/contributors/SchedulerMigrationContributor';
 import { SchedulerOpenApiContributor } from '../../gateway/openapi/contributors/SchedulerOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
-import type { ConfigService } from '../../core/config/ConfigService';
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { EventBus } from '../../core/events/EventBus';
-import type { FunctionService } from '../../functions/FunctionService';
-import type { FlowService } from '../../flows/FlowService';
-import type { SnapshotService } from '../../snapshots/SnapshotService';
-import type { AuthorizationService } from '../../authz/AuthorizationService';
-import type { LogService } from '../../logger/LogService';
-import { CronService } from '../../cron/CronService';
+import type { ConfigService } from '../../kernel/config/ConfigService';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
+import type { EventBus } from '../../kernel/events/EventBus';
+import type { FunctionService } from '../../modules/compute/functions/FunctionService';
+import type { FlowService } from '../../modules/workflows/flows/FlowService';
+import type { SnapshotService } from '../../modules/datastore/snapshots/SnapshotService';
+import type { AuthorizationService } from '../../modules/iam/authz/AuthorizationService';
+import type { LogService } from '../../modules/observability/logger/LogService';
+import { CronService } from '../../modules/scheduler/cron/CronService';
 
 const SCHEDULER_PERMISSIONS: IPermissionContributor = {
   service: 'scheduler',

@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ErrorCode } from '@nodestackapp/contracts';
-import type { MaintenanceGate } from '../../core/maintenance/MaintenanceGate';
+import type { MaintenanceGate } from '../../kernel/maintenance/MaintenanceGate';
 import { CloudErrorSerializer } from '../CloudErrorSerializer';
 
 /**

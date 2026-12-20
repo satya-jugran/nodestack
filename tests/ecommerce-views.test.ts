@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { ViewQueryValidator } from '../src/schema/ViewQueryValidator';
-import { ecommerceTemplate, getStoreManagerEmail } from '../src/templates/definitions/ecommerce';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { ViewQueryValidator } from '../src/modules/datastore/schema/ViewQueryValidator';
+import { ecommerceTemplate, getStoreManagerEmail } from '../src/control-plane/templates/definitions/ecommerce';
 
 describe('E-Commerce SQL View Collections', () => {
   const testDir = path.resolve(__dirname, '../.test_ecommerce_views_data');

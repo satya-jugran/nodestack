@@ -1,9 +1,9 @@
 import * as crypto from 'crypto';
-import type { DatabaseService } from '../../database/DatabaseService';
+import type { DatabaseService } from '../datastore/database/DatabaseService';
 import type { ICacheStore, IPubSubBus } from '../../contracts/distributed';
-import type { AccessSubjectMode, PolicyResourceType, ResourceAccessModel, ResourceAccessRule } from '../../authz/types';
-import { deriveScopesForRules } from '../../authz/canonicalScopes';
-import { generateId } from '../../core/id';
+import type { AccessSubjectMode, PolicyResourceType, ResourceAccessModel, ResourceAccessRule } from './authz/types';
+import { deriveScopesForRules } from './authz/canonicalScopes';
+import { generateId } from '../../kernel/id';
 
 export interface PolicyRepositoryOptions {
   readonly appName?: string;

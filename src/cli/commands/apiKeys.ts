@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
-import { NodeStack } from '../../NodeStack';
+import { NodeStack } from '../../bootstrap/NodeStack';
 import { resolveCliContext } from '../context';
 
 export function registerApiKeysCommands(program: Command): void {

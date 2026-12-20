@@ -1,10 +1,10 @@
 import * as crypto from 'node:crypto';
-import type { DatabaseService } from '../../database/DatabaseService';
+import type { DatabaseService } from '../datastore/database/DatabaseService';
 import type { ILeaseManager, IPubSubBus } from '../../contracts/distributed';
 import type { IQueueClient } from '../../contracts/messaging';
-import type { FlowConfig, FlowExecution, FlowExecutionOptions, FlowResumeOptions } from '../../flows/types';
-import { ChoiceEvaluator } from '../../flows/runtime/ChoiceEvaluator';
-import { AppError, ConflictError } from '../../core/errors/AppError';
+import type { FlowConfig, FlowExecution, FlowExecutionOptions, FlowResumeOptions } from './flows/types';
+import { ChoiceEvaluator } from './flows/runtime/ChoiceEvaluator';
+import { AppError, ConflictError } from '../../kernel/errors/AppError';
 import type { FlowRepository } from './FlowRepository';
 import type { FlowExecutionRepository } from './FlowExecutionRepository';
 

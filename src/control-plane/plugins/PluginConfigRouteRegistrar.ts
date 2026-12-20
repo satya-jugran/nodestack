@@ -1,8 +1,8 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { IPluginHost } from '../../contracts/plugins';
-import type { PluginConfigResult } from '../../core/plugins/types';
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { AppScope } from '../../apps/AppScope';
+import type { PluginConfigResult } from './types';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
+import type { AppScope } from '../tenants/AppScope';
 import type { OfficialPluginMetadata } from './PluginRegistry';
 import { CloudErrorSerializer, statusCodeToErrorCode } from '../../gateway/CloudErrorSerializer';
 

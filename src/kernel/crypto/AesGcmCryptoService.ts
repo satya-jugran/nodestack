@@ -8,7 +8,7 @@ import {
   loadOrCreateSecret,
   timingSafeEqualStrings,
   verifySecret,
-} from '../../core/crypto/secret';
+} from './secret';
 
 export interface ICryptoService {
   hashSecret(secret: string): string;

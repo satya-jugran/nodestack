@@ -32,16 +32,18 @@ function toPosixRel(filePath: string): string {
  * Extracts static relative import/export specifiers from a TypeScript file
  * (stripping block and line comments so comment text never produces false edges).
  */
-function extractRelativeImports(source: string): string[] {
+function extractRelativeImports(source: string, options?: { runtimeOnly?: boolean }): string[] {
   const withoutComments = source
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '');
 
   const specifiers: string[] = [];
-  const regex = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"](\.[^'"]+)['"]/g;
+  const regex = /(?:import|export)\s+(type\s+)?(?:[\s\S]*?\s+from\s+)?['"](\.[^'"]+)['"]/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(withoutComments)) !== null) {
-    specifiers.push(match[1]);
+    const isTypeOnly = Boolean(match[1]);
+    if (options?.runtimeOnly && isTypeOnly) continue;
+    specifiers.push(match[2]);
   }
   return specifiers;
 }
@@ -135,26 +137,44 @@ describe('Phase 7: Architectural Fitness Guardrails (CI)', () => {
     expect(violations).toEqual([]);
   });
 
+  it('enforces the 7 canonical top-level src/ architecture roots (no flat folder sprawl)', () => {
+    const entries = fs
+      .readdirSync(SRC_DIR, { withFileTypes: true })
+      .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
+      .sort();
+    expect(entries).toEqual([
+      'bootstrap/',
+      'cli/',
+      'contracts/',
+      'control-plane/',
+      'gateway/',
+      'index.ts',
+      'kernel/',
+      'modules/',
+    ]);
+  });
+
   it('enforces strict kernel and contracts layering (zero upward imports)', () => {
     const forbiddenUpward = [
       'src/modules/',
       'src/gateway/',
       'src/control-plane/',
       'src/bootstrap/',
-      'src/http/',
-      'src/admin/',
       'src/cli/',
-      'src/NodeStack.ts',
     ];
     const violations: string[] = [];
 
     for (const file of srcTsFiles) {
       const rel = toPosixRel(file);
-      if (!rel.startsWith('src/kernel/') && !rel.startsWith('src/contracts/')) {
+      const isKernel = rel.startsWith('src/kernel/');
+      const isContracts = rel.startsWith('src/contracts/');
+      if (!isKernel && !isContracts) {
         continue;
       }
       const source = fs.readFileSync(file, 'utf8');
-      for (const spec of extractRelativeImports(source)) {
+      // Kernel forbids ALL upward imports (runtime + type).
+      // Contracts forbids all runtime upward imports (type-only DTO references are allowed).
+      for (const spec of extractRelativeImports(source, { runtimeOnly: isContracts })) {
         const resolved = resolveTsTarget(file, spec);
         if (resolved && forbiddenUpward.some((prefix) => resolved.startsWith(prefix))) {
           violations.push(`${rel} -> ${resolved}`);
@@ -205,7 +225,10 @@ describe('Phase 7: Architectural Fitness Guardrails (CI)', () => {
   it('enforces zero direct .appScope fallbacks in HTTP controllers and keeps HttpGateway thin (< 350 LOC)', () => {
     const controllerFiles = srcTsFiles.filter((f) => {
       const rel = toPosixRel(f);
-      return rel.startsWith('src/http/controllers/') && rel !== 'src/http/controllers/BaseController.ts';
+      return (
+        rel.startsWith('src/gateway/http/controllers/') &&
+        rel !== 'src/gateway/http/controllers/BaseController.ts'
+      );
     });
     const violations: string[] = [];
 

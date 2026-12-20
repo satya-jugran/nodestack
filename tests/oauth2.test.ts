@@ -4,18 +4,18 @@ import * as http from 'http';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as jwt from 'jsonwebtoken';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 import { NodeStackClient } from '../packages/client/src/Client';
 import { PkceUtil } from '../packages/client/src/auth/PkceUtil';
-import { IOAuthProvider, OAuthExchangeResult, OAuthProfile } from '../src/auth/oauth/types';
-import { BaseOAuthProvider } from '../src/auth/oauth/BaseOAuthProvider';
-import { GoogleProvider } from '../src/auth/oauth/GoogleProvider';
-import { AppleProvider } from '../src/auth/oauth/AppleProvider';
-import { GitHubProvider } from '../src/auth/oauth/GitHubProvider';
-import { MicrosoftProvider } from '../src/auth/oauth/MicrosoftProvider';
-import { SsrfGuard } from '../src/functions/security/SsrfGuard';
-import { ConflictError } from '../src/core/errors/AppError';
-import { SYSTEM_USERS_COLLECTION_ID } from '../src/auth/UserService';
+import { IOAuthProvider, OAuthExchangeResult, OAuthProfile } from '../src/modules/iam/auth/oauth/types';
+import { BaseOAuthProvider } from '../src/modules/iam/auth/oauth/BaseOAuthProvider';
+import { GoogleProvider } from '../src/modules/iam/auth/oauth/GoogleProvider';
+import { AppleProvider } from '../src/modules/iam/auth/oauth/AppleProvider';
+import { GitHubProvider } from '../src/modules/iam/auth/oauth/GitHubProvider';
+import { MicrosoftProvider } from '../src/modules/iam/auth/oauth/MicrosoftProvider';
+import { SsrfGuard } from '../src/kernel/security/SsrfGuard';
+import { ConflictError } from '../src/kernel/errors/AppError';
+import { SYSTEM_USERS_COLLECTION_ID } from '../src/modules/iam/auth/UserService';
 
 class MockOAuthProvider implements IOAuthProvider {
   public name: string;

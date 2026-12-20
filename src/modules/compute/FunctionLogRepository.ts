@@ -1,7 +1,7 @@
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { FunctionLog } from '../../functions/types';
-import type { LogService } from '../../logger/LogService';
-import { generateId } from '../../core/id';
+import type { DatabaseService } from '../datastore/database/DatabaseService';
+import type { FunctionLog } from './functions/types';
+import type { LogService } from '../observability/logger/LogService';
+import { generateId } from '../../kernel/id';
 
 export class FunctionLogRepository {
   private logService?: LogService;

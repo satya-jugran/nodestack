@@ -4,7 +4,7 @@ import type {
   ObjectPutOptions,
   PresignedUrlOptions,
 } from '../../../contracts/storage';
-import { AppError } from '../../../core/errors/AppError';
+import { AppError } from '../../../kernel/errors/AppError';
 import { SigV4Signer } from '../SigV4Signer';
 import { inferMimeTypeFromKey, normalizeStorageKey } from '../storageKey';
 

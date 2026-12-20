@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { ErrorCode } from '@nodestackapp/contracts';
-import { AppError } from '../../core/errors/AppError';
+import { AppError } from '../../kernel/errors/AppError';
 import type { GatewayRateLimiters } from '../registrars/types';
 
 /**

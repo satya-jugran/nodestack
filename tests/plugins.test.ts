@@ -2288,8 +2288,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
   describe('12. Admin UI DOM Interactions & Navigation for Plugins', () => {
     it('should render plugin navigation items in sidebar and mount custom plugin views', async () => {
       const { JSDOM } = await import('jsdom');
-      const { AdminUIBundler } = await import('../src/admin/AdminUIBundler');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const { AdminUIBundler } = await import('../src/gateway/admin/AdminUIBundler');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -2431,8 +2431,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should preserve admin session and display live error payload when a plugin test fails with 401 or 403', async () => {
       const { JSDOM } = await import('jsdom');
-      const { AdminUIBundler } = await import('../src/admin/AdminUIBundler');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const { AdminUIBundler } = await import('../src/gateway/admin/AdminUIBundler');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -2562,8 +2562,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(livePlugin.adminNavItems?.[0].badgeVariant).toBe('danger');
 
       const { JSDOM } = await import('jsdom');
-      const { AdminUIBundler } = await import('../src/admin/AdminUIBundler');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const { AdminUIBundler } = await import('../src/gateway/admin/AdminUIBundler');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {
@@ -3045,8 +3045,8 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
     it('should render unified cards in Admin UI with paired toggle and URL input for Discord and Slack', async () => {
       const { JSDOM } = await import('jsdom');
-      const { AdminUIBundler } = await import('../src/admin/AdminUIBundler');
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const { AdminUIBundler } = await import('../src/gateway/admin/AdminUIBundler');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
 
       const dom = new JSDOM(bundledHtml, {

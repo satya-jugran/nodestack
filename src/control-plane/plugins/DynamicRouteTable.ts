@@ -1,7 +1,7 @@
 import { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 import findMyWay from 'find-my-way';
 import type { IPluginHost } from '../../contracts/plugins';
-import type { HttpMethod, PluginRouteOptions } from '../../core/plugins/types';
+import type { HttpMethod, PluginRouteOptions } from './types';
 
 export interface DynamicRouteEntry {
   method: string;

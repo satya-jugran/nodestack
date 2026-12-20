@@ -5,7 +5,7 @@ import type {
   QueueConfig,
   QueueMessage,
   QueueStats,
-} from '../queue/types';
+} from '../modules/messaging/queue/types';
 
 export type RealtimeAction = 'create' | 'update' | 'delete';
 
@@ -47,9 +47,9 @@ export interface IRealtimePublisher {
   [key: string]: any;
 }
 
-import type { IQueueDriver } from '../queue/drivers/IQueueDriver';
-import type { DatabaseService } from '../database/DatabaseService';
-import type { ConfigService } from '../core/config/ConfigService';
+import type { IQueueDriver } from '../modules/messaging/queue/drivers/IQueueDriver';
+import type { DatabaseService } from '../modules/datastore/database/DatabaseService';
+import type { ConfigService } from '../kernel/config/ConfigService';
 
 export interface QueueDriverFactoryContext {
   readonly tenantId: string;

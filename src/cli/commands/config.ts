@@ -7,7 +7,7 @@ import {
   isSupportedConfigKey,
   setProjectConfigValue,
   unsetProjectConfigValue,
-} from '../../core/config/ProjectConfig';
+} from '../../kernel/config/ProjectConfig';
 import { promptLine, requireExistingProjectConfig } from '../context';
 
 export function registerConfigCommands(program: Command): void {

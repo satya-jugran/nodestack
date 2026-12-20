@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ExecutionContext, type ExecutionContextData } from '../../kernel/context/ExecutionContext';
-import { generateTraceId, type LogTraceContext, runWithLogContext } from '../../logger/LogContext';
+import { generateTraceId, type LogTraceContext, runWithLogContext } from '../../modules/observability/logger/LogContext';
 
 /**
  * Enters both `ExecutionContext` and `LogContext` (`AsyncLocalStorage`) at the

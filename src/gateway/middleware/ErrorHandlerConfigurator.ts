@@ -1,8 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ErrorCode } from '@nodestackapp/contracts';
-import { AppError } from '../../core/errors/AppError';
-import type { LogService } from '../../logger/LogService';
-import type { AdminUIService } from '../../admin/AdminUIService';
+import { AppError } from '../../kernel/errors/AppError';
+import type { LogService } from '../../modules/observability/logger/LogService';
+import type { AdminUIService } from '../admin/AdminUIService';
 import { CloudErrorSerializer } from '../CloudErrorSerializer';
 import { getPrincipalCollectionTag } from './RequestLoggerMiddleware';
 import type { GatewayDynamicRouteBridge } from '../registrars/types';

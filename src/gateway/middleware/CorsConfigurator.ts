@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
-import type { ConfigService, CorsConfigOptions } from '../../core/config/ConfigService';
+import type { ConfigService, CorsConfigOptions } from '../../kernel/config/ConfigService';
 
 /**
  * Configures CORS policy on the Fastify gateway instance with strict

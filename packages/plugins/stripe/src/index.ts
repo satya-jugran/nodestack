@@ -1,1 +1,1 @@
-export { stripePlugin, StripePluginOptions, StripeService } from '../../../../src/plugins/stripe';
+export { stripePlugin, StripePluginOptions, StripeService } from '../../../../src/control-plane/plugins/official/stripe';

@@ -2,8 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from
 import * as fs from 'fs';
 import * as path from 'path';
 import http from 'http';
-import { NodeStack } from '../src/NodeStack';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
 import {
   NodeStackClient,
   MemoryAuthStore,

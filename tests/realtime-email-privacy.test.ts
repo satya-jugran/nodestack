@@ -2,10 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { RecordSanitizer } from '../src/records/RecordSanitizer';
-import { CollectionModel } from '../src/schema/models/Collection';
-import { SYSTEM_USERS_COLLECTION, SYSTEM_USERS_COLLECTION_ID } from '../src/auth/UserService';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { RecordSanitizer } from '../src/modules/datastore/records/RecordSanitizer';
+import { CollectionModel } from '../src/modules/datastore/schema/models/Collection';
+import { SYSTEM_USERS_COLLECTION, SYSTEM_USERS_COLLECTION_ID } from '../src/modules/iam/auth/UserService';
 
 describe('Realtime SSE Record Sanitization & Email Privacy (BOLA Prevention)', () => {
   describe('Unit: RecordSanitizer & RealtimeService.sanitizeRecord', () => {

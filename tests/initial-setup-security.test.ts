@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 
 describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_initial_setup_sec_data');

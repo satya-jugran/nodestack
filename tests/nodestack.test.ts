@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 
 describe('NodeStack End-to-End System Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_nodestack_data');

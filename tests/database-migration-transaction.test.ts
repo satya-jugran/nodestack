@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
-import { DatabaseMigrationService, Migration } from '../src/database/migration/DatabaseMigrationService';
-import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { PostgresDriver } from '../src/modules/datastore/database/drivers/PostgresDriver';
+import { DatabaseMigrationService, Migration } from '../src/modules/datastore/database/migration/DatabaseMigrationService';
+import { SystemMigrations } from '../src/modules/datastore/database/migrations/SystemMigrations';
 
 describe('DatabaseMigrationService - Migration Transaction Safety', () => {
   let driver: NodeSqliteDriver;

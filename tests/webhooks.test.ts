@@ -3,13 +3,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { JSDOM } from 'jsdom';
-import { NodeStack } from '../src/NodeStack';
-import { WebhookService } from '../src/webhooks/WebhookService';
-import { AdminUIBundler } from '../src/admin/AdminUIBundler';
-import { webhookPlugin } from '../src/plugins/webhooks';
-import { SsrfGuard, SsrfGuardError } from '../src/functions/security/SsrfGuard';
-import { PostgresDialect } from '../src/database/dialects/PostgresDialect';
-import { MssqlDialect } from '../src/database/dialects/MssqlDialect';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { WebhookService } from '../src/modules/messaging/webhooks/WebhookService';
+import { AdminUIBundler } from '../src/gateway/admin/AdminUIBundler';
+import { webhookPlugin } from '../src/control-plane/plugins/official/webhooks';
+import { SsrfGuard, SsrfGuardError } from '../src/kernel/security/SsrfGuard';
+import { PostgresDialect } from '../src/modules/datastore/database/dialects/PostgresDialect';
+import { MssqlDialect } from '../src/modules/datastore/database/dialects/MssqlDialect';
 
 describe('Webhooks Manager — Outbound Webhooks & Delivery Logs', () => {
   const testDir = path.resolve(__dirname, '../.test_webhooks_nodestack_data');
@@ -1067,7 +1067,7 @@ describe('Webhooks Manager — Outbound Webhooks & Delivery Logs', () => {
   // 5. Admin UI Bundler & DOM Integration
   // ==========================================
   describe('5. Admin UI Bundling & DOM Elements (Webhooks Manager)', () => {
-    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
 
     it('should bundle webhooks.css and webhooks.js cleanly into index.html shell', () => {
       const bundled = AdminUIBundler.bundle(uiDir);

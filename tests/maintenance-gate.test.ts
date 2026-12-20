@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { MaintenanceGate } from '../src/core/maintenance/MaintenanceGate';
-import { ConflictError, ServiceUnavailableError } from '../src/core/errors/AppError';
+import { MaintenanceGate } from '../src/kernel/maintenance/MaintenanceGate';
+import { ConflictError, ServiceUnavailableError } from '../src/kernel/errors/AppError';
 
 describe('MaintenanceGate', () => {
   it('should reject and abort exclusive action when in-flight requests fail to drain before drainTimeoutMs', async () => {

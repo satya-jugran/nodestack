@@ -2,11 +2,11 @@ import { describe, it, expect, vi } from 'vitest';
 import * as path from 'path';
 import * as fs from 'fs';
 import { JSDOM } from 'jsdom';
-import { AdminUIBundler } from '../src/admin/AdminUIBundler';
-import { AdminUIService } from '../src/admin/AdminUIService';
+import { AdminUIBundler } from '../src/gateway/admin/AdminUIBundler';
+import { AdminUIService } from '../src/gateway/admin/AdminUIService';
 
 describe('AdminUIBundler', () => {
-  const uiDir = path.resolve(__dirname, '../src/admin/ui');
+  const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
 
   it('should bundle modular CSS and JS into index.html shell', () => {
     const bundled = AdminUIBundler.bundle(uiDir);
@@ -153,7 +153,7 @@ describe('Records Data Grid DOM Interactions & Accessibility (Browser/DOM Enviro
     page?: number;
     perPage?: number;
   } = {}) {
-    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
     const bundledHtml = AdminUIBundler.bundle(uiDir);
 
     const dom = new JSDOM(bundledHtml, {
@@ -522,7 +522,7 @@ describe('Schema Designer & Visual Rules Builder (schema.js & rules.js)', () => 
     collection?: any;
     collections?: any[];
   } = {}) {
-    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
     const bundledHtml = AdminUIBundler.bundle(uiDir);
 
     const dom = new JSDOM(bundledHtml, {
@@ -893,7 +893,7 @@ describe('Form & Modal Micro-Interactions (modals.js)', () => {
   ];
 
   function createModalTestDOM() {
-    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
     const bundledHtml = AdminUIBundler.bundle(uiDir);
 
     const dom = new JSDOM(bundledHtml, {
@@ -1378,7 +1378,7 @@ describe('Form & Modal Micro-Interactions (modals.js)', () => {
 });
 
 describe('Multi-Application Switcher UI (apps.js)', () => {
-  const uiDir = path.resolve(__dirname, '../src/admin/ui');
+  const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
 
   it('should switch active application via selectApp without throwing slug ReferenceError', async () => {
     const bundled = AdminUIBundler.bundle(uiDir);
@@ -2038,7 +2038,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 });
 
 describe('Admin Portal Appearance & Theming (System, Light, Dark)', () => {
-  const uiDir = path.resolve(__dirname, '../src/admin/ui');
+  const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
 
   it('should bundle theme switcher, anti-flicker script, and dual palettes into HTML', () => {
     const bundled = AdminUIBundler.bundle(uiDir);
@@ -2113,7 +2113,7 @@ describe('Admin Portal Appearance & Theming (System, Light, Dark)', () => {
 });
 
 describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)', () => {
-  const uiDir = path.resolve(__dirname, '../src/admin/ui');
+  const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
 
   function createAuthzUIDOM(authMode: 'local' | 'hybrid' | 'external_oidc' = 'local') {
     const bundledHtml = AdminUIBundler.bundle(uiDir);
@@ -2599,7 +2599,7 @@ describe('Access Control, Local Roles, User Access Drawer & API Key Scopes (DOM)
 
 describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
   function loadScriptIntoDom(dom: JSDOM, relPath: string) {
-    const code = fs.readFileSync(path.join(__dirname, '../src/admin/ui/js', relPath), 'utf8');
+    const code = fs.readFileSync(path.join(__dirname, '../src/gateway/admin/ui/js', relPath), 'utf8');
     dom.window.eval(code);
   }
 
@@ -2762,7 +2762,7 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
   });
 
   it('enforces Production mode UI guards (PROD/DEV badge, downgrade confirmation, locked collection name, hidden Generate Mock Data)', async () => {
-    const uiDirPath = path.join(__dirname, '..', 'src', 'admin', 'ui');
+    const uiDirPath = path.join(__dirname, '..', 'src', 'gateway', 'admin', 'ui');
     const bundled = AdminUIBundler.bundle(uiDirPath);
     const dom = new JSDOM(bundled, {
       runScripts: 'dangerously',
@@ -2837,7 +2837,7 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
   });
 
   it('populates all IAM sub-tab count badges consistently on refresh regardless of active sub-tab', async () => {
-    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
     const bundledHtml = AdminUIBundler.bundle(uiDir);
     const dom = new JSDOM(bundledHtml, {
       url: 'http://localhost:8090/_/auth',
@@ -2914,7 +2914,7 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
   });
 
   it('routes Admin UI calls to /api/v1/* and reacts to CloudErrorResponse error.code (IAM_TOKEN_EXPIRED, TENANT_NOT_FOUND)', async () => {
-    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
     const bundled = AdminUIBundler.bundle(uiDir);
     const dom = new JSDOM(bundled, {
       runScripts: 'dangerously',

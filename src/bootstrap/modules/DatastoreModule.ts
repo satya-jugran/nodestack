@@ -11,24 +11,24 @@ import type {
 import type { IQuotaEnforcer } from '../../contracts/quotas';
 import type { IEventRouter } from '../../contracts/distributed';
 import { LocalFsStorageDriver } from '../../modules/storage/drivers/LocalFsStorageDriver';
-import { DatastoreMigrationContributor } from '../../database/migrations/contributors/DatastoreMigrationContributor';
+import { DatastoreMigrationContributor } from '../../modules/datastore/database/migrations/contributors/DatastoreMigrationContributor';
 import { DatastoreOpenApiContributor } from '../../gateway/openapi/contributors/DatastoreOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
-import type { ConfigService } from '../../core/config/ConfigService';
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { EventBus } from '../../core/events/EventBus';
-import type { MaintenanceGate } from '../../core/maintenance/MaintenanceGate';
-import type { AuthorizationService } from '../../authz/AuthorizationService';
-import type { RealtimeService } from '../../realtime/RealtimeService';
-import { FtsService } from '../../records/FtsService';
-import { SchemaService } from '../../schema/SchemaService';
-import { TypeGenerator } from '../../schema/TypeGenerator';
-import { OpenApiGenerator } from '../../schema/OpenApiGenerator';
-import { RuleEngine } from '../../rules/RuleEngine';
-import { FileStorageService } from '../../files/FileStorageService';
-import { RecordService } from '../../records/RecordService';
-import { MockDataService } from '../../records/MockDataService';
-import { SnapshotService } from '../../snapshots/SnapshotService';
+import type { ConfigService } from '../../kernel/config/ConfigService';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
+import type { EventBus } from '../../kernel/events/EventBus';
+import type { MaintenanceGate } from '../../kernel/maintenance/MaintenanceGate';
+import type { AuthorizationService } from '../../modules/iam/authz/AuthorizationService';
+import type { RealtimeService } from '../../modules/messaging/realtime/RealtimeService';
+import { FtsService } from '../../modules/datastore/records/FtsService';
+import { SchemaService } from '../../modules/datastore/schema/SchemaService';
+import { TypeGenerator } from '../../modules/datastore/schema/TypeGenerator';
+import { OpenApiGenerator } from '../../modules/datastore/schema/OpenApiGenerator';
+import { RuleEngine } from '../../modules/datastore/rules/RuleEngine';
+import { FileStorageService } from '../../modules/storage/files/FileStorageService';
+import { RecordService } from '../../modules/datastore/records/RecordService';
+import { MockDataService } from '../../modules/datastore/records/MockDataService';
+import { SnapshotService } from '../../modules/datastore/snapshots/SnapshotService';
 
 const DATASTORE_PERMISSIONS: IPermissionContributor = {
   service: 'datastore',

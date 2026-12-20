@@ -28,8 +28,8 @@ import {
   type ISecretVault,
   type EventEnvelope,
 } from '../src/index';
-import { DatabaseConfigService } from '../src/database/config/DatabaseConfigService';
-import { AppError } from '../src/core/errors/AppError';
+import { DatabaseConfigService } from '../src/modules/datastore/database/config/DatabaseConfigService';
+import { AppError } from '../src/kernel/errors/AppError';
 
 const tmpDirs: string[] = [];
 

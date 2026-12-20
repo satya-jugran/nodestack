@@ -1,41 +1,41 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { DatabaseService } from '../src/database/DatabaseService';
-import { DatabaseConfigService } from '../src/database/config/DatabaseConfigService';
-import { DriverRegistry, DatabaseConfig } from '../src/database/drivers/DriverRegistry';
-import { DatabaseMigrationService } from '../src/database/migration/DatabaseMigrationService';
-import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
-import { MssqlDriver } from '../src/database/drivers/MssqlDriver';
-import { PostgresDialect } from '../src/database/dialects/PostgresDialect';
-import { FtsService } from '../src/records/FtsService';
-import { NodeStack } from '../src/NodeStack';
-import { AppManager } from '../src/apps/AppManager';
-import { AppRegistry } from '../src/apps/AppRegistry';
-import { DatabaseController } from '../src/http/controllers/DatabaseController';
-import { AdminUIBundler } from '../src/admin/AdminUIBundler';
-import { AuthService } from '../src/auth/AuthService';
-import { UserService } from '../src/auth/UserService';
-import { IdentityService } from '../src/auth/IdentityService';
-import { AuthMiddleware } from '../src/http/middleware/AuthMiddleware';
-import { AppError, UnauthorizedError, NotFoundError, ConflictError } from '../src/core/errors/AppError';
-import { MssqlDialect } from '../src/database/dialects/MssqlDialect';
-import { MssqlFtsDriver } from '../src/records/fts/MssqlFtsDriver';
-import { PostgresFtsDriver } from '../src/records/fts/PostgresFtsDriver';
-import { RecordService } from '../src/records/RecordService';
-import { RecordValidator } from '../src/records/RecordValidator';
-import { QueryFilterParser } from '../src/records/QueryFilterParser';
-import { SchemaField } from '../src/schema/models/Field';
-import { SchemaService } from '../src/schema/SchemaService';
-import { LogicalSnapshotDriver } from '../src/snapshots/drivers/LogicalSnapshotDriver';
-import { SqliteToRemoteSnapshotDriver } from '../src/snapshots/drivers/SqliteToRemoteSnapshotDriver';
-import { AnalyticsService } from '../src/analytics/AnalyticsService';
-import { LogService } from '../src/logger/LogService';
-import { SqliteQueueDriver } from '../src/queue/drivers/SqliteQueueDriver';
-import { SqliteDialect } from '../src/database/dialects/SqliteDialect';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { DatabaseService } from '../src/modules/datastore/database/DatabaseService';
+import { DatabaseConfigService } from '../src/modules/datastore/database/config/DatabaseConfigService';
+import { DriverRegistry, DatabaseConfig } from '../src/modules/datastore/database/drivers/DriverRegistry';
+import { DatabaseMigrationService } from '../src/modules/datastore/database/migration/DatabaseMigrationService';
+import { SystemMigrations } from '../src/modules/datastore/database/migrations/SystemMigrations';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { PostgresDriver } from '../src/modules/datastore/database/drivers/PostgresDriver';
+import { MssqlDriver } from '../src/modules/datastore/database/drivers/MssqlDriver';
+import { PostgresDialect } from '../src/modules/datastore/database/dialects/PostgresDialect';
+import { FtsService } from '../src/modules/datastore/records/FtsService';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { AppManager } from '../src/control-plane/tenants/AppManager';
+import { AppRegistry } from '../src/control-plane/tenants/AppRegistry';
+import { DatabaseController } from '../src/gateway/http/controllers/DatabaseController';
+import { AdminUIBundler } from '../src/gateway/admin/AdminUIBundler';
+import { AuthService } from '../src/modules/iam/auth/AuthService';
+import { UserService } from '../src/modules/iam/auth/UserService';
+import { IdentityService } from '../src/modules/iam/auth/IdentityService';
+import { AuthMiddleware } from '../src/gateway/http/middleware/AuthMiddleware';
+import { AppError, UnauthorizedError, NotFoundError, ConflictError } from '../src/kernel/errors/AppError';
+import { MssqlDialect } from '../src/modules/datastore/database/dialects/MssqlDialect';
+import { MssqlFtsDriver } from '../src/modules/datastore/records/fts/MssqlFtsDriver';
+import { PostgresFtsDriver } from '../src/modules/datastore/records/fts/PostgresFtsDriver';
+import { RecordService } from '../src/modules/datastore/records/RecordService';
+import { RecordValidator } from '../src/modules/datastore/records/RecordValidator';
+import { QueryFilterParser } from '../src/modules/datastore/records/QueryFilterParser';
+import { SchemaField } from '../src/modules/datastore/schema/models/Field';
+import { SchemaService } from '../src/modules/datastore/schema/SchemaService';
+import { LogicalSnapshotDriver } from '../src/modules/datastore/snapshots/drivers/LogicalSnapshotDriver';
+import { SqliteToRemoteSnapshotDriver } from '../src/modules/datastore/snapshots/drivers/SqliteToRemoteSnapshotDriver';
+import { AnalyticsService } from '../src/modules/observability/analytics/AnalyticsService';
+import { LogService } from '../src/modules/observability/logger/LogService';
+import { SqliteQueueDriver } from '../src/modules/messaging/queue/drivers/SqliteQueueDriver';
+import { SqliteDialect } from '../src/modules/datastore/database/dialects/SqliteDialect';
 
 describe('Multi-Database Architecture & Configuration Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_multi_db_data');
@@ -398,7 +398,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
   // ============================================================
   describe("Admin UI Database Integration", () => {
     it("should bundle database.js and include database controls in Admin UI", () => {
-      const uiDir = path.resolve(__dirname, "../src/admin/ui");
+      const uiDir = path.resolve(__dirname, "../src/gateway/admin/ui");
       const html = AdminUIBundler.bundle(uiDir);
 
       expect(html).toContain("sidebar-database-link");
@@ -2454,7 +2454,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     });
 
     it('should bundle Admin UI with migration progress bar elements', () => {
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const html = AdminUIBundler.bundle(uiDir);
 
       expect(html).toContain('renderMigrationProgressBar');
@@ -2465,7 +2465,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     });
 
     it('should default selected database engine tab to the active provider dynamically', () => {
-      const uiDir = path.resolve(__dirname, '../src/admin/ui');
+      const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const html = AdminUIBundler.bundle(uiDir);
 
       expect(html).toContain('selectedProvider: null');

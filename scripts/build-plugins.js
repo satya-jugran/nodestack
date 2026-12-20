@@ -5,24 +5,24 @@ const path = require('path');
 const rootDir = path.resolve(__dirname, '..');
 
 const PLUGINS = [
-  { name: 'stripe', pkgDir: 'packages/plugins/stripe', dtsSource: 'dist/plugins/stripe.d.ts' },
-  { name: 's3', pkgDir: 'packages/plugins/s3', dtsSource: 'dist/plugins/s3.d.ts' },
-  { name: 'resend', pkgDir: 'packages/plugins/resend', dtsSource: 'dist/plugins/resend.d.ts' },
+  { name: 'stripe', pkgDir: 'packages/plugins/stripe', dtsSource: 'dist/control-plane/plugins/official/stripe.d.ts' },
+  { name: 's3', pkgDir: 'packages/plugins/s3', dtsSource: 'dist/control-plane/plugins/official/s3.d.ts' },
+  { name: 'resend', pkgDir: 'packages/plugins/resend', dtsSource: 'dist/control-plane/plugins/official/resend.d.ts' },
   {
     name: 'chat-notifications',
     pkgDir: 'packages/plugins/chat-notifications',
-    dtsSource: 'dist/plugins/chat-notifications.d.ts',
+    dtsSource: 'dist/control-plane/plugins/official/chat-notifications.d.ts',
   },
   {
     name: 'webhooks',
     pkgDir: 'packages/plugins/webhooks',
-    dtsSource: 'dist/plugins/chat-notifications.d.ts',
+    dtsSource: 'dist/control-plane/plugins/official/chat-notifications.d.ts',
   },
-  { name: 'algolia', pkgDir: 'packages/plugins/algolia', dtsSource: 'dist/plugins/algolia.d.ts' },
+  { name: 'algolia', pkgDir: 'packages/plugins/algolia', dtsSource: 'dist/control-plane/plugins/official/algolia.d.ts' },
 ];
 
 /**
- * Normalizes a compiler-emitted `.d.ts` file from `dist/plugins/*.d.ts` so it is
+ * Normalizes a compiler-emitted `.d.ts` file from `dist/control-plane/plugins/official/*.d.ts` so it is
  * self-contained for standalone npm publication (rewriting internal relative imports
  * to `@nodestackapp/server` and stripping local sourcemap comments).
  */
@@ -30,7 +30,7 @@ function normalizePluginDeclaration(dtsFilePath) {
   const raw = fs.readFileSync(dtsFilePath, 'utf8');
   return (
     raw
-      .replace(/from\s+['"]\.\.\/core\/plugins\/types(?:\.js)?['"]/g, "from '@nodestackapp/server'")
+      .replace(/from\s+['"]\.\.\/types(?:\.js)?['"]/g, "from '@nodestackapp/server'")
       .replace(/from\s+['"]\.\.\/[^'"]+['"]/g, "from '@nodestackapp/server'")
       .replace(/^\/\/# sourceMappingURL=.*$/gm, '')
       .trim() + '\n'

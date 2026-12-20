@@ -2,8 +2,8 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../../NodeStack';
-import { STARTER_TEMPLATES } from '../../templates/definitions';
+import { NodeStack } from '../../bootstrap/NodeStack';
+import { STARTER_TEMPLATES } from '../../control-plane/templates/definitions';
 import { resolveCliContext } from '../context';
 
 export function registerDataCommands(program: Command): void {

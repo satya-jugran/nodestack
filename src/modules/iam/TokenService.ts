@@ -1,8 +1,8 @@
 import * as jwt from 'jsonwebtoken';
-import type { ConfigService } from '../../core/config/ConfigService';
+import type { ConfigService } from '../../kernel/config/ConfigService';
 import type { ICacheStore } from '../../contracts/distributed';
 import type { AuthClaims } from '../../contracts/iam';
-import { UnauthorizedError } from '../../core/errors/AppError';
+import { UnauthorizedError } from '../../kernel/errors/AppError';
 
 export interface CachedAdminTokenKey {
   readonly tokenKey: string;

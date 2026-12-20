@@ -7,8 +7,8 @@ import type {
 } from '../../contracts/storage';
 import type { IQuotaEnforcer } from '../../contracts/quotas';
 import type { IEventRouter } from '../../contracts/distributed';
-import { AppError } from '../../core/errors/AppError';
-import { generateId } from '../../core/id';
+import { AppError } from '../../kernel/errors/AppError';
+import { generateId } from '../../kernel/id';
 import { inferMimeTypeFromKey, normalizeStorageKey } from './storageKey';
 
 export interface ObjectStorageServiceOptions {

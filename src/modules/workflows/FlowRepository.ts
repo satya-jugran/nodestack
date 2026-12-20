@@ -1,9 +1,9 @@
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { CreateFlowDto, FlowConfig, FlowDefinition, FlowState, UpdateFlowDto } from '../../flows/types';
-import { FlowValidator } from '../../flows/FlowValidator';
-import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../../core/errors/AppError';
-import { generateId } from '../../core/id';
-import { formatResourceId, slugifyResourceName, validateResourceKey } from '../../core/resourceId';
+import type { DatabaseService } from '../datastore/database/DatabaseService';
+import type { CreateFlowDto, FlowConfig, FlowDefinition, FlowState, UpdateFlowDto } from './flows/types';
+import { FlowValidator } from './flows/FlowValidator';
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../../kernel/errors/AppError';
+import { generateId } from '../../kernel/id';
+import { formatResourceId, slugifyResourceName, validateResourceKey } from '../../kernel/resourceId';
 
 export class FlowRepository {
   constructor(

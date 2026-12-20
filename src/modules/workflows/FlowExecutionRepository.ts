@@ -1,7 +1,7 @@
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { LogService } from '../../logger/LogService';
-import type { FlowExecution, FlowStepTransitionEvent } from '../../flows/types';
-import { AppError } from '../../core/errors/AppError';
+import type { DatabaseService } from '../datastore/database/DatabaseService';
+import type { LogService } from '../observability/logger/LogService';
+import type { FlowExecution, FlowStepTransitionEvent } from './flows/types';
+import { AppError } from '../../kernel/errors/AppError';
 
 export class FlowExecutionRepository {
   private logService?: LogService;

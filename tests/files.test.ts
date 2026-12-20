@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { RecordValidator } from '../src/records/RecordValidator';
-import { buildContentDispositionHeader } from '../src/http/controllers/BaseController';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { RecordValidator } from '../src/modules/datastore/records/RecordValidator';
+import { buildContentDispositionHeader } from '../src/gateway/http/controllers/BaseController';
 
 describe('File Storage and Upload Integration Test', () => {
   const testDir = path.resolve(__dirname, '../.test_file_storage');

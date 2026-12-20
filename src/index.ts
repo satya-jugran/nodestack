@@ -1,5 +1,5 @@
 // Main application
-export { NodeStack, NodeStackOptions } from './NodeStack';
+export { NodeStack, NodeStackOptions } from './bootstrap/NodeStack';
 
 // Shared v3 Cloud Contracts (@nodestackapp/contracts)
 export * from '@nodestackapp/contracts';
@@ -25,8 +25,8 @@ export {
   NodeStackConfigOptions,
   CorsConfigOptions,
   CorsOrigin,
-} from './core/config/ConfigService';
-export { loadEnvFile, getBoolEnv, getIntEnv, getStringEnv } from './core/config/EnvLoader';
+} from './kernel/config/ConfigService';
+export { loadEnvFile, getBoolEnv, getIntEnv, getStringEnv } from './kernel/config/EnvLoader';
 export {
   PROJECT_CONFIG_DIR,
   PROJECT_CONFIG_FILE,
@@ -44,17 +44,17 @@ export {
   initProjectConfig,
   setProjectConfigValue,
   unsetProjectConfigValue,
-} from './core/config/ProjectConfig';
-export { EventBus } from './core/events/EventBus';
-export * from './core/events/types';
-export * from './core/errors/AppError';
+} from './kernel/config/ProjectConfig';
+export { EventBus } from './kernel/events/EventBus';
+export * from './kernel/events/types';
+export * from './kernel/errors/AppError';
 export {
   IdPrefix,
   ID_PREFIXES,
   generateUlid,
   generateId,
   isPrefixedUlid,
-} from './core/id';
+} from './kernel/id';
 export {
   COLLECTION_NAME_REGEX,
   SYSTEM_COLLECTION_NAME_REGEX,
@@ -68,7 +68,7 @@ export {
   formatResourceId,
   parseResourceId,
   ParsedResourceId,
-} from './core/resourceId';
+} from './kernel/resourceId';
 export {
   hashSecret,
   hmacSecret,
@@ -79,16 +79,16 @@ export {
   encryptSecretValue,
   decryptSecretValue,
   isEncryptedSecretValue,
-} from './core/crypto/secret';
+} from './kernel/crypto/secret';
 
 // Database
-export { DatabaseService } from './database/DatabaseService';
-export { IDatabaseDriver, IPreparedStatement, RunResult } from './database/drivers/IDatabaseDriver';
-export { NodeSqliteDriver } from './database/drivers/NodeSqliteDriver';
-export { DatabaseMigrationService, Migration, MigrationSummary, MigrationProgress } from './database/migration/DatabaseMigrationService';
+export { DatabaseService } from './modules/datastore/database/DatabaseService';
+export { IDatabaseDriver, IPreparedStatement, RunResult } from './modules/datastore/database/drivers/IDatabaseDriver';
+export { NodeSqliteDriver } from './modules/datastore/database/drivers/NodeSqliteDriver';
+export { DatabaseMigrationService, Migration, MigrationSummary, MigrationProgress } from './modules/datastore/database/migration/DatabaseMigrationService';
 
 // Schema
-export { SchemaService } from './schema/SchemaService';
+export { SchemaService } from './modules/datastore/schema/SchemaService';
 export {
   SchemaInferenceService,
   inferFieldType,
@@ -98,20 +98,20 @@ export {
   InferredSchemaResult,
   ImportJsonOptions,
   ImportJsonResult,
-} from './schema/SchemaInferenceService';
-export { TypeGenerator } from './schema/TypeGenerator';
-export { OpenApiGenerator, OpenApiGeneratorOptions } from './schema/OpenApiGenerator';
-export { ViewQueryValidator } from './schema/ViewQueryValidator';
-export { ViewSchemaInferrer, ViewInferenceParams, ViewSchemaDiff } from './schema/ViewSchemaInferrer';
-export * from './schema/models/Collection';
-export * from './schema/models/Field';
+} from './modules/datastore/schema/SchemaInferenceService';
+export { TypeGenerator } from './modules/datastore/schema/TypeGenerator';
+export { OpenApiGenerator, OpenApiGeneratorOptions } from './modules/datastore/schema/OpenApiGenerator';
+export { ViewQueryValidator } from './modules/datastore/schema/ViewQueryValidator';
+export { ViewSchemaInferrer, ViewInferenceParams, ViewSchemaDiff } from './modules/datastore/schema/ViewSchemaInferrer';
+export * from './modules/datastore/schema/models/Collection';
+export * from './modules/datastore/schema/models/Field';
 
 // Records
-export { RecordService, ListResult, QueryOptions, ExportResult, ImportOptions, ImportResult } from './records/RecordService';
-export { MockDataService, MockGenerateOptions, MockGenerateResult } from './records/MockDataService';
-export { FakerEngine, FakerContext, GeneratedFilePayload } from './records/FakerEngine';
-export { QueryFilterParser, ParsedFilter, ParsedSort } from './records/QueryFilterParser';
-export { CsvHelper } from './records/CsvHelper';
+export { RecordService, ListResult, QueryOptions, ExportResult, ImportOptions, ImportResult } from './modules/datastore/records/RecordService';
+export { MockDataService, MockGenerateOptions, MockGenerateResult } from './modules/datastore/records/MockDataService';
+export { FakerEngine, FakerContext, GeneratedFilePayload } from './modules/datastore/records/FakerEngine';
+export { QueryFilterParser, ParsedFilter, ParsedSort } from './modules/datastore/records/QueryFilterParser';
+export { CsvHelper } from './modules/datastore/records/CsvHelper';
 export {
   FtsService,
   FtsQueryOptions,
@@ -119,10 +119,10 @@ export {
   isFtsField,
   getFtsFields,
   getFtsTableName,
-} from './records/FtsService';
+} from './modules/datastore/records/FtsService';
 
 // Rules
-export { RuleEngine, RuleEvaluationContext } from './rules/RuleEngine';
+export { RuleEngine, RuleEvaluationContext } from './modules/datastore/rules/RuleEngine';
 export {
   RuleBuilder,
   RuleClause,
@@ -133,10 +133,10 @@ export {
   RuleJoinOp,
   SUPPORTED_OPERATORS,
   COMMON_AUTH_FIELDS,
-} from './rules/RuleBuilder';
+} from './modules/datastore/rules/RuleBuilder';
 
 // Auth, Users, Identities, API Keys & OAuth2
-export { AuthService, AuthClaims, AuthResult, UserAuthResult, OAuthAuthResult } from './auth/AuthService';
+export { AuthService, AuthClaims, AuthResult, UserAuthResult, OAuthAuthResult } from './modules/iam/auth/AuthService';
 export {
   UserService,
   SYSTEM_USERS_COLLECTION,
@@ -152,36 +152,36 @@ export {
   ListUsersResult,
   CreateUserDto,
   UpdateUserDto,
-} from './auth/UserService';
+} from './modules/iam/auth/UserService';
 export {
   IdentityService,
   IdentityProviderType,
   ResolveIdentityInput,
   ResolvedIdentityResult,
-} from './auth/IdentityService';
-export { COMMON_WEAK_PASSWORDS, validatePasswordStrength } from './auth/passwordPolicy';
+} from './modules/iam/auth/IdentityService';
+export { COMMON_WEAK_PASSWORDS, validatePasswordStrength } from './modules/iam/auth/passwordPolicy';
 export {
   ExternalOidcVerifier,
   ExternalOidcVerifierOptions,
   DEFAULT_ALLOWED_OIDC_ALGORITHMS,
   peekUnverifiedJwt,
-} from './auth/ExternalOidcVerifier';
+} from './modules/iam/auth/ExternalOidcVerifier';
 export {
   AuthorizationService,
-} from './authz/AuthorizationService';
-export * from './authz/types';
-export * from './authz/canonicalScopes';
+} from './modules/iam/authz/AuthorizationService';
+export * from './modules/iam/authz/types';
+export * from './modules/iam/authz/canonicalScopes';
 export {
   ApiKeyService,
   ApiKeyModel,
   SafeApiKeyModel,
   CreateApiKeyDto,
   UpdateApiKeyDto,
-} from './auth/ApiKeyService';
-export { OAuthProviderRegistry, BUILTIN_OAUTH_PROVIDERS, RegisterOAuthOptions } from './auth/oauth/OAuthProviderRegistry';
-export { BaseOAuthProvider, AuthorizationUrlResult } from './auth/oauth/BaseOAuthProvider';
-export * from './auth/oauth/types';
-export { FileStorageService, SavedFileMeta } from './files/FileStorageService';
+} from './modules/iam/auth/ApiKeyService';
+export { OAuthProviderRegistry, BUILTIN_OAUTH_PROVIDERS, RegisterOAuthOptions } from './modules/iam/auth/oauth/OAuthProviderRegistry';
+export { BaseOAuthProvider, AuthorizationUrlResult } from './modules/iam/auth/oauth/BaseOAuthProvider';
+export * from './modules/iam/auth/oauth/types';
+export { FileStorageService, SavedFileMeta } from './modules/storage/files/FileStorageService';
 
 // Realtime & Logging
 export {
@@ -190,7 +190,7 @@ export {
   RealtimeClient,
   RealtimeAuthRevalidator,
   RealtimeIdentityFilter,
-} from './realtime/RealtimeService';
+} from './modules/messaging/realtime/RealtimeService';
 export {
   LogService,
   LogEntry,
@@ -206,10 +206,10 @@ export {
   LogRetentionRunResult,
   LogHealthStats,
   LogLiveTailFilter,
-} from './logger/LogService';
-export { LogRetentionService } from './logger/LogRetentionService';
-export { ScopedLogger } from './logger/ScopedLogger';
-export { runWithLogContext, getLogContext, generateTraceId, ensureTraceId } from './logger/LogContext';
+} from './modules/observability/logger/LogService';
+export { LogRetentionService } from './modules/observability/logger/LogRetentionService';
+export { ScopedLogger } from './modules/observability/logger/ScopedLogger';
+export { runWithLogContext, getLogContext, generateTraceId, ensureTraceId } from './modules/observability/logger/LogContext';
 export {
   AuditLogService,
   AuditLogEntry,
@@ -217,7 +217,7 @@ export {
   AuditFieldDiff,
   AuditQueryOptions,
   AuditListResult,
-} from './audit/AuditLogService';
+} from './modules/observability/audit/AuditLogService';
 
 // Webhooks
 export {
@@ -228,16 +228,16 @@ export {
   DeliveryQueryOptions,
   DeliveryListResult,
   WebhookStatsResult,
-} from './webhooks/WebhookService';
+} from './modules/messaging/webhooks/WebhookService';
 
 // Functions & Sandboxed Runtimes
-export { FunctionService, FunctionServiceOptions } from './functions/FunctionService';
-export { SandboxedRunner } from './functions/runtime/SandboxedRunner';
-export { IFunctionRuntime, RuntimeExecutionOptions } from './functions/runtime/IFunctionRuntime';
-export { QuickJsWasmRuntime } from './functions/runtime/QuickJsWasmRuntime';
-export { SsrfGuard, SsrfGuardError } from './functions/security/SsrfGuard';
-export { FunctionController } from './http/controllers/FunctionController';
-export * from './functions/types';
+export { FunctionService, FunctionServiceOptions } from './modules/compute/functions/FunctionService';
+export { SandboxedRunner } from './modules/compute/functions/runtime/SandboxedRunner';
+export { IFunctionRuntime, RuntimeExecutionOptions } from './modules/compute/functions/runtime/IFunctionRuntime';
+export { QuickJsWasmRuntime } from './modules/compute/functions/runtime/QuickJsWasmRuntime';
+export { SsrfGuard, SsrfGuardError } from './kernel/security/SsrfGuard';
+export { FunctionController } from './gateway/http/controllers/FunctionController';
+export * from './modules/compute/functions/types';
 
 // Analytics & Metrics
 export {
@@ -249,10 +249,10 @@ export {
   HourlyDataPoint,
   CollectionRecordCount,
   formatBytes,
-} from './analytics/AnalyticsService';
+} from './modules/observability/analytics/AnalyticsService';
 
 // HTTP Gateway & Middleware
-export { HttpServer } from './http/HttpServer';
+export { HttpServer } from './gateway/http/HttpServer';
 export {
   HttpGateway,
   HttpGatewayOptions,
@@ -277,32 +277,32 @@ export {
   ObservabilityRouteRegistrar,
   createBuiltInRouteRegistrars,
 } from './gateway';
-export { AuthMiddleware } from './http/middleware/AuthMiddleware';
+export { AuthMiddleware } from './gateway/http/middleware/AuthMiddleware';
 export {
   ChaosMiddleware,
   ChaosSimulationConfig,
   RequestSimulationParams,
-} from './http/middleware/ChaosMiddleware';
-export { AdminUIService } from './admin/AdminUIService';
-export { AdminUIBundler } from './admin/AdminUIBundler';
-export { DocsService } from './admin/DocsService';
+} from './gateway/http/middleware/ChaosMiddleware';
+export { AdminUIService } from './gateway/admin/AdminUIService';
+export { AdminUIBundler } from './gateway/admin/AdminUIBundler';
+export { DocsService } from './gateway/admin/DocsService';
 
 // Starter Templates & Recipes
-export { TemplateService } from './templates/TemplateService';
-export { TemplateImageGenerator } from './templates/TemplateImageGenerator';
-export { STARTER_TEMPLATES, ecommerceTemplate, blogTemplate, crmTemplate, getStoreManagerEmail, getStoreManagerRule } from './templates/definitions';
-export * from './templates/types';
+export { TemplateService } from './control-plane/templates/TemplateService';
+export { TemplateImageGenerator } from './control-plane/templates/TemplateImageGenerator';
+export { STARTER_TEMPLATES, ecommerceTemplate, blogTemplate, crmTemplate, getStoreManagerEmail, getStoreManagerRule } from './control-plane/templates/definitions';
+export * from './control-plane/templates/types';
 
 // Application Snapshots Management
-export { SnapshotService } from './snapshots/SnapshotService';
-export { SnapshotController } from './http/controllers/SnapshotController';
-export * from './snapshots/types';
+export { SnapshotService } from './modules/datastore/snapshots/SnapshotService';
+export { SnapshotController } from './gateway/http/controllers/SnapshotController';
+export * from './modules/datastore/snapshots/types';
 
 
 // Formal Plugin Architecture (nodestack.use(plugin))
-export { PluginManager } from './core/plugins/PluginManager';
-export * from './core/plugins/types';
-export * from './plugins';
+export { PluginManager } from './control-plane/plugins/PluginManager';
+export * from './control-plane/plugins/types';
+export * from './control-plane/plugins/official';
 
 // Bootstrap Modules & Control Plane
 export { ModuleRegistry } from './bootstrap/ModuleRegistry';
@@ -337,30 +337,30 @@ export { DemoProvisioner, DemoScopeResolver } from './control-plane/templates/De
 export * from './modules/iam';
 
 // Multi-Application Architecture
-export { AppManager, DatabaseDriverFactory } from './apps/AppManager';
-export { AppRegistry } from './apps/AppRegistry';
-export { AppScope, TenantRuntime, AppScopeRuntimeOptions } from './apps/AppScope';
-export * from './apps/models/App';
+export { AppManager, DatabaseDriverFactory } from './control-plane/tenants/AppManager';
+export { AppRegistry } from './control-plane/tenants/AppRegistry';
+export { AppScope, TenantRuntime, AppScopeRuntimeOptions } from './control-plane/tenants/AppScope';
+export * from './control-plane/tenants/models/App';
 
 // Generic Queue Processor ("NodeStack Queues")
-export { QueueService, QueueServiceOptions } from './queue/QueueService';
-export { IQueueDriver } from './queue/drivers/IQueueDriver';
-export { SqliteQueueDriver } from './queue/drivers/SqliteQueueDriver';
-export { QueueController } from './http/controllers/QueueController';
-export * from './queue/types';
+export { QueueService, QueueServiceOptions } from './modules/messaging/queue/QueueService';
+export { IQueueDriver } from './modules/messaging/queue/drivers/IQueueDriver';
+export { SqliteQueueDriver } from './modules/messaging/queue/drivers/SqliteQueueDriver';
+export { QueueController } from './gateway/http/controllers/QueueController';
+export * from './modules/messaging/queue/types';
 
 // Functions Flow ("Functions Flow Manager & Engine")
-export { FlowService, FlowServiceOptions } from './flows/FlowService';
-export { FlowEngine } from './flows/FlowEngine';
-export { FlowController } from './http/controllers/FlowController';
-export { FlowPathMapper } from './flows/utils/FlowPathMapper';
-export { ConcurrencyPool } from './flows/utils/ConcurrencyPool';
-export * from './flows/types';
-export * from './flows/runtime/IStateHandler';
+export { FlowService, FlowServiceOptions } from './modules/workflows/flows/FlowService';
+export { FlowEngine } from './modules/workflows/flows/FlowEngine';
+export { FlowController } from './gateway/http/controllers/FlowController';
+export { FlowPathMapper } from './modules/workflows/flows/utils/FlowPathMapper';
+export { ConcurrencyPool } from './modules/workflows/flows/utils/ConcurrencyPool';
+export * from './modules/workflows/flows/types';
+export * from './modules/workflows/flows/runtime/IStateHandler';
 
 // Decentralized Migrations & OpenAPI Aggregation
-export { MigrationRunner, MigrationRunnerOptions } from './database/migrations/MigrationRunner';
-export { createBuiltInMigrationContributors } from './database/migrations/contributors';
+export { MigrationRunner, MigrationRunnerOptions } from './modules/datastore/database/migrations/MigrationRunner';
+export { createBuiltInMigrationContributors } from './modules/datastore/database/migrations/contributors';
 export { OpenApiAggregator, OpenApiBuildContext } from './gateway/openapi/OpenApiAggregator';
 export { createBuiltInOpenApiContributors } from './gateway/openapi/contributors';
 

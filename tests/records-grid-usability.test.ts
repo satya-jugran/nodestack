@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { FilterCodec } from '../src/records/FilterCodec';
-import { QueryFilterParser } from '../src/records/QueryFilterParser';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { FilterCodec } from '../src/modules/datastore/records/FilterCodec';
+import { QueryFilterParser } from '../src/modules/datastore/records/QueryFilterParser';
 
 describe('Records Data Grid Usability (Backend & Service Integration)', () => {
   const testDir = path.resolve(__dirname, '../.test_records_grid_data');

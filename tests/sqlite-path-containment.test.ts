@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { DatabaseConfigService } from '../src/database/config/DatabaseConfigService';
-import { DriverRegistry, DatabaseConfig } from '../src/database/drivers/DriverRegistry';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { NodeStack } from '../src/NodeStack';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { DatabaseConfigService } from '../src/modules/datastore/database/config/DatabaseConfigService';
+import { DriverRegistry, DatabaseConfig } from '../src/modules/datastore/database/drivers/DriverRegistry';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 
 describe('SQLite Database Path Containment & Arbitrary File Creation Prevention', () => {
   const testDir = path.resolve(__dirname, '../.test_sqlite_containment_data');

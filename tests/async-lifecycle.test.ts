@@ -2,10 +2,10 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { NodeStack } from '../src/NodeStack';
-import { INodeStackPlugin } from '../src/core/plugins/types';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { INodeStackPlugin } from '../src/control-plane/plugins/types';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { SystemMigrations } from '../src/modules/datastore/database/migrations/SystemMigrations';
 
 describe('Phase 2: Pure Async Persistence & Explicit Lifecycle', () => {
   const tempDirs: string[] = [];
@@ -310,7 +310,7 @@ describe('Phase 2: Pure Async Persistence & Explicit Lifecycle', () => {
     // Construct a fresh non-default scope in memory before appPre2.init()
     await appPre2.registry.init();
     const tenantModel = await appPre2.registry.getAppOrThrow('tenant-hook');
-    const { AppScope } = await import('../src/apps/AppScope');
+    const { AppScope } = await import('../src/control-plane/tenants/AppScope');
     const preScope = AppScope.create(tenantModel, appPre2.config, appPre2.registry);
 
     let scopedRegistered = false;

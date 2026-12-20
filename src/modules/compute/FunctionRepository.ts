@@ -1,10 +1,13 @@
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { FunctionConfig, CreateFunctionDto, UpdateFunctionDto } from '../../functions/types';
-import { AppError, ConflictError, ValidationError } from '../../core/errors/AppError';
-import { generateId } from '../../core/id';
-import { formatResourceId, validateResourceKey } from '../../core/resourceId';
-import { CronParser } from '../../cron/CronParser';
-import { FlowValidator } from '../../flows/FlowValidator';
+import type { DatabaseService } from '../datastore/database/DatabaseService';
+import type { FunctionConfig, CreateFunctionDto, UpdateFunctionDto } from './functions/types';
+import { AppError, ConflictError, ValidationError } from '../../kernel/errors/AppError';
+import { generateId } from '../../kernel/id';
+import { formatResourceId, validateResourceKey } from '../../kernel/resourceId';
+import { CronParser } from '../../kernel/time/CronParser';
+import {
+  extractReferencedFunctionsFromFlow,
+  renameReferencedFunctionInFlow,
+} from '../../contracts/workflows';
 
 const VALID_MISSED_POLICIES = new Set(['skip', 'catch_up_once', 'catch_up_all']);
 
@@ -214,7 +217,7 @@ export class FunctionRepository {
           500
         );
       }
-      const referenced = FlowValidator.extractReferencedFunctions(def);
+      const referenced = extractReferencedFunctionsFromFlow(def);
       if ((targetName && referenced.has(targetName)) || (targetId && referenced.has(targetId))) {
         dependent.push({ id: row.id, name: row.name });
       }
@@ -251,7 +254,7 @@ export class FunctionRepository {
       for (const row of rows || []) {
         try {
           const def = JSON.parse(row.definition);
-          if (FlowValidator.renameReferencedFunction(def, currentName, newName)) {
+          if (renameReferencedFunctionInFlow(def, currentName, newName)) {
             await this.db.run(
               'UPDATE _flows SET definition = ?, updated = ? WHERE id = ?',
               JSON.stringify(def),

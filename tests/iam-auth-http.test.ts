@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 
 describe('Unified IAM — Canonical HTTP Auth, Admin Users, Expand Privacy & SQL View Guards', () => {
   let tempDir: string;

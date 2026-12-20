@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 
 describe('Registration Security: Rate Limiting, Email Verification & Atomic Concurrency', () => {
   const testDir = path.resolve(__dirname, '../.test_reg_sec_data');

@@ -12,4 +12,4 @@ export {
   WebhookNotificationService,
   ChatNotificationResult,
   WebhookDispatchResult,
-} from '../../../../src/plugins/chat-notifications';
+} from '../../../../src/control-plane/plugins/official/chat-notifications';

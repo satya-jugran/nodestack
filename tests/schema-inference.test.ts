@@ -1,14 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 import {
   SchemaInferenceService,
   inferFieldType,
   isDateString,
   sanitizeFieldName,
   parsePayload,
-} from '../src/schema/SchemaInferenceService';
+} from '../src/modules/datastore/schema/SchemaInferenceService';
 import { NodeStackClient } from '../packages/client/src/index';
 
 describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {

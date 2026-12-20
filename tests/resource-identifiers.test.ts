@@ -2,10 +2,10 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
-import { generateId, generateUlid, isPrefixedUlid, ID_PREFIXES } from '../src/core/id';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { SystemMigrations } from '../src/modules/datastore/database/migrations/SystemMigrations';
+import { generateId, generateUlid, isPrefixedUlid, ID_PREFIXES } from '../src/kernel/id';
 import {
   slugifyResourceName,
   slugifyTenantName,
@@ -14,13 +14,13 @@ import {
   validateTenantSlug,
   formatResourceId,
   parseResourceId,
-} from '../src/core/resourceId';
+} from '../src/kernel/resourceId';
 import {
   getCanonicalScope,
   getCanonicalWildcardScope,
   isValidCanonicalScopeString,
   matchesCanonicalScope,
-} from '../src/authz/canonicalScopes';
+} from '../src/modules/iam/authz/canonicalScopes';
 
 describe('Core Prefixed ULID Generator & Generic Resource Identifiers', () => {
   it('generates 30-char strictly lowercase Crockford Base32 ULIDs with 3-char prefixes and monotonic ordering', () => {

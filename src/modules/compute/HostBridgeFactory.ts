@@ -1,11 +1,11 @@
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { SchemaService } from '../../schema/SchemaService';
-import type { RecordService } from '../../records/RecordService';
+import type { DatabaseService } from '../datastore/database/DatabaseService';
+import type { SchemaService } from '../datastore/schema/SchemaService';
+import type { RecordService } from '../datastore/records/RecordService';
 import type { IQueueClient } from '../../contracts/messaging';
 import type { IPolicyEvaluator } from '../../contracts/iam';
-import type { AuthService } from '../../auth/AuthService';
-import type { ApiKeyService } from '../../auth/ApiKeyService';
-import type { LogService } from '../../logger/LogService';
+import type { AuthService } from '../iam/auth/AuthService';
+import type { ApiKeyService } from '../iam/auth/ApiKeyService';
+import type { LogService } from '../observability/logger/LogService';
 import type {
   FunctionConfig,
   FunctionCronContext,
@@ -13,10 +13,10 @@ import type {
   FunctionHostServices,
   FunctionRecordQueryOptions,
   FunctionRequestContext,
-} from '../../functions/types';
-import { SsrfGuard } from '../../functions/security/SsrfGuard';
-import { ForbiddenError } from '../../core/errors/AppError';
-import { getLogContext } from '../../logger/LogContext';
+} from './functions/types';
+import { SsrfGuard } from '../../kernel/security/SsrfGuard';
+import { ForbiddenError } from '../../kernel/errors/AppError';
+import { getLogContext } from '../observability/logger/LogContext';
 
 export interface HostBridgeDependencies {
   readonly db: DatabaseService;

@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { UnauthorizedError } from '../src/core/errors/AppError';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { UnauthorizedError } from '../src/kernel/errors/AppError';
 
 describe('Auth Token Revocation & Password Reset Session Invalidation', () => {
   const testDir = path.resolve(__dirname, '../.test_auth_revocation_data');

@@ -1,4 +1,4 @@
-import { AppError } from '../../core/errors/AppError';
+import { AppError } from '../../kernel/errors/AppError';
 
 /**
  * Validates and normalizes an object storage key into clean POSIX segments.

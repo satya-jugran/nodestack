@@ -3,10 +3,10 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ExternalOidcVerifier, loadJose } from '../src/auth/ExternalOidcVerifier';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { AppModel } from '../src/apps/models/App';
-import { SsrfGuard } from '../src/functions/security/SsrfGuard';
+import { ExternalOidcVerifier, loadJose } from '../src/modules/iam/auth/ExternalOidcVerifier';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { AppModel } from '../src/control-plane/tenants/models/App';
+import { SsrfGuard } from '../src/kernel/security/SsrfGuard';
 
 const tempCfgDir = path.join(os.tmpdir(), `nodestack-test-oidc-verifier-cfg-${process.pid}`);
 

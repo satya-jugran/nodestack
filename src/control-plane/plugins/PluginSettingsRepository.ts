@@ -1,12 +1,12 @@
-import { AppError } from '../../core/errors/AppError';
+import { AppError } from '../../kernel/errors/AppError';
 import type {
   INodeStackPlugin,
   PluginConfigField,
   PluginConfigResult,
   PluginConfigSource,
   ResolvedPluginConfigField,
-} from '../../core/plugins/types';
-import type { DatabaseService } from '../../database/DatabaseService';
+} from './types';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
 import { getPluginAlias } from './PluginRegistry';
 
 /**

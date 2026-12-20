@@ -1,4 +1,4 @@
-import type { SchemaField, FieldType } from '../../schema/models/Field';
+import type { SchemaField, FieldType } from './schema/models/Field';
 
 export interface GeneratedFilePayload {
   filename: string;

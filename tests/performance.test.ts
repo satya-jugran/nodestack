@@ -1,15 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { DatabaseService } from '../src/database/DatabaseService';
-import { SchemaService } from '../src/schema/SchemaService';
-import { AuthService } from '../src/auth/AuthService';
-import { UserService } from '../src/auth/UserService';
-import { IdentityService } from '../src/auth/IdentityService';
-import { AuthorizationService } from '../src/authz/AuthorizationService';
-import { RecordService } from '../src/records/RecordService';
-import { EventBus } from '../src/core/events/EventBus';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { DatabaseService } from '../src/modules/datastore/database/DatabaseService';
+import { SchemaService } from '../src/modules/datastore/schema/SchemaService';
+import { AuthService } from '../src/modules/iam/auth/AuthService';
+import { UserService } from '../src/modules/iam/auth/UserService';
+import { IdentityService } from '../src/modules/iam/auth/IdentityService';
+import { AuthorizationService } from '../src/modules/iam/authz/AuthorizationService';
+import { RecordService } from '../src/modules/datastore/records/RecordService';
+import { EventBus } from '../src/kernel/events/EventBus';
 
 describe('Sprint 3 Performance & Architecture Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_performance_data');

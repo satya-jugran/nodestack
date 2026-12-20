@@ -1,8 +1,8 @@
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { CollectionModel, CollectionOptions } from '../../schema/models/Collection';
-import type { SchemaField } from '../../schema/models/Field';
-import { NotFoundError } from '../../core/errors/AppError';
-import { formatResourceId } from '../../core/resourceId';
+import type { DatabaseService } from './database/DatabaseService';
+import type { CollectionModel, CollectionOptions } from './schema/models/Collection';
+import type { SchemaField } from './schema/models/Field';
+import { NotFoundError } from '../../kernel/errors/AppError';
+import { formatResourceId } from '../../kernel/resourceId';
 
 export class CollectionRepository {
   constructor(

@@ -3,16 +3,16 @@ import type { Container } from '../../kernel/di/Container';
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
-import { ObservabilityMigrationContributor } from '../../database/migrations/contributors/ObservabilityMigrationContributor';
+import { ObservabilityMigrationContributor } from '../../modules/datastore/database/migrations/contributors/ObservabilityMigrationContributor';
 import { ObservabilityOpenApiContributor } from '../../gateway/openapi/contributors/ObservabilityOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
-import type { ConfigService } from '../../core/config/ConfigService';
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { SchemaService } from '../../schema/SchemaService';
-import type { RealtimeService } from '../../realtime/RealtimeService';
-import { LogService } from '../../logger/LogService';
-import { AuditLogService } from '../../audit/AuditLogService';
-import { AnalyticsService } from '../../analytics/AnalyticsService';
+import type { ConfigService } from '../../kernel/config/ConfigService';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
+import type { SchemaService } from '../../modules/datastore/schema/SchemaService';
+import type { RealtimeService } from '../../modules/messaging/realtime/RealtimeService';
+import { LogService } from '../../modules/observability/logger/LogService';
+import { AuditLogService } from '../../modules/observability/audit/AuditLogService';
+import { AnalyticsService } from '../../modules/observability/analytics/AnalyticsService';
 
 const OBSERVABILITY_PERMISSIONS: IPermissionContributor = {
   service: 'observability',

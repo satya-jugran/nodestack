@@ -1,8 +1,8 @@
 import * as crypto from 'crypto';
-import type { DatabaseService } from '../../database/DatabaseService';
+import type { DatabaseService } from '../datastore/database/DatabaseService';
 import type { ICacheStore, IPubSubBus } from '../../contracts/distributed';
-import type { LocalRoleModel } from '../../authz/types';
-import { generateId } from '../../core/id';
+import type { LocalRoleModel } from './authz/types';
+import { generateId } from '../../kernel/id';
 
 export interface RoleRepositoryOptions {
   readonly appName?: string;

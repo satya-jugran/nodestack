@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as path from 'path';
 import * as fs from 'fs';
-import { NodeStack } from '../src/NodeStack';
-import { INodeStackPlugin } from '../src/core/plugins/types';
-import { loadEnvFile } from '../src/core/config/EnvLoader';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { INodeStackPlugin } from '../src/control-plane/plugins/types';
+import { loadEnvFile } from '../src/kernel/config/EnvLoader';
 
 describe('Plugin Configuration & Option B Strict DevOps Precedence', () => {
   const testDataDir = path.resolve(__dirname, '../.test_plugin_config_data');

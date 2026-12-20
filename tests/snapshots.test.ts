@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 import { NodeStackClient } from '../packages/client/src/Client';
 
 describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () => {

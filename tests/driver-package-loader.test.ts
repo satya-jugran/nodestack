@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { loadDriverPackage } from '../src/database/drivers/DriverPackageLoader';
-import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
-import { MssqlDriver } from '../src/database/drivers/MssqlDriver';
+import { loadDriverPackage } from '../src/modules/datastore/database/drivers/DriverPackageLoader';
+import { PostgresDriver } from '../src/modules/datastore/database/drivers/PostgresDriver';
+import { MssqlDriver } from '../src/modules/datastore/database/drivers/MssqlDriver';
 
 describe('DriverPackageLoader & Dynamic Driver Resolution', () => {
   it('should successfully resolve an installed package like pg', () => {

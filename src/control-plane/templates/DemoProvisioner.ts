@@ -1,5 +1,5 @@
-import type { AppRegistry } from '../../apps/AppRegistry';
-import type { AppScope } from '../../apps/AppScope';
+import type { AppRegistry } from '../tenants/AppRegistry';
+import type { AppScope } from '../tenants/AppScope';
 import {
   ecommerceTemplate,
   ECOMMERCE_ROLES,
@@ -7,7 +7,7 @@ import {
   STORE_MANAGER_ROLE_NAME,
   getStoreManagerEmail,
   SEEDED_PRODUCT_VARIANTS,
-} from '../../templates/definitions';
+} from './definitions';
 
 export interface DemoScopeResolver {
   get(nameOrId?: string): Promise<AppScope>;

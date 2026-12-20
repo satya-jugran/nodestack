@@ -45,9 +45,9 @@ async function main() {
   console.log(`   Target:   ${path.relative(rootDir, targetBinaryPath)}`);
   console.log('='.repeat(60));
 
-  // 1. Ensure @nodestackapp/contracts and dist/admin/ui/index.html are prepared
+  // 1. Ensure @nodestackapp/contracts and dist/gateway/admin/ui/index.html are prepared
   const contractsDistPath = path.join(rootDir, 'packages', 'contracts', 'dist', 'index.js');
-  const adminHtmlPath = path.join(distDir, 'admin', 'ui', 'index.html');
+  const adminHtmlPath = path.join(distDir, 'gateway', 'admin', 'ui', 'index.html');
   if (!fs.existsSync(contractsDistPath) || !fs.existsSync(adminHtmlPath)) {
     console.log('\n📦 [1/6] Building contracts, server, and admin assets...');
     execSync('npm run build:server', { cwd: rootDir, stdio: 'inherit' });
@@ -95,7 +95,7 @@ async function main() {
   // 5. Windows: Embed official icon and PE version info
   if (isWindows) {
     console.log('\n🎨 [5/6] Embedding official application icon & PE resources...');
-    const icoPath = path.join(rootDir, 'src', 'admin', 'ui', 'icon.ico');
+    const icoPath = path.join(rootDir, 'src', 'gateway', 'admin', 'ui', 'icon.ico');
     if (fs.existsSync(icoPath)) {
       try {
         const { rcedit } = require('rcedit');

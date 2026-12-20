@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify';
 import type { Container } from '../kernel/di/Container';
 import type { ServiceIdentifier } from '../kernel/di/Token';
-import type { AppScope } from '../apps/AppScope';
+import type { AppScope } from '../control-plane/tenants/AppScope';
 import { ExecutionContext, type ExecutionContextData } from '../kernel/context/ExecutionContext';
 import { AppError } from '../kernel/errors/AppError';
 import { ErrorCode } from '@nodestackapp/contracts';

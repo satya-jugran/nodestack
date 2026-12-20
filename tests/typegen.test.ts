@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { TypeGenerator } from '../src/schema/TypeGenerator';
-import { CollectionModel } from '../src/schema/models/Collection';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { TypeGenerator } from '../src/modules/datastore/schema/TypeGenerator';
+import { CollectionModel } from '../src/modules/datastore/schema/models/Collection';
 
 describe('TypeScript Definitions Generator (nodestack typegen)', () => {
   const testDir = path.join(__dirname, `../tmp_typegen_test_${Date.now()}`);

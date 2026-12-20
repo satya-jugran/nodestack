@@ -1,8 +1,8 @@
 import type { CronTargetContext, CronTargetExecutionResult, ICronTargetExecutor } from '../../../contracts/scheduler';
-import type { DatabaseService } from '../../../database/DatabaseService';
-import type { FunctionCronContext } from '../../../functions/types';
-import { SsrfGuard } from '../../../functions/security/SsrfGuard';
-import { AppError } from '../../../core/errors/AppError';
+import type { DatabaseService } from '../../datastore/database/DatabaseService';
+import type { FunctionCronContext } from '../../compute/functions/types';
+import { SsrfGuard } from '../../../kernel/security/SsrfGuard';
+import { AppError } from '../../../kernel/errors/AppError';
 
 export interface BuiltInCronExecutorDeps {
   readonly getDb: () => DatabaseService;

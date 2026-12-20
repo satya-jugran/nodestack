@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 
 describe('Unified IAM — IdentityService (Federation, Auto-Link, Deduplication & Lockout Guard)', () => {
   let tempDir: string;

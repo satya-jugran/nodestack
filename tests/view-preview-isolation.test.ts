@@ -1,19 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { DatabaseService } from '../src/database/DatabaseService';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
-import { MssqlDriver } from '../src/database/drivers/MssqlDriver';
-import { SchemaService } from '../src/schema/SchemaService';
-import { ViewSchemaInferrer } from '../src/schema/ViewSchemaInferrer';
-import { CollectionController } from '../src/http/controllers/CollectionController';
-import { FtsService } from '../src/records/FtsService';
-import { RecordService } from '../src/records/RecordService';
-import { RuleEngine } from '../src/rules/RuleEngine';
-import { EventBus } from '../src/core/events/EventBus';
-import { RealtimeService } from '../src/realtime/RealtimeService';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { DatabaseService } from '../src/modules/datastore/database/DatabaseService';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { PostgresDriver } from '../src/modules/datastore/database/drivers/PostgresDriver';
+import { MssqlDriver } from '../src/modules/datastore/database/drivers/MssqlDriver';
+import { SchemaService } from '../src/modules/datastore/schema/SchemaService';
+import { ViewSchemaInferrer } from '../src/modules/datastore/schema/ViewSchemaInferrer';
+import { CollectionController } from '../src/gateway/http/controllers/CollectionController';
+import { FtsService } from '../src/modules/datastore/records/FtsService';
+import { RecordService } from '../src/modules/datastore/records/RecordService';
+import { RuleEngine } from '../src/modules/datastore/rules/RuleEngine';
+import { EventBus } from '../src/kernel/events/EventBus';
+import { RealtimeService } from '../src/modules/messaging/realtime/RealtimeService';
 
 describe('previewViewQuery Serialization, Rollback & Read-Replica Isolation', () => {
   const testDir = path.resolve(__dirname, `../.test_view_preview_iso_${Date.now()}`);

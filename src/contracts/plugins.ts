@@ -1,6 +1,6 @@
-import type { DatabaseService } from '../database/DatabaseService';
-import type { ConfigService } from '../core/config/ConfigService';
-import type { EventBus } from '../core/events/EventBus';
+import type { DatabaseService } from '../modules/datastore/database/DatabaseService';
+import type { ConfigService } from '../kernel/config/ConfigService';
+import type { EventBus } from '../kernel/events/EventBus';
 
 /**
  * Narrow host facade consumed by PluginManager to eliminate the NodeStack <-> PluginManager cycle.

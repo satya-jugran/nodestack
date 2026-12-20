@@ -1,8 +1,8 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ErrorCode } from '@nodestackapp/contracts';
-import type { AppManager } from '../../apps/AppManager';
-import type { AppResolutionMiddleware } from '../../http/middleware/AppResolutionMiddleware';
-import { NotFoundError } from '../../core/errors/AppError';
+import type { AppManager } from '../../control-plane/tenants/AppManager';
+import type { AppResolutionMiddleware } from '../http/middleware/AppResolutionMiddleware';
+import { NotFoundError } from '../../kernel/errors/AppError';
 import { ExecutionContext } from '../../kernel/context/ExecutionContext';
 import { CloudErrorSerializer } from '../CloudErrorSerializer';
 

@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { ConfigService } from '../../core/config/ConfigService';
-import type { LogService } from '../../logger/LogService';
+import type { ConfigService } from '../../kernel/config/ConfigService';
+import type { LogService } from '../../modules/observability/logger/LogService';
 import type { MaintenanceMiddleware } from './MaintenanceMiddleware';
 
 export function getPrincipalCollectionTag(auth?: any): string | undefined {

@@ -24,8 +24,8 @@ import {
   type CronTargetExecutionResult,
   type IDatabaseDriver,
 } from '../src/index';
-import { AppError } from '../src/core/errors/AppError';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
+import { AppError } from '../src/kernel/errors/AppError';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
 
 const tmpDirs: string[] = [];
 

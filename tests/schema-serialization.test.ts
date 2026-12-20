@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { ConfigService } from '../src/core/config/ConfigService';
-import { DatabaseService } from '../src/database/DatabaseService';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
-import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
-import { SchemaService } from '../src/schema/SchemaService';
-import { FtsService } from '../src/records/FtsService';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { ConfigService } from '../src/kernel/config/ConfigService';
+import { DatabaseService } from '../src/modules/datastore/database/DatabaseService';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
+import { PostgresDriver } from '../src/modules/datastore/database/drivers/PostgresDriver';
+import { SchemaService } from '../src/modules/datastore/schema/SchemaService';
+import { FtsService } from '../src/modules/datastore/records/FtsService';
 
 describe('Schema Mutation Serialization (runSerialized Coverage)', () => {
   const testDir = path.resolve(__dirname, `../.test_schema_serialization_${Date.now()}`);

@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { AuthMiddleware } from '../src/http/middleware/AuthMiddleware';
-import { RecordSanitizer } from '../src/records/RecordSanitizer';
-import { UserService } from '../src/auth/UserService';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { AuthMiddleware } from '../src/gateway/http/middleware/AuthMiddleware';
+import { RecordSanitizer } from '../src/modules/datastore/records/RecordSanitizer';
+import { UserService } from '../src/modules/iam/auth/UserService';
 
 describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
   const testDir = path.resolve(__dirname, '../.test_auth_middleware_data');

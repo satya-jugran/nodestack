@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 import { NodeStackClient, MemoryAuthStore } from '../packages/client/src';
 
 describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {

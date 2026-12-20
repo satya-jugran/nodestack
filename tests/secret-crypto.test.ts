@@ -3,8 +3,8 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { hashSecret, hmacSecret, timingSafeEqualStrings, verifySecret, loadOrCreateSecret } from '../src/core/crypto/secret';
-import { ConfigService } from '../src/core/config/ConfigService';
+import { hashSecret, hmacSecret, timingSafeEqualStrings, verifySecret, loadOrCreateSecret } from '../src/kernel/crypto/secret';
+import { ConfigService } from '../src/kernel/config/ConfigService';
 
 describe('core/crypto/secret', () => {
   describe('hashSecret', () => {

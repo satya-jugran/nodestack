@@ -4,21 +4,21 @@ import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { MULTI_TOKENS, TOKENS } from '../../kernel/di/Tokens';
 import type { IPermissionContributor } from '../../contracts/iam';
 import type { IQuotaEnforcer } from '../../contracts/quotas';
-import { ComputeMigrationContributor } from '../../database/migrations/contributors/ComputeMigrationContributor';
+import { ComputeMigrationContributor } from '../../modules/datastore/database/migrations/contributors/ComputeMigrationContributor';
 import { ComputeOpenApiContributor } from '../../gateway/openapi/contributors/ComputeOpenApiContributor';
 import type { IQueueClient } from '../../contracts/messaging';
 import type { IWorkflowLauncher } from '../../contracts/workflows';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { SchemaService } from '../../schema/SchemaService';
-import type { RecordService } from '../../records/RecordService';
-import type { RuleEngine } from '../../rules/RuleEngine';
-import type { EventBus } from '../../core/events/EventBus';
-import type { AuthService } from '../../auth/AuthService';
-import type { ApiKeyService } from '../../auth/ApiKeyService';
-import type { AuthorizationService } from '../../authz/AuthorizationService';
-import type { LogService } from '../../logger/LogService';
-import { FunctionService } from '../../functions/FunctionService';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
+import type { SchemaService } from '../../modules/datastore/schema/SchemaService';
+import type { RecordService } from '../../modules/datastore/records/RecordService';
+import type { RuleEngine } from '../../modules/datastore/rules/RuleEngine';
+import type { EventBus } from '../../kernel/events/EventBus';
+import type { AuthService } from '../../modules/iam/auth/AuthService';
+import type { ApiKeyService } from '../../modules/iam/auth/ApiKeyService';
+import type { AuthorizationService } from '../../modules/iam/authz/AuthorizationService';
+import type { LogService } from '../../modules/observability/logger/LogService';
+import { FunctionService } from '../../modules/compute/functions/FunctionService';
 
 const COMPUTE_PERMISSIONS: IPermissionContributor = {
   service: 'compute',

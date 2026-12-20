@@ -1,15 +1,15 @@
-import { FailStateHandler } from '../src/flows/runtime/StateHandlers';
+import { FailStateHandler } from '../src/modules/workflows/flows/runtime/StateHandlers';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { JSDOM } from 'jsdom';
-import { NodeStack } from '../src/NodeStack';
-import { FlowPathMapper } from '../src/flows/utils/FlowPathMapper';
-import { ConcurrencyPool } from '../src/flows/utils/ConcurrencyPool';
-import { ChoiceEvaluator } from '../src/flows/runtime/ChoiceEvaluator';
-import { FlowEngine } from '../src/flows/FlowEngine';
-import { FlowDefinition } from '../src/flows/types';
-import { FlowValidator } from '../src/flows/FlowValidator';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { FlowPathMapper } from '../src/modules/workflows/flows/utils/FlowPathMapper';
+import { ConcurrencyPool } from '../src/modules/workflows/flows/utils/ConcurrencyPool';
+import { ChoiceEvaluator } from '../src/modules/workflows/flows/runtime/ChoiceEvaluator';
+import { FlowEngine } from '../src/modules/workflows/flows/FlowEngine';
+import { FlowDefinition } from '../src/modules/workflows/flows/types';
+import { FlowValidator } from '../src/modules/workflows/flows/FlowValidator';
 
 describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
   const testDir = path.resolve(__dirname, '../.test_flows_nodestack_data');
@@ -1603,7 +1603,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     let win: any;
 
     beforeAll(async () => {
-      const htmlPath = path.resolve(__dirname, '../dist/admin/ui/index.html');
+      const htmlPath = path.resolve(__dirname, '../dist/gateway/admin/ui/index.html');
       const htmlContent = fs.readFileSync(htmlPath, 'utf8');
 
       dom = new JSDOM(htmlContent, {
@@ -2775,7 +2775,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     });
 
     it('should render HTML dialog modal for function deletion and transition to force delete on 409 Conflict', async () => {
-      const htmlPath = path.resolve(__dirname, '../dist/admin/ui/index.html');
+      const htmlPath = path.resolve(__dirname, '../dist/gateway/admin/ui/index.html');
       const htmlContent = fs.readFileSync(htmlPath, 'utf8');
 
       const dom = new JSDOM(htmlContent, {
@@ -2841,7 +2841,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     });
 
     it('should safely handle function deletion with quotes and tricky names without inline JS syntax breakout or XSS', async () => {
-      const htmlPath = path.resolve(__dirname, '../dist/admin/ui/index.html');
+      const htmlPath = path.resolve(__dirname, '../dist/gateway/admin/ui/index.html');
       const htmlContent = fs.readFileSync(htmlPath, 'utf8');
 
       const dom = new JSDOM(htmlContent, {
@@ -2897,7 +2897,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     });
 
     it('should render HTML dialog modal for flow deletion and close on cancellation or completion', async () => {
-      const htmlPath = path.resolve(__dirname, '../dist/admin/ui/index.html');
+      const htmlPath = path.resolve(__dirname, '../dist/gateway/admin/ui/index.html');
       const htmlContent = fs.readFileSync(htmlPath, 'utf8');
 
       const dom = new JSDOM(htmlContent, {
@@ -2941,7 +2941,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     });
 
     it('should safely handle flow names with apostrophes, quotes and special characters without inline JS syntax breakout or XSS', async () => {
-      const htmlPath = path.resolve(__dirname, '../dist/admin/ui/index.html');
+      const htmlPath = path.resolve(__dirname, '../dist/gateway/admin/ui/index.html');
       const htmlContent = fs.readFileSync(htmlPath, 'utf8');
 
       const dom = new JSDOM(htmlContent, {
@@ -4957,7 +4957,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
     });
 
     it('should render maxConcurrentExecutions controls in Admin UI (Create Flow modal, Flow cards, Designer toolbar, and Execution status filter)', async () => {
-      const htmlPath = path.resolve(__dirname, '../dist/admin/ui/index.html');
+      const htmlPath = path.resolve(__dirname, '../dist/gateway/admin/ui/index.html');
       const htmlContent = fs.readFileSync(htmlPath, 'utf8');
 
       const dom = new JSDOM(htmlContent, {

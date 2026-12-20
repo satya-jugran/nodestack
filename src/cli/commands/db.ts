@@ -1,8 +1,8 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
-import { NodeStack } from '../../NodeStack';
-import { DriverRegistry, DatabaseConfig } from '../../database/drivers/DriverRegistry';
-import { DatabaseMigrationService } from '../../database/migration/DatabaseMigrationService';
+import { NodeStack } from '../../bootstrap/NodeStack';
+import { DriverRegistry, DatabaseConfig } from '../../modules/datastore/database/drivers/DriverRegistry';
+import { DatabaseMigrationService } from '../../modules/datastore/database/migration/DatabaseMigrationService';
 import { promptLine, resolveCliContext } from '../context';
 
 async function buildTargetDbConfig(

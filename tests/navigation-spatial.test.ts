@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as path from 'path';
 import { JSDOM } from 'jsdom';
-import { AdminUIBundler } from '../src/admin/AdminUIBundler';
+import { AdminUIBundler } from '../src/gateway/admin/AdminUIBundler';
 
 describe('Navigation, Spatial Awareness & Wayfinding', () => {
-  const uiDir = path.resolve(__dirname, '../src/admin/ui');
+  const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
 
   function createTestDOM(options: {
     collections?: any[];

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { RuleBuilder, ParsedRule } from '../src/rules/RuleBuilder';
-import { RuleEngine } from '../src/rules/RuleEngine';
+import { RuleBuilder, ParsedRule } from '../src/modules/datastore/rules/RuleBuilder';
+import { RuleEngine } from '../src/modules/datastore/rules/RuleEngine';
 
 describe('RuleBuilder', () => {
   const engine = new RuleEngine();
@@ -217,7 +217,7 @@ describe('RuleBuilder', () => {
 
   describe('NodeStack Collection & Rule Enforcement', () => {
     it('should configure and enforce rules built with RuleBuilder in NodeStack', async () => {
-      const { NodeStack } = await import('../src/NodeStack');
+      const { NodeStack } = await import('../src/bootstrap/NodeStack');
       const testDir = `tmp_test_rules_${Date.now()}`;
       const app = await NodeStack.create({
         dataDir: testDir,
@@ -323,7 +323,7 @@ describe('RuleBuilder', () => {
     });
 
     it('should expose canonical Unified IAM fields in COMMON_AUTH_FIELDS without legacy auth collection fields', async () => {
-      const { COMMON_AUTH_FIELDS } = await import('../src/rules/RuleBuilder');
+      const { COMMON_AUTH_FIELDS } = await import('../src/modules/datastore/rules/RuleBuilder');
       const values = COMMON_AUTH_FIELDS.map((f) => f.value);
       expect(values).toEqual(
         expect.arrayContaining([

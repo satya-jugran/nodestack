@@ -1,7 +1,7 @@
 import type { RouteHandlerMethod } from 'fastify';
-import type { Container } from '../../core/container/Container';
-import { TOKENS, MULTI_TOKENS, ServiceIdentifier } from '../../core/container/Tokens';
-import { describeIdentifier, normalizeIdentifierKey } from '../../kernel/di/Token';
+import type { Container } from '../../kernel/di/Container';
+import { TOKENS, MULTI_TOKENS } from '../../kernel/di/Tokens';
+import { describeIdentifier, normalizeIdentifierKey, type ServiceIdentifier } from '../../kernel/di/Token';
 import type { IPluginHost } from '../../contracts/plugins';
 import type {
   HttpMethod,
@@ -10,9 +10,9 @@ import type {
   PluginEventBus,
   PluginManagerFacade,
   PluginRouteOptions,
-} from '../../core/plugins/types';
-import type { DatabaseService } from '../../database/DatabaseService';
-import type { AppScope } from '../../apps/AppScope';
+} from './types';
+import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
+import type { AppScope } from '../tenants/AppScope';
 import type { DynamicRouteTable } from './DynamicRouteTable';
 import { getPluginAlias } from './PluginRegistry';
 

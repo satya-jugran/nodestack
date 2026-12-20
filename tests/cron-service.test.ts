@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { CronService } from '../src/cron/CronService';
-import { DatabaseService } from '../src/database/DatabaseService';
-import { NodeSqliteDriver } from '../src/database/drivers/NodeSqliteDriver';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { CronService } from '../src/modules/scheduler/cron/CronService';
+import { DatabaseService } from '../src/modules/datastore/database/DatabaseService';
+import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
 
 describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', () => {
   const testDir = path.resolve(__dirname, '../.test_cron_nodestack_data');

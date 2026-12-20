@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { SandboxedRunner } from '../src/functions/runtime/SandboxedRunner';
-import { QuickJsWasmRuntime } from '../src/functions/runtime/QuickJsWasmRuntime';
-import { IFunctionRuntime, RuntimeExecutionOptions } from '../src/functions/runtime/IFunctionRuntime';
-import { FunctionHostServices, FunctionExecutionResult } from '../src/functions/types';
+import { SandboxedRunner } from '../src/modules/compute/functions/runtime/SandboxedRunner';
+import { QuickJsWasmRuntime } from '../src/modules/compute/functions/runtime/QuickJsWasmRuntime';
+import { IFunctionRuntime, RuntimeExecutionOptions } from '../src/modules/compute/functions/runtime/IFunctionRuntime';
+import { FunctionHostServices, FunctionExecutionResult } from '../src/modules/compute/functions/types';
 
 describe('SandboxedRunner — Timeout and CPU Exhaustion Mitigation', () => {
   const dummyServices: FunctionHostServices = {

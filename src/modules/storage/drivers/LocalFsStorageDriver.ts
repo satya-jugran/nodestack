@@ -6,7 +6,7 @@ import type {
   ObjectMetadata,
   ObjectPutOptions,
 } from '../../../contracts/storage';
-import { AppError } from '../../../core/errors/AppError';
+import { AppError } from '../../../kernel/errors/AppError';
 import { inferMimeTypeFromKey, normalizeStorageKey } from '../storageKey';
 
 /**

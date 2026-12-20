@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { sanitizeFtsQuery } from '../src/records/FtsService';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { sanitizeFtsQuery } from '../src/modules/datastore/records/FtsService';
 import { NodeStackClient } from '../packages/client/src';
 
 describe('Full-Text Search Engine with SQLite FTS5', () => {

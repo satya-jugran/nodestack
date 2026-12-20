@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { OpenApiGenerator } from '../src/schema/OpenApiGenerator';
-import { CollectionModel } from '../src/schema/models/Collection';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { OpenApiGenerator } from '../src/modules/datastore/schema/OpenApiGenerator';
+import { CollectionModel } from '../src/modules/datastore/schema/models/Collection';
 
 describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_openapi_data');

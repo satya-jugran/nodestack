@@ -64,8 +64,8 @@ vi.mock('pg-connection-string', () => {
   };
 });
 
-import { PostgresDriver } from '../src/database/drivers/PostgresDriver';
-import { DriverRegistry } from '../src/database/drivers/DriverRegistry';
+import { PostgresDriver } from '../src/modules/datastore/database/drivers/PostgresDriver';
+import { DriverRegistry } from '../src/modules/datastore/database/drivers/DriverRegistry';
 
 describe('PostgresDriver SSL & CA Certificate Hardening', () => {
   let tmpDir: string;

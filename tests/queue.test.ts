@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { JSDOM } from 'jsdom';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 
 describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & SqliteQueueDriver")', () => {
   const testDir = path.resolve(__dirname, '../.test_queue_nodestack_data');
@@ -1352,7 +1352,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
     });
 
     it('should render the Queues Manager in Admin UI (nav-queues, create/configure queue modal, send message modal, and job inspector)', async () => {
-      const htmlPath = path.resolve(__dirname, '../dist/admin/ui/index.html');
+      const htmlPath = path.resolve(__dirname, '../dist/gateway/admin/ui/index.html');
       const htmlContent = fs.readFileSync(htmlPath, 'utf8');
 
       const dom = new JSDOM(htmlContent, {
@@ -2018,7 +2018,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
       win.toast = vi.fn();
       win.escapeHtml = (s: any) => String(s ?? '');
 
-      const queuesJsCode = fs.readFileSync(path.resolve(__dirname, '../src/admin/ui/js/queues.js'), 'utf8');
+      const queuesJsCode = fs.readFileSync(path.resolve(__dirname, '../src/gateway/admin/ui/js/queues.js'), 'utf8');
       win.eval(queuesJsCode);
 
       // Render view and wait for data load
@@ -2064,7 +2064,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
       win.toast = vi.fn();
       win.escapeHtml = (s: any) => String(s ?? '');
 
-      const queuesJsCode = fs.readFileSync(path.resolve(__dirname, '../src/admin/ui/js/queues.js'), 'utf8');
+      const queuesJsCode = fs.readFileSync(path.resolve(__dirname, '../src/gateway/admin/ui/js/queues.js'), 'utf8');
       win.eval(queuesJsCode);
 
       // Open a create queue drawer
@@ -2120,7 +2120,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
       win.escapeHtml = (s: any) => String(s ?? '');
       win.showConfirmDialog = vi.fn().mockResolvedValue(true);
 
-      const queuesJsCode = fs.readFileSync(path.resolve(__dirname, '../src/admin/ui/js/queues.js'), 'utf8');
+      const queuesJsCode = fs.readFileSync(path.resolve(__dirname, '../src/gateway/admin/ui/js/queues.js'), 'utf8');
       win.eval(queuesJsCode);
 
       // Open job detail drawer
@@ -2179,7 +2179,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
       win.escapeHtml = (s: any) => String(s ?? '');
       win.showConfirmDialog = vi.fn().mockResolvedValue(true);
 
-      const queuesJsCode = fs.readFileSync(path.resolve(__dirname, '../src/admin/ui/js/queues.js'), 'utf8');
+      const queuesJsCode = fs.readFileSync(path.resolve(__dirname, '../src/gateway/admin/ui/js/queues.js'), 'utf8');
       win.eval(queuesJsCode);
 
       // Open detail drawer for the failed/dead_letter job
@@ -2599,7 +2599,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
 
   describe('8. Graceful Teardown, In-Flight Job Await & Sweeper Error Resilience', () => {
     it('should await in-flight asynchronous operations in SqliteQueueDriver.close()', async () => {
-      const { SqliteQueueDriver } = await import('../src/queue/drivers/SqliteQueueDriver');
+      const { SqliteQueueDriver } = await import('../src/modules/messaging/queue/drivers/SqliteQueueDriver');
       const driver = new SqliteQueueDriver(app.db);
       await driver.init();
 
@@ -2666,8 +2666,8 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
     });
 
     it('should handle background sweeper timer rejections gracefully inside try/catch without unhandled rejections', async () => {
-      const { QueueService } = await import('../src/queue/QueueService');
-      const { SqliteQueueDriver } = await import('../src/queue/drivers/SqliteQueueDriver');
+      const { QueueService } = await import('../src/modules/messaging/queue/QueueService');
+      const { SqliteQueueDriver } = await import('../src/modules/messaging/queue/drivers/SqliteQueueDriver');
 
       const mockDriver = new SqliteQueueDriver(app.db);
       await mockDriver.init();

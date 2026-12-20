@@ -1,5 +1,5 @@
-import type { CollectionModel } from '../schema/models/Collection';
-import type { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
+import type { CollectionModel } from '../modules/datastore/schema/models/Collection';
+import type { IDatabaseDriver } from '../modules/datastore/database/drivers/IDatabaseDriver';
 
 /**
  * Narrow schema catalog port used by IAM, Realtime, Compute, and Records

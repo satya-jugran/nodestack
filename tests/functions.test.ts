@@ -2,10 +2,10 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
-import { SsrfGuard, SsrfGuardError } from '../src/functions/security/SsrfGuard';
-import { IFunctionRuntime, RuntimeExecutionOptions } from '../src/functions/runtime/IFunctionRuntime';
-import { FunctionHostServices, FunctionExecutionResult } from '../src/functions/types';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { SsrfGuard, SsrfGuardError } from '../src/kernel/security/SsrfGuard';
+import { IFunctionRuntime, RuntimeExecutionOptions } from '../src/modules/compute/functions/runtime/IFunctionRuntime';
+import { FunctionHostServices, FunctionExecutionResult } from '../src/modules/compute/functions/types';
 
 describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
   const testDir = path.resolve(__dirname, '../.test_functions_nodestack_data');
@@ -1267,7 +1267,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       const path = await import('path');
       const { JSDOM } = await import('jsdom');
 
-      const bundledHtmlPath = path.resolve('dist/admin/ui/index.html');
+      const bundledHtmlPath = path.resolve('dist/gateway/admin/ui/index.html');
       const html = fs.readFileSync(bundledHtmlPath, 'utf8');
 
       expect(html).toContain('id="sidebar-functions-count"');
@@ -1327,7 +1327,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       const path = await import('path');
       const { JSDOM } = await import('jsdom');
 
-      const bundledHtmlPath = path.resolve('dist/admin/ui/index.html');
+      const bundledHtmlPath = path.resolve('dist/gateway/admin/ui/index.html');
       const html = fs.readFileSync(bundledHtmlPath, 'utf8');
 
       const dom = new JSDOM(html, {
@@ -1411,7 +1411,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       const path = await import('path');
       const { JSDOM } = await import('jsdom');
 
-      const bundledHtmlPath = path.resolve('dist/admin/ui/index.html');
+      const bundledHtmlPath = path.resolve('dist/gateway/admin/ui/index.html');
       const html = fs.readFileSync(bundledHtmlPath, 'utf8');
 
       const dom = new JSDOM(html, {

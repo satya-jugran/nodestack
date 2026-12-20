@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { QueryFilterParser } from '../src/records/QueryFilterParser';
-import { PostgresDialect } from '../src/database/dialects/PostgresDialect';
-import { MssqlDialect } from '../src/database/dialects/MssqlDialect';
-import { SqliteDialect } from '../src/database/dialects/SqliteDialect';
+import { QueryFilterParser } from '../src/modules/datastore/records/QueryFilterParser';
+import { PostgresDialect } from '../src/modules/datastore/database/dialects/PostgresDialect';
+import { MssqlDialect } from '../src/modules/datastore/database/dialects/MssqlDialect';
+import { SqliteDialect } from '../src/modules/datastore/database/dialects/SqliteDialect';
 
 describe('QueryFilterParser', () => {
   const allowed = new Set(['title', 'status', 'views', 'created', 'author']);

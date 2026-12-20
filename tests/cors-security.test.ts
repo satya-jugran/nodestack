@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NodeStack } from '../src/NodeStack';
+import { NodeStack } from '../src/bootstrap/NodeStack';
 
 describe('CORS Security & Credentials Hardening', { timeout: 15000 }, () => {
   const testDataDir = path.resolve(__dirname, '../.test_cors_data');

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CronParser } from '../src/cron/CronParser';
+import { CronParser } from '../src/kernel/time/CronParser';
 
 describe('CronParser', () => {
   describe('Parsing and Validation', () => {

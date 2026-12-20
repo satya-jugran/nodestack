@@ -2,8 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { JSDOM } from 'jsdom';
-import { NodeStack } from '../src/NodeStack';
-import { AuditLogService } from '../src/audit/AuditLogService';
+import { NodeStack } from '../src/bootstrap/NodeStack';
+import { AuditLogService } from '../src/modules/observability/audit/AuditLogService';
 
 describe('Audit Log & Change History System', () => {
   const testDir = path.resolve(__dirname, '../.test_audit_nodestack_data');

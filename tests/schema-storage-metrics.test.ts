@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as path from 'path';
 import * as fs from 'fs';
-import { AnalyticsService } from '../src/analytics/AnalyticsService';
-import { PostgresDialect } from '../src/database/dialects/PostgresDialect';
-import { MssqlDialect } from '../src/database/dialects/MssqlDialect';
+import { AnalyticsService } from '../src/modules/observability/analytics/AnalyticsService';
+import { PostgresDialect } from '../src/modules/datastore/database/dialects/PostgresDialect';
+import { MssqlDialect } from '../src/modules/datastore/database/dialects/MssqlDialect';
 
 describe('Per-App Schema Storage Metrics', () => {
   const testDir = path.join(process.cwd(), '.tmp_test_schema_storage');
