@@ -189,7 +189,7 @@
                   <span style="font-size: 11px; color: var(--accent-primary); font-weight: 600;">View ➔</span>
                 </div>
                 <div style="font-size: 22px; font-weight: 800; color: var(--text-heading);" id="home-stat-functions">${functionsInitial}</div>
-                <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;" id="home-stat-functions-sub">Serverless lambda logic</div>
+                <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;" id="home-stat-functions-sub">Sandboxed compute logic</div>
               </div>
 
               <!-- KPI 8: Flows -->

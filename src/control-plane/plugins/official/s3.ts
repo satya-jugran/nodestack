@@ -192,17 +192,17 @@ export function s3StoragePlugin(options: S3StoragePluginOptions = {}): INodeStac
           type: 'text',
           envKey: 'S3_BUCKET',
           placeholder: 'my-bucket',
-          description: 'Target AWS S3 or compatible object storage bucket name',
+          description: 'Target S3-compatible object storage bucket name',
           required: true,
         },
         {
           name: 'region',
-          label: 'AWS Region',
+          label: 'Region',
           type: 'text',
           envKey: 'S3_REGION',
           defaultValue: 'us-east-1',
           placeholder: 'us-east-1',
-          description: 'AWS region code (e.g. us-east-1, eu-west-1, ap-south-1)',
+          description: 'Object storage region code (e.g. us-east-1, eu-west-1, ap-south-1)',
           required: true,
         },
         {
@@ -380,5 +380,3 @@ function escapeHtml(str: string): string {
   if (!str) return '';
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-
-export const awsS3Plugin = s3StoragePlugin;

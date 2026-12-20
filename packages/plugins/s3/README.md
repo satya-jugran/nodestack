@@ -29,8 +29,8 @@ const app = new NodeStack();
 app.use(s3StoragePlugin({
   bucket: 'my-production-bucket',
   region: 'us-east-1',
-  accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+  accessKeyId: process.env.S3_ACCESS_KEY_ID,
+  secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
 }));
 
 await app.start(3000);
@@ -41,10 +41,10 @@ await app.start(3000);
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `bucket` | `string` | *(required)* | S3 bucket name |
-| `region` | `string` | *(required)* | AWS region (e.g. `us-east-1`) |
+| `region` | `string` | *(required)* | Object storage region (e.g. `us-east-1`) |
 | `endpoint` | `string` | `undefined` | Custom S3 endpoint URL (for MinIO, R2, etc.) |
-| `accessKeyId` | `string` | `undefined` | AWS access key |
-| `secretAccessKey` | `string` | `undefined` | AWS secret access key |
+| `accessKeyId` | `string` | `undefined` | S3-compatible access key ID |
+| `secretAccessKey` | `string` | `undefined` | S3-compatible secret access key |
 | `forcePathStyle` | `boolean` | `false` | Use path-style bucket URLs (`http://s3/bucket`) |
 | `collectionName` | `string` | `'_s3_uploads'` | Custom SQLite collection name for uploads |
 

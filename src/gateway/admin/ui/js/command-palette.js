@@ -79,7 +79,7 @@ function getAllCommandPaletteItems() {
     category: 'Navigation',
     badge: 'PAGE',
     icon: '⚡',
-    keywords: ['functions', 'serverless', 'lambda', 'quickjs', 'wasm', 'sandbox', 'api', 'hooks', 'code'],
+    keywords: ['functions', 'serverless', 'compute', 'quickjs', 'wasm', 'sandbox', 'api', 'hooks', 'code'],
     action: () => selectNav('functions')
   });
 

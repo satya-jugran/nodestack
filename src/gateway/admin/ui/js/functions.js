@@ -140,7 +140,7 @@ function renderFunctionsView() {
             Serverless Functions
           </h2>
           <p style="font-size: 0.85rem; color: var(--text-muted); margin: 0;">
-            Sandboxed in-engine JavaScript/TypeScript lambda functions wired to API endpoints and lifecycle hooks.
+            Sandboxed in-engine JavaScript/TypeScript serverless functions wired to API endpoints and lifecycle hooks.
           </p>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">

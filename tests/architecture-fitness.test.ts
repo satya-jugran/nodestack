@@ -248,7 +248,7 @@ describe('Phase 7: Architectural Fitness Guardrails (CI)', () => {
 
   it('enforces public OSS and vendor-neutral terminology hygiene across src/ and packages/', () => {
     const forbiddenTerm =
-      /\b(EventBridge|ResourceArn|AWS-style|nodestack-pro|Pro adapter|MIT adapter|BillingQuotaEnforcer)\b/i;
+      /\b(EventBridge|ResourceArn|AWS-style|awsS3Plugin|nodestack-pro|Pro adapter|MIT adapter|BillingQuotaEnforcer)\b/i;
     const filesToScan = [
       ...walkFiles(SRC_DIR, ['.ts', '.js']),
       ...walkFiles(PACKAGES_DIR, ['.ts', '.js']),
