@@ -3,6 +3,8 @@ import type {
   CreateLocalRoleDto,
   LocalRoleModel,
   PermissionCatalog,
+  PolicyEvaluationDecision,
+  PolicyEvaluationRequest,
   PolicyResourceType,
   ResourceAccessModel,
   SetResourceAccessDto,
@@ -23,9 +25,7 @@ import type {
  */
 export class AccessService extends BaseService {
   private get authPrefix(): string {
-    return this.client.appName
-      ? `/api/apps/${encodeURIComponent(this.client.appName)}/auth`
-      : '/api/auth';
+    return this.tenantPath('iam', '/auth');
   }
 
   /**
@@ -95,6 +95,16 @@ export class AccessService extends BaseService {
   public async catalog(): Promise<PermissionCatalog> {
     return this.send<PermissionCatalog>(`${this.authPrefix}/permissions`, {
       method: 'GET',
+    });
+  }
+
+  /**
+   * Evaluates a universal IAM policy request against the tenant policy engine (`POST /api/v1/tenants/:tenantId/iam/policies/evaluate`).
+   */
+  public async evaluatePolicy(request: PolicyEvaluationRequest): Promise<PolicyEvaluationDecision> {
+    return this.send<PolicyEvaluationDecision>(this.tenantPath('iam', '/policies/evaluate'), {
+      method: 'POST',
+      body: request,
     });
   }
 

@@ -1,4 +1,129 @@
 // API Client, Realtime SSE & Authentication
+    function getActiveTenantSlug() {
+      return (typeof state !== 'undefined' && state.activeApp && state.activeApp.name)
+        ? state.activeApp.name
+        : 'default';
+    }
+
+    /**
+     * Resolves any Admin UI API path onto canonical NodeStack v3 `/api/v1/*` routes:
+     *  - Control Plane: `/api/v1/control/*`
+     *  - Tenant Data Plane: `/api/v1/tenants/:tenantId/<service>/*`
+     * Dynamic plugin-owned routes (e.g. `/api/s3/*`, `/api/stripe/*`, `/api/webhooks/status`)
+     * are preserved unchanged.
+     */
+    function resolveV1ApiPath(rawPath, activeTenantOverride) {
+      if (typeof rawPath !== 'string' || !rawPath.startsWith('/api/')) {
+        return rawPath;
+      }
+      if (rawPath.startsWith('/api/v1/')) {
+        return rawPath;
+      }
+
+      const qIdx = rawPath.indexOf('?');
+      const pathname = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath;
+      const qs = qIdx >= 0 ? rawPath.slice(qIdx) : '';
+
+      // 1. Control Plane endpoints
+      if (pathname === '/api/health') return `/api/v1/control/health${qs}`;
+      if (pathname === '/api/settings') return `/api/v1/control/settings${qs}`;
+      if (pathname === '/api/admins' || pathname.startsWith('/api/admins/')) {
+        return `/api/v1/control${pathname.slice(4)}${qs}`;
+      }
+      if (pathname === '/api/apps') {
+        return `/api/v1/control/tenants${qs}`;
+      }
+      if (pathname.startsWith('/api/system/database/')) {
+        return `/api/v1/control/database/${pathname.slice('/api/system/database/'.length)}${qs}`;
+      }
+
+      // Single-segment /api/apps/:slug is Control Plane tenant CRUD
+      const singleAppMatch = pathname.match(/^\/api\/apps\/([^/]+)$/);
+      if (singleAppMatch) {
+        return `/api/v1/control/tenants/${singleAppMatch[1]}${qs}`;
+      }
+
+      // 2. Tenant Data Plane endpoints (either /api/apps/:tenant/<subpath> or /api/<subpath>)
+      let tenantSlug = activeTenantOverride || getActiveTenantSlug();
+      let subPath = pathname.slice(4); // strip leading '/api'
+      const scopedMatch = pathname.match(/^\/api\/apps\/([^/]+)(\/.*)$/);
+      if (scopedMatch) {
+        tenantSlug = decodeURIComponent(scopedMatch[1]);
+        subPath = scopedMatch[2];
+      }
+
+      const encodedTenant = encodeURIComponent(tenantSlug || 'default');
+      const v1Tenant = (service) => `/api/v1/tenants/${encodedTenant}/${service}${subPath}${qs}`;
+
+      // Record change history lives under Observability
+      if (/^\/collections\/[^/]+\/records\/[^/]+\/history$/.test(subPath)) {
+        return v1Tenant('observability');
+      }
+      if (
+        subPath === '/logs' ||
+        subPath.startsWith('/logs/') ||
+        subPath === '/audit-logs' ||
+        subPath.startsWith('/audit-logs/') ||
+        subPath === '/metrics'
+      ) {
+        return v1Tenant('observability');
+      }
+      if (
+        subPath === '/collections' ||
+        subPath.startsWith('/collections/') ||
+        subPath === '/snapshots' ||
+        subPath.startsWith('/snapshots/') ||
+        subPath === '/templates' ||
+        subPath.startsWith('/templates/') ||
+        subPath === '/types' ||
+        subPath === '/types.d.ts'
+      ) {
+        return v1Tenant('datastore');
+      }
+      if (subPath.startsWith('/files/')) {
+        return v1Tenant('storage');
+      }
+      if (
+        subPath === '/auth' ||
+        subPath.startsWith('/auth/') ||
+        subPath === '/api-keys' ||
+        subPath.startsWith('/api-keys/') ||
+        subPath.startsWith('/policies/')
+      ) {
+        return v1Tenant('iam');
+      }
+      if (subPath === '/functions' || subPath.startsWith('/functions/')) {
+        return v1Tenant('compute');
+      }
+      if (subPath === '/flows' || subPath.startsWith('/flows/')) {
+        return v1Tenant('workflows');
+      }
+      if (
+        subPath === '/realtime' ||
+        subPath === '/queues' ||
+        subPath.startsWith('/queues/') ||
+        ((subPath === '/webhooks' || subPath.startsWith('/webhooks/')) && subPath !== '/webhooks/status')
+      ) {
+        return v1Tenant('messaging');
+      }
+      if (subPath === '/cron' || subPath.startsWith('/cron/')) {
+        return v1Tenant('scheduler');
+      }
+      if (subPath === '/admin/nav-items') {
+        return `/api/v1/tenants/${encodedTenant}/extensions/nav-items${qs}`;
+      }
+      if (
+        subPath === '/plugins' ||
+        subPath === '/plugins/available' ||
+        /^\/plugins\/[^/]+\/(config|enable|disable)$/.test(subPath)
+      ) {
+        return v1Tenant('extensions');
+      }
+
+      // Preserve plugin-registered dynamic routes unchanged
+      return rawPath;
+    }
+
     async function api(path, options = {}) {
       const headers = {
         ...(options.headers || {}),
@@ -14,36 +139,55 @@
         headers['Content-Type'] = 'application/json';
       }
 
-      const isAuthEndpoint = path.includes('auth-with-password') || path.includes('create-initial');
+      const resolvedPath = resolveV1ApiPath(path);
+      const isAuthEndpoint = resolvedPath.includes('auth-with-password') || resolvedPath.includes('create-initial');
       if (state.token && !isAuthEndpoint) {
         headers['Authorization'] = `Bearer ${state.token}`;
       }
 
-      // Exclude global management and bootstrap endpoints from app-scoped header
-      const isGlobalEndpoint =
-        path.startsWith('/api/apps') ||
-        path.startsWith('/api/admins/') ||
-        path === '/api/health' ||
-        path === '/api/settings';
+      // Exclude control-plane endpoints from tenant-scoped header
+      const isControlEndpoint = resolvedPath.startsWith('/api/v1/control/');
 
-      if (!isGlobalEndpoint && !options.skipAppHeader && !headers['x-nodestack-app'] && state.activeApp && state.activeApp.name) {
+      if (!isControlEndpoint && !options.skipAppHeader && !headers['x-nodestack-app'] && state.activeApp && state.activeApp.name) {
         headers['x-nodestack-app'] = state.activeApp.name;
       }
 
-      const res = await fetch(path, { ...options, headers });
+      const res = await fetch(resolvedPath, { ...options, headers });
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        const errorMsg = errData.message || `Request failed with status ${res.status}`;
+        const cloudErr =
+          errData && typeof errData === 'object' && errData.error && typeof errData.error === 'object'
+            ? errData.error
+            : null;
+        const errorCode =
+          (cloudErr && typeof cloudErr.code === 'string' && cloudErr.code) ||
+          (typeof errData?.code === 'string' && errData.code) ||
+          (typeof errData?.data?.code === 'string' && errData.data.code) ||
+          '';
+        const errorMsg =
+          (cloudErr && typeof cloudErr.message === 'string' && cloudErr.message) ||
+          errData.message ||
+          `Request failed with status ${res.status}`;
 
-        // Specifically detect NodeStack core admin authentication session expiration
+        // Detect NodeStack core admin authentication expiration via canonical @nodestackapp/contracts ErrorCode values
+        // Note: IAM_ACCESS_DENIED is intentionally excluded so resource-level 403s never force-logout an admin session.
+        const AUTH_EXPIRED_CODES = new Set([
+          'IAM_UNAUTHENTICATED',
+          'IAM_TOKEN_INVALID',
+          'IAM_TOKEN_EXPIRED',
+          'IAM_ADMIN_REQUIRED',
+          'IAM_SUPER_ADMIN_REQUIRED',
+          'HOST_ACCESS_DENIED',
+        ]);
         const isCoreAuthSessionExpired =
           !options.skipAuthRedirect &&
           !isAuthEndpoint &&
           Boolean(state.token) &&
           (
-            (res.status === 403 && (errorMsg === 'Only admins are authorized to access this resource' || errorMsg.includes('Only admins are authorized'))) ||
-            (res.status === 401 && (
+            (errorCode && AUTH_EXPIRED_CODES.has(errorCode)) ||
+            (!errorCode && res.status === 403 && errorMsg.includes('Only admins are authorized')) ||
+            (!errorCode && res.status === 401 && (
               errorMsg === 'Authentication required to access this resource' ||
               errorMsg === 'Invalid or expired authentication token' ||
               errorMsg === 'Invalid token' ||
@@ -58,16 +202,21 @@
           toast(sessionMsg, 'warning');
           const error = new Error(sessionMsg);
           error.status = res.status;
+          error.code = errorCode || undefined;
+          error.requestId = cloudErr?.requestId;
+          error.traceId = cloudErr?.traceId;
           error.data = errData;
           throw error;
         }
 
-        // Detect if active application was deleted or not found on server (404)
+        // Detect if active tenant was deleted or not found via canonical error.code (TENANT_NOT_FOUND)
         const isAppNotFoundError =
           res.status === 404 &&
-          typeof errorMsg === 'string' &&
-          (errorMsg.includes('Application ') || errorMsg.includes('application ')) &&
-          errorMsg.includes('not found');
+          (
+            errorCode === 'TENANT_NOT_FOUND' ||
+            errorCode === 'APP_NOT_FOUND' ||
+            (!errorCode && typeof errorMsg === 'string' && (errorMsg.includes('Application ') || errorMsg.includes('application ') || errorMsg.includes('Tenant ')) && errorMsg.includes('not found'))
+          );
 
         if (isAppNotFoundError && state.activeApp && state.activeApp.name !== 'default') {
           console.warn(`[NodeStack] Active app '${state.activeApp.name}' not found on server. Resetting to default app.`);
@@ -85,6 +234,10 @@
 
         const error = new Error(errorMsg);
         error.status = res.status;
+        error.code = errorCode || undefined;
+        error.requestId = cloudErr?.requestId;
+        error.traceId = cloudErr?.traceId;
+        error.details = cloudErr?.details;
         error.data = errData;
         throw error;
       }
@@ -101,7 +254,8 @@
         state.realtimeEventSource.close();
       }
 
-      const url = state.token ? `/api/realtime?token=${encodeURIComponent(state.token)}` : '/api/realtime';
+      const realtimePath = resolveV1ApiPath('/api/realtime');
+      const url = state.token ? `${realtimePath}?token=${encodeURIComponent(state.token)}` : realtimePath;
       const es = new EventSource(url);
       state.realtimeEventSource = es;
 
@@ -119,7 +273,7 @@
           body.clientSecret = data.clientSecret;
         }
         // Subscribe to all topics
-        await fetch('/api/realtime', {
+        await fetch(realtimePath, {
           method: 'POST',
           headers,
           body: JSON.stringify(body),
@@ -137,7 +291,6 @@
       };
 
       es.addEventListener('NS_CONNECT', handleConnect);
-      es.addEventListener('NB_CONNECT', handleConnect);
 
       es.addEventListener('SNAPSHOT_RESTORE', () => {
         toast('✨ Application snapshot restored!', 'success');
@@ -189,15 +342,13 @@
     async function init() {
       // 1. Check if admins exist
       try {
-        const res = await fetch('/api/admins/has-admins');
+        const res = await fetch('/api/v1/control/admins/has-admins');
         const data = await res.json();
         if (res.ok && data && data.hasAdmins === false) {
           state.token = '';
           state.admin = null;
           localStorage.removeItem('nodestack_token');
           localStorage.removeItem('nodestack_admin');
-          localStorage.removeItem('nb_token');
-          localStorage.removeItem('nb_admin');
           openOnboardingModal();
           return;
         }
@@ -212,7 +363,7 @@
       }
 
       try {
-        const meRes = await fetch('/api/admins/me', {
+        const meRes = await fetch('/api/v1/control/admins/me', {
           headers: { Authorization: `Bearer ${state.token}` },
         });
         if (!meRes.ok) {
@@ -261,7 +412,7 @@
         loadApiKeys();
       }
       try {
-        const pRes = await fetch('/api/plugins');
+        const pRes = await fetch(resolveV1ApiPath('/api/plugins'));
         if (pRes.ok) {
           const data = await pRes.json();
           if (data) {
@@ -326,7 +477,7 @@
       const password = document.getElementById('login-password').value;
 
       try {
-        const res = await api('/api/admins/auth-with-password', {
+        const res = await api('/api/v1/control/admins/auth-with-password', {
           method: 'POST',
           body: JSON.stringify({ email, password }),
         });
@@ -404,7 +555,7 @@
       const password = document.getElementById('onboard-password').value;
 
       try {
-        const res = await api('/api/admins/create-initial', {
+        const res = await api('/api/v1/control/admins/create-initial', {
           method: 'POST',
           body: JSON.stringify({ email, password }),
         });
@@ -448,8 +599,6 @@
       state.admin = null;
       localStorage.removeItem('nodestack_token');
       localStorage.removeItem('nodestack_admin');
-      localStorage.removeItem('nb_token');
-      localStorage.removeItem('nb_admin');
       if (state.realtimeEventSource) {
         state.realtimeEventSource.close();
       }

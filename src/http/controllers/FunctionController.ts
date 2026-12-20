@@ -2,6 +2,7 @@ import { FastifyRequest, FastifyReply } from 'fastify';
 import { ErrorCode } from '@nodestackapp/contracts';
 import { CloudErrorSerializer } from '../../gateway/CloudErrorSerializer';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { AppError, ForbiddenError, UnauthorizedError } from '../../core/errors/AppError';
 import { FunctionService } from '../../functions/FunctionService';
 import { CreateFunctionDto, UpdateFunctionDto, FunctionRequestContext } from '../../functions/types';
@@ -19,15 +20,15 @@ export class FunctionController extends BaseController {
   }
 
   private getFunctionsService(req: any): FunctionService {
-    return req?.appScope?.functions || this.functionService;
+    return this.resolveTenantService(req, TOKENS.FunctionService, this.functionService!, 'functions');
   }
 
   private getAuthService(req: any): AuthService | undefined {
-    return req?.appScope?.auth || this.authService;
+    return this.resolveTenantService(req, TOKENS.AuthService, this.authService, 'auth');
   }
 
   private getApiKeyService(req: any): ApiKeyService | undefined {
-    return req?.appScope?.apiKeys || this.apiKeyService;
+    return this.resolveTenantService(req, TOKENS.ApiKeyService, this.apiKeyService, 'apiKeys');
   }
 
   // ==========================================

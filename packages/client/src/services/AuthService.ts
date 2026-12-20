@@ -17,11 +17,15 @@ import type {
  * targeting the canonical `/api/auth/*` endpoints.
  */
 export class AuthService extends BaseService {
+  private get authPrefix(): string {
+    return this.tenantPath('iam', '/auth');
+  }
+
   /**
    * Registers a new local IAM user and persists the issued session token to authStore.
    */
   public async register(data: RegisterOptions): Promise<AuthResponse> {
-    const result = await this.send<AuthResponse>('/api/auth/register', {
+    const result = await this.send<AuthResponse>(`${this.authPrefix}/register`, {
       method: 'POST',
       body: data,
     });
@@ -38,7 +42,7 @@ export class AuthService extends BaseService {
    * On success, automatically persists the token and user to authStore.
    */
   public async login(email: string, password: string): Promise<AuthResponse> {
-    const result = await this.send<AuthResponse>('/api/auth/login', {
+    const result = await this.send<AuthResponse>(`${this.authPrefix}/login`, {
       method: 'POST',
       body: { email, password },
     });
@@ -54,7 +58,7 @@ export class AuthService extends BaseService {
    * Refreshes the currently authenticated user's JWT and updates authStore.
    */
   public async refresh(): Promise<AuthResponse> {
-    const result = await this.send<AuthResponse>('/api/auth/refresh', {
+    const result = await this.send<AuthResponse>(`${this.authPrefix}/refresh`, {
       method: 'POST',
     });
 
@@ -70,7 +74,7 @@ export class AuthService extends BaseService {
    */
   public async logout(): Promise<void> {
     try {
-      await this.send<void>('/api/auth/logout', {
+      await this.send<void>(`${this.authPrefix}/logout`, {
         method: 'POST',
       });
     } finally {
@@ -82,7 +86,7 @@ export class AuthService extends BaseService {
    * Returns the currently authenticated IAM user profile (including roles).
    */
   public async me(): Promise<IamUserModel> {
-    const user = await this.send<IamUserModel>('/api/auth/me', {
+    const user = await this.send<IamUserModel>(`${this.authPrefix}/me`, {
       method: 'GET',
     });
     if (this.client.authStore.token && user) {
@@ -96,7 +100,7 @@ export class AuthService extends BaseService {
    * (`displayName`, `avatar`, or password change with `oldPassword` + `password`).
    */
   public async updateMe(data: UpdateMeOptions): Promise<IamUserModel> {
-    const user = await this.send<IamUserModel>('/api/auth/me', {
+    const user = await this.send<IamUserModel>(`${this.authPrefix}/me`, {
       method: 'PATCH',
       body: data,
     });
@@ -110,7 +114,7 @@ export class AuthService extends BaseService {
    * Lists enabled authentication methods and configured OAuth2 providers (with PKCE challenges).
    */
   public async listMethods(redirectUri?: string): Promise<AuthMethodsList> {
-    return this.send<AuthMethodsList>('/api/auth/methods', {
+    return this.send<AuthMethodsList>(`${this.authPrefix}/methods`, {
       method: 'GET',
       query: redirectUri ? { redirectUri } : undefined,
     });
@@ -254,7 +258,7 @@ export class AuthService extends BaseService {
       throw new Error('Both code and codeVerifier are required for OAuth2 authentication');
     }
 
-    const result = await this.send<OAuthAuthResponse>('/api/auth/oauth2', {
+    const result = await this.send<OAuthAuthResponse>(`${this.authPrefix}/oauth2`, {
       method: 'POST',
       body: {
         provider: options.provider,
@@ -279,7 +283,7 @@ export class AuthService extends BaseService {
    */
   public async listMyIdentities(): Promise<IamIdentityModel[]> {
     const res = await this.send<{ items: IamIdentityModel[]; totalItems: number } | IamIdentityModel[]>(
-      '/api/auth/me/identities',
+      `${this.authPrefix}/me/identities`,
       { method: 'GET' }
     );
     return Array.isArray(res) ? res : res?.items || [];
@@ -289,7 +293,7 @@ export class AuthService extends BaseService {
    * Unlinks an external identity from the currently authenticated user.
    */
   public async unlinkMyIdentity(identityId: string): Promise<boolean> {
-    await this.send<void>(`/api/auth/me/identities/${encodeURIComponent(identityId)}`, {
+    await this.send<void>(`${this.authPrefix}/me/identities/${encodeURIComponent(identityId)}`, {
       method: 'DELETE',
     });
     return true;
@@ -299,7 +303,7 @@ export class AuthService extends BaseService {
    * Requests an email verification token/email for the given address.
    */
   public async requestVerification(email: string): Promise<{ message: string }> {
-    return this.send<{ message: string }>('/api/auth/request-verification', {
+    return this.send<{ message: string }>(`${this.authPrefix}/request-verification`, {
       method: 'POST',
       body: { email },
     });
@@ -309,7 +313,7 @@ export class AuthService extends BaseService {
    * Confirms email verification using a verification token.
    */
   public async confirmVerification(token: string): Promise<{ message: string; verified: boolean }> {
-    return this.send<{ message: string; verified: boolean }>('/api/auth/confirm-verification', {
+    return this.send<{ message: string; verified: boolean }>(`${this.authPrefix}/confirm-verification`, {
       method: 'POST',
       body: { token },
     });
@@ -319,7 +323,7 @@ export class AuthService extends BaseService {
    * Retrieves public authentication configuration (`authMode`, registration policy, OIDC metadata).
    */
   public async getConfig(): Promise<PublicAppAuthConfig> {
-    return this.send<PublicAppAuthConfig>('/api/auth/config', {
+    return this.send<PublicAppAuthConfig>(`${this.authPrefix}/config`, {
       method: 'GET',
     });
   }
@@ -328,7 +332,7 @@ export class AuthService extends BaseService {
    * Updates application authentication policy configuration (Admin / App Admin).
    */
   public async updateConfig(data: UpdateAppAuthConfigDto): Promise<any> {
-    return this.send('/api/auth/config', {
+    return this.send(`${this.authPrefix}/config`, {
       method: 'PUT',
       body: data,
     });

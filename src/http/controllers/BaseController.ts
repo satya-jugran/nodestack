@@ -1,5 +1,9 @@
-import { FastifyReply } from 'fastify';
+import { FastifyReply, FastifyRequest } from 'fastify';
 import { CloudErrorSerializer } from '../../gateway/CloudErrorSerializer';
+import type { Token } from '../../kernel/di/Token';
+import { TOKENS } from '../../kernel/di/Tokens';
+import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
+import type { AppModel } from '../../apps/models/App';
 
 /**
  * Builds an RFC 6266 / RFC 5987 compliant Content-Disposition header value.
@@ -35,6 +39,40 @@ export function buildContentDispositionHeader(
 }
 
 export abstract class BaseController {
+  /**
+   * Resolves a tenant-scoped service from the request's DI container (`req.tenant`),
+   * falling back to the controller's default instance when invoked outside HTTP scope.
+   */
+  protected resolveTenantService<T>(
+    req: FastifyRequest | any | undefined,
+    token: Token<T>,
+    fallback?: T,
+    scopeKey?: string
+  ): T {
+    if (req && req.tenant) {
+      const resolved = req.tenant.tryGet(token) as T | undefined;
+      if (resolved !== undefined) return resolved;
+    }
+    if (req && scopeKey && req.appScope && req.appScope[scopeKey] !== undefined) {
+      return req.appScope[scopeKey] as T;
+    }
+    return fallback as T;
+  }
+
+  /**
+   * Returns the active tenant metadata (`AppModel`) from the request's DI `TenantContext`.
+   */
+  protected getTenantApp(req?: FastifyRequest | any): AppModel | undefined {
+    if (req && req.tenant) {
+      const ctx = req.tenant.tryGet(TOKENS.TenantContext) as TenantRuntimeContext | undefined;
+      if (ctx) return ctx.getApp();
+    }
+    if (req && req.appScope && req.appScope.app) {
+      return req.appScope.app as AppModel;
+    }
+    return undefined;
+  }
+
   protected ok<T>(reply: FastifyReply, data: T, statusCode = 200): void {
     reply.status(statusCode).send(data);
   }

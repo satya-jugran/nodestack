@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { UserService, ListUsersOptions } from '../../auth/UserService';
 import { IdentityService } from '../../auth/IdentityService';
 import { AuthService } from '../../auth/AuthService';
@@ -15,15 +16,15 @@ export class IamUserController extends BaseController {
   }
 
   private getUsers(req: any): UserService {
-    return req?.appScope?.users || this.userService;
+    return this.resolveTenantService(req, TOKENS.UserService, this.userService, 'users');
   }
 
   private getIdentities(req: any): IdentityService {
-    return req?.appScope?.identities || this.identityService;
+    return this.resolveTenantService(req, TOKENS.IdentityService, this.identityService, 'identities');
   }
 
   private getAuth(req: any): AuthService | undefined {
-    return req?.appScope?.auth || this.authService;
+    return this.resolveTenantService(req, TOKENS.AuthService, this.authService, 'auth');
   }
 
   public async list(
@@ -93,8 +94,8 @@ export class IamUserController extends BaseController {
     req: FastifyRequest<{ Body: Record<string, any> }>,
     reply: FastifyReply
   ): Promise<void> {
-    const appScope = (req as any)?.appScope;
-    const authMode = appScope?.app?.authMode || 'local';
+    const tenantApp = this.getTenantApp(req);
+    const authMode = tenantApp?.authMode || 'local';
     const body = (req.body as any) || {};
 
     if (authMode === 'external_oidc' && body.password !== undefined && body.password !== null && body.password !== '') {
@@ -112,7 +113,7 @@ export class IamUserController extends BaseController {
     }
 
     const users = this.getUsers(req);
-    const minPasswordLength = appScope?.app?.authConfig?.minPasswordLength ?? 8;
+    const minPasswordLength = tenantApp?.authConfig?.minPasswordLength ?? 8;
     const created = await users.createUser(
       {
         id: body.id,
@@ -136,8 +137,8 @@ export class IamUserController extends BaseController {
     req: FastifyRequest<{ Params: { userId: string }; Body: Record<string, any> }>,
     reply: FastifyReply
   ): Promise<void> {
-    const appScope = (req as any)?.appScope;
-    const authMode = appScope?.app?.authMode || 'local';
+    const tenantApp = this.getTenantApp(req);
+    const authMode = tenantApp?.authMode || 'local';
     const body = (req.body as any) || {};
 
     if (authMode === 'external_oidc' && body.password !== undefined) {
@@ -155,7 +156,7 @@ export class IamUserController extends BaseController {
     }
 
     const users = this.getUsers(req);
-    const minPasswordLength = appScope?.app?.authConfig?.minPasswordLength ?? 8;
+    const minPasswordLength = tenantApp?.authConfig?.minPasswordLength ?? 8;
     const updated = await users.updateUser(req.params.userId, body, {
       isAdmin: true,
       minPasswordLength,

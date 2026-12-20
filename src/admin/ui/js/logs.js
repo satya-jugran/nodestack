@@ -914,12 +914,10 @@ function startLiveTail() {
     }
   }
 
-  const activeSlug = typeof state !== 'undefined' ? state.activeApp?.name : '';
-  const appPrefix = activeSlug && activeSlug !== 'default'
-    ? `/api/apps/${encodeURIComponent(activeSlug)}`
-    : '/api';
+  const activeSlug = (typeof state !== 'undefined' && state.activeApp?.name) ? state.activeApp.name : 'default';
   const query = params.toString();
-  const tailUrl = query ? `${appPrefix}/logs/tail?${query}` : `${appPrefix}/logs/tail`;
+  const baseTailPath = `/api/v1/tenants/${encodeURIComponent(activeSlug)}/observability/logs/tail`;
+  const tailUrl = query ? `${baseTailPath}?${query}` : baseTailPath;
 
   const headers = { Accept: 'text/event-stream' };
   if (typeof state !== 'undefined' && state.token) {

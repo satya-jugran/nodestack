@@ -106,6 +106,8 @@ export interface NodeStackOptions extends NodeStackConfigOptions {
   systemDriver?: IDatabaseDriver;
   driverFactory?: DatabaseDriverFactory;
   role?: RuntimeRole;
+  /** Disable transitional unversioned `/api/*` routes (defaults to `true`). */
+  enableTransitionalLegacyRoutes?: boolean;
   quotaLimits?: QuotaLimitsConfig;
   modules?: readonly IServiceModule[];
   configureHost?: (root: Container) => void;
@@ -389,6 +391,7 @@ export class NodeStack {
       maintenanceGate: this.maintenanceGate,
       appManager: this.apps,
       appResolutionMiddleware: this.appResolution,
+      enableTransitionalLegacyRoutes: options.enableTransitionalLegacyRoutes,
       controllers: {
         authMiddleware: this.authMiddleware,
         authController: authCtrl,

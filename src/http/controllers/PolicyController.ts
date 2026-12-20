@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { AuthorizationService } from '../../authz/AuthorizationService';
 import { ApiKeyService } from '../../auth/ApiKeyService';
 import {
@@ -22,11 +23,11 @@ export class PolicyController extends BaseController {
   }
 
   private getAuthz(req: any): AuthorizationService {
-    return req?.appScope?.authz || this.authzService;
+    return this.resolveTenantService(req, TOKENS.AuthorizationService, this.authzService, 'authz');
   }
 
   private getApiKeys(req: any): ApiKeyService | undefined {
-    return req?.appScope?.apiKeys || this.apiKeyService;
+    return this.resolveTenantService(req, TOKENS.ApiKeyService, this.apiKeyService, 'apiKeys');
   }
 
   public async listAccess(
@@ -136,7 +137,7 @@ export class PolicyController extends BaseController {
   }
 
   private assertLocalRolesAllowed(req: any): void {
-    const authMode = req?.appScope?.app?.authMode || 'local';
+    const authMode = this.getTenantApp(req)?.authMode || 'local';
     if (authMode === 'external_oidc') {
       throw new ForbiddenError(
         'Local roles are disabled in External OIDC mode. Manage roles in your external IdP and map them to canonical scopes.',

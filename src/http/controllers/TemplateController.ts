@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { TemplateService } from '../../templates/TemplateService';
 import { AppError } from '../../core/errors/AppError';
 
@@ -9,7 +10,7 @@ export class TemplateController extends BaseController {
   }
 
   private getTemplateService(req?: FastifyRequest): TemplateService {
-    return (req as any)?.appScope?.templates || this.templateService;
+    return this.resolveTenantService(req, TOKENS.TemplateService, this.templateService, 'templates');
   }
 
   public async list(_req: FastifyRequest, reply: FastifyReply): Promise<void> {

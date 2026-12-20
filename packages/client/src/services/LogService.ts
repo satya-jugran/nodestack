@@ -191,7 +191,7 @@ export class LogService extends BaseService {
   }
 
   private get appPrefix(): string {
-    return this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
+    return this.tenantPath('observability');
   }
 
   private startTimer(): void {

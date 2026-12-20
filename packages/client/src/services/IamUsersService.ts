@@ -17,9 +17,7 @@ import type {
  */
 export class IamUsersService extends BaseService {
   private get usersPrefix(): string {
-    return this.client.appName
-      ? `/api/apps/${encodeURIComponent(this.client.appName)}/auth/users`
-      : '/api/auth/users';
+    return this.tenantPath('iam', '/auth/users');
   }
 
   /**

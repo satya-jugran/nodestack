@@ -9,7 +9,7 @@ export class AdminService extends BaseService {
    * Checks whether at least one superuser / admin account exists in NodeStack.
    */
   public async hasAdmins(): Promise<boolean> {
-    const res = await this.send<{ hasAdmins: boolean }>('/api/admins/has-admins', {
+    const res = await this.send<{ hasAdmins: boolean }>(this.controlPath('/admins/has-admins'), {
       method: 'GET',
     });
     return Boolean(res?.hasAdmins);
@@ -20,7 +20,7 @@ export class AdminService extends BaseService {
    * Automatically persists the returned admin token and model to authStore.
    */
   public async createInitial(email: string, password: string): Promise<AdminAuthResponse> {
-    const res = await this.send<AdminAuthResponse>('/api/admins/create-initial', {
+    const res = await this.send<AdminAuthResponse>(this.controlPath('/admins/create-initial'), {
       method: 'POST',
       body: { email, password },
     });
@@ -37,7 +37,7 @@ export class AdminService extends BaseService {
    * Automatically persists the returned admin token and model to authStore.
    */
   public async authWithPassword(identity: string, password: string): Promise<AdminAuthResponse> {
-    const res = await this.send<AdminAuthResponse>('/api/admins/auth-with-password', {
+    const res = await this.send<AdminAuthResponse>(this.controlPath('/admins/auth-with-password'), {
       method: 'POST',
       body: { identity, password },
     });
@@ -53,7 +53,7 @@ export class AdminService extends BaseService {
    * Retrieves the currently authenticated superuser's profile.
    */
   public async getMe(): Promise<AdminModel> {
-    return this.send<AdminModel>('/api/admins/me', {
+    return this.send<AdminModel>(this.controlPath('/admins/me'), {
       method: 'GET',
     });
   }

@@ -4,7 +4,7 @@ import { IDatabaseDriver } from '../database/drivers/IDatabaseDriver';
 import { NodeSqliteDriver } from '../database/drivers/NodeSqliteDriver';
 import { ConfigService } from '../core/config/ConfigService';
 import { generateId } from '../core/id';
-import { formatResourceId, slugifyResourceName, validateResourceKey } from '../core/resourceId';
+import { formatResourceId, slugifyTenantName, validateTenantSlug } from '../core/resourceId';
 import {
   AppAuthConfig,
   AppAuthMode,
@@ -344,8 +344,8 @@ export class AppRegistry {
     }
 
     const name = rawName
-      ? validateResourceKey(rawName, 'Application name')
-      : validateResourceKey(slugifyResourceName(rawDisplay, 'app'), 'Application name');
+      ? validateTenantSlug(rawName, 'Application name')
+      : validateTenantSlug(slugifyTenantName(rawDisplay, 'app'), 'Application name');
     const displayName = rawDisplay || name;
     const orgId = this.normalizeOrgOrRegion(dto.orgId, 'org_default', 'orgId');
     const region = this.normalizeOrgOrRegion(dto.region, 'local', 'region');

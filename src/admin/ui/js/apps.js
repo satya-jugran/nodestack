@@ -406,16 +406,16 @@ function previewAppName(raw) {
   const normalized = input
     .toLowerCase()
     .replace(/['’`]/g, '')
-    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/[^a-z0-9-]+/g, '-')
     .replace(/-{2,}/g, '-')
-    .replace(/^[-_]+|[-_]+$/g, '');
+    .replace(/^-+|-+$/g, '');
   let key = normalized;
   if (!key) {
     key = 'app';
   } else if (!/^[a-z]/.test(key)) {
     key = `app-${key}`;
   }
-  return key.slice(0, 63).replace(/[-_]+$/g, '') || 'app';
+  return key.slice(0, 63).replace(/-+$/g, '') || 'app';
 }
 
 function updateDocsLinks(appName) {
@@ -478,7 +478,7 @@ function openCreateAppModal() {
                 oninput="this.dataset.edited = this.value.trim() ? '1' : '';"
                 style="font-family: var(--font-mono, monospace);"
               />
-              <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Immutable once created. Leave blank to auto-derive from Display Name.</div>
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">DNS-safe (lowercase letters, digits, hyphens only — no underscores). Immutable once created.</div>
             </div>
 
             <div class="form-group">

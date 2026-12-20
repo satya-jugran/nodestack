@@ -35,7 +35,7 @@ export class DatabaseController extends BaseController {
     const fromBody = req.body?.appName || req.body?.app;
     const fromHeader = req.headers?.['x-nodestack-app'];
     const fromQuery = req.query?.app || req.query?.appName;
-    const fromScope = req.appScope?.app?.name;
+    const fromScope = this.getTenantApp(req)?.name;
     const resolved = (fromBody || fromHeader || fromQuery || fromScope || 'default').trim();
     return resolved || 'default';
   }

@@ -301,11 +301,12 @@
     }
 
     function getRecordFileUrl(colName, recId, filename) {
+      const tenant = encodeURIComponent((typeof state !== 'undefined' && state.activeApp?.name) || 'default');
       const encCol = encodeURIComponent(colName || '');
       const encId = encodeURIComponent(recId || '');
       const encFile = encodeURIComponent(filename || '').replace(/'/g, '%27');
       const encToken = encodeURIComponent(state.token || '');
-      return `/api/files/${encCol}/${encId}/${encFile}?token=${encToken}`;
+      return `/api/v1/tenants/${tenant}/storage/files/${encCol}/${encId}/${encFile}?token=${encToken}`;
     }
 
     function isImageFile(filename) {
@@ -1235,7 +1236,8 @@
 
       try {
         toast(`Exporting ${col.name} as ${format.toUpperCase()}...`, 'info');
-        let url = `/api/collections/${col.name}/export?format=${format}`;
+        const tenant = encodeURIComponent((typeof state !== 'undefined' && state.activeApp?.name) || 'default');
+        let url = `/api/v1/tenants/${tenant}/datastore/collections/${encodeURIComponent(col.name)}/export?format=${format}`;
         if (state.recordsFilter) {
           url += `&filter=${encodeURIComponent(state.recordsFilter)}`;
         }
@@ -1248,7 +1250,7 @@
 
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          throw new Error(err.message || 'Export failed');
+          throw new Error(err?.error?.message || err.message || 'Export failed');
         }
 
         const blob = await res.blob();

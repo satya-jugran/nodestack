@@ -8,8 +8,10 @@ import { SystemMigrations } from '../src/database/migrations/SystemMigrations';
 import { generateId, generateUlid, isPrefixedUlid, ID_PREFIXES } from '../src/core/id';
 import {
   slugifyResourceName,
+  slugifyTenantName,
   validateCollectionName,
   validateResourceKey,
+  validateTenantSlug,
   formatResourceId,
   parseResourceId,
 } from '../src/core/resourceId';
@@ -1037,5 +1039,30 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
       payload: { name: null },
     });
     expect(nonStringFnName.statusCode).toBe(400);
+  });
+
+  it('enforces DNS-safe RFC 1123 tenant slugs (rejects underscores and trailing hyphens; auto-derives hyphens)', async () => {
+    expect(validateTenantSlug('acme-prod-1')).toBe('acme-prod-1');
+    expect(validateTenantSlug('a')).toBe('a');
+    expect(slugifyTenantName('My_Store_MVP!')).toBe('my-store-mvp');
+    expect(slugifyTenantName('___123_demo---')).toBe('app-123-demo');
+
+    expect(() => validateTenantSlug('my_tenant')).toThrow(/DNS-safe/i);
+    expect(() => validateTenantSlug('tenant-')).toThrow(/DNS-safe/i);
+    expect(() => validateTenantSlug('-tenant')).toThrow(/DNS-safe/i);
+    expect(() => validateTenantSlug('1tenant')).toThrow(/DNS-safe/i);
+    expect(() => validateTenantSlug('a'.repeat(64))).toThrow(/DNS-safe/i);
+
+    await expect(
+      ns.apps.create({ name: 'bad_tenant_name', displayName: 'Bad Tenant' })
+    ).rejects.toThrow(/DNS-safe/i);
+
+    await expect(
+      ns.apps.create({ name: 'trailing-hyphen-', displayName: 'Trailing Hyphen' })
+    ).rejects.toThrow(/DNS-safe/i);
+
+    // Auto-derived name from displayName with underscores converts cleanly to hyphens
+    const derived = await ns.apps.create({ displayName: 'Acme_Enterprise_Portal' });
+    expect(derived.app.name).toBe('acme-enterprise-portal');
   });
 });

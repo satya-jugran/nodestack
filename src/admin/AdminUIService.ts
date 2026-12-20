@@ -148,7 +148,11 @@ export class AdminUIService {
     return baseHtml;
   }
 
-  public registerRoutes(server: FastifyInstance): void {
+  public registerRoutes(
+    server: FastifyInstance,
+    options?: { enableTransitionalLegacyRoutes?: boolean }
+  ): void {
+    const includeLegacy = options?.enableTransitionalLegacyRoutes !== false;
     const sendIcon = async (_req: FastifyRequest, reply: FastifyReply) => {
       reply.header('Content-Type', 'image/svg+xml');
       return reply.send(this.iconSvg);
@@ -191,8 +195,11 @@ export class AdminUIService {
       return reply.send({ items: this.getNavItems(targetDb) });
     };
 
-    server.get('/api/admin/nav-items', sendNavItemsResponse);
-    server.get('/api/apps/:appId/admin/nav-items', sendNavItemsResponse);
+    server.get('/api/v1/tenants/:tenantId/extensions/nav-items', sendNavItemsResponse);
+    if (includeLegacy) {
+      server.get('/api/admin/nav-items', sendNavItemsResponse);
+      server.get('/api/apps/:appId/admin/nav-items', sendNavItemsResponse);
+    }
 
     const sendPluginsResponse = async (req: FastifyRequest, reply: FastifyReply) => {
       const targetDb = (req as any).appScope?.db;
@@ -203,8 +210,11 @@ export class AdminUIService {
       });
     };
 
-    server.get('/api/plugins', sendPluginsResponse);
-    server.get('/api/apps/:appId/plugins', sendPluginsResponse);
+    server.get('/api/v1/tenants/:tenantId/extensions/plugins', sendPluginsResponse);
+    if (includeLegacy) {
+      server.get('/api/plugins', sendPluginsResponse);
+      server.get('/api/apps/:appId/plugins', sendPluginsResponse);
+    }
   }
 
   private getFallbackSvg(): string {

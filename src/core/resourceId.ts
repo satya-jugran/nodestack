@@ -12,10 +12,65 @@ export const COLLECTION_NAME_REGEX = /^[a-z][a-z0-9_]{0,62}$/;
 export const SYSTEM_COLLECTION_NAME_REGEX = /^_[a-z][a-z0-9_]{0,62}$/;
 
 /**
- * Strict URL- & RFC-6749-safe resource slug/key regex for Apps, Functions, Flows, Queues, and Cron Schedules.
+ * Strict URL- & RFC-6749-safe resource slug/key regex for Functions, Flows, Queues, and Cron Schedules.
  * Lowercase letters, digits, hyphens, and underscores; must start with a lowercase letter (1..63 chars).
  */
 export const RESOURCE_SLUG_REGEX = /^[a-z][a-z0-9_-]{0,62}$/;
+
+/**
+ * Strict DNS-label (RFC 1123 / HTTPS-subdomain safe) regex for Tenant / Application names.
+ * Lowercase letters, digits, and hyphens only (no underscores); must start with a lowercase letter
+ * and end with a lowercase letter or digit (1..63 chars).
+ */
+export const TENANT_SLUG_REGEX = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * Converts an arbitrary human display name into a DNS-label safe tenant slug
+ * (lowercase letters, digits, and hyphens only; no underscores or leading/trailing hyphens).
+ */
+export function slugifyTenantName(raw: string, fallbackPrefix = 'app'): string {
+  const normalized = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  let slug = normalized;
+  if (!slug) {
+    slug = fallbackPrefix;
+  } else if (!/^[a-z]/.test(slug)) {
+    slug = `${fallbackPrefix}-${slug}`;
+  }
+
+  return slug.slice(0, 63).replace(/-+$/g, '') || fallbackPrefix;
+}
+
+/**
+ * Validates a DNS-safe (RFC 1123 / HTTPS subdomain-safe) tenant / application slug.
+ * Rejects underscores, uppercase, leading digits, trailing hyphens, and names > 63 chars.
+ */
+export function validateTenantSlug(raw: unknown, label = 'Tenant name'): string {
+  if (typeof raw !== 'string') {
+    throw new AppError(
+      `${label} must be DNS-safe: start with a lowercase letter, end with a letter or digit, and contain only lowercase letters, numbers, and hyphens (-) (no underscores, max 63 chars).`,
+      400
+    );
+  }
+  const clean = raw.trim();
+  if (!clean) {
+    throw new AppError(`${label} is required`, 400);
+  }
+  const lower = clean.toLowerCase();
+  if (!TENANT_SLUG_REGEX.test(lower)) {
+    throw new AppError(
+      `${label} '${clean}' is invalid. Must be DNS-safe: start with a lowercase letter, end with a letter or digit, and contain only lowercase letters, numbers, and hyphens (-) (no underscores, max 63 chars).`,
+      400
+    );
+  }
+  return lower;
+}
 
 /**
  * Converts an arbitrary human display name (e.g. "Customer's Checkout", "Check Email Health!")

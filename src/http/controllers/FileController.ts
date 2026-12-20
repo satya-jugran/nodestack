@@ -2,6 +2,7 @@ import { FastifyRequest, FastifyReply } from 'fastify';
 import * as fs from 'fs';
 import * as path from 'path';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { FileStorageService } from '../../files/FileStorageService';
 import { SchemaService } from '../../schema/SchemaService';
 import { RuleEngine } from '../../rules/RuleEngine';
@@ -23,26 +24,25 @@ export class FileController extends BaseController {
 
   private getAuthz(req: any): AuthorizationService {
     return (
-      req?.appScope?.authz ||
-      this.authz ||
+      this.resolveTenantService<AuthorizationService | undefined>(req, TOKENS.AuthorizationService, this.authz, 'authz') ||
       new AuthorizationService(this.getDb(req), this.getSchema(req), this.getRuleEngine(req))
     );
   }
 
   private getFiles(req: any): FileStorageService {
-    return req?.appScope?.files || this.fileStorageService;
+    return this.resolveTenantService(req, TOKENS.FileStorageService, this.fileStorageService, 'files');
   }
 
   private getSchema(req: any): SchemaService {
-    return req?.appScope?.schema || this.schemaService;
+    return this.resolveTenantService(req, TOKENS.SchemaService, this.schemaService, 'schema');
   }
 
   private getRuleEngine(req: any): RuleEngine {
-    return req?.appScope?.ruleEngine || this.ruleEngine;
+    return this.resolveTenantService(req, TOKENS.RuleEngine, this.ruleEngine, 'ruleEngine');
   }
 
   private getDb(req: any): DatabaseService {
-    return req?.appScope?.db || this.db;
+    return this.resolveTenantService(req, TOKENS.DatabaseService, this.db, 'db');
   }
 
   public async getFile(

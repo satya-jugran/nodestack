@@ -1,5 +1,26 @@
 import type { BaseAuthStore } from './auth/BaseAuthStore';
 import type { LogClientOptions } from './services/LogService';
+export {
+  ResourceName,
+  ErrorCode,
+  DomainEventTypes,
+  type ResourceNameParts,
+  type CreateResourceNameInput,
+  type ErrorCodeValue,
+  type CloudErrorBody,
+  type CloudErrorResponse,
+  type EventEnvelope,
+  type EventEnvelopeHandler,
+  type PolicyEffect,
+  type PrincipalMatcher,
+  type PolicyCondition,
+  type PolicyStatement,
+  type PolicyDocument,
+  type PolicyEvaluationRequest,
+  type PolicyEvaluationDecision,
+  type TenantMetadata,
+  type RuntimeRole,
+} from '@nodestackapp/contracts';
 
 export interface BaseSystemFields {
   id: string;
@@ -164,6 +185,8 @@ export interface SendOptions extends Omit<RequestInit, 'body'> {
   query?: Record<string, any>;
   body?: any;
   headers?: Record<string, string>;
+  /** Optional Idempotency-Key header for safe retries on mutating /api/v1/* endpoints */
+  idempotencyKey?: string;
   autoCancel?: boolean;
   chaos?: ChaosOptions;
   mockDelay?: number | string;
@@ -180,6 +203,9 @@ export interface ClientOptions {
   headers?: Record<string, string>;
   timeout?: number;
   chaos?: ChaosOptions;
+  /** Target tenant slug (defaults to 'default'). */
+  tenant?: string;
+  /** Alias for `tenant`. */
   app?: string;
   logs?: LogClientOptions;
 }

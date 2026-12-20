@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { AppError } from '../../core/errors/AppError';
 import { QueueService } from '../../queue/QueueService';
 import { CreateQueueDto } from '../../queue/types';
@@ -10,7 +11,7 @@ export class QueueController extends BaseController {
   }
 
   private getQueueService(req: any): QueueService {
-    return req?.appScope?.queue || this.queueService!;
+    return this.resolveTenantService(req, TOKENS.QueueService, this.queueService!, 'queue');
   }
 
   private assertNotSystemQueue(name: string): void {
@@ -102,7 +103,7 @@ export class QueueController extends BaseController {
     if (!message) return message;
     try {
       const service = this.getQueueService(req);
-      const db = (req as any)?.appScope?.db || service.getDatabase();
+      const db = this.resolveTenantService<any>(req, TOKENS.DatabaseService, service.getDatabase(), 'db');
       if (db) {
         const row = db.prepare(`
           SELECT logs, durationMs FROM _function_logs

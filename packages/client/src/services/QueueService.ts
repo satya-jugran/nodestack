@@ -93,7 +93,11 @@ export class QueueService {
   constructor(protected readonly client: ClientInterface, public readonly queueName: string) {}
 
   private getAppPrefix(): string {
-    return this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
+    if (typeof this.client.tenantPath === 'function') {
+      return this.client.tenantPath('messaging');
+    }
+    const tenant = encodeURIComponent(this.client.tenantId || this.client.appName || 'default');
+    return `/api/v1/tenants/${tenant}/messaging`;
   }
 
   /**

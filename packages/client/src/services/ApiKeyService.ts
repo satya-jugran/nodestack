@@ -17,11 +17,15 @@ export class ApiKeyService extends BaseService {
   public list = this.getList.bind(this);
   public get = this.getOne.bind(this);
 
+  private get keysPrefix(): string {
+    return this.tenantPath('iam', '/api-keys');
+  }
+
   /**
    * Lists API keys (redacted metadata only; secret hashes and plaintext keys are never returned).
    */
   public async getList(options: ApiKeyListOptions = {}): Promise<ApiKeyModel[]> {
-    const res = await this.send<ApiKeyModel[]>('/api/api-keys', {
+    const res = await this.send<ApiKeyModel[]>(this.keysPrefix, {
       method: 'GET',
       query: options,
     });
@@ -32,7 +36,7 @@ export class ApiKeyService extends BaseService {
    * Retrieves a single API key's metadata by ID.
    */
   public async getOne(id: string): Promise<ApiKeyModel> {
-    return this.send<ApiKeyModel>(`/api/api-keys/${encodeURIComponent(id)}`, {
+    return this.send<ApiKeyModel>(`${this.keysPrefix}/${encodeURIComponent(id)}`, {
       method: 'GET',
     });
   }
@@ -41,7 +45,7 @@ export class ApiKeyService extends BaseService {
    * Creates a new API key and returns `{ apiKey, secretKey }` (plaintext `secretKey` is returned only once).
    */
   public async create(data: CreateApiKeyOptions): Promise<ApiKeySecretResult> {
-    return this.send<ApiKeySecretResult>('/api/api-keys', {
+    return this.send<ApiKeySecretResult>(this.keysPrefix, {
       method: 'POST',
       body: data,
     });
@@ -51,7 +55,7 @@ export class ApiKeyService extends BaseService {
    * Updates an existing API key's metadata, role, scopes, allowed IPs, expiration, or status.
    */
   public async update(id: string, data: UpdateApiKeyOptions): Promise<ApiKeyModel> {
-    return this.send<ApiKeyModel>(`/api/api-keys/${encodeURIComponent(id)}`, {
+    return this.send<ApiKeyModel>(`${this.keysPrefix}/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: data,
     });
@@ -61,7 +65,7 @@ export class ApiKeyService extends BaseService {
    * Rotates an API key's secret, immediately invalidating the previous secret and returning the new `secretKey` once.
    */
   public async rotate(id: string): Promise<ApiKeySecretResult> {
-    return this.send<ApiKeySecretResult>(`/api/api-keys/${encodeURIComponent(id)}/rotate`, {
+    return this.send<ApiKeySecretResult>(`${this.keysPrefix}/${encodeURIComponent(id)}/rotate`, {
       method: 'POST',
       body: {},
     });
@@ -85,7 +89,7 @@ export class ApiKeyService extends BaseService {
    * Permanently deletes an API key by ID.
    */
   public async delete(id: string): Promise<boolean> {
-    await this.send<void>(`/api/api-keys/${encodeURIComponent(id)}`, {
+    await this.send<void>(`${this.keysPrefix}/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     return true;
@@ -96,8 +100,8 @@ export class ApiKeyService extends BaseService {
    */
   public async simulate(options: SimulateApiKeyOptions): Promise<SimulateApiKeyResult> {
     const endpoint = options.keyId
-      ? `/api/api-keys/${encodeURIComponent(options.keyId)}/simulate`
-      : '/api/api-keys/simulate';
+      ? `${this.keysPrefix}/${encodeURIComponent(options.keyId)}/simulate`
+      : `${this.keysPrefix}/simulate`;
     return this.send<SimulateApiKeyResult>(endpoint, {
       method: 'POST',
       body: options,

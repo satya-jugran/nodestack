@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { generateId } from '../../core/id';
 import { RecordService, QueryOptions } from '../../records/RecordService';
 import { CsvHelper } from '../../records/CsvHelper';
@@ -20,19 +21,19 @@ export class RecordController extends BaseController {
   }
 
   private getRecords(req: any): RecordService {
-    return req?.appScope?.records || this.recordService;
+    return this.resolveTenantService(req, TOKENS.RecordService, this.recordService, 'records');
   }
 
   private getSchema(req: any): SchemaService {
-    return req?.appScope?.schema || this.schemaService;
+    return this.resolveTenantService(req, TOKENS.SchemaService, this.schemaService, 'schema');
   }
 
   private getFiles(req: any): FileStorageService {
-    return req?.appScope?.files || this.fileStorageService;
+    return this.resolveTenantService(req, TOKENS.FileStorageService, this.fileStorageService, 'files');
   }
 
   private getMockData(req: any): MockDataService | undefined {
-    return req?.appScope?.mockData || this.mockDataService;
+    return this.resolveTenantService(req, TOKENS.MockDataService, this.mockDataService, 'mockData');
   }
 
   public async getList(
@@ -261,7 +262,7 @@ export class RecordController extends BaseController {
     if (!mockData) {
       return this.error(reply, 'MockDataService is not initialized', 500);
     }
-    if ((req as any)?.appScope?.app?.environment === 'production') {
+    if (this.getTenantApp(req)?.environment === 'production') {
       throw new ForbiddenError(
         'Mock data generation is disabled while the application is in production mode.',
         { code: 'PRODUCTION_MOCK_DISABLED' }

@@ -158,7 +158,7 @@ describe('nodestack-client Unit Tests', () => {
         { id: 'rec_abc', collection: 'posts' },
         'sample.png'
       );
-      expect(url).toBe('http://127.0.0.1:8090/api/files/posts/rec_abc/sample.png');
+      expect(url).toBe('http://127.0.0.1:8090/api/v1/tenants/default/storage/files/posts/rec_abc/sample.png');
     });
 
     it('should support download and token options', () => {
@@ -168,7 +168,7 @@ describe('nodestack-client Unit Tests', () => {
         { download: true, token: true }
       );
       expect(url).toBe(
-        'http://127.0.0.1:8090/api/files/documents/rec_abc/report.pdf?download=1&token=jwt_admin_token'
+        'http://127.0.0.1:8090/api/v1/tenants/default/storage/files/documents/rec_abc/report.pdf?download=1&token=jwt_admin_token'
       );
     });
 
@@ -178,7 +178,7 @@ describe('nodestack-client Unit Tests', () => {
         token: 'custom_token',
       });
       expect(url).toBe(
-        'http://127.0.0.1:8090/api/files/users/rec_123/avatar.jpg?token=custom_token'
+        'http://127.0.0.1:8090/api/v1/tenants/default/storage/files/users/rec_123/avatar.jpg?token=custom_token'
       );
     });
 
@@ -229,9 +229,10 @@ describe('nodestack-client Unit Tests', () => {
 
       const mockClient: any = {
         baseUrl: 'http://127.0.0.1:8090',
+        tenantId: 'default',
         authStore: { token: '' },
         send: vi.fn().mockImplementation(async (path: string, options: any) => {
-          if (path === '/api/realtime' && options.method === 'POST') {
+          if (path === '/api/v1/tenants/default/messaging/realtime' && options.method === 'POST') {
             registeredSubscriptions = options.body.subscriptions;
             return null;
           }
@@ -300,9 +301,10 @@ describe('nodestack-client Unit Tests', () => {
       let lastPostBody: any = null;
       const mockClient: any = {
         baseUrl: 'http://127.0.0.1:8090',
+        tenantId: 'default',
         authStore: { token: '' },
         send: vi.fn().mockImplementation(async (path: string, options: any) => {
-          if (path === '/api/realtime' && options.method === 'POST') {
+          if (path === '/api/v1/tenants/default/messaging/realtime' && options.method === 'POST') {
             lastPostBody = options.body;
             return null;
           }
@@ -347,29 +349,29 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(requestedHeaders['x-nodestack-app']).toBeUndefined();
     });
 
-    it('should format scoped file URLs with /api/apps/:appId/files/... in FileService', () => {
+    it('should format scoped file URLs with /api/v1/tenants/:tenantId/storage/files/... in FileService', () => {
       const client = new NodeStackClient('http://127.0.0.1:8090');
       const storeClient = client.app('store-app');
 
       const urlDefault = client.files.getUrl({ id: 'rec_1', collection: 'photos' }, 'banner.jpg');
-      expect(urlDefault).toBe('http://127.0.0.1:8090/api/files/photos/rec_1/banner.jpg');
+      expect(urlDefault).toBe('http://127.0.0.1:8090/api/v1/tenants/default/storage/files/photos/rec_1/banner.jpg');
 
       const urlScoped = storeClient.files.getUrl({ id: 'rec_1', collection: 'photos' }, 'banner.jpg');
-      expect(urlScoped).toBe('http://127.0.0.1:8090/api/apps/store-app/files/photos/rec_1/banner.jpg');
+      expect(urlScoped).toBe('http://127.0.0.1:8090/api/v1/tenants/store-app/storage/files/photos/rec_1/banner.jpg');
 
       const urlOverride = client.files.getUrl(
         { id: 'rec_1', collection: 'photos' },
         'banner.jpg',
         { app: 'custom-app' }
       );
-      expect(urlOverride).toBe('http://127.0.0.1:8090/api/apps/custom-app/files/photos/rec_1/banner.jpg');
+      expect(urlOverride).toBe('http://127.0.0.1:8090/api/v1/tenants/custom-app/storage/files/photos/rec_1/banner.jpg');
     });
 
-    it('should pass ?app=:slug to Realtime EventSource connection', async () => {
+    it('should connect Realtime EventSource to /api/v1/tenants/:tenantId/messaging/realtime', async () => {
       let connectedUrl = '';
       class MockEventSourceApp {
-        public listeners = {};
-        constructor(url) {
+        public listeners: Record<string, Function[]> = {};
+        constructor(url: string) {
           connectedUrl = url;
           setTimeout(() => {
             if (this.listeners['NS_CONNECT']) {
@@ -377,7 +379,7 @@ describe('Multi-Application & MVP SDK Support', () => {
             }
           }, 5);
         }
-        public addEventListener(type, cb) {
+        public addEventListener(type: string, cb: Function) {
           if (!this.listeners[type]) this.listeners[type] = [];
           this.listeners[type].push(cb);
         }
@@ -398,13 +400,13 @@ describe('Multi-Application & MVP SDK Support', () => {
       const crmClient = client.app('crm-app');
 
       await crmClient.realtime.connect();
-      expect(connectedUrl).toContain('app=crm-app');
+      expect(connectedUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/crm-app/messaging/realtime');
     });
 
     it('should manage applications via client.apps service (CRUD)', async () => {
       let lastMethod = '';
       let lastUrl = '';
-      let lastBody = null;
+      let lastBody: any = null;
 
       const mockFetch = vi.fn().mockImplementation(async (url, opts) => {
         lastUrl = url;
@@ -424,28 +426,28 @@ describe('Multi-Application & MVP SDK Support', () => {
       const client = new NodeStackClient('http://127.0.0.1:8090', { fetch: mockFetch as any });
 
       await client.apps.getList();
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/control/tenants');
       expect(lastMethod).toBe('GET');
 
       await client.apps.create({ name: 'crm-app', displayName: 'CRM App', template: 'crm' });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/control/tenants');
       expect(lastMethod).toBe('POST');
       expect(lastBody.name).toBe('crm-app');
       expect(lastBody.displayName).toBe('CRM App');
       expect(lastBody.template).toBe('crm');
 
       await client.apps.getOne('crm-app');
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps/crm-app');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/control/tenants/crm-app');
       expect(lastMethod).toBe('GET');
 
       await client.apps.update('crm-app', { displayName: 'CRM Updated', environment: 'production' });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps/crm-app');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/control/tenants/crm-app');
       expect(lastMethod).toBe('PATCH');
       expect(lastBody.displayName).toBe('CRM Updated');
       expect(lastBody.environment).toBe('production');
 
       const deleted = await client.apps.delete('crm-app');
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/apps/crm-app');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/control/tenants/crm-app');
       expect(lastMethod).toBe('DELETE');
       expect(deleted).toBe(true);
     });
@@ -461,17 +463,20 @@ describe('Multi-Application & MVP SDK Support', () => {
           body: opts.body ? JSON.parse(opts.body) : null,
         });
 
-        if (url.endsWith('/api/auth/login')) {
+        if (url.endsWith('/iam/auth/login')) {
           return {
             ok: false,
             status: 403,
             statusText: 'Forbidden',
             headers: { get: () => 'application/json' },
             json: async () => ({
-              statusCode: 403,
-              code: 'EXTERNAL_AUTH_ENFORCED',
-              message: 'Local authentication is disabled; this application enforces External OIDC authentication.',
-              data: { code: 'EXTERNAL_AUTH_ENFORCED' },
+              error: {
+                code: 'EXTERNAL_AUTH_ENFORCED',
+                message: 'Local authentication is disabled; this application enforces External OIDC authentication.',
+                statusCode: 403,
+                requestId: 'req_oidc_1',
+                traceId: 'tr_oidc_1',
+              },
             }),
           };
         }
@@ -515,13 +520,13 @@ describe('Multi-Application & MVP SDK Support', () => {
       const defaultCfg = await client.getAuthConfig();
       expect(defaultCfg.authMode).toBe('external_oidc');
       expect(defaultCfg.oidc?.issuer).toBe('https://auth.example.com');
-      expect(requests[0].url).toBe('http://127.0.0.1:8090/api/auth/config');
+      expect(requests[0].url).toBe('http://127.0.0.1:8090/api/v1/tenants/default/iam/auth/config');
 
       await client.apps.getAuthConfig('oidc-app');
-      expect(requests[1].url).toBe('http://127.0.0.1:8090/api/apps/oidc-app/auth/config');
+      expect(requests[1].url).toBe('http://127.0.0.1:8090/api/v1/tenants/oidc-app/iam/auth/config');
 
       await client.app('oidc-app').getAuthConfig();
-      expect(requests[2].url).toBe('http://127.0.0.1:8090/api/auth/config');
+      expect(requests[2].url).toBe('http://127.0.0.1:8090/api/v1/tenants/oidc-app/iam/auth/config');
       expect(requests[2].headers['x-nodestack-app']).toBe('oidc-app');
 
       await client.apps.update('oidc-app', {
@@ -545,6 +550,8 @@ describe('Multi-Application & MVP SDK Support', () => {
         expect(err).toBeInstanceOf(ClientResponseError);
         expect(err.status).toBe(403);
         expect(err.code).toBe('EXTERNAL_AUTH_ENFORCED');
+        expect(err.requestId).toBe('req_oidc_1');
+        expect(err.traceId).toBe('tr_oidc_1');
       }
     });
 
@@ -557,7 +564,7 @@ describe('Multi-Application & MVP SDK Support', () => {
           body: opts.body ? JSON.parse(opts.body) : null,
         });
         const headers = { get: () => 'application/json' };
-        if (String(url).endsWith('/api/auth/register') || String(url).endsWith('/api/auth/login') || String(url).endsWith('/api/auth/refresh')) {
+        if (String(url).endsWith('/iam/auth/register') || String(url).endsWith('/iam/auth/login') || String(url).endsWith('/iam/auth/refresh')) {
           return {
             ok: true,
             status: 200,
@@ -568,7 +575,7 @@ describe('Multi-Application & MVP SDK Support', () => {
             }),
           };
         }
-        if (String(url).endsWith('/api/auth/logout') || opts.method === 'DELETE') {
+        if (String(url).endsWith('/iam/auth/logout') || opts.method === 'DELETE') {
           return { ok: true, status: 204, headers: { get: () => '' } };
         }
         if (String(url).includes('/identities')) {
@@ -581,7 +588,7 @@ describe('Multi-Application & MVP SDK Support', () => {
       const reg = await client.auth.register({ email: 'alice@example.com', password: 'Password123!', displayName: 'Alice' });
       expect(reg.token).toBe('jwt_iam_tok');
       expect(client.authStore.token).toBe('jwt_iam_tok');
-      expect(requests[0].url).toBe('http://127.0.0.1:8090/api/auth/register');
+      expect(requests[0].url).toBe('http://127.0.0.1:8090/api/v1/tenants/default/iam/auth/register');
 
       const ids = await client.auth.listMyIdentities();
       expect(ids).toHaveLength(1);
@@ -592,13 +599,13 @@ describe('Multi-Application & MVP SDK Support', () => {
 
       const appClient = client.app('shop-app');
       await appClient.iam.users.list({ search: 'alice', authSource: 'local' });
-      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/apps/shop-app/auth/users?search=alice&authSource=local');
+      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/v1/tenants/shop-app/iam/auth/users?search=alice&authSource=local');
 
       await appClient.iam.users.revokeSessions('usr_01TEST');
-      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/apps/shop-app/auth/users/usr_01TEST/revoke-sessions');
+      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/v1/tenants/shop-app/iam/auth/users/usr_01TEST/revoke-sessions');
 
       await appClient.iam.access.getUserAccess('usr_01TEST');
-      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/apps/shop-app/auth/users/usr_01TEST/permissions');
+      expect(requests[requests.length - 1].url).toBe('http://127.0.0.1:8090/api/v1/tenants/shop-app/iam/auth/users/usr_01TEST/permissions');
     });
 
     it('should operate on queues via client.queue(name) (send, claim, complete, fail, getJob, forceSkip)', async () => {
@@ -623,7 +630,7 @@ describe('Multi-Application & MVP SDK Support', () => {
 
       // 1. send
       await q.send({ to: 'alice@example.com' }, { delaySeconds: 10, priority: 5 });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages');
       expect(lastMethod).toBe('POST');
       expect(lastBody).toEqual({
         payload: { to: 'alice@example.com' },
@@ -633,64 +640,64 @@ describe('Multi-Application & MVP SDK Support', () => {
 
       // 2. claim
       await q.claim({ visibilityTimeoutSeconds: 30, limit: 1 });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages?limit=1&visibilityTimeoutSeconds=30');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages?limit=1&visibilityTimeoutSeconds=30');
       expect(lastMethod).toBe('GET');
 
       // 3. complete / ack
       await q.complete('msg_123', { delivered: true });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages/msg_123/ack');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages/msg_123/ack');
       expect(lastMethod).toBe('POST');
       expect(lastBody).toEqual({ result: { delivered: true } });
 
       // 4. fail / nack
       await q.fail('msg_123', 'SMTP connection timeout');
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages/msg_123/nack');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages/msg_123/nack');
       expect(lastMethod).toBe('POST');
       expect(lastBody).toEqual({ error: 'SMTP connection timeout' });
 
       // 5. getMessage / getJob
       await q.getMessage('msg_123');
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages/msg_123');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages/msg_123');
       expect(lastMethod).toBe('GET');
 
       // 6. upsert queue config with strictOrder and maxAttempts 0
       await q.upsert({ strictOrder: true, concurrency: 5, maxAttempts: 0 });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues');
       expect(lastMethod).toBe('POST');
       expect(lastBody).toEqual({ name: 'email-notifications', strictOrder: true, concurrency: 5, maxAttempts: 0 });
 
       // 7. getConfig
       await q.getConfig();
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications');
       expect(lastMethod).toBe('GET');
 
       // 8. touch with claimToken
       await q.touch('msg_123', 60, { claimToken: 'token_abc' });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages/msg_123/touch');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages/msg_123/touch');
       expect(lastMethod).toBe('POST');
       expect(lastBody).toEqual({ extensionSeconds: 60, claimToken: 'token_abc' });
 
       // 9. complete with claimToken
       await q.complete('msg_123', { success: true }, { claimToken: 'token_abc' });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages/msg_123/ack');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages/msg_123/ack');
       expect(lastMethod).toBe('POST');
       expect(lastBody).toEqual({ result: { success: true }, claimToken: 'token_abc' });
 
       // 10. fail with backoffDelayMs=0 and claimToken
       await q.fail('msg_123', 'worker error', { backoffDelayMs: 0, claimToken: 'token_abc' });
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages/msg_123/nack');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages/msg_123/nack');
       expect(lastMethod).toBe('POST');
       expect(lastBody).toEqual({ error: 'worker error', backoffDelayMs: 0, claimToken: 'token_abc' });
 
       // 11. forceSkip to DLQ
       await q.forceSkip('msg_123', 'stuck poisoning item');
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications/messages/msg_123/skip');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications/messages/msg_123/skip');
       expect(lastMethod).toBe('POST');
       expect(lastBody).toEqual({ reason: 'stuck poisoning item' });
 
       // 12. delete queue
       await q.delete();
-      expect(lastUrl).toBe('http://127.0.0.1:8090/api/queues/email-notifications');
+      expect(lastUrl).toBe('http://127.0.0.1:8090/api/v1/tenants/default/messaging/queues/email-notifications');
       expect(lastMethod).toBe('DELETE');
     });
   });
@@ -748,19 +755,19 @@ describe('Multi-Application & MVP SDK Support', () => {
       const flushRes = await client.logs.flush();
       expect(flushRes).toEqual({ accepted: 2, rejected: 0 });
       expect(client.logs.getPendingCount()).toBe(0);
-      expect(calls[0].url).toBe('http://127.0.0.1:8090/api/logs/ingest');
+      expect(calls[0].url).toBe('http://127.0.0.1:8090/api/v1/tenants/default/observability/logs/ingest');
       expect(calls[0].method).toBe('POST');
       expect(calls[0].body.entries).toHaveLength(2);
       expect(calls[0].body.entries[0].stream).toBe('unit-test');
 
       await client.logs.query({ category: 'sdk', level: 'error', source: 'both' });
-      expect(calls[1].url).toContain('/api/logs?category=sdk&level=error&source=both');
+      expect(calls[1].url).toContain('/api/v1/tenants/default/observability/logs?category=sdk&level=error&source=both');
 
-      // Backwards-compatible callable client.logs(page, perPage)
-      expect(typeof client.logs).toBe('function');
+      // v3 removes Proxy hack: client.logs is a pure LogService instance; client.getLogs() queries logs
+      expect(typeof client.logs).toBe('object');
       expect(client.logs instanceof LogService).toBe(true);
-      await client.logs(2, 25);
-      expect(calls[2].url).toContain('/api/logs?page=2&perPage=25');
+      await client.getLogs(2, 25);
+      expect(calls[2].url).toContain('/api/v1/tenants/default/observability/logs?page=2&perPage=25');
 
       const stats = await client.logs.getStats();
       expect(stats.hotCount).toBe(10);
@@ -839,7 +846,7 @@ describe('Multi-Application & MVP SDK Support', () => {
 
       expect(tailCalls).toHaveLength(1);
       expect(tailCalls[0].url).toBe(
-        'http://127.0.0.1:8090/api/apps/shop-app/logs/tail?category=http&durationOp=gt&durationMs=2'
+        'http://127.0.0.1:8090/api/v1/tenants/shop-app/observability/logs/tail?category=http&durationOp=gt&durationMs=2'
       );
       expect(tailCalls[0].url).not.toContain('token=');
       expect(tailCalls[0].url).not.toContain('nsk_admin_secret_key');
@@ -862,6 +869,59 @@ describe('Multi-Application & MVP SDK Support', () => {
       });
       (esOnlyClient as any).getFetch = () => null;
       expect(() => esOnlyClient.logs.tail()).toThrow(/EventSource does not support API key headers/i);
+    });
+  });
+
+  describe('v3 Modular Cloud Namespaces, Idempotency-Key & Policy Evaluation', () => {
+    it('exposes all 9 cloud namespaces and injects Idempotency-Key header on mutating requests', async () => {
+      const captured: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+      const mockFetch = vi.fn().mockImplementation(async (url, opts) => {
+        captured.push({ url: String(url), method: opts?.method || 'GET', headers: opts?.headers || {} });
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ allowed: true, effect: 'Allow', matchedStatements: [] }),
+        };
+      });
+
+      const client = new NodeStackClient('http://127.0.0.1:8090', {
+        tenant: 'acme',
+        fetch: mockFetch as any,
+      });
+
+      expect(client.tenantId).toBe('acme');
+      expect(client.controlPlane.admins).toBe(client.admins);
+      expect(client.controlPlane.tenants).toBe(client.apps);
+      expect(client.iam.auth).toBe(client.auth);
+      expect(client.iam.apiKeys).toBe(client.apiKeys);
+      expect(client.datastore.collections).toBe(client.collections);
+      expect(client.datastore.snapshots).toBe(client.snapshots);
+      expect(client.storage).toBe(client.files);
+      expect(client.compute.functions).toBe(client.functions);
+      expect(client.workflows.flows).toBe(client.flows);
+      expect(client.messaging.realtime).toBe(client.realtime);
+      expect(client.messaging.webhooks).toBe(client.webhooks);
+      expect(client.scheduler.cron).toBe(client.cron);
+      expect(client.observability.logs).toBe(client.logs);
+
+      await client.datastore.collection('orders').create(
+        { total: 42 },
+        { idempotencyKey: 'idem-order-1' }
+      );
+      expect(captured[0].url).toBe('http://127.0.0.1:8090/api/v1/tenants/acme/datastore/collections/orders/records');
+      expect(captured[0].headers['Idempotency-Key']).toBe('idem-order-1');
+
+      await client.iam.access.evaluatePolicy({
+        principal: { type: 'admin', id: 'adm_1', isSuperAdmin: true },
+        action: 'datastore:list',
+        resource: 'nrn:ns:datastore:local:acme:collection/orders',
+      });
+      expect(captured[1].url).toBe('http://127.0.0.1:8090/api/v1/tenants/acme/iam/policies/evaluate');
+      expect(captured[1].method).toBe('POST');
+
+      await client.observability.metrics();
+      expect(captured[2].url).toBe('http://127.0.0.1:8090/api/v1/tenants/acme/observability/metrics');
     });
   });
 });

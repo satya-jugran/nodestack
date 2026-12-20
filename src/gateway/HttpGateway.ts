@@ -239,7 +239,13 @@ export class HttpGateway {
     if (this.docsService) {
       this.docsService.registerRoutes(this.app);
     }
-    this.adminUiService.registerRoutes(this.app);
+    this.adminUiService.registerRoutes(this.app, {
+      enableTransitionalLegacyRoutes: this.enableTransitionalLegacyRoutes,
+    });
+  }
+
+  public isLegacyRoutesEnabled(): boolean {
+    return this.enableTransitionalLegacyRoutes;
   }
 
   /**

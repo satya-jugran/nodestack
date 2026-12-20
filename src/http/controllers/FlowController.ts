@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { AppError } from '../../core/errors/AppError';
 import { FlowService } from '../../flows/FlowService';
 import { CreateFlowDto, UpdateFlowDto, FlowAsyncDispatchResponse } from '../../flows/types';
@@ -10,7 +11,7 @@ export class FlowController extends BaseController {
   }
 
   private getFlowsService(req: any): FlowService {
-    return req?.appScope?.flows || this.flowService;
+    return this.resolveTenantService(req, TOKENS.FlowService, this.flowService!, 'flows');
   }
 
   // ==========================================

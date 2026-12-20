@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { ApiKeyService, CreateApiKeyDto, UpdateApiKeyDto } from '../../auth/ApiKeyService';
 import { AppError } from '../../core/errors/AppError';
 
@@ -9,7 +10,7 @@ export class ApiKeyController extends BaseController {
   }
 
   private getService(req?: FastifyRequest): ApiKeyService {
-    return (req as any)?.appScope?.apiKeys || this.apiKeyService;
+    return this.resolveTenantService(req, TOKENS.ApiKeyService, this.apiKeyService, 'apiKeys');
   }
 
   public async list(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -106,8 +107,8 @@ export class ApiKeyController extends BaseController {
     const service = this.getService(req);
     const body = (req.body as any) || {};
     const keyId = (req.params as any)?.id || body.keyId;
-    const appScope = (req as any)?.appScope;
-    const appName = (req.params as any)?.appId || appScope?.app?.name || appScope?.app?.id;
+    const tenantApp = this.getTenantApp(req);
+    const appName = (req.params as any)?.tenantId || (req.params as any)?.appId || tenantApp?.name || tenantApp?.id;
     const result = await service.simulate({
       ...body,
       keyId,

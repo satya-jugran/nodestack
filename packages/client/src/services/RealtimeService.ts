@@ -69,14 +69,11 @@ export class RealtimeService extends BaseService {
       try {
         const EventSourceClass = this.getEventSourceConstructor();
         const base = (this.client.baseUrl || '').replace(/\/+$/, '');
-        let url = `${base}/api/realtime`;
+        let url = `${base}${this.tenantPath('messaging', '/realtime')}`;
         const queryParams = new URLSearchParams();
 
         if (this.client.authStore.token) {
           queryParams.append('token', this.client.authStore.token);
-        }
-        if (this.client.appName) {
-          queryParams.append('app', this.client.appName);
         }
 
         const qs = queryParams.toString();
@@ -103,7 +100,6 @@ export class RealtimeService extends BaseService {
         };
 
         this.eventSource.addEventListener('NS_CONNECT', handleConnect);
-        this.eventSource.addEventListener('NB_CONNECT', handleConnect);
 
         this.eventSource.onerror = (err: any) => {
           if (!this.clientId) {
@@ -225,7 +221,7 @@ export class RealtimeService extends BaseService {
     }
 
     try {
-      await this.client.send('/api/realtime', {
+      await this.client.send(this.tenantPath('messaging', '/realtime'), {
         method: 'POST',
         body,
       });

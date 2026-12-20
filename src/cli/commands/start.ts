@@ -1,7 +1,26 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
+import type { RuntimeRole } from '@nodestackapp/contracts';
 import { NodeStack } from '../../NodeStack';
 import { resolveCliContext } from '../context';
+
+const VALID_ROLES = new Set<RuntimeRole>(['all-in-one', 'control-plane', 'api-gateway', 'worker', 'scheduler']);
+
+/**
+ * Resolves the effective RuntimeRole with precedence:
+ *   1. Explicit `--role` CLI flag
+ *   2. `NODESTACK_ROLE` environment variable
+ *   3. `'all-in-one'` default
+ */
+export function resolveStartRole(explicitRole?: string, envRole: string | undefined = process.env.NODESTACK_ROLE): RuntimeRole {
+  const candidate = String(explicitRole ?? envRole ?? 'all-in-one').trim().toLowerCase() as RuntimeRole;
+  if (!VALID_ROLES.has(candidate)) {
+    throw new Error(
+      `Invalid runtime role '${candidate}'. Expected one of: all-in-one, control-plane, api-gateway, worker, scheduler.`
+    );
+  }
+  return candidate;
+}
 
 export function registerStartCommand(program: Command): void {
   program
@@ -10,6 +29,8 @@ export function registerStartCommand(program: Command): void {
     .description('Starts the NodeStack web server and Admin UI')
     .option('-h, --http <address>', 'Server bind address (host:port) (default: "0.0.0.0:8090")')
     .option('--dev', 'Run in development mode with verbose error traces')
+    .option('--role <role>', 'Node runtime role (all-in-one, control-plane, api-gateway, worker, scheduler) (default: "all-in-one")')
+    .option('--disable-legacy-routes', 'Disable transitional unversioned /api/* routes (serve /api/v1/* only)', false)
     .option('--mock-delay <ms>', 'Simulate network latency in milliseconds across API requests (e.g. 1500)')
     .option('--mock-fail-rate <rate>', 'Simulate random network drop rate between 0.0 and 1.0 (e.g. 0.2 for 20%)')
     .option('--mock-error <code>', 'Simulate HTTP error status code for network drops (e.g. 500 or 503)')
@@ -33,11 +54,21 @@ export function registerStartCommand(program: Command): void {
         }
       }
 
+      let rawRole: RuntimeRole;
+      try {
+        rawRole = resolveStartRole(options.role, process.env.NODESTACK_ROLE);
+      } catch (err: any) {
+        console.error(chalk.red(`\n✗ ${err.message}\n`));
+        process.exit(1);
+      }
+
       const app = await NodeStack.create({
         dataDir: ctx.dataDir,
         host,
         port,
         dev: ctx.dev,
+        role: rawRole,
+        enableTransitionalLegacyRoutes: !Boolean(options.disableLegacyRoutes),
         mockDelay: options.mockDelay,
         mockFailRate: options.mockFailRate !== undefined ? parseFloat(options.mockFailRate) : undefined,
         mockError: options.mockError !== undefined ? (!isNaN(Number(options.mockError)) ? Number(options.mockError) : options.mockError) : undefined,

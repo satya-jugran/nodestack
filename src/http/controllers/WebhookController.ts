@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { AppError } from '../../core/errors/AppError';
 import {
   WebhookService,
@@ -13,7 +14,7 @@ export class WebhookController extends BaseController {
   }
 
   private getWebhooksService(req: any): WebhookService {
-    return req?.appScope?.webhooks || this.webhookService;
+    return this.resolveTenantService(req, TOKENS.WebhookService, this.webhookService, 'webhooks');
   }
 
   public async getWebhooks(

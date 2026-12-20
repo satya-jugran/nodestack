@@ -32,6 +32,10 @@ export class RecordService<T = RecordModel> extends BaseService {
     return this.client as ClientWithRealtime;
   }
 
+  private get collectionPrefix(): string {
+    return this.tenantPath('datastore', `/collections/${encodeURIComponent(this.collectionName)}`);
+  }
+
   /**
    * Returns a paginated list of records matching the query options.
    */
@@ -59,7 +63,7 @@ export class RecordService<T = RecordModel> extends BaseService {
     }
 
     return this.send<ListResult<T>>(
-      `/api/collections/${encodeURIComponent(this.collectionName)}/records`,
+      `${this.collectionPrefix}/records`,
       {
         method: 'GET',
         query: {
@@ -112,7 +116,7 @@ export class RecordService<T = RecordModel> extends BaseService {
     if (!list.items || list.items.length === 0) {
       throw new ClientResponseError({
         status: 404,
-        url: `/api/collections/${this.collectionName}/records`,
+        url: `${this.collectionPrefix}/records`,
         message: `The requested record was not found in collection '${this.collectionName}'.`,
       });
     }
@@ -125,7 +129,7 @@ export class RecordService<T = RecordModel> extends BaseService {
    */
   public async getOne(id: string, options: QueryOptions = {}): Promise<T> {
     return this.send<T>(
-      `/api/collections/${encodeURIComponent(this.collectionName)}/records/${encodeURIComponent(id)}`,
+      `${this.collectionPrefix}/records/${encodeURIComponent(id)}`,
       {
         method: 'GET',
         query: options,
@@ -139,14 +143,16 @@ export class RecordService<T = RecordModel> extends BaseService {
    */
   public async create(
     data: Record<string, any> | FormData,
-    options: QueryOptions = {}
+    options: QueryOptions & { idempotencyKey?: string } = {}
   ): Promise<T> {
+    const { idempotencyKey, ...query } = options;
     return this.send<T>(
-      `/api/collections/${encodeURIComponent(this.collectionName)}/records`,
+      `${this.collectionPrefix}/records`,
       {
         method: 'POST',
         body: data,
-        query: options,
+        query,
+        idempotencyKey,
       }
     );
   }
@@ -158,14 +164,16 @@ export class RecordService<T = RecordModel> extends BaseService {
   public async update(
     id: string,
     data: Record<string, any> | FormData,
-    options: QueryOptions = {}
+    options: QueryOptions & { idempotencyKey?: string } = {}
   ): Promise<T> {
+    const { idempotencyKey, ...query } = options;
     return this.send<T>(
-      `/api/collections/${encodeURIComponent(this.collectionName)}/records/${encodeURIComponent(id)}`,
+      `${this.collectionPrefix}/records/${encodeURIComponent(id)}`,
       {
         method: 'PATCH',
         body: data,
-        query: options,
+        query,
+        idempotencyKey,
       }
     );
   }
@@ -175,7 +183,7 @@ export class RecordService<T = RecordModel> extends BaseService {
    */
   public async delete(id: string): Promise<boolean> {
     await this.send<void>(
-      `/api/collections/${encodeURIComponent(this.collectionName)}/records/${encodeURIComponent(id)}`,
+      `${this.collectionPrefix}/records/${encodeURIComponent(id)}`,
       {
         method: 'DELETE',
       }
@@ -191,7 +199,7 @@ export class RecordService<T = RecordModel> extends BaseService {
     options: QueryOptions = {}
   ): Promise<string> {
     return this.send<string>(
-      `/api/collections/${encodeURIComponent(this.collectionName)}/export`,
+      `${this.collectionPrefix}/export`,
       {
         method: 'GET',
         query: {
@@ -210,7 +218,7 @@ export class RecordService<T = RecordModel> extends BaseService {
     options: { continueOnError?: boolean } = {}
   ): Promise<ImportResult> {
     return this.send<ImportResult>(
-      `/api/collections/${encodeURIComponent(this.collectionName)}/import`,
+      `${this.collectionPrefix}/import`,
       {
         method: 'POST',
         body: data,

@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { SchemaService } from '../../schema/SchemaService';
 import { SchemaInferenceService, ImportJsonOptions } from '../../schema/SchemaInferenceService';
 import { CollectionModel, CreateCollectionDto, UpdateCollectionDto, ViewDialect } from '../../schema/models/Collection';
@@ -16,16 +17,19 @@ export class CollectionController extends BaseController {
   }
 
   private getSchema(req: any): SchemaService {
-    return req?.appScope?.schema || this.schemaService;
+    return this.resolveTenantService(req, TOKENS.SchemaService, this.schemaService, 'schema');
   }
 
   private getFiles(req: any): FileStorageService | undefined {
-    return req?.appScope?.files || this.fileStorageService;
+    return this.resolveTenantService(req, TOKENS.FileStorageService, this.fileStorageService, 'files');
   }
 
   private getInference(req: any): SchemaInferenceService | undefined {
-    if (req?.appScope) {
-      return new SchemaInferenceService(req.appScope.db, req.appScope.schema, req.appScope.realtime);
+    const db = this.resolveTenantService<any>(req, TOKENS.DatabaseService, undefined, 'db');
+    const schema = this.resolveTenantService<SchemaService | undefined>(req, TOKENS.SchemaService, undefined, 'schema');
+    const realtime = this.resolveTenantService<any>(req, TOKENS.RealtimeService, undefined, 'realtime');
+    if (db && schema) {
+      return new SchemaInferenceService(db, schema, realtime);
     }
     return this.schemaInferenceService;
   }

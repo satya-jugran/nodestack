@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { SnapshotService } from '../../snapshots/SnapshotService';
 import { NotFoundError } from '../../core/errors/AppError';
 
@@ -9,7 +10,7 @@ export class SnapshotController extends BaseController {
   }
 
   private getService(req: any): SnapshotService {
-    return req?.appScope?.snapshots || this.snapshotService;
+    return this.resolveTenantService(req, TOKENS.SnapshotService, this.snapshotService, 'snapshots');
   }
 
   /**

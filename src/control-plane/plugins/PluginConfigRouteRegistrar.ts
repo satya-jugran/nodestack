@@ -4,6 +4,7 @@ import type { PluginConfigResult } from '../../core/plugins/types';
 import type { DatabaseService } from '../../database/DatabaseService';
 import type { AppScope } from '../../apps/AppScope';
 import type { OfficialPluginMetadata } from './PluginRegistry';
+import { CloudErrorSerializer, statusCodeToErrorCode } from '../../gateway/CloudErrorSerializer';
 
 export interface PluginConfigRouteActions {
   ensureSettingsLoaded: (db?: DatabaseService) => Promise<void>;
@@ -27,8 +28,27 @@ export class PluginConfigRouteRegistrar {
     const fastify = this.host.server?.app;
     if (!fastify) return;
 
-    this.mountPrefix('/api');
-    this.mountPrefix('/api/apps/:appId');
+    this.mountPrefix('/api/v1/tenants/:tenantId/extensions');
+
+    const includeLegacy =
+      typeof (this.host.server as any)?.isLegacyRoutesEnabled === 'function'
+        ? (this.host.server as any).isLegacyRoutesEnabled()
+        : true;
+    if (includeLegacy) {
+      this.mountPrefix('/api');
+      this.mountPrefix('/api/apps/:appId');
+    }
+  }
+
+  private sendRouteError(req: FastifyRequest, reply: FastifyReply, statusCode: number, message: string): FastifyReply {
+    if (req.isV1Api) {
+      return CloudErrorSerializer.send(reply, req, {
+        code: statusCodeToErrorCode(statusCode),
+        message,
+        statusCode,
+      });
+    }
+    return reply.status(statusCode).send({ statusCode, message });
   }
 
   private mountPrefix(prefix: string): void {
@@ -53,10 +73,7 @@ export class PluginConfigRouteRegistrar {
         });
       } catch (err: any) {
         const statusCode = err.statusCode || 400;
-        return reply.status(statusCode).send({
-          statusCode,
-          message: err.message || `Failed to enable plugin "${name}"`,
-        });
+        return this.sendRouteError(req, reply, statusCode, err.message || `Failed to enable plugin "${name}"`);
       }
     });
 
@@ -71,10 +88,7 @@ export class PluginConfigRouteRegistrar {
         });
       } catch (err: any) {
         const statusCode = err.statusCode || 400;
-        return reply.status(statusCode).send({
-          statusCode,
-          message: err.message || `Failed to disable plugin "${name}"`,
-        });
+        return this.sendRouteError(req, reply, statusCode, err.message || `Failed to disable plugin "${name}"`);
       }
     });
 
@@ -86,10 +100,7 @@ export class PluginConfigRouteRegistrar {
         return reply.send(this.actions.getPluginConfig(name, targetDb));
       } catch (err: any) {
         const statusCode = err.statusCode || 404;
-        return reply.status(statusCode).send({
-          statusCode,
-          message: err.message || `Plugin "${name}" not found`,
-        });
+        return this.sendRouteError(req, reply, statusCode, err.message || `Plugin "${name}" not found`);
       }
     });
 
@@ -101,10 +112,7 @@ export class PluginConfigRouteRegistrar {
         return reply.send(await this.actions.updatePluginConfig(name, body, targetDb));
       } catch (err: any) {
         const statusCode = err.statusCode || 400;
-        return reply.status(statusCode).send({
-          statusCode,
-          message: err.message,
-        });
+        return this.sendRouteError(req, reply, statusCode, err.message || `Failed to update plugin "${name}" config`);
       }
     });
   }

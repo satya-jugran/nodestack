@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import {
   LogLevel,
   LogQueryOptions,
@@ -20,7 +21,7 @@ export class LogController extends BaseController {
   }
 
   private getLogsService(req: FastifyRequest): LogService {
-    return (req as any).appScope?.logs || this.logService;
+    return this.resolveTenantService(req, TOKENS.LogService, this.logService, 'logs');
   }
 
   public async getLogs(
@@ -277,7 +278,7 @@ export class LogController extends BaseController {
 
   public async ingest(req: FastifyRequest<any>, reply: FastifyReply): Promise<void> {
     const logs = this.getLogsService(req);
-    const cfg: ConfigService | undefined = (req as any).appScope?.config || this.config;
+    const cfg: ConfigService | undefined = this.resolveTenantService(req, TOKENS.ConfigService, this.config, 'config');
     const allowPublic = Boolean(cfg?.logAllowPublicIngest);
     const auth = req.auth;
 
@@ -320,7 +321,7 @@ export class LogController extends BaseController {
 
     let accepted = 0;
     let rejected = 0;
-    const appName = (req as any).appScope?.app?.name || 'default';
+    const appName = this.getTenantApp(req)?.name || 'default';
     const reqIp = req.ip || null;
     const userAgent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined;
 

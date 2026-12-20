@@ -26,6 +26,7 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       dataDir: testDir,
       port,
       appName: 'Client E2E Test App',
+      enableTransitionalLegacyRoutes: false,
     });
 
     await server.start(port);
@@ -223,7 +224,7 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
       { download: true, token: true }
     );
 
-    expect(url).toContain('/api/files/products/prod_99/image.webp');
+    expect(url).toContain('/api/v1/tenants/default/storage/files/products/prod_99/image.webp');
     expect(url).toContain('download=1');
     expect(url).toContain('token=');
   });
@@ -496,6 +497,40 @@ describe('NodeStackClient End-to-End Integration Tests', () => {
 
       const afterReset = await client.access.get('collection', 'sdk_items');
       expect(afterReset.enabled).toBe(false);
+    });
+  });
+
+  describe('v3 Cloud Contract (CloudErrorResponse, Idempotency-Key & Universal Policy Evaluation)', () => {
+    it('unpacks CloudErrorResponse, honors Idempotency-Key replay, and evaluates IAM policies over /api/v1/*', async () => {
+      // 1. CloudErrorResponse unpacking on 404
+      try {
+        await client.datastore.collection('products').getOne('rec_does_not_exist');
+        expect.fail('Expected 404 ClientResponseError');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(ClientResponseError);
+        expect(err.status).toBe(404);
+        expect(err.code).toBe('RESOURCE_NOT_FOUND');
+        expect(typeof err.requestId).toBe('string');
+      }
+
+      // 2. Idempotency-Key replay returns identical record without duplicating
+      const first = await client.datastore.collection('products').create(
+        { name: 'Idempotent Widget', price: 19.99, category: 'Gadgets', inStock: true },
+        { idempotencyKey: 'e2e-widget-key-1' }
+      );
+      const replay = await client.datastore.collection('products').create(
+        { name: 'Idempotent Widget', price: 19.99, category: 'Gadgets', inStock: true },
+        { idempotencyKey: 'e2e-widget-key-1' }
+      );
+      expect(replay.id).toBe(first.id);
+
+      // 3. Universal IAM policy evaluation via /api/v1/tenants/default/iam/policies/evaluate
+      const decision = await client.iam.access.evaluatePolicy({
+        principal: { type: 'admin', id: 'adm_1', isSuperAdmin: true },
+        action: 'datastore:list',
+        resource: 'nrn:ns:datastore:local:default:collection/products',
+      });
+      expect(decision.allowed).toBe(true);
     });
   });
 });

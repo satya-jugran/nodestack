@@ -10,11 +10,15 @@ import type {
  * Service for managing application state snapshots, multi-checkpoint history, and 1-click restore.
  */
 export class SnapshotService extends BaseService {
+  private get snapshotsPrefix(): string {
+    return this.tenantPath('datastore', '/snapshots');
+  }
+
   /**
    * Retrieves all snapshots, active baseline, and live drift information.
    */
   public async list(): Promise<SnapshotStatus> {
-    return this.send<SnapshotStatus>('/api/snapshots', {
+    return this.send<SnapshotStatus>(this.snapshotsPrefix, {
       method: 'GET',
     });
   }
@@ -31,7 +35,7 @@ export class SnapshotService extends BaseService {
    * If snapshot limit (10) is reached, evictOldest: true can be passed to confirm eviction of the oldest.
    */
   public async create(options?: SnapshotCreateOptions): Promise<SnapshotMetadata> {
-    return this.send<SnapshotMetadata>('/api/snapshots', {
+    return this.send<SnapshotMetadata>(this.snapshotsPrefix, {
       method: 'POST',
       body: options || {},
     });
@@ -41,7 +45,7 @@ export class SnapshotService extends BaseService {
    * Retrieves a specific snapshot by ID.
    */
   public async get(id: string): Promise<SnapshotMetadata> {
-    return this.send<SnapshotMetadata>(`/api/snapshots/${encodeURIComponent(id)}`, {
+    return this.send<SnapshotMetadata>(`${this.snapshotsPrefix}/${encodeURIComponent(id)}`, {
       method: 'GET',
     });
   }
@@ -51,7 +55,7 @@ export class SnapshotService extends BaseService {
    * Note: Future snapshots are NOT deleted; history remains intact.
    */
   public async restore(id: string): Promise<SnapshotRestoreResult> {
-    return this.send<SnapshotRestoreResult>(`/api/snapshots/${encodeURIComponent(id)}/restore`, {
+    return this.send<SnapshotRestoreResult>(`${this.snapshotsPrefix}/${encodeURIComponent(id)}/restore`, {
       method: 'POST',
     });
   }
@@ -60,7 +64,7 @@ export class SnapshotService extends BaseService {
    * Deletes a specific snapshot by ID.
    */
   public async delete(id: string): Promise<void> {
-    return this.send<void>(`/api/snapshots/${encodeURIComponent(id)}`, {
+    return this.send<void>(`${this.snapshotsPrefix}/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   }
@@ -69,7 +73,7 @@ export class SnapshotService extends BaseService {
    * Clears all saved snapshots.
    */
   public async clear(): Promise<void> {
-    return this.send<void>('/api/snapshots', {
+    return this.send<void>(this.snapshotsPrefix, {
       method: 'DELETE',
     });
   }

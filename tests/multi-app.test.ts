@@ -503,28 +503,30 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       });
       expect(blogSpec.openapi).toBe('3.0.3');
       const blogTags = (blogSpec.tags || []).map((t: any) => t.name);
-      expect(blogTags).toContain('articles');
-      expect(blogTags).not.toContain('default_settings');
+      expect(blogTags).toContain('Collection: articles');
+      expect(blogTags).not.toContain('Collection: default_settings');
 
       // 2. Fetch Ecommerce OpenAPI spec via header x-nodestack-app: ecommerce
       const ecomSpec = await client.send<any>('/api/openapi.json', {
         headers: { 'x-nodestack-app': 'ecommerce' },
       });
       const ecomTags = (ecomSpec.tags || []).map((t: any) => t.name);
-      expect(ecomTags).toContain('products');
-      expect(ecomTags).not.toContain('articles');
-      expect(ecomTags).not.toContain('default_settings');
+      expect(ecomTags).toContain('Collection: products');
+      expect(ecomTags).not.toContain('Collection: articles');
+      expect(ecomTags).not.toContain('Collection: default_settings');
 
       // 3. Fetch Default app OpenAPI spec
       const defaultSpec = await client.send<any>('/api/openapi.json');
       const defaultTags = (defaultSpec.tags || []).map((t: any) => t.name);
-      expect(defaultTags).toContain('default_settings');
-      expect(defaultTags).not.toContain('articles');
+      expect(defaultTags).toContain('Collection: default_settings');
+      expect(defaultTags).not.toContain('Collection: articles');
 
-      // 4. Fetch via /api/apps/:appId/openapi.json route
+      // 4. Fetch via /api/apps/:appId/openapi.json and canonical /api/v1/tenants/:tenantId/openapi.json
       const directBlogSpec = await client.send<any>('/api/apps/blog/openapi.json');
-      expect((directBlogSpec.tags || []).map((t: any) => t.name)).toContain('articles');
+      expect((directBlogSpec.tags || []).map((t: any) => t.name)).toContain('Collection: articles');
+      expect(directBlogSpec.paths['/api/v1/tenants/blog/datastore/collections/articles/records']).toBeDefined();
       expect(directBlogSpec.paths['/api/apps/blog/collections/articles/records']).toBeDefined();
+      expect(defaultSpec.paths['/api/v1/tenants/default/datastore/collections/default_settings/records']).toBeDefined();
       expect(defaultSpec.paths['/api/collections/default_settings/records']).toBeDefined();
     });
 

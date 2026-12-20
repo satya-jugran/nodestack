@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { AuthService } from '../../auth/AuthService';
 import { IdentityService } from '../../auth/IdentityService';
 import { AppError, ForbiddenError, UnauthorizedError } from '../../core/errors/AppError';
@@ -21,23 +22,23 @@ export class AuthController extends BaseController {
   }
 
   private getAuth(req?: any): AuthService {
-    return req?.appScope?.auth || this.authService;
+    return this.resolveTenantService(req, TOKENS.AuthService, this.authService, 'auth');
   }
 
   private getIdentities(req?: any): IdentityService | undefined {
-    return req?.appScope?.identities;
+    return this.resolveTenantService(req, TOKENS.IdentityService, undefined, 'identities');
   }
 
   private getFiles(req?: any): any {
-    return req?.appScope?.files || this.fileStorageService;
+    return this.resolveTenantService(req, TOKENS.FileStorageService, this.fileStorageService, 'files');
   }
 
   private getAppAuthConfig(req?: any): AppAuthConfig | undefined {
-    return req?.appScope?.app?.authConfig;
+    return this.getTenantApp(req)?.authConfig || undefined;
   }
 
   private assertLocalAuthAllowed(req: FastifyRequest): void {
-    const appMode = (req as any)?.appScope?.app?.authMode || 'local';
+    const appMode = this.getTenantApp(req)?.authMode || 'local';
     if (appMode === 'external_oidc') {
       throw new ForbiddenError(
         'Local authentication is disabled; this application enforces External OIDC authentication.',
@@ -47,7 +48,7 @@ export class AuthController extends BaseController {
   }
 
   public async getAuthConfig(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-    const app = (req as any)?.appScope?.app || { authMode: 'local' };
+    const app = this.getTenantApp(req) || ({ authMode: 'local' } as any);
     if (req.auth?.isAdmin) {
       this.ok(reply, getAdminAppAuthConfig(app));
       return;
@@ -62,8 +63,8 @@ export class AuthController extends BaseController {
     if (!req.auth?.isAdmin) {
       throw new ForbiddenError('Only admins are authorized to update authentication policy');
     }
-    const appScope = (req as any)?.appScope;
-    const app = appScope?.app;
+    const app = this.getTenantApp(req);
+    const authz = this.resolveTenantService<any>(req, TOKENS.AuthorizationService, undefined, 'authz');
     if (!app || !this.appManager) {
       throw new AppError('Application context is unavailable for updating auth config', 500);
     }
@@ -95,8 +96,8 @@ export class AuthController extends BaseController {
       const cleanIds: string[] = Array.from(
         new Set(body.defaultRoleIds.map((r: any) => String(r || '').trim()).filter(Boolean))
       );
-      if (cleanIds.length > 0 && appScope?.authz) {
-        await appScope.authz.resolveRoleIdsOrThrow(cleanIds);
+      if (cleanIds.length > 0 && authz) {
+        await authz.resolveRoleIdsOrThrow(cleanIds);
       }
       nextCfg.defaultRoleIds = cleanIds;
     }
@@ -344,8 +345,8 @@ export class AuthController extends BaseController {
     req: FastifyRequest<{ Querystring: { redirectUri?: string } }>,
     reply: FastifyReply
   ): Promise<void> {
-    const appScope = (req as any)?.appScope;
-    const app = appScope?.app || { authMode: 'local' };
+    const tenantApp = this.getTenantApp(req);
+    const app = tenantApp || ({ authMode: 'local' } as any);
     const publicCfg = getPublicAppAuthConfig(app);
 
     if (app.authMode === 'external_oidc') {
@@ -363,7 +364,7 @@ export class AuthController extends BaseController {
 
     const redirectUri = req.query?.redirectUri;
     const auth = this.getAuth(req);
-    const appId = appScope?.app?.id;
+    const appId = tenantApp?.id;
     const result = await auth.listAuthMethods(redirectUri);
 
     if (result.authProviders && result.authProviders.length > 0) {
@@ -402,8 +403,7 @@ export class AuthController extends BaseController {
       throw new AppError('provider, code, codeVerifier, and state are required for OAuth2 authentication', 400);
     }
 
-    const appScope = (req as any)?.appScope;
-    const appId = appScope?.app?.id;
+    const appId = this.getTenantApp(req)?.id;
 
     // Optional HTTP-only cookie state validation (login-CSRF protection)
     const rawCookie = (req.headers as any)?.cookie;

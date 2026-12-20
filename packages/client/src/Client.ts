@@ -17,36 +17,35 @@ import { ApiKeyService } from './services/ApiKeyService';
 import { AccessService } from './services/AccessService';
 import { AuthService } from './services/AuthService';
 import { IamUsersService } from './services/IamUsersService';
-import { LogService, LogEntryModel } from './services/LogService';
+import { LogService } from './services/LogService';
 import type {
   ClientOptions,
   SendOptions,
   RecordModel,
   ChaosOptions,
-  ListResult,
   PublicAppAuthConfig,
 } from './types';
 
-export type CallableLogService = LogService &
-  ((page?: number, perPage?: number) => Promise<ListResult<LogEntryModel>>);
-
 /**
- * Main NodeStack Client SDK entry point.
+ * Main NodeStack v3 Client SDK entry point targeting `/api/v1/*`.
+ * Provides both modular cloud-plane namespaces (`controlPlane`, `iam`, `datastore`,
+ * `storage`, `compute`, `workflows`, `messaging`, `scheduler`, `observability`)
+ * and ergonomic top-level service accessors.
  */
 export class NodeStackClient<TCollections extends Record<string, any> = Record<string, RecordModel>> {
   public readonly baseUrl: string;
   public readonly authStore: BaseAuthStore;
   public apiKey?: string;
+  public readonly tenantId: string;
+  public readonly appName?: string;
+
+  // Top-level ergonomic service accessors
   public readonly files: FileService;
   public readonly realtime: RealtimeService;
   public readonly admins: AdminService;
   public readonly auth: AuthService;
   public readonly apiKeys: ApiKeyService;
   public readonly access: AccessService;
-  public readonly iam: {
-    readonly users: IamUsersService;
-    readonly access: AccessService;
-  };
   public readonly collections: CollectionService;
   public readonly snapshots: SnapshotService;
   public readonly webhooks: WebhookService;
@@ -54,8 +53,45 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   public readonly functions: FunctionService;
   public readonly flows: FlowService;
   public readonly cron: CronService;
-  public readonly logs: CallableLogService;
-  public readonly appName?: string;
+  public readonly logs: LogService;
+
+  // Modular v3 cloud-service namespaces
+  public readonly controlPlane: {
+    readonly admins: AdminService;
+    readonly tenants: AppService;
+    health: () => Promise<{ status: string; [key: string]: any }>;
+    settings: () => Promise<any>;
+  };
+  public readonly iam: {
+    readonly auth: AuthService;
+    readonly users: IamUsersService;
+    readonly access: AccessService;
+    readonly apiKeys: ApiKeyService;
+  };
+  public readonly datastore: {
+    readonly collections: CollectionService;
+    readonly snapshots: SnapshotService;
+    collection: NodeStackClient<TCollections>['collection'];
+  };
+  public readonly storage: FileService;
+  public readonly compute: {
+    readonly functions: FunctionService;
+  };
+  public readonly workflows: {
+    readonly flows: FlowService;
+  };
+  public readonly messaging: {
+    readonly realtime: RealtimeService;
+    readonly webhooks: WebhookService;
+    queue: (name: string) => QueueService;
+  };
+  public readonly scheduler: {
+    readonly cron: CronService;
+  };
+  public readonly observability: {
+    readonly logs: LogService;
+    metrics: () => Promise<any>;
+  };
 
   private customFetch?: typeof fetch;
   private defaultHeaders: Record<string, string>;
@@ -72,7 +108,9 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.defaultHeaders = options.headers || {};
     this.defaultTimeout = options.timeout || 120000; // 2 minutes default
     this.chaosOptions = options.chaos ? { ...options.chaos } : null;
-    this.appName = options.app;
+    const explicitTenant = options.tenant || options.app;
+    this.appName = explicitTenant;
+    this.tenantId = explicitTenant || 'default';
 
     this.files = new FileService(this);
     this.realtime = new RealtimeService(this, options.EventSource);
@@ -80,10 +118,6 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.auth = new AuthService(this);
     this.apiKeys = new ApiKeyService(this);
     this.access = new AccessService(this);
-    this.iam = {
-      users: new IamUsersService(this),
-      access: this.access,
-    };
     this.collections = new CollectionService(this);
     this.snapshots = new SnapshotService(this);
     this.webhooks = new WebhookService(this);
@@ -91,30 +125,66 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.functions = new FunctionService(this);
     this.flows = new FlowService(this);
     this.cron = new CronService(this);
-    const logService = new LogService(this, {
+    this.logs = new LogService(this, {
       EventSource: options.EventSource,
       ...(options.logs || {}),
     });
-    const callableLogs = (page = 1, perPage = 50) => logService.query({ page, perPage });
-    this.logs = new Proxy(callableLogs, {
-      get(target, prop) {
-        if (prop in logService) {
-          const value = Reflect.get(logService, prop, logService);
-          return typeof value === 'function' ? value.bind(logService) : value;
-        }
-        const fallback = Reflect.get(target, prop, target);
-        return typeof fallback === 'function' ? fallback.bind(target) : fallback;
-      },
-      set(_target, prop, value) {
-        return Reflect.set(logService, prop, value, logService);
-      },
-      has(_target, prop) {
-        return Reflect.has(logService, prop);
-      },
-      getPrototypeOf() {
-        return Object.getPrototypeOf(logService);
-      },
-    }) as CallableLogService;
+
+    // Modular cloud namespaces
+    this.controlPlane = {
+      admins: this.admins,
+      tenants: this.apps,
+      health: () => this.health(),
+      settings: () => this.settings(),
+    };
+    this.iam = {
+      auth: this.auth,
+      users: new IamUsersService(this),
+      access: this.access,
+      apiKeys: this.apiKeys,
+    };
+    this.datastore = {
+      collections: this.collections,
+      snapshots: this.snapshots,
+      collection: this.collection.bind(this) as NodeStackClient<TCollections>['collection'],
+    };
+    this.storage = this.files;
+    this.compute = {
+      functions: this.functions,
+    };
+    this.workflows = {
+      flows: this.flows,
+    };
+    this.messaging = {
+      realtime: this.realtime,
+      webhooks: this.webhooks,
+      queue: this.queue.bind(this),
+    };
+    this.scheduler = {
+      cron: this.cron,
+    };
+    this.observability = {
+      logs: this.logs,
+      metrics: () => this.metrics(),
+    };
+  }
+
+  /**
+   * Builds a canonical `/api/v1/control/*` path.
+   */
+  public controlPath(subPath: string): string {
+    const clean = subPath.startsWith('/') ? subPath : `/${subPath}`;
+    return `/api/v1/control${clean}`;
+  }
+
+  /**
+   * Builds a canonical `/api/v1/tenants/:tenantId/<service>/*` path.
+   */
+  public tenantPath(service: string, subPath = '', tenantOverride?: string): string {
+    const tenant = encodeURIComponent(tenantOverride || this.tenantId || 'default');
+    const cleanService = encodeURIComponent(service);
+    const cleanSub = subPath ? (subPath.startsWith('/') ? subPath : `/${subPath}`) : '';
+    return `/api/v1/tenants/${tenant}/${cleanService}${cleanSub}`;
   }
 
   /**
@@ -134,8 +204,6 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
 
   /**
    * Returns a RecordService for interacting with a specific collection.
-   * If a schema map type is provided to NodeStackClient, collection names
-   * and record response types are automatically inferred and type-safe.
    */
   public collection<K extends keyof TCollections>(name: K): RecordService<TCollections[K]>;
   public collection<T = RecordModel>(name: string): RecordService<T>;
@@ -171,7 +239,8 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
 
   /**
    * Sends an HTTP request to NodeStack with automatic authentication,
-   * header injection, query serialization, and standardized error handling.
+   * `Idempotency-Key` support, header injection, query serialization, and
+   * `CloudErrorResponse` error unpacking.
    */
   public async send<T = any>(path: string, options: SendOptions = {}): Promise<T> {
     const fetchFn = this.getFetch();
@@ -211,6 +280,10 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
       headers['Authorization'] = `Bearer ${this.authStore.token}`;
     }
 
+    if (options.idempotencyKey && !headers['Idempotency-Key'] && !headers['idempotency-key']) {
+      headers['Idempotency-Key'] = options.idempotencyKey;
+    }
+
     if (this.appName && !headers['x-nodestack-app'] && !headers['X-NodeStack-App']) {
       headers['x-nodestack-app'] = this.appName;
     }
@@ -248,7 +321,6 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
 
     if (body !== undefined && body !== null) {
       if (isFormData) {
-        // Let the environment compute multipart boundary headers automatically
         delete headers['Content-Type'];
         delete headers['content-type'];
       } else if (isBlob || typeof body === 'string') {
@@ -270,8 +342,20 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     }
 
     try {
+      const {
+        query: _query,
+        idempotencyKey: _idempotencyKey,
+        autoCancel: _autoCancel,
+        chaos: _chaos,
+        mockDelay: _mockDelay,
+        mockError: _mockError,
+        mockFailRate: _mockFailRate,
+        mockJitter: _mockJitter,
+        ...fetchInit
+      } = options;
+
       const response = await fetchFn(url, {
-        ...options,
+        ...fetchInit,
         headers,
         body,
         signal,
@@ -300,7 +384,6 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
           url,
           status: response.status,
           data,
-          message: typeof data === 'object' && data?.message ? data.message : undefined,
         });
       }
 
@@ -321,7 +404,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
 
       throw new ClientResponseError({
         url,
-        status: isAbort ? 0 : 0,
+        status: 0,
         isAbort,
         originalError: err,
         message: isAbort ? 'Request was aborted' : err?.message || 'Network request failed',
@@ -330,22 +413,21 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   }
 
   /**
-   * Checks backend system health.
+   * Checks backend system health (`GET /api/v1/control/health`).
    */
   public async health(): Promise<{ status: string; [key: string]: any }> {
-    return this.send('/api/health', { method: 'GET' });
+    return this.send(this.controlPath('/health'), { method: 'GET' });
   }
 
   /**
-   * Retrieves server runtime settings.
+   * Retrieves server runtime settings (`GET /api/v1/control/settings`).
    */
   public async settings(): Promise<any> {
-    return this.send('/api/settings', { method: 'GET' });
+    return this.send(this.controlPath('/settings'), { method: 'GET' });
   }
 
   /**
-   * Retrieves the public authentication configuration (`authMode` and safe OIDC metadata)
-   * for the active application scope (or the default app).
+   * Retrieves the public authentication configuration for the active tenant scope.
    */
   public async getAuthConfig(): Promise<PublicAppAuthConfig> {
     return this.apps.getAuthConfig();
@@ -359,29 +441,46 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   }
 
   /**
-   * Fetches system metrics & analytics (Admin only).
+   * Fetches system metrics & analytics (Admin only, `GET /api/v1/tenants/:tenantId/observability/metrics`).
    */
   public async metrics(): Promise<any> {
-    return this.send('/api/metrics', { method: 'GET' });
+    return this.send(this.tenantPath('observability', '/metrics'), { method: 'GET' });
   }
 
   /**
-   * Returns a new NodeStackClient instance scoped to a specific application/MVP.
-   * Inherits baseUrl, authStore, customFetch, defaultHeaders, and defaultTimeout.
+   * Returns a new NodeStackClient instance scoped to a specific tenant.
+   */
+  public tenant<TTenantCollections extends Record<string, any> = Record<string, RecordModel>>(
+    name: string,
+    options: Partial<ClientOptions> = {}
+  ): NodeStackClient<TTenantCollections> {
+    return new NodeStackClient<TTenantCollections>(this.baseUrl, {
+      authStore: options.authStore || this.authStore,
+      apiKey: options.apiKey !== undefined ? options.apiKey : this.apiKey,
+      fetch: options.fetch || this.customFetch,
+      headers: { ...this.defaultHeaders, ...(options.headers || {}) },
+      timeout: options.timeout !== undefined ? options.timeout : this.defaultTimeout,
+      chaos:
+        options.chaos !== undefined
+          ? options.chaos
+            ? { ...options.chaos }
+            : undefined
+          : this.chaosOptions
+            ? { ...this.chaosOptions }
+            : undefined,
+      tenant: name,
+      EventSource: options.EventSource || (this.realtime as any).customEventSource,
+      logs: options.logs,
+    });
+  }
+
+  /**
+   * Alias for `tenant(name, options)`.
    */
   public app<TAppCollections extends Record<string, any> = Record<string, RecordModel>>(
     name: string,
     options: Partial<ClientOptions> = {}
   ): NodeStackClient<TAppCollections> {
-    return new NodeStackClient<TAppCollections>(this.baseUrl, {
-      authStore: options.authStore || this.authStore,
-      fetch: options.fetch || this.customFetch,
-      headers: { ...this.defaultHeaders, ...(options.headers || {}) },
-      timeout: options.timeout !== undefined ? options.timeout : this.defaultTimeout,
-      chaos: options.chaos !== undefined ? (options.chaos ? { ...options.chaos } : undefined) : (this.chaosOptions ? { ...this.chaosOptions } : undefined),
-      app: name,
-      EventSource: options.EventSource || (this.realtime as any).customEventSource,
-      logs: options.logs,
-    });
+    return this.tenant<TAppCollections>(name, options);
   }
 }

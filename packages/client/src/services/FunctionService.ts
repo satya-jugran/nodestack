@@ -36,9 +36,13 @@ export interface FunctionExecutionResult<T = any> {
 }
 
 export class FunctionService extends BaseService {
+  private get functionsPrefix(): string {
+    return this.tenantPath('compute', '/functions');
+  }
+
   /**
    * Invokes a serverless function by name or ID.
-   * Scoped to the client's configured application if specified.
+   * Scoped to the client's configured tenant.
    */
   public async invoke<TResponse = any, TBody = any>(
     name: string,
@@ -46,8 +50,7 @@ export class FunctionService extends BaseService {
     options: Omit<SendOptions, 'body'> = {}
   ): Promise<TResponse> {
     const encodedName = encodeURIComponent(name);
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
-    const path = `${appPrefix}/functions/${encodedName}/invoke`;
+    const path = `${this.functionsPrefix}/${encodedName}/invoke`;
 
     return this.send<TResponse>(path, {
       method: options.method || 'POST',
@@ -57,11 +60,10 @@ export class FunctionService extends BaseService {
   }
 
   /**
-   * Fetch all functions configured in the active application scope (requires admin auth).
+   * Fetch all functions configured in the active tenant scope (requires admin auth).
    */
   public async getList(options?: { search?: string; enabled?: boolean }): Promise<FunctionConfig[]> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
-    return this.send<FunctionConfig[]>(`${appPrefix}/functions`, {
+    return this.send<FunctionConfig[]>(this.functionsPrefix, {
       method: 'GET',
       query: options,
     });
@@ -71,8 +73,7 @@ export class FunctionService extends BaseService {
    * Fetch a single function by ID or name (requires admin auth).
    */
   public async getOne(idOrName: string): Promise<FunctionConfig> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
-    return this.send<FunctionConfig>(`${appPrefix}/functions/${encodeURIComponent(idOrName)}`, {
+    return this.send<FunctionConfig>(`${this.functionsPrefix}/${encodeURIComponent(idOrName)}`, {
       method: 'GET',
     });
   }
@@ -81,8 +82,7 @@ export class FunctionService extends BaseService {
    * Test execute a function in sandboxed runner (requires admin auth).
    */
   public async test(id: string, testPayload: any = {}): Promise<FunctionExecutionResult> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
-    return this.send<FunctionExecutionResult>(`${appPrefix}/functions/${encodeURIComponent(id)}/test`, {
+    return this.send<FunctionExecutionResult>(`${this.functionsPrefix}/${encodeURIComponent(id)}/test`, {
       method: 'POST',
       body: testPayload,
     });

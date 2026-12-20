@@ -6,11 +6,15 @@ import { BaseService } from './BaseService';
 export class CollectionService extends BaseService {
   public list = this.getList.bind(this);
   public get = this.getOne.bind(this);
+  private get collectionsPrefix(): string {
+    return this.tenantPath('datastore', '/collections');
+  }
+
   /**
    * Retrieves all collection schema models.
    */
   public async getList(): Promise<any[]> {
-    const res = await this.send<{ items: any[]; totalItems: number } | any[]>('/api/collections', {
+    const res = await this.send<{ items: any[]; totalItems: number } | any[]>(this.collectionsPrefix, {
       method: 'GET',
     });
     return Array.isArray(res) ? res : res?.items || [];
@@ -20,7 +24,7 @@ export class CollectionService extends BaseService {
    * Retrieves a single collection schema by name or ID.
    */
   public async getOne(nameOrId: string): Promise<any> {
-    return this.send<any>(`/api/collections/${encodeURIComponent(nameOrId)}`, {
+    return this.send<any>(`${this.collectionsPrefix}/${encodeURIComponent(nameOrId)}`, {
       method: 'GET',
     });
   }
@@ -29,7 +33,7 @@ export class CollectionService extends BaseService {
    * Creates a new collection schema.
    */
   public async create(data: any): Promise<any> {
-    return this.send<any>('/api/collections', {
+    return this.send<any>(this.collectionsPrefix, {
       method: 'POST',
       body: data,
     });
@@ -52,7 +56,7 @@ export class CollectionService extends BaseService {
     options?: { force?: boolean; cascade?: boolean }
   ): Promise<any> {
     const qs = this.buildForceQuery(options);
-    return this.send<any>(`/api/collections/${encodeURIComponent(nameOrId)}${qs}`, {
+    return this.send<any>(`${this.collectionsPrefix}/${encodeURIComponent(nameOrId)}${qs}`, {
       method: 'PATCH',
       body: data,
     });
@@ -66,7 +70,7 @@ export class CollectionService extends BaseService {
     options?: { force?: boolean; cascade?: boolean }
   ): Promise<boolean> {
     const qs = this.buildForceQuery(options);
-    await this.send<void>(`/api/collections/${encodeURIComponent(nameOrId)}${qs}`, {
+    await this.send<void>(`${this.collectionsPrefix}/${encodeURIComponent(nameOrId)}${qs}`, {
       method: 'DELETE',
     });
     return true;
@@ -81,7 +85,7 @@ export class CollectionService extends BaseService {
     recordCount: number;
     sampleRecords: any[];
   }> {
-    return this.send('/api/collections/infer-schema', {
+    return this.send(`${this.collectionsPrefix}/infer-schema`, {
       method: 'POST',
       body: { data },
     });
@@ -107,7 +111,7 @@ export class CollectionService extends BaseService {
     inferredFields: any[];
     durationMs: number;
   }> {
-    return this.send('/api/collections/import-json', {
+    return this.send(`${this.collectionsPrefix}/import-json`, {
       method: 'POST',
       body: {
         name,

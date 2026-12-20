@@ -1475,14 +1475,14 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
       });
     });
 
-    // 1. Call global /api/apps endpoint
+    // 1. Call global /api/apps endpoint -> resolved to /api/v1/control/tenants without x-nodestack-app
     await win.api('/api/apps');
-    expect(callHeaders['/api/apps']?.['Authorization']).toBe('Bearer test-token');
-    expect(callHeaders['/api/apps']?.['x-nodestack-app']).toBeUndefined();
+    expect(callHeaders['/api/v1/control/tenants']?.['Authorization']).toBe('Bearer test-token');
+    expect(callHeaders['/api/v1/control/tenants']?.['x-nodestack-app']).toBeUndefined();
 
-    // 2. Call scoped endpoint like /api/collections
+    // 2. Call scoped endpoint like /api/collections -> resolved to /api/v1/tenants/stale-deleted-app/datastore/collections
     await win.api('/api/collections');
-    expect(callHeaders['/api/collections']?.['x-nodestack-app']).toBe('stale-deleted-app');
+    expect(callHeaders['/api/v1/tenants/stale-deleted-app/datastore/collections']?.['x-nodestack-app']).toBe('stale-deleted-app');
   });
 
   it('should recover and reset activeApp to default if active app was deleted or not found', async () => {
@@ -1498,21 +1498,21 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     win.localStorage.setItem('nodestack_active_app', JSON.stringify(win.state.activeApp));
 
     win.fetch = vi.fn().mockImplementation((url: string) => {
-      if (url.includes('/api/admins/has-admins')) {
+      if (url.includes('/admins/has-admins')) {
         return Promise.resolve({
           ok: true,
           status: 200,
           json: () => Promise.resolve({ hasAdmins: true }),
         });
       }
-      if (url.includes('/api/admins/me')) {
+      if (url.includes('/admins/me')) {
         return Promise.resolve({
           ok: true,
           status: 200,
           json: () => Promise.resolve({ admin: { email: 'admin@test.com' } }),
         });
       }
-      if (url === '/api/apps') {
+      if (url === '/api/v1/control/tenants') {
         return Promise.resolve({
           ok: true,
           status: 200,
@@ -1524,7 +1524,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
       return Promise.resolve({
         ok: false,
         status: 404,
-        json: () => Promise.resolve({ message: "Application 'stale-deleted-app' not found" }),
+        json: () => Promise.resolve({ error: { code: 'TENANT_NOT_FOUND', message: "Tenant 'stale-deleted-app' not found", statusCode: 404 } }),
       });
     });
 
@@ -1590,7 +1590,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     win.state.activeApp = win.state.apps[1];
 
     win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
-      if (url.includes('/api/apps/crm-launchpad') && opts?.method === 'DELETE') {
+      if (url === '/api/v1/control/tenants/crm-launchpad' && opts?.method === 'DELETE') {
         deletedUrl = url;
         deletedMethod = opts.method;
         return Promise.resolve({
@@ -1599,21 +1599,21 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
           json: () => Promise.resolve({}),
         });
       }
-      if (url.includes('/api/admins/has-admins')) {
+      if (url.includes('/admins/has-admins')) {
         return Promise.resolve({
           ok: true,
           status: 200,
           json: () => Promise.resolve({ hasAdmins: true }),
         });
       }
-      if (url.includes('/api/admins/me')) {
+      if (url.includes('/admins/me')) {
         return Promise.resolve({
           ok: true,
           status: 200,
           json: () => Promise.resolve({ admin: { email: 'admin@test.com' } }),
         });
       }
-      if (url === '/api/apps') {
+      if (url === '/api/v1/control/tenants') {
         return Promise.resolve({
           ok: true,
           status: 200,
@@ -1632,7 +1632,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     win.promptDeleteApp('crm-launchpad', 'CRM Launchpad');
     await win.submitDeleteApp('crm-launchpad', 'CRM Launchpad');
 
-    expect(deletedUrl).toBe('/api/apps/crm-launchpad');
+    expect(deletedUrl).toBe('/api/v1/control/tenants/crm-launchpad');
     expect(deletedMethod).toBe('DELETE');
     expect(win.state.activeApp.name).toBe('default');
 
@@ -1655,24 +1655,24 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
         win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
           const headers = opts?.headers || {};
           const appHeader = headers['x-nodestack-app'] || null;
-          if (url === '/api/apps') {
+          if (url === '/api/v1/control/tenants') {
             return Promise.resolve({
               ok: true,
               status: 200,
               json: () => Promise.resolve({ items: appsList }),
             });
           }
-          if (url === '/api/collections') {
+          if (url.endsWith('/datastore/collections')) {
             return Promise.resolve({
               ok: true,
               status: 200,
               json: () => Promise.resolve([]),
             });
           }
-          if (url.startsWith('/api/logs')) {
+          if (url.includes('/observability/logs')) {
             appHeaderCalls.push({ url, appHeader });
           }
-          if (url.startsWith('/api/logs?')) {
+          if (url.includes('/observability/logs?')) {
             return Promise.resolve({
               ok: true,
               status: 200,
@@ -1801,7 +1801,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
 
     let patchedBody: any = null;
     win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
-      if (url === '/api/apps/crm-launchpad' && opts?.method === 'PATCH') {
+      if (url === '/api/v1/control/tenants/crm-launchpad' && opts?.method === 'PATCH') {
         patchedBody = JSON.parse(opts.body);
         return Promise.resolve({
           ok: true,
@@ -1809,7 +1809,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
           json: () => Promise.resolve({ ...existingApp, ...patchedBody }),
         });
       }
-      if (url === '/api/apps') {
+      if (url === '/api/v1/control/tenants') {
         return Promise.resolve({
           ok: true,
           status: 200,
@@ -1886,7 +1886,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     let patchedUrl = '';
 
     win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
-      if (url.startsWith('/api/apps/my-oidc-app') && opts?.method === 'PATCH') {
+      if (url === '/api/v1/control/tenants/my-oidc-app' && opts?.method === 'PATCH') {
         patchedUrl = url;
         patchedBody = JSON.parse(opts.body);
         const updated = { ...existingApp, ...patchedBody };
@@ -1897,21 +1897,21 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
           json: () => Promise.resolve(updated),
         });
       }
-      if (url === '/api/apps') {
+      if (url === '/api/v1/control/tenants') {
         return Promise.resolve({
           ok: true,
           status: 200,
           json: () => Promise.resolve({ items: win.state.apps }),
         });
       }
-      if (url.includes('/api/auth/access')) {
+      if (url.includes('/iam/auth/access')) {
         return Promise.resolve({
           ok: true,
           status: 200,
           json: () => Promise.resolve({ items: [{ resourceType: 'app', resourceName: '*', displayName: 'App Admin', enabled: false, rules: [], canonicalScopes: [] }], totalItems: 1 }),
         });
       }
-      if (url.includes('/api/auth/permissions')) {
+      if (url.includes('/iam/auth/permissions')) {
         return Promise.resolve({
           ok: true,
           status: 200,
@@ -1962,7 +1962,7 @@ describe('Multi-Application Switcher UI (apps.js)', () => {
     expect(doc.getElementById('auth-page-oidc-admin-roles')).toBeNull();
     await win.handleAuthPageSave({ preventDefault: () => {} });
 
-    expect(patchedUrl).toBe('/api/apps/my-oidc-app');
+    expect(patchedUrl).toBe('/api/v1/control/tenants/my-oidc-app');
     expect(patchedBody.authMode).toBe('external_oidc');
     expect(patchedBody.authConfig.oidc.introspection.clientSecret).toBe('[REDACTED]');
     expect(patchedBody.authConfig.oidc.algorithms).toEqual(['ML-DSA-65']);
@@ -2797,7 +2797,7 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
     // 2. Downgrading Production -> Development requires explicit confirmation checkbox
     let patchCalls = 0;
     win.fetch = vi.fn().mockImplementation((url: string, opts: any) => {
-      if (url === '/api/apps/prod-shop' && opts?.method === 'PATCH') {
+      if (url === '/api/v1/control/tenants/prod-shop' && opts?.method === 'PATCH') {
         patchCalls++;
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ...prodApp, environment: 'development' }) });
       }
@@ -2911,5 +2911,102 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
     await win.loadIamUsers(1);
     expect(doc.getElementById('auth-tab-users-count')?.textContent).toBe('3');
     expect(doc.getElementById('auth-tab-users-count')?.style.display).toBe('inline-block');
+  });
+
+  it('routes Admin UI calls to /api/v1/* and reacts to CloudErrorResponse error.code (IAM_TOKEN_EXPIRED, TENANT_NOT_FOUND)', async () => {
+    const uiDir = path.resolve(__dirname, '../src/admin/ui');
+    const bundled = AdminUIBundler.bundle(uiDir);
+    const dom = new JSDOM(bundled, {
+      runScripts: 'dangerously',
+      url: 'http://127.0.0.1:8090/_/',
+    });
+    const win = dom.window as any;
+
+    win.state.activeApp = { id: 'app_acme', name: 'acme', displayName: 'Acme', environment: 'development', isDefault: false };
+
+    // 1. Control plane & tenant plane path resolution
+    expect(win.resolveV1ApiPath('/api/health')).toBe('/api/v1/control/health');
+    expect(win.resolveV1ApiPath('/api/apps')).toBe('/api/v1/control/tenants');
+    expect(win.resolveV1ApiPath('/api/apps/acme')).toBe('/api/v1/control/tenants/acme');
+    expect(win.resolveV1ApiPath('/api/system/database/status')).toBe('/api/v1/control/database/status');
+    expect(win.resolveV1ApiPath('/api/collections')).toBe('/api/v1/tenants/acme/datastore/collections');
+    expect(win.resolveV1ApiPath('/api/collections/posts/records/rec_1/history?page=1')).toBe('/api/v1/tenants/acme/observability/collections/posts/records/rec_1/history?page=1');
+    expect(win.resolveV1ApiPath('/api/logs?page=1')).toBe('/api/v1/tenants/acme/observability/logs?page=1');
+    expect(win.resolveV1ApiPath('/api/functions/stats')).toBe('/api/v1/tenants/acme/compute/functions/stats');
+    expect(win.resolveV1ApiPath('/api/flows')).toBe('/api/v1/tenants/acme/workflows/flows');
+    expect(win.resolveV1ApiPath('/api/queues/stats')).toBe('/api/v1/tenants/acme/messaging/queues/stats');
+    expect(win.resolveV1ApiPath('/api/cron/schedules')).toBe('/api/v1/tenants/acme/scheduler/cron/schedules');
+    expect(win.resolveV1ApiPath('/api/plugins')).toBe('/api/v1/tenants/acme/extensions/plugins');
+    expect(win.resolveV1ApiPath('/api/plugins/s3/config')).toBe('/api/v1/tenants/acme/extensions/plugins/s3/config');
+    expect(win.resolveV1ApiPath('/api/admin/nav-items')).toBe('/api/v1/tenants/acme/extensions/nav-items');
+    expect(win.resolveV1ApiPath('/api/apps/shop/admin/nav-items')).toBe('/api/v1/tenants/shop/extensions/nav-items');
+    // Dynamic plugin routes preserved
+    expect(win.resolveV1ApiPath('/api/s3/status')).toBe('/api/s3/status');
+    expect(win.resolveV1ApiPath('/api/webhooks/status')).toBe('/api/webhooks/status');
+
+    // 2. CloudErrorResponse TENANT_NOT_FOUND resets activeApp to default
+    win.state.token = 'admin-jwt';
+    win.fetchApps = vi.fn().mockResolvedValue(undefined);
+    win.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      json: () => Promise.resolve({
+        error: { code: 'TENANT_NOT_FOUND', message: 'Tenant gone', statusCode: 404, requestId: 'req_t404' },
+      }),
+    });
+
+    await expect(win.api('/api/collections')).rejects.toMatchObject({
+      status: 404,
+      code: 'TENANT_NOT_FOUND',
+      requestId: 'req_t404',
+    });
+    expect(win.state.activeApp.name).toBe('default');
+
+    // 3. CloudErrorResponse canonical @nodestackapp/contracts auth codes trigger logout (IAM_TOKEN_EXPIRED, IAM_TOKEN_INVALID, IAM_ADMIN_REQUIRED, IAM_SUPER_ADMIN_REQUIRED)
+    const logoutSpy = vi.spyOn(win, 'logout').mockImplementation(() => {
+      win.state.token = '';
+    });
+
+    for (const [code, status] of [
+      ['IAM_TOKEN_EXPIRED', 401],
+      ['IAM_TOKEN_INVALID', 401],
+      ['IAM_ADMIN_REQUIRED', 403],
+      ['IAM_SUPER_ADMIN_REQUIRED', 403],
+    ] as const) {
+      logoutSpy.mockClear();
+      win.state.token = 'admin-jwt';
+      win.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status,
+        json: () => Promise.resolve({
+          error: { code, message: `Rejected with ${code}`, statusCode: status, requestId: `req_${code}` },
+        }),
+      });
+
+      await expect(win.api('/api/collections')).rejects.toMatchObject({
+        status,
+        code,
+        requestId: `req_${code}`,
+      });
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+      expect(win.state.token).toBe('');
+    }
+
+    // 4. Resource-level IAM_ACCESS_DENIED (403) must NOT force-logout the admin session
+    logoutSpy.mockClear();
+    win.state.token = 'valid-admin-jwt';
+    win.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: () => Promise.resolve({
+        error: { code: 'IAM_ACCESS_DENIED', message: 'Forbidden resource', statusCode: 403, requestId: 'req_denied' },
+      }),
+    });
+    await expect(win.api('/api/collections')).rejects.toMatchObject({
+      status: 403,
+      code: 'IAM_ACCESS_DENIED',
+    });
+    expect(logoutSpy).not.toHaveBeenCalled();
+    expect(win.state.token).toBe('valid-admin-jwt');
   });
 });

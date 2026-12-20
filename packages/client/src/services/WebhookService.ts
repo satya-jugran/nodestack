@@ -81,11 +81,15 @@ export function verifyWebhookSignature(
  * Service for managing outbound webhooks, inspecting deliveries, and manual retry (Admin only).
  */
 export class WebhookService extends BaseService {
+  private get webhooksPrefix(): string {
+    return this.tenantPath('messaging', '/webhooks');
+  }
+
   /**
    * Retrieves all configured outbound webhooks.
    */
   public async getList(options: WebhookQueryOptions = {}): Promise<WebhookModel[]> {
-    const res = await this.send<WebhookModel[]>('/api/webhooks', {
+    const res = await this.send<WebhookModel[]>(this.webhooksPrefix, {
       method: 'GET',
       query: options,
     });
@@ -96,7 +100,7 @@ export class WebhookService extends BaseService {
    * Retrieves a single webhook by ID.
    */
   public async getOne(id: string): Promise<WebhookModel> {
-    return this.send<WebhookModel>(`/api/webhooks/${encodeURIComponent(id)}`, {
+    return this.send<WebhookModel>(`${this.webhooksPrefix}/${encodeURIComponent(id)}`, {
       method: 'GET',
     });
   }
@@ -105,7 +109,7 @@ export class WebhookService extends BaseService {
    * Creates a new outbound webhook configuration.
    */
   public async create(data: WebhookCreateOptions): Promise<WebhookModel> {
-    return this.send<WebhookModel>('/api/webhooks', {
+    return this.send<WebhookModel>(this.webhooksPrefix, {
       method: 'POST',
       body: data,
     });
@@ -115,7 +119,7 @@ export class WebhookService extends BaseService {
    * Updates an existing webhook configuration.
    */
   public async update(id: string, data: WebhookUpdateOptions): Promise<WebhookModel> {
-    return this.send<WebhookModel>(`/api/webhooks/${encodeURIComponent(id)}`, {
+    return this.send<WebhookModel>(`${this.webhooksPrefix}/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: data,
     });
@@ -125,7 +129,7 @@ export class WebhookService extends BaseService {
    * Deletes a configured webhook by ID.
    */
   public async delete(id: string): Promise<boolean> {
-    await this.send<void>(`/api/webhooks/${encodeURIComponent(id)}`, {
+    await this.send<void>(`${this.webhooksPrefix}/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     return true;
@@ -135,7 +139,7 @@ export class WebhookService extends BaseService {
    * Dispatches a live test event to the target webhook endpoint with an optional payload.
    */
   public async test(id: string, payload?: any): Promise<WebhookDeliveryLog> {
-    return this.send<WebhookDeliveryLog>(`/api/webhooks/${encodeURIComponent(id)}/test`, {
+    return this.send<WebhookDeliveryLog>(`${this.webhooksPrefix}/${encodeURIComponent(id)}/test`, {
       method: 'POST',
       body: payload !== undefined ? { payload } : {},
     });
@@ -145,7 +149,7 @@ export class WebhookService extends BaseService {
    * Retrieves overall webhook health and delivery statistics.
    */
   public async getStats(): Promise<WebhookStatsResult> {
-    return this.send<WebhookStatsResult>('/api/webhooks/stats', {
+    return this.send<WebhookStatsResult>(`${this.webhooksPrefix}/stats`, {
       method: 'GET',
     });
   }
@@ -154,7 +158,7 @@ export class WebhookService extends BaseService {
    * Queries paginated webhook delivery logs with optional filtering by webhook ID, collection, status, or search.
    */
   public async getDeliveries(options: DeliveryQueryOptions = {}): Promise<DeliveryListResult> {
-    return this.send<DeliveryListResult>('/api/webhooks/deliveries', {
+    return this.send<DeliveryListResult>(`${this.webhooksPrefix}/deliveries`, {
       method: 'GET',
       query: options,
     });
@@ -164,7 +168,7 @@ export class WebhookService extends BaseService {
    * Retrieves complete delivery log details including headers and request/response payloads.
    */
   public async getDelivery(id: string): Promise<WebhookDeliveryLog> {
-    return this.send<WebhookDeliveryLog>(`/api/webhooks/deliveries/${encodeURIComponent(id)}`, {
+    return this.send<WebhookDeliveryLog>(`${this.webhooksPrefix}/deliveries/${encodeURIComponent(id)}`, {
       method: 'GET',
     });
   }
@@ -173,7 +177,7 @@ export class WebhookService extends BaseService {
    * Manually retries a failed delivery attempt to its target endpoint.
    */
   public async retryDelivery(id: string): Promise<WebhookDeliveryLog> {
-    return this.send<WebhookDeliveryLog>(`/api/webhooks/deliveries/${encodeURIComponent(id)}/retry`, {
+    return this.send<WebhookDeliveryLog>(`${this.webhooksPrefix}/deliveries/${encodeURIComponent(id)}/retry`, {
       method: 'POST',
     });
   }
@@ -186,7 +190,7 @@ export class WebhookService extends BaseService {
     if (olderThanDays !== undefined && olderThanDays !== null) {
       query.olderThanDays = olderThanDays;
     }
-    return this.send<WebhookClearDeliveriesResult>('/api/webhooks/deliveries', {
+    return this.send<WebhookClearDeliveriesResult>(`${this.webhooksPrefix}/deliveries`, {
       method: 'DELETE',
       query,
     });

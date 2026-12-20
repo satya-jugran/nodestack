@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { CronService } from '../../cron/CronService';
 import {
   CreateCronScheduleDto,
@@ -13,7 +14,7 @@ export class CronController extends BaseController {
   }
 
   private getCronService(req: any): CronService {
-    return req?.appScope?.cron || this.cronService!;
+    return this.resolveTenantService(req, TOKENS.CronService, this.cronService!, 'cron');
   }
 
   public async getPreview(

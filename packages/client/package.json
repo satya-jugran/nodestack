@@ -42,7 +42,9 @@
   "funding": "https://ko-fi.com/satyajugran",
   "author": "NodeStack Contributors",
   "license": "MIT",
-  "dependencies": {},
+  "dependencies": {
+    "@nodestackapp/contracts": "file:../contracts"
+  },
   "devDependencies": {
     "@types/node": "^22.13.9",
     "typescript": "^7.0.2"

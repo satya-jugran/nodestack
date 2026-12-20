@@ -112,7 +112,7 @@ export interface CronListRunsOptions {
 
 export class CronService extends BaseService {
   private getBasePath(): string {
-    return this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}/cron` : '/api/cron';
+    return this.tenantPath('scheduler', '/cron');
   }
 
   public async preview(

@@ -2515,14 +2515,16 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
         // 3. Verify that genuine NodeStack admin session expiration DOES trigger logout
         win.fetch = vi.fn().mockImplementation(async (url: string) => {
-          if (url.includes('/api/admins/me')) {
+          if (url.includes('/admins/me')) {
             return {
               ok: false,
               status: 403,
               json: async () => ({
-                statusCode: 403,
-                error: 'Forbidden',
-                message: 'Only admins are authorized to access this resource',
+                error: {
+                  code: 'IAM_ADMIN_REQUIRED',
+                  statusCode: 403,
+                  message: 'Only admins are authorized to access this resource',
+                },
               }),
             };
           }
@@ -3052,10 +3054,10 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         runScripts: 'dangerously',
         beforeParse(window: any) {
           window.fetch = vi.fn().mockImplementation(async (url: string) => {
-            if (url.includes('/api/admins/has-admins')) {
+            if (url.includes('/admins/has-admins')) {
               return { ok: true, json: async () => ({ hasAdmins: true }) };
             }
-            if (url.includes('/api/plugins/chat-notifications/config')) {
+            if (url.includes('/plugins/chat-notifications/config')) {
               return {
                 ok: true,
                 json: async () => ({

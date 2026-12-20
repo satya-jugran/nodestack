@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseController } from './BaseController';
+import { TOKENS } from '../../kernel/di/Tokens';
 import { RealtimeService } from '../../realtime/RealtimeService';
 import { AppManager } from '../../apps/AppManager';
 import { AppError, UnauthorizedError } from '../../core/errors/AppError';
@@ -14,7 +15,7 @@ export class RealtimeController extends BaseController {
   }
 
   private getRealtime(req?: any): RealtimeService {
-    return req?.appScope?.realtime || this.realtimeService;
+    return this.resolveTenantService(req, TOKENS.RealtimeService, this.realtimeService, 'realtime');
   }
 
   public async connect(req: FastifyRequest, reply: FastifyReply): Promise<void> {

@@ -45,13 +45,14 @@ async function main() {
   console.log(`   Target:   ${path.relative(rootDir, targetBinaryPath)}`);
   console.log('='.repeat(60));
 
-  // 1. Ensure dist/admin/ui/index.html is prepared
+  // 1. Ensure @nodestackapp/contracts and dist/admin/ui/index.html are prepared
+  const contractsDistPath = path.join(rootDir, 'packages', 'contracts', 'dist', 'index.js');
   const adminHtmlPath = path.join(distDir, 'admin', 'ui', 'index.html');
-  if (!fs.existsSync(adminHtmlPath)) {
-    console.log('\n📦 [1/6] Building server and admin assets...');
+  if (!fs.existsSync(contractsDistPath) || !fs.existsSync(adminHtmlPath)) {
+    console.log('\n📦 [1/6] Building contracts, server, and admin assets...');
     execSync('npm run build:server', { cwd: rootDir, stdio: 'inherit' });
   } else {
-    console.log('\n📦 [1/6] Admin UI assets verified.');
+    console.log('\n📦 [1/6] Contracts and Admin UI assets verified.');
   }
 
   // 2. Bundle with esbuild

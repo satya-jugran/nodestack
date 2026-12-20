@@ -54,11 +54,9 @@ export class FileService extends BaseService {
     const cleanCol = encodeURIComponent(collectionName);
     const cleanId = encodeURIComponent(recordId);
     const cleanFile = encodeURIComponent(filename);
-    const appName = options.app || this.client.appName;
+    const tenantOverride = options.app || undefined;
 
-    let url = appName && appName !== 'default'
-      ? `${cleanBase}/api/apps/${encodeURIComponent(appName)}/files/${cleanCol}/${cleanId}/${cleanFile}`
-      : `${cleanBase}/api/files/${cleanCol}/${cleanId}/${cleanFile}`;
+    let url = `${cleanBase}${this.tenantPath('storage', `/files/${cleanCol}/${cleanId}/${cleanFile}`, tenantOverride)}`;
 
     const queryParts: string[] = [];
 

@@ -60,6 +60,10 @@ export interface FlowAsyncDispatchResponse {
 }
 
 export class FlowService extends BaseService {
+  private get flowsPrefix(): string {
+    return this.tenantPath('workflows', '/flows');
+  }
+
   /**
    * Triggers or executes a Flow state machine by ID or name.
    * If wait is true (default), returns the finished FlowExecution object.
@@ -70,8 +74,7 @@ export class FlowService extends BaseService {
     options: { wait?: boolean } & Omit<SendOptions, 'body'> = {}
   ): Promise<TResponse> {
     const encoded = encodeURIComponent(flowIdOrName);
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
-    const path = `${appPrefix}/flows/${encoded}/execute`;
+    const path = `${this.flowsPrefix}/${encoded}/execute`;
 
     const wait = options.wait !== false; // default to wait=true
     return this.send<TResponse>(path, {
@@ -83,11 +86,10 @@ export class FlowService extends BaseService {
   }
 
   /**
-   * Fetch all flows configured in the active application scope (requires admin auth).
+   * Fetch all flows configured in the active tenant scope (requires admin auth).
    */
   public async getList(options?: { search?: string; enabled?: boolean }): Promise<FlowConfig[]> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
-    return this.send<FlowConfig[]>(`${appPrefix}/flows`, {
+    return this.send<FlowConfig[]>(this.flowsPrefix, {
       method: 'GET',
       query: options,
     });
@@ -97,8 +99,7 @@ export class FlowService extends BaseService {
    * Fetch a single flow by ID or name (requires admin auth).
    */
   public async getOne(idOrName: string): Promise<FlowConfig> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
-    return this.send<FlowConfig>(`${appPrefix}/flows/${encodeURIComponent(idOrName)}`, {
+    return this.send<FlowConfig>(`${this.flowsPrefix}/${encodeURIComponent(idOrName)}`, {
       method: 'GET',
     });
   }
@@ -112,10 +113,9 @@ export class FlowService extends BaseService {
     page?: number;
     perPage?: number;
   }): Promise<{ items: FlowExecution[]; totalItems: number; page: number; perPage: number }> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
-    const flowId = options?.flowId ? `/${encodeURIComponent(options.flowId)}/executions` : '/executions';
+    const suffix = options?.flowId ? `/${encodeURIComponent(options.flowId)}/executions` : '/executions';
     return this.send<{ items: FlowExecution[]; totalItems: number; page: number; perPage: number }>(
-      `${appPrefix}/flows${flowId}`,
+      `${this.flowsPrefix}${suffix}`,
       {
         method: 'GET',
         query: options,
@@ -127,9 +127,8 @@ export class FlowService extends BaseService {
    * Fetch a single execution record by ID (requires admin auth).
    */
   public async getExecution(executionId: string): Promise<FlowExecution> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
     return this.send<FlowExecution>(
-      `${appPrefix}/flows/executions/${encodeURIComponent(executionId)}`,
+      `${this.flowsPrefix}/executions/${encodeURIComponent(executionId)}`,
       { method: 'GET' }
     );
   }
@@ -141,9 +140,8 @@ export class FlowService extends BaseService {
     executionId: string,
     options?: { wait?: boolean; timeoutMs?: number }
   ): Promise<FlowExecution> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
     return this.send<FlowExecution>(
-      `${appPrefix}/flows/executions/${encodeURIComponent(executionId)}/resume`,
+      `${this.flowsPrefix}/executions/${encodeURIComponent(executionId)}/resume`,
       {
         method: 'POST',
         query: options,
@@ -155,9 +153,8 @@ export class FlowService extends BaseService {
    * Aborts an orphaned running flow gracefully with status: 'aborted'.
    */
   public async abortExecution(executionId: string, reason?: string): Promise<FlowExecution> {
-    const appPrefix = this.client.appName ? `/api/apps/${encodeURIComponent(this.client.appName)}` : '/api';
     return this.send<FlowExecution>(
-      `${appPrefix}/flows/executions/${encodeURIComponent(executionId)}/abort`,
+      `${this.flowsPrefix}/executions/${encodeURIComponent(executionId)}/abort`,
       {
         method: 'POST',
         body: { reason },
