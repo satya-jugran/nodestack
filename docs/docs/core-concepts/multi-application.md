@@ -55,7 +55,7 @@ Every tenant in NodeStack is isolated across all 10 core backend subsystems:
 | :--- | :--- | :--- |
 | **Embedded Database** | **Physical File Isolation** | Each app receives a separate SQLite database file (`data/<app-id>/data.db`) with its own WAL journal and triggers. |
 | **File Storage** | **Directory Isolation** | Uploaded media, attachments, and protected files are stored in `data/<app-id>/storage/`. |
-| **Authentication & Users** | **Per-App Auth Mode & Isolated Pools** | Each app independently chooses `local`, `external_oidc`, or `hybrid` auth, with scoped `users` / `_identities` collections and per-app OIDC verifiers. |
+| **Authentication & Users** | **Per-App Auth Mode & Isolated IAM** | Each tenant independently chooses `local`, `external_oidc`, or `hybrid` auth, with an isolated `_users` / `_identities` directory, tenant-scoped PoLP policy engine, and per-app OIDC verifier. |
 | **Realtime SSE** | **Isolated Event Bus** | Realtime SSE event streams (`/api/realtime?app=:slug`) broadcast mutations exclusively to connected clients of that app. |
 | **Audit Logs** | **Independent Audit Trail** | Record diffs and mutation histories are maintained in each app's dedicated `_audit_logs` collection. |
 | **Outbound Webhooks** | **App-Scoped Triggers** | Webhook targets, delivery attempt histories, and HMAC signing keys are isolated per application. |
@@ -66,7 +66,15 @@ Every tenant in NodeStack is isolated across all 10 core backend subsystems:
 
 ## App Resolution & Routing
 
-Clients can interact with specific applications using three intuitive mechanisms:
+In **v3.0.0**, the canonical Data Plane route prefix is `/api/v1/tenants/:tenantId/<service>/*` (enforced fail-closed by `TenantScopeMiddleware` with per-tenant hierarchical DI containers built by `TenantContainerBuilder`). Transitional unversioned `/api/*` routing remains supported by default:
+
+### 0. Canonical v3 Tenant Path (`/api/v1/tenants/:tenantId/...`)
+Recommended for all v3 integrations and used automatically by `nodestack-client`:
+
+```http
+GET /api/v1/tenants/e-commerce/datastore/collections/posts/records HTTP/1.1
+Host: localhost:8090
+```
 
 ### 1. HTTP Request Header (`x-nodestack-app`)
 Recommended for REST and GraphQL clients, mobile apps, and frontend web applications:

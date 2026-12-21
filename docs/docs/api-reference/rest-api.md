@@ -42,13 +42,29 @@ GET /_/openapi.json
 
 ---
 
+## v3 Plane-Separated `/api/v1/*` Architecture (v3.0.0)
+
+Starting in **v3.0.0**, NodeStack's `HttpGateway` exposes versioned, plane-separated REST APIs alongside transitional unversioned `/api/*` aliases (disable legacy routes via `--disable-legacy-routes` or `enableTransitionalLegacyRoutes: false`):
+
+| Plane | Prefix | Purpose |
+| :--- | :--- | :--- |
+| **Control Plane** | `/api/v1/control/*` | Host-scoped administration: `/health`, `/settings`, `/admins/*`, `/tenants[/:tenantId]`, and `/database/*`. |
+| **Data Plane** | `/api/v1/tenants/:tenantId/<service>/*` | Fail-closed tenant-scoped APIs across `iam`, `datastore` (`collections`, `records`, `snapshots`), `storage` (`files`), `compute` (`functions`), `workflows` (`flows`), `messaging` (`realtime`, `webhooks`, `queues`), `scheduler` (`cron`), and `observability` (`logs`, `audit-logs`, `metrics`). |
+
+### v3 Gateway Capabilities
+* **`Idempotency-Key` Header**: Supply `Idempotency-Key` on mutating `/api/v1/*` requests to safely deduplicate retried writes.
+* **Standardized `CloudErrorResponse` Envelope**: All `/api/v1/*` errors return a consistent JSON structure containing `error.code` (from `@nodestackapp/contracts`), `error.message`, `error.requestId`, and optional `error.details`.
+* **Central Policy Evaluation**: Evaluate IAM authorization decisions programmatically via `POST /api/v1/tenants/:tenantId/iam/policies/evaluate` (Superuser / Admin).
+
+---
+
 ## Core REST Endpoints Summary
 
 ### Collections & SQL Views (v2.8.0)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/collections` | List all collections (including `base`, `auth`, and `view` types) (Superuser). |
-| `POST` | `/api/collections` | Create a new `base`, `auth`, or `view` collection (Superuser). |
+| `GET` | `/api/collections` | List all collections (including `base` and `view` types) (Superuser). |
+| `POST` | `/api/collections` | Create a new `base` or `view` collection (Superuser). |
 | `GET` | `/api/collections/:collection` | Retrieve schema definition and view metadata for a collection (Superuser). |
 | `PATCH` | `/api/collections/:collection` | Update schema, rules, or view query; supports `?force=true&cascade=true` for view dependencies (Superuser). |
 | `DELETE` | `/api/collections/:collection` | Delete a collection; supports `?force=true&cascade=true` for dependent SQL views (Superuser). |

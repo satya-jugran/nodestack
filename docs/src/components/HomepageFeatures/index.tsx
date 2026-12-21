@@ -1,150 +1,137 @@
 import type {ReactNode} from 'react';
 import clsx from 'clsx';
+import Link from '@docusaurus/Link';
 import Heading from '@theme/Heading';
 import styles from './styles.module.css';
 
 type FeatureItem = {
   title: string;
-  badge?: string;
-  description: ReactNode;
+  to: string;
+  icon: ReactNode;
+  description: string;
+};
+
+const iconProps = {
+  width: 20,
+  height: 20,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.9,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
 };
 
 const FeatureList: FeatureItem[] = [
   {
-    title: 'Multi-Database & Multi-Tenant',
-    description: (
-      <>
-        Host multiple isolated application tenants with native support for SQLite, PostgreSQL, and Microsoft SQL Server, seamless live migrations, and dedicated schemas.
-      </>
+    title: 'Database',
+    to: '/core-concepts/database-sqlite',
+    icon: (
+      <svg {...iconProps}>
+        <ellipse cx="12" cy="5" rx="9" ry="3" />
+        <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5" />
+        <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3" />
+      </svg>
     ),
+    description:
+      'Dynamic collections, read-only SQL views, full-text search, live realtime streams, and native support for SQLite, PostgreSQL, or SQL Server.',
   },
   {
-    title: 'External OIDC, RBAC & API Keys',
-    badge: 'v2.11.0',
-    description: (
-      <>
-        Per-app Local, External OIDC (JWKS, DPoP &amp; Post-Quantum ML-DSA), or Hybrid auth with auto-provisioned <code>_identities</code>, unified RBAC, and scoped M2M API keys.
-      </>
+    title: 'IAM',
+    to: '/auth-and-security/authentication',
+    icon: (
+      <svg {...iconProps}>
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        <path d="m9 12 2 2 4-4" />
+      </svg>
     ),
+    description:
+      'Built-in user directory, least-privilege access policies, social OAuth2 login, external OIDC verification, and scoped API keys.',
   },
   {
-    title: 'Scheduler & Cron Engine',
-    description: (
-      <>
-        Recurring task automation with 5-field cron syntax, macros, priority wake-up queueing, missed-run catchup policies, and direct binding to Functions, Flows, and Snapshots.
-      </>
+    title: 'Compute',
+    to: '/functions/overview',
+    icon: (
+      <svg {...iconProps}>
+        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+      </svg>
     ),
+    description:
+      'Sandboxed serverless functions, visual workflows, durable background queues, scheduled cron jobs, and signed outbound webhooks.',
   },
   {
-    title: 'Serverless Functions & Flows',
-    description: (
-      <>
-        Sandboxed QuickJS-Wasm serverless execution with Anti-SSRF firewalls, structured observability logging, and visual state machine workflow orchestration.
-      </>
+    title: 'Multi-Tenancy',
+    to: '/core-concepts/multi-application',
+    icon: (
+      <svg {...iconProps}>
+        <polygon points="12 2 2 7 12 12 22 7 12 2" />
+        <polyline points="2 17 12 22 22 17" />
+        <polyline points="2 12 12 17 22 12" />
+      </svg>
     ),
+    description:
+      'Isolated application tenants in one server, swappable storage or messaging adapters, encrypted secrets, and specialized runtime roles.',
   },
   {
-    title: 'Transactional Background Queues',
-    description: (
-      <>
-        Durable multi-database message queues with atomic claiming, worker leases, heartbeats, strict partition FIFO ordering, exponential retries, and dead-letter queues.
-      </>
+    title: 'Observability',
+    to: '/auth-and-security/observability-logs',
+    icon: (
+      <svg {...iconProps}>
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+      </svg>
     ),
+    description:
+      'Searchable structured logs with live tailing, immutable field-level audit trails, and point-in-time snapshots with safe rollbacks.',
   },
   {
-    title: 'Outbound Webhooks Engine',
-    description: (
-      <>
-        Event-driven HTTP dispatch engine with HMAC-SHA256 signature verification, delivery logs, automated retry backoff, and Anti-SSRF network firewalls.
-      </>
+    title: 'Developer Tools',
+    to: '/client-sdk/overview',
+    icon: (
+      <svg {...iconProps}>
+        <polyline points="4 17 10 11 4 5" />
+        <line x1="12" y1="19" x2="20" y2="19" />
+      </svg>
     ),
-  },
-  {
-    title: 'SQL Views, CRUD & Realtime SSE',
-    description: (
-      <>
-        Read-only SQL view collections with AST security &amp; dependency resolution, automatic REST endpoints, visual designers, and live SSE change streams with row-level security.
-      </>
-    ),
-  },
-  {
-    title: 'Snapshots & Time-Travel',
-    description: (
-      <>
-        Atomic SQLite state checkpoints with non-destructive rollbacks, file storage preservation, live schema drift tracking, and FIFO capacity limits.
-      </>
-    ),
-  },
-  {
-    title: 'Logs, Audit Trail & FTS5 Search',
-    description: (
-      <>
-        Structured observability logs with live SSE tailing, hot/archive retention &amp; trace IDs, immutable audit diffs, and embedded FTS5 BM25 search.
-      </>
-    ),
-  },
-  {
-    title: 'Extensible Plugin Architecture',
-    description: (
-      <>
-        Principle of Least Privilege (PoLP) container isolation, sealed DI tokens, safe service capability allowlists, and fault-tolerant event boundaries.
-      </>
-    ),
-  },
-  {
-    title: 'Type-Safe Client SDK & CLI',
-    description: (
-      <>
-        Lightweight isomorphic TypeScript SDK with automatic JWT management, live typegen code generation, and an interactive developer CLI.
-      </>
-    ),
-  },
-  {
-    title: 'Themed Web Admin Dashboard',
-    description: (
-      <>
-        Sleek, reactive dashboard served directly from <code>/_/</code> with System, Light, and Dark modes, data grid, and visual rule builder.
-      </>
-    ),
+    description:
+      'Embedded admin dashboard, type-safe client SDK, interactive API docs, isolated plugins, and a zero-config command-line interface.',
   },
 ];
 
-function Feature({title, badge, description}: FeatureItem) {
+function Feature({title, to, icon, description}: FeatureItem) {
   return (
     <div className={clsx('col col--4', styles.featureCol)}>
-      <div className="card" style={{
-        height: '100%',
-        padding: '1.75rem',
-        borderRadius: '8px',
-        border: '1px solid var(--ifm-color-emphasis-200)',
-        display: 'flex',
-        flexDirection: 'column',
-      }}>
-        <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem'}}>
-          <Heading as="h3" style={{fontSize: '1.15rem', fontWeight: 600, margin: 0}}>
-            {title}
-          </Heading>
-          {badge && (
-            <span className="badge badge--primary" style={{fontSize: '0.75rem', padding: '0.2rem 0.5rem', borderRadius: '4px'}}>
-              {badge}
-            </span>
-          )}
+      <Link to={to} className={styles.featureCardLink}>
+        <div className={styles.featureCard}>
+          <div className={styles.cardHeader}>
+            <span className={styles.cardIcon}>{icon}</span>
+            <Heading as="h3" className={styles.cardTitle}>
+              {title}
+            </Heading>
+          </div>
+          <p className={styles.cardDescription}>{description}</p>
+          <span className={styles.cardLinkHint}>Explore guide &rarr;</span>
         </div>
-        <p style={{color: 'var(--ifm-color-emphasis-700)', lineHeight: '1.6', fontSize: '0.92rem', margin: 0}}>
-          {description}
-        </p>
-      </div>
+      </Link>
     </div>
   );
 }
 
 export default function HomepageFeatures(): ReactNode {
   return (
-    <section className={styles.features} style={{padding: '3.5rem 0'}}>
+    <section className={styles.features}>
       <div className="container">
+        <div className={styles.sectionHeader}>
+          <Heading as="h2" className={styles.sectionTitle}>
+            Everything You Need in One Modular TypeScript Stack
+          </Heading>
+          <p className={styles.sectionSubtitle}>
+            Database, IAM, storage, serverless compute, workflows, and queues — starting from one Node.js process.
+          </p>
+        </div>
         <div className="row" style={{rowGap: '1.5rem'}}>
-          {FeatureList.map((props, idx) => (
-            <Feature key={idx} {...props} />
+          {FeatureList.map((props) => (
+            <Feature key={props.title} {...props} />
           ))}
         </div>
       </div>

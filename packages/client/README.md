@@ -11,7 +11,8 @@
 A zero-dependency, isomorphic JavaScript and TypeScript client for NodeStack with out-of-the-box support for:
 - ⚡ **Zero runtime dependencies**: Built purely on standard Web APIs (`fetch`, `FormData`, `AbortController`, `EventSource`).
 - 🪶 **Ultra-lightweight footprint**: `< 10 KB` minified + gzipped.
-- 🏢 **Multi-Application & App Scoping (v2.0)**: Fluent `client.app(slug)` scoping with automatic `x-nodestack-app` header injection, scoped SSE streams, and administrative `client.apps` management.
+- 🧩 **Modular v3 Cloud-Plane Namespaces (`/api/v1/*`)**: Access domain namespaces (`controlPlane`, `iam`, `datastore`, `storage`, `compute`, `workflows`, `messaging`, `scheduler`, `observability`) or ergonomic top-level shortcuts (`client.auth`, `client.access`, `client.collection(...)`).
+- 🏢 **Multi-Application & Tenant Scoping**: Fluent `client.app(slug)` scoping with automatic tenant path/header routing, scoped SSE streams, and administrative `client.apps` / `client.controlPlane.tenants` management.
 - 🔒 **Pluggable & Reactive Auth**: `LocalAuthStore` (localStorage), `MemoryAuthStore` (Node/SSR/testing), and reactive `onChange` state subscriptions.
 - 📦 **Fluent Record CRUD & Batch Pagination**: `getList`, `getFullList`, `getFirstListItem`, `create`, `update`, `delete`, `export`, and `import`.
 - 🔍 **SQLite FTS5 Full-Text Search**: Embedded BM25 relevance ranking, keyword prefix matching, and contextual snippet highlighting.
@@ -152,9 +153,9 @@ const serverClient = new NodeStackClient('http://127.0.0.1:8090', {
 
 ---
 
-## 🏢 Multi-Application & App Scoping (v2.0)
+## 🏢 Multi-Application & Tenant Scoping
 
-NodeStack v2.0 supports hosting multiple isolated applications on a single backend instance. `nodestack-client` makes targeting and managing applications seamless:
+NodeStack supports hosting multiple isolated tenant applications on a single backend instance. `nodestack-client` targets `/api/v1/tenants/:tenantId/*` and makes targeting and managing applications seamless:
 
 ### 1. Scoped Client Instances (`client.app`)
 Call `client.app(slug)` to create a scoped client. It shares the same connection config and auth store (or a custom one) while automatically scoping all requests:

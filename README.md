@@ -1,11 +1,11 @@
 # NodeStack
 
-> **The TypeScript-Native Multi-Application Backend Platform**  
-> A self-hosted, single-process backend with embedded SQLite multi-tenancy, instant CRUD, Auth, Realtime SSE, Snapshots, Webhooks, and Themed Admin UI.
+> **The Self-Hosted Cloud Platform for TypeScript**  
+> Database, IAM, storage, serverless compute, workflows, and queues — starting from one Node.js process.
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-blue.svg)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24.0-green.svg)](https://nodejs.org/)
-[![Version](https://img.shields.io/badge/version-2.11.0-blue.svg)](https://github.com/satya-jugran/nodestack/releases)
+[![Version](https://img.shields.io/badge/version-3.0.0-blue.svg)](https://github.com/satya-jugran/nodestack/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Documentation](https://img.shields.io/badge/docs-online-blue.svg)](https://satya-jugran.github.io/nodestack/)
 
@@ -41,7 +41,10 @@ NodeStack delivers an instant, complete backend stack in a **single Node.js proc
   <img width="850" alt="NodeStack Single-Process Architecture & Solution Map" src="./assets/nodestack-infographic.png" />
 </p>
 
-* **Unified IAM Users (`_users`) & External OIDC / JWKS Auth**: Built-in IAM principal directory (`_users` + `_identities`, `usr_<ULID>` IDs) unifying Local email/password, OAuth2 PKCE, and per-app `local` / `external_oidc` / `hybrid` JWKS verification (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) & RFC 7662 token introspection, native `relation -> _users` + safe `?expand=`, guarded SQL View joins, and a unified Admin UI **IAM** console.
+* **7-Layer Modular Architecture & Runtime Roles (v3.0)**: Clean layered core (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, `cli`) with DAG-booted hierarchical DI containers, pure async persistence (`await NodeStack.create()`), shared `@nodestackapp/contracts`, and deployable runtime roles (`all-in-one`, `control-plane`, `api-gateway`, `worker`, `scheduler`).
+* **Plane-Separated v3 HTTP Gateway (`/api/v1/*`) (v3.0)**: Dedicated Control Plane (`/api/v1/control/*`) and Data Plane (`/api/v1/tenants/:tenantId/*`) route registrars with `Idempotency-Key` support, standardized `CloudErrorResponse` envelopes, and transitional `/api/*` compatibility (`--disable-legacy-routes`).
+* **Pluggable Storage, Messaging & Secret Adapters (v3.0)**: Interchangeable `LocalFs`, `Memory`, and SigV4 `S3` object storage drivers, pluggable `PubSubRealtimeBroker` and queue driver factories, and AES-GCM `ISecretVault` encryption.
+* **Unified IAM Users (`_users`), Central PoLP Policy Engine & External OIDC (v3.0)**: Built-in IAM principal directory (`_users` + `_identities`, `usr_<ULID>` IDs), central Principle-of-Least-Privilege policy evaluator, canonical singular scopes, Local email/password, OAuth2 PKCE, and per-app `local` / `external_oidc` / `hybrid` JWKS verification (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) & RFC 7662 token introspection, native `relation -> _users` + safe `?expand=`, guarded SQL View joins, and a unified Admin UI **IAM** console.
 * **Zero-Config Global Default & Unified `.nodestack/` (v2.10.0)**: Run `npx @nodestackapp/server` anywhere with automatic `~/.nodestack/data` storage, or use `nodestack init` to isolate a project under a single `./.nodestack/` folder (`config.json`, auto-generated `.gitignore`, and `data/`).
 * **Observability Logging Platform (v2.9.0)**: Structured multi-category logging (`http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with trace context propagation, hot/archive retention policies, duration comparison filters, batch ingestion, live SSE log tailing, `client.logs` SDK support, and a dedicated Admin UI **Logs Explorer**.
 * **Project Configuration & Modular CLI (v2.9.0)**: Declarative `.nodestack/config.json` project setup via `nodestack init` and `nodestack config` (`show`, `get`, `set`, `unset`, `path`) alongside a modularized CLI command architecture.
@@ -152,7 +155,7 @@ NodeStack is also an importable framework that integrates into your application:
 ```typescript
 import { NodeStack } from '@nodestackapp/server';
 
-const app = new NodeStack({
+const app = await NodeStack.create({
   dataDir: './.nodestack/data',
   port: 8090,
 });
@@ -167,7 +170,7 @@ app.onRecordBeforeCreate('posts', async (event) => {
 });
 
 // Custom REST API endpoint
-app.router.get('/api/health', async () => {
+app.router.get('/api/custom/status', async () => {
   return { status: 'healthy', uptime: process.uptime() };
 });
 

@@ -26,10 +26,11 @@ Create an `index.ts` file:
 ```typescript
 import { NodeStack } from '@nodestackapp/server';
 
-const app = new NodeStack({
+const app = await NodeStack.create({
   dataDir: './.nodestack/data',
   port: 8090,
   host: '127.0.0.1',
+  role: 'all-in-one', // 'all-in-one' | 'control-plane' | 'api-gateway' | 'worker' | 'scheduler'
 });
 
 // Start the server
@@ -41,19 +42,34 @@ console.log('Admin UI available at http://127.0.0.1:8090/_/');
 
 ---
 
-## Inversion of Control & Dependency Injection
+## Inversion of Control, Hierarchical DI & Modules (v3.0.0)
 
-NodeStack is built with Clean Architecture and an Inversion of Control container:
+NodeStack v3 uses a hierarchical Dependency Injection `Container` with typed `TOKENS`, DAG-ordered `IServiceModule` lifecycles, and pure async persistence:
 
 ```typescript
-// Access internal services via the container
-const db = app.container.resolve('DatabaseService');
-const config = app.container.resolve('ConfigService');
-const realtime = app.container.resolve('RealtimeService');
+import { NodeStack, TOKENS } from '@nodestackapp/server';
 
-// Execute raw SQL if needed
-const result = db.prepare('SELECT COUNT(*) as count FROM users').get();
-console.log('Total registered users:', result.count);
+const app = await NodeStack.create({
+  dataDir: './.nodestack/data',
+  // Register custom DAG-ordered service modules
+  modules: [],
+  // Customize platform-level bindings before startup
+  configureHost: (rootContainer) => {
+    // rootContainer.registerInstance(...)
+  },
+  // Customize per-tenant adapters (storage, pubsub, secrets, etc.)
+  configureTenant: (tenantContainer, { tenantId }) => {
+    // Override tenant-scoped bindings if needed
+  },
+});
+
+// Resolve typed host services from the root container
+const config = app.container.resolve(TOKENS.ConfigService);
+const db = app.db;
+
+// Execute pure async SQL queries against the active driver (SQLite / PostgreSQL / MSSQL)
+const row = await db.get<{ count: number }>('SELECT COUNT(*) as count FROM _users');
+console.log('Total registered IAM users:', row?.count ?? 0);
 ```
 
 ---

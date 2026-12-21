@@ -13,6 +13,39 @@ import {
 export class PostgresFtsDriver implements IFtsDriver {
   constructor(private db: DatabaseService) {}
 
+  private getSchemaName(): string | undefined {
+    const schema = typeof this.db.getSchemaName === 'function' ? this.db.getSchemaName() : undefined;
+    if (!schema || typeof schema !== 'string') return undefined;
+    const clean = schema.trim();
+    if (!clean || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clean)) return undefined;
+    return clean;
+  }
+
+  private qualifyIdentifier(identifier: string): string {
+    const quoted = `"${identifier.replace(/"/g, '""')}"`;
+    const schema = this.getSchemaName();
+    return schema ? `"${schema}".${quoted}` : quoted;
+  }
+
+  /**
+   * Executes a best-effort DDL statement inside a nested transaction (SAVEPOINT
+   * when already inside an outer PostgreSQL transaction) so a failure never
+   * leaves the outer PostgreSQL transaction in an aborted state.
+   */
+  private async execIgnoreInSavepoint(sql: string): Promise<void> {
+    try {
+      if (typeof this.db.transaction === 'function') {
+        await this.db.transaction(async () => {
+          await this.db.exec(sql);
+        });
+      } else {
+        await this.db.exec(sql);
+      }
+    } catch {
+      // Savepoint rolled back cleanly; outer transaction remains healthy
+    }
+  }
+
   private resolveLanguage(lang?: string): string {
     if (lang && typeof lang === 'string') {
       const clean = lang.trim().toLowerCase();
@@ -93,7 +126,7 @@ export class PostgresFtsDriver implements IFtsDriver {
     // 2. Query configured collection options from _collections table
     try {
       const row = await this.db.get<{ options: string | Record<string, any> }>(
-        'SELECT options FROM _collections WHERE name = ?',
+        `SELECT options FROM ${this.qualifyIdentifier('_collections')} WHERE name = ?`,
         collectionName
       );
       if (row?.options) {
@@ -159,9 +192,12 @@ export class PostgresFtsDriver implements IFtsDriver {
       ? this.resolveLanguage(lang)
       : await this.resolveCollectionLanguage(collectionName);
 
+    const baseTableRef = this.qualifyIdentifier(collectionName);
+    const ftsTableRef = this.qualifyIdentifier(table);
+
     try {
-      const baseCountRow = await this.db.get<{ count: string | number }>(`SELECT COUNT(*) as count FROM "${collectionName}"`);
-      const ftsCountRow = await this.db.get<{ count: string | number }>(`SELECT COUNT(*) as count FROM "${table}"`);
+      const baseCountRow = await this.db.get<{ count: string | number }>(`SELECT COUNT(*) as count FROM ${baseTableRef}`);
+      const ftsCountRow = await this.db.get<{ count: string | number }>(`SELECT COUNT(*) as count FROM ${ftsTableRef}`);
       const baseCount = Number(baseCountRow?.count || 0);
       const ftsCount = Number(ftsCountRow?.count || 0);
 
@@ -174,7 +210,7 @@ export class PostgresFtsDriver implements IFtsDriver {
         const colConditions = cols.map((c) => `(b."${c}" IS DISTINCT FROM f."${c}")`);
         const whereClause = ['f.id IS NULL', ...colConditions].join(' OR ');
         const mismatch = await this.db.get(
-          `SELECT 1 as mismatch FROM "${collectionName}" b LEFT JOIN "${table}" f ON b.id = f.id WHERE ${whereClause} LIMIT 1`
+          `SELECT 1 as mismatch FROM ${baseTableRef} b LEFT JOIN ${ftsTableRef} f ON b.id = f.id WHERE ${whereClause} LIMIT 1`
         );
 
         if (mismatch) {
@@ -190,13 +226,13 @@ export class PostgresFtsDriver implements IFtsDriver {
 
   public async dropCollectionFts(collectionName: string): Promise<void> {
     const ftsTable = getFtsTableName(collectionName);
-    try {
-      await this.db.exec(`DROP TRIGGER IF EXISTS "${ftsTable}_trg" ON "${collectionName}";`);
-      await this.db.exec(`DROP FUNCTION IF EXISTS "${ftsTable}_sync"();`);
-      await this.db.exec(`DROP TABLE IF EXISTS "${ftsTable}" CASCADE;`);
-    } catch {
-      // ignore
-    }
+    const baseTableRef = this.qualifyIdentifier(collectionName);
+    const ftsTableRef = this.qualifyIdentifier(ftsTable);
+    const fnRef = this.qualifyIdentifier(`${ftsTable}_sync`);
+
+    await this.execIgnoreInSavepoint(`DROP TRIGGER IF EXISTS "${ftsTable}_trg" ON ${baseTableRef};`);
+    await this.execIgnoreInSavepoint(`DROP FUNCTION IF EXISTS ${fnRef}() CASCADE;`);
+    await this.execIgnoreInSavepoint(`DROP TABLE IF EXISTS ${ftsTableRef} CASCADE;`);
   }
 
   public async rebuildIndex(collectionName: string, lang?: string): Promise<void> {
@@ -204,6 +240,8 @@ export class PostgresFtsDriver implements IFtsDriver {
     const existingColumns = await this.getFtsIndexColumns(collectionName);
     if (existingColumns.length === 0) return;
 
+    const baseTableRef = this.qualifyIdentifier(collectionName);
+    const ftsTableRef = this.qualifyIdentifier(ftsTable);
     const quotedCols = existingColumns.map((c) => `"${c}"`).join(', ');
     const vectorExpr = existingColumns
       .map((c) => `coalesce("${c}", '')`)
@@ -214,12 +252,12 @@ export class PostgresFtsDriver implements IFtsDriver {
       : await this.resolveCollectionLanguage(collectionName);
 
     await this.db.transaction(async () => {
-      await this.db.exec(`DELETE FROM "${ftsTable}";`);
+      await this.db.exec(`DELETE FROM ${ftsTableRef};`);
       await this.db.exec(`
-        INSERT INTO "${ftsTable}" (id, search_vector, ${quotedCols})
-        SELECT id, to_tsvector('${targetLang}', ${vectorExpr}), ${quotedCols} FROM "${collectionName}";
+        INSERT INTO ${ftsTableRef} (id, search_vector, ${quotedCols})
+        SELECT id, to_tsvector('${targetLang}', ${vectorExpr}), ${quotedCols} FROM ${baseTableRef};
       `);
-      await this.db.exec(`COMMENT ON TABLE "${ftsTable}" IS 'ftsLanguage:${targetLang}';`);
+      await this.db.exec(`COMMENT ON TABLE ${ftsTableRef} IS 'ftsLanguage:${targetLang}';`);
     });
   }
 
@@ -267,6 +305,9 @@ export class PostgresFtsDriver implements IFtsDriver {
     lang?: string
   ): Promise<void> {
     const safeLang = this.resolveLanguage(lang);
+    const baseTableRef = this.qualifyIdentifier(collectionName);
+    const ftsTableRef = this.qualifyIdentifier(ftsTable);
+    const fnRef = this.qualifyIdentifier(`${ftsTable}_sync`);
     const quotedCols = fieldNames.map((c) => `"${c}" TEXT`).join(', ');
     const vectorExpr = fieldNames
       .map((c) => `coalesce("${c}", '')`)
@@ -274,36 +315,35 @@ export class PostgresFtsDriver implements IFtsDriver {
 
     await this.db.transaction(async () => {
       await this.db.exec(`
-        CREATE TABLE IF NOT EXISTS "${ftsTable}" (
+        CREATE TABLE IF NOT EXISTS ${ftsTableRef} (
           id TEXT PRIMARY KEY,
           search_vector tsvector,
           ${quotedCols}
         );
-        CREATE INDEX IF NOT EXISTS "idx_${ftsTable}_vec" ON "${ftsTable}" USING GIN(search_vector);
-        COMMENT ON TABLE "${ftsTable}" IS 'ftsLanguage:${safeLang}';
+        CREATE INDEX IF NOT EXISTS "idx_${ftsTable}_vec" ON ${ftsTableRef} USING GIN(search_vector);
+        COMMENT ON TABLE ${ftsTableRef} IS 'ftsLanguage:${safeLang}';
       `);
 
       const colNames = fieldNames.map((c) => `"${c}"`).join(', ');
       await this.db.exec(`
-        INSERT INTO "${ftsTable}" (id, search_vector, ${colNames})
-        SELECT id, to_tsvector('${safeLang}', ${vectorExpr}), ${colNames} FROM "${collectionName}";
+        INSERT INTO ${ftsTableRef} (id, search_vector, ${colNames})
+        SELECT id, to_tsvector('${safeLang}', ${vectorExpr}), ${colNames} FROM ${baseTableRef};
       `);
 
       // Trigger function
-      const fnName = `"${ftsTable}_sync"`;
       await this.db.exec(`
-        CREATE OR REPLACE FUNCTION ${fnName}() RETURNS trigger AS $$
+        CREATE OR REPLACE FUNCTION ${fnRef}() RETURNS trigger AS $$
         BEGIN
           IF (TG_OP = 'DELETE') THEN
-            DELETE FROM "${ftsTable}" WHERE id = OLD.id;
+            DELETE FROM ${ftsTableRef} WHERE id = OLD.id;
             RETURN OLD;
           ELSIF (TG_OP = 'UPDATE') THEN
-            DELETE FROM "${ftsTable}" WHERE id = OLD.id;
-            INSERT INTO "${ftsTable}" (id, search_vector, ${colNames})
+            DELETE FROM ${ftsTableRef} WHERE id = OLD.id;
+            INSERT INTO ${ftsTableRef} (id, search_vector, ${colNames})
             VALUES (NEW.id, to_tsvector('${safeLang}', ${fieldNames.map((c) => `coalesce(NEW."${c}", '')`).join(" || ' ' || ")}), ${fieldNames.map((c) => `NEW."${c}"`).join(', ')});
             RETURN NEW;
           ELSIF (TG_OP = 'INSERT') THEN
-            INSERT INTO "${ftsTable}" (id, search_vector, ${colNames})
+            INSERT INTO ${ftsTableRef} (id, search_vector, ${colNames})
             VALUES (NEW.id, to_tsvector('${safeLang}', ${fieldNames.map((c) => `coalesce(NEW."${c}", '')`).join(" || ' ' || ")}), ${fieldNames.map((c) => `NEW."${c}"`).join(', ')});
             RETURN NEW;
           END IF;
@@ -312,8 +352,8 @@ export class PostgresFtsDriver implements IFtsDriver {
         $$ LANGUAGE plpgsql;
 
         CREATE TRIGGER "${ftsTable}_trg"
-        AFTER INSERT OR UPDATE OR DELETE ON "${collectionName}"
-        FOR EACH ROW EXECUTE FUNCTION ${fnName}();
+        AFTER INSERT OR UPDATE OR DELETE ON ${baseTableRef}
+        FOR EACH ROW EXECUTE FUNCTION ${fnRef}();
       `);
     });
   }

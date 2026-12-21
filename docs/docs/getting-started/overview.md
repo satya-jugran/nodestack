@@ -2,13 +2,13 @@
 sidebar_position: 1
 id: overview
 title: Overview & Architecture
-description: Introduction to NodeStack - The TypeScript-Native Embedded Backend Stack
+description: Introduction to NodeStack — The Self-Hosted Cloud Platform for TypeScript
 ---
 
 Overview & Architecture
 
-> **The TypeScript-Native Embedded Backend Stack**  
-> A self-hosted, single-process Backend Stack built natively for Node.js and TypeScript.
+> **The Self-Hosted Cloud Platform for TypeScript**  
+> Database, IAM, storage, serverless compute, workflows, and queues — starting from one Node.js process.
 
 NodeStack provides an instant, production-grade backend engine with embedded SQLite, automatic REST CRUD APIs, JWT authentication, real-time Server-Sent Events (SSE), multipart file storage, SQLite FTS5 full-text search, outbound webhooks, immutable audit logs, and an embedded Web Admin dashboard.
 
@@ -24,7 +24,10 @@ Building modern web and mobile apps often requires juggling separate database en
 
 NodeStack packages this entire backend architecture into a **single Node.js process**:
 
-- **Unified IAM Users (`_users`) & External OIDC / JWKS Auth**: Built-in IAM principal directory (`_users` + `_identities`, `usr_<ULID>` IDs) unifying Local email/password, OAuth2 PKCE, and per-application External OIDC / JWKS authentication (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) & RFC 7662 token introspection, native `relation -> _users` + safe `?expand=`, guarded SQL View joins, and a unified Admin UI **IAM** console.
+- **7-Layer Modular Architecture & Runtime Roles (v3.0.0)**: Strict layered core (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, `cli`) with DAG-booted hierarchical DI containers, pure async persistence (`await NodeStack.create()`), shared `@nodestackapp/contracts`, and deployable roles (`all-in-one`, `control-plane`, `api-gateway`, `worker`, `scheduler`).
+- **Plane-Separated v3 HTTP Gateway (`/api/v1/*`) (v3.0.0)**: Dedicated Control Plane (`/api/v1/control/*`) and Data Plane (`/api/v1/tenants/:tenantId/*`) route registrars, `Idempotency-Key` protection, standardized `CloudErrorResponse` envelopes, and transitional `/api/*` compatibility.
+- **Pluggable Storage, Messaging & Secret Adapters (v3.0.0)**: Interchangeable `LocalFsStorageDriver`, `MemoryStorageDriver`, and SigV4 `S3StorageDriver` object storage backends, pluggable `PubSubRealtimeBroker` and queue factories, and AES-GCM `ISecretVault` encryption.
+- **Unified IAM Users (`_users`), Central PoLP Policy Engine & External OIDC (v3.0.0)**: Built-in IAM principal directory (`_users` + `_identities`, `usr_<ULID>` IDs), central Principle-of-Least-Privilege policy evaluator, canonical singular scopes, Local email/password, OAuth2 PKCE, and per-application External OIDC / JWKS authentication (RS/ES/PS/EdDSA + Post-Quantum `ML-DSA-*`), optional DPoP (RFC 9449) & RFC 7662 token introspection, native `relation -> _users` + safe `?expand=`, guarded SQL View joins, and a unified Admin UI **IAM** console.
 - **Zero-Config Global Default & Unified `.nodestack/` (v2.10.0)**: Run `npx @nodestackapp/server` out of the box using `~/.nodestack/data`, or isolate any project under `./.nodestack/` (`config.json`, `.gitignore`, and `data/`) with `nodestack init`.
 - **Observability Logging Platform (v2.9.0)**: Structured multi-category logging (`http`, `auth`, `functions`, `flows`, `queue`, `cron`, `webhooks`, `database`, `plugins`, `system`, `sdk`) with cross-request trace context propagation, hot/archive retention policies, duration comparison filters, batch ingestion, live SSE tailing, `client.logs` SDK support, and a dedicated Admin UI **Logs Explorer**.
 - **Project Configuration & Modular CLI (v2.9.0)**: Declarative `.nodestack/config.json` project setup via `nodestack init` and `nodestack config` (`show`, `get`, `set`, `unset`, `path`) backed by a modularized CLI command architecture.
@@ -61,47 +64,42 @@ NodeStack packages this entire backend architecture into a **single Node.js proc
   <img width="850" alt="NodeStack Single-Process Architecture & Solution Map" src="/img/nodestack-infographic.png" />
 </p>
 
-NodeStack is structured into clear architectural layers:
+NodeStack v3 is structured into **7 strict architectural layers** (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, and `cli`) enforced by automated architecture fitness tests:
 
 ```mermaid
 graph TD
     Client["Client Apps (Web / React / Mobile / Node)"]
     Admin["Web Admin Dashboard (/_/)"]
-    
-    subgraph NodeStack Single Process
-        Fastify["Fastify HTTP / SSE Server (:8090)"]
-        Router["Dynamic Route Dispatcher"]
-        AuthMiddleware["JWT Auth & Session Revocation"]
-        RuleEngine["Visual Access Rule Evaluator"]
-        
-        subgraph Core Services
-            RecordService["Record Service (CRUD)"]
-            FTSService["SQLite FTS5 Search Engine"]
-            WebhookService["Outbound Webhooks Engine"]
-            AuditService["Audit Log Service"]
-            StorageService["File Storage Engine"]
-            FunctionService["Serverless Functions Engine (QuickJS-Wasm)"]
-            RealtimeHub["SSE Realtime Hub"]
-            QueueEngine["Dual Queue Engine (Sync / Async)"]
+
+    subgraph NodeStack v3 Runtime
+        Gateway["HttpGateway (/api/v1/control/* & /api/v1/tenants/:tenantId/*)"]
+        Middleware["ExecutionContext · TenantScope · Auth · Idempotency · RateLimit"]
+        ControlPlane["Control Plane (Tenants · Plugins · Quotas · Templates)"]
+
+        subgraph DomainModules["Domain Modules (Per-Tenant Hierarchical DI)"]
+            Datastore["Datastore (Collections · SQL Views · Records · FTS · Snapshots)"]
+            IAM["IAM (Users · Identities · PoLP Policy Engine · OIDC · API Keys)"]
+            Storage["Storage (ObjectStorageService: LocalFs / Memory / S3 SigV4)"]
+            Compute["Compute & Workflows (QuickJS-Wasm Functions · State Machine Flows)"]
+            Messaging["Messaging & Scheduler (Queues · PubSub Realtime SSE · Webhooks · Cron)"]
+            Observability["Observability (Structured Logs · Audit Diffs · Analytics)"]
         end
 
-        DbDriver["Multi-Database Driver (SQLite / PostgreSQL / MSSQL)"]
+        Kernel["Kernel (DI Container · DAG Modules · AES-GCM Vault · EventRouter)"]
+        DbDriver["Async Database Drivers (SQLite / PostgreSQL / MSSQL)"]
     end
 
-    Client -->|HTTP / SSE| Fastify
-    Admin -->|Static UI / API| Fastify
-    Fastify --> Router
-    Router --> AuthMiddleware
-    AuthMiddleware --> RuleEngine
-    RuleEngine --> RecordService
-    RecordService --> FTSService
-    RecordService --> WebhookService
-    RecordService --> AuditService
-    RecordService --> StorageService
-    Router --> FunctionService
-    RecordService --> FunctionService
-    RecordService --> RealtimeHub
-    RecordService --> DbDriver
+    Client -->|HTTP / SSE| Gateway
+    Admin -->|Static UI / API| Gateway
+    Gateway --> Middleware
+    Middleware --> ControlPlane
+    Middleware --> DomainModules
+    ControlPlane --> Kernel
+    DomainModules --> Kernel
+    Datastore --> DbDriver
+    IAM --> DbDriver
+    Messaging --> DbDriver
+    Observability --> DbDriver
 ```
 
 ### Storage on Disk

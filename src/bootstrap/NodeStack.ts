@@ -870,9 +870,9 @@ export class NodeStack {
 
   private printStartupBanner(address: string): void {
     const banner = `
-${chalk.bold.cyan('  ╔═══════════════════════════════════════════════════════╗')}
-${chalk.bold.cyan('  ║')}  ${chalk.bold.white('NodeStack')} ${chalk.dim('— The TypeScript-Native Backend Stack')}      ${chalk.bold.cyan('║')}
-${chalk.bold.cyan('  ╚═══════════════════════════════════════════════════════╝')}
+${chalk.bold.cyan('  ╔═════════════════════════════════════════════════════════════╗')}
+${chalk.bold.cyan('  ║')}  ${chalk.bold.white('NodeStack')} ${chalk.dim('— The Self-Hosted Cloud Platform for TypeScript')}  ${chalk.bold.cyan('║')}
+${chalk.bold.cyan('  ╚═════════════════════════════════════════════════════════════╝')}
 
   ${chalk.green('➜')}  ${chalk.bold('Role:')}       ${chalk.cyan(this.role)}
   ${chalk.green('➜')}  ${chalk.bold('Server:')}     ${chalk.cyan(address)}

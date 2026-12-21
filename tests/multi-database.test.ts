@@ -2354,6 +2354,78 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(executedSql.some((s) => s.includes("to_tsvector('english'"))).toBe(false);
     });
 
+    it('should schema-qualify tenant FTS DDL and isolate drop errors via SAVEPOINT so Postgres transactions never abort', async () => {
+      const executedSql: string[] = [];
+      let txDepth = 0;
+      let aborted = false;
+
+      // Simulate PostgreSQL strict transaction abort semantics + SAVEPOINT recovery
+      const fakeDb: any = {
+        dialect: new PostgresDialect(),
+        getSchemaName: () => 'app_shop',
+        get: vi.fn(async () => null),
+        all: vi.fn(async () => []),
+        exec: vi.fn(async (sql: string) => {
+          if (aborted) {
+            throw new Error('current transaction is aborted, commands ignored until end of transaction block');
+          }
+          executedSql.push(sql);
+          // Simulate a failing DROP statement inside the transaction (e.g. dependency or missing relation)
+          if (sql.includes('DROP FUNCTION IF EXISTS')) {
+            aborted = true;
+            throw new Error('cannot drop function because other objects depend on it');
+          }
+        }),
+        transaction: vi.fn(async (cb: any) => {
+          if (txDepth > 0) {
+            if (aborted) {
+              throw new Error('current transaction is aborted, commands ignored until end of transaction block');
+            }
+            const wasAborted = aborted;
+            txDepth++;
+            try {
+              return await cb();
+            } catch (err) {
+              // SAVEPOINT rollback restores outer transaction health
+              aborted = wasAborted;
+              throw err;
+            } finally {
+              txDepth--;
+            }
+          }
+          txDepth++;
+          aborted = false;
+          try {
+            return await cb();
+          } finally {
+            txDepth--;
+            aborted = false;
+          }
+        }),
+      };
+
+      const pgFts = new PostgresFtsDriver(fakeDb as any);
+      const col: any = {
+        name: '_users',
+        schema: [
+          { id: 'f1', name: 'displayName', type: 'text' },
+          { id: 'f2', name: 'avatar', type: 'text' },
+        ],
+      };
+
+      // Must NOT throw "current transaction is aborted..."
+      await expect(pgFts.syncCollection(col)).resolves.toBeUndefined();
+
+      // Every DDL statement must be strictly schema-qualified to "app_shop" so it never touches public
+      expect(executedSql.some((s) => s.includes('DROP TRIGGER IF EXISTS "_fts__users_trg" ON "app_shop"."_users"'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('DROP FUNCTION IF EXISTS "app_shop"."_fts__users_sync"() CASCADE'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('DROP TABLE IF EXISTS "app_shop"."_fts__users" CASCADE'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('CREATE TABLE IF NOT EXISTS "app_shop"."_fts__users"'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('FROM "app_shop"."_users"'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('CREATE OR REPLACE FUNCTION "app_shop"."_fts__users_sync"()'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('ON "app_shop"."_users"') && s.includes('EXECUTE FUNCTION "app_shop"."_fts__users_sync"()'))).toBe(true);
+    });
+
     it('Round 2 Item 9: should reject reserved system fields case-insensitively and reject removed auth collection type', async () => {
       const fakeDb: any = {
         dialect: new NodeSqliteDriver(':memory:').dialect,

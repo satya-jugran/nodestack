@@ -23,6 +23,7 @@ NodeStack can be configured via environment variables, CLI flags, or programmati
 | `NODESTACK_MAX_UPLOAD_SIZE` | `52428800` (50MB) | Maximum file size in bytes for multipart uploads. |
 | `NODESTACK_CORS_ORIGIN` | `*` | Allowed CORS origins for browser clients. |
 | `NODESTACK_LOG_LEVEL` | `info` | Logging verbosity (`fatal`, `error`, `warn`, `info`, `debug`, `trace`). |
+| `NODESTACK_ROLE` | `all-in-one` | Runtime deployment role: `all-in-one`, `control-plane`, `api-gateway`, `worker`, or `scheduler` *(v3.0.0)*. |
 | `NODESTACK_OIDC_ALLOWED_INTERNAL_HOSTS` | *(empty)* | Comma-separated allowlist of private/internal hostnames permitted for External OIDC discovery, JWKS, and introspection requests (cloud metadata and link-local IPs remain blocked). |
 | `NODESTACK_TRUST_PROXY` | `false` | Trust reverse-proxy `X-Forwarded-*` headers in Fastify (recommended when enforcing DPoP behind a load balancer or reverse proxy). |
 
@@ -69,6 +70,9 @@ npx @nodestackapp/server start --http 0.0.0.0:3000
 
 # Override data directory for a one-off command or Docker/CI
 npx @nodestackapp/server -d /var/data/nodestack start
+
+# Run a dedicated runtime role and serve /api/v1/* only (disable legacy /api/* aliases)
+npx @nodestackapp/server start --role api-gateway --disable-legacy-routes
 ```
 
 ---
@@ -101,10 +105,12 @@ When using NodeStack as a library in TypeScript:
 ```typescript
 import { NodeStack } from '@nodestackapp/server';
 
-const app = new NodeStack({
+const app = await NodeStack.create({
   dataDir: './my_app_data',
   port: 8090,
   host: '0.0.0.0',
+  role: 'all-in-one', // 'all-in-one' | 'control-plane' | 'api-gateway' | 'worker' | 'scheduler'
+  enableTransitionalLegacyRoutes: true, // set false to expose /api/v1/* exclusively
   jwtSecret: process.env.JWT_SECRET || 'super-secret-key-32-chars-min',
   appName: 'My Custom App',
   cors: {
@@ -113,6 +119,11 @@ const app = new NodeStack({
   },
   oidcAllowedInternalHosts: ['keycloak.internal'],
   trustProxy: true,
+  // Optional v3 extensibility hooks:
+  // secretVault: myCustomSecretVault,
+  // modules: [myCustomModule],
+  // configureHost: (rootContainer) => { ... },
+  // configureTenant: (tenantContainer, ctx) => { ... },
 });
 
 await app.start();

@@ -34,7 +34,7 @@ RUN npm prune --omit=dev
 FROM node:24-alpine AS runner
 
 LABEL maintainer="NodeStack Team"
-LABEL description="NodeStack — The TypeScript-Native Backend Stack"
+LABEL description="NodeStack — The Self-Hosted Cloud Platform for TypeScript"
 
 WORKDIR /app
 

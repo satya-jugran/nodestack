@@ -13,10 +13,14 @@ NodeStack includes a modular plugin architecture that allows packaging collectio
 
 ## Official Plugins
 
-* **`@nodestack/plugin-stripe`**: Webhook listeners, customer sync, and checkout session helpers.
-* **`@nodestack/plugin-s3`**: Offloads uploaded files from local disk to AWS S3, Cloudflare R2, or MinIO.
-* **`@nodestack/plugin-email`**: SMTP and SendGrid transactional email service.
-* **`@nodestack/plugin-algolia`**: Background synchronization to Algolia search indexes.
+All official plugins are available both as standalone `@nodestackapp/plugin-*` packages and via `@nodestackapp/server/plugins`:
+
+* **`@nodestackapp/plugin-stripe`**: Webhook listeners, customer sync, and checkout session helpers.
+* **`@nodestackapp/plugin-s3`**: Offloads uploaded files to AWS S3, Cloudflare R2, or MinIO via NodeStack's built-in SigV4 `S3StorageDriver`.
+* **`@nodestackapp/plugin-resend`**: Transactional email delivery via Resend.
+* **`@nodestackapp/plugin-algolia`**: Background synchronization to Algolia search indexes.
+* **`@nodestackapp/plugin-chat-notifications`**: Outbound Slack, Discord, and chat webhook alerts.
+* **`@nodestackapp/plugin-webhooks`**: Enhanced outbound webhook integration helpers.
 
 ---
 
@@ -24,9 +28,9 @@ NodeStack includes a modular plugin architecture that allows packaging collectio
 
 ```typescript
 import { NodeStack } from '@nodestackapp/server';
-import { s3StoragePlugin } from '@nodestack/plugin-s3';
+import { s3StoragePlugin } from '@nodestackapp/plugin-s3';
 
-const app = new NodeStack();
+const app = await NodeStack.create();
 
 app.use(s3StoragePlugin({
   bucket: 'my-media-bucket',
@@ -70,3 +74,13 @@ NodeStack enforces strict security isolation boundaries for third-party plugins:
 2. **Safe Service Allowlisting**: Plugins access an isolated application facade. Direct access to internal database connection pools or tenant-scoped private bindings is blocked unless explicitly allowlisted.
 3. **Tenant-Scoped Configuration Isolation**: Plugin settings and configuration state are partitioned strictly per tenant app scope, preventing cross-tenant leakage.
 4. **EventBus Error Isolation**: Unhandled exceptions thrown by plugin event listeners are safely trapped and logged, ensuring rogue plugin callbacks cannot abort the core event dispatch loop or disrupt in-flight queue operations.
+
+---
+
+## Modular Service Extension Points (v3.0.0)
+
+Beyond high-level plugins, v3.0.0 exposes first-class extension interfaces via `MULTI_TOKENS` and `NodeStackOptions.modules`:
+* **`IServiceModule`**: Register custom DAG-ordered modules with `register`, `init`, `start`, and `stop` lifecycle hooks.
+* **`IRouteRegistrar`**: Mount custom routes directly onto the Control Plane or Data Plane in `HttpGateway`.
+* **`IMigrationContributor`**: Contribute module-owned database tables and migrations into the decentralized `MigrationRunner`.
+* **`IOpenApiContributor`** & **`IPermissionContributor`**: Automatically expose new endpoints in `/_/docs` and register custom scopes in the central IAM `PermissionCatalogRegistry`.

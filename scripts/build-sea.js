@@ -103,7 +103,7 @@ async function main() {
           icon: icoPath,
           'version-string': {
             ProductName: 'NodeStack',
-            FileDescription: 'NodeStack — The TypeScript-Native Backend Stack',
+            FileDescription: 'NodeStack — The Self-Hosted Cloud Platform for TypeScript',
             CompanyName: 'NodeStack',
             LegalCopyright: 'MIT'
           }

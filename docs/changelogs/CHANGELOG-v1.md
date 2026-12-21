@@ -2,7 +2,8 @@
 
 All notable changes for the `v1.x` release series of NodeStack are documented in this file.
 
-For the active `v2.x` changelog, see [CHANGELOG.md](../../CHANGELOG.md).
+For the active `v3.x` changelog, see [CHANGELOG.md](../../CHANGELOG.md).
+For the `v2.x` archive, see [CHANGELOG-v2.md](./CHANGELOG-v2.md).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

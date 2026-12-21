@@ -4,7 +4,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const config: Config = {
   title: 'NodeStack',
-  tagline: 'The TypeScript-Native Embedded Backend Stack',
+  tagline: 'The Self-Hosted Cloud Platform for TypeScript',
   favicon: 'img/favicon.svg',
 
   // GitHub Pages hosting config
@@ -89,7 +89,7 @@ const config: Config = {
         {
           type: 'html',
           position: 'right',
-          value: '<span class="badge badge--info" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; border-radius: 9999px;">v2.11.0</span>',
+          value: '<span class="badge badge--info" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; border-radius: 9999px;">v3.0.0</span>',
         },
         {
           href: 'https://github.com/satya-jugran/nodestack',

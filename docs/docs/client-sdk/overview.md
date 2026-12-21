@@ -12,6 +12,8 @@ The `nodestack-client` is a zero-dependency, isomorphic TypeScript & JavaScript 
 ---
 
 ## Highlights
+**Versioned v3 API & Cloud-Plane Namespaces (v3.0.0)**: Targets `/api/v1/*` with modular namespaces (`controlPlane`, `iam`, `datastore`, `storage`, `compute`, `workflows`, `messaging`, `scheduler`, `observability`) plus ergonomic top-level shortcuts (`client.auth`, `client.access`, `client.collection(...)`).
+**Shared Contracts (`@nodestackapp/contracts`) (v3.0.0)**: Typed `ErrorCode`, `ResourceName` (NRN), `IamPolicy`, and `EventEnvelope` models shared between server and client.
 **Ultra-lightweight**: `< 10 KB` minified + gzipped.
 **Multi-Application Scoping**: Fluent `client.app(slug)` scoping, automatic `x-nodestack-app` header injection, and `client.apps` management service.
 **Reactive Auth**: `LocalAuthStore` (browser `localStorage`), `MemoryAuthStore` (Node/SSR/testing), with `onChange` subscriptions.
@@ -71,6 +73,34 @@ client.authStore.onChange((token, record) => {
   console.log('Token exists:', !!token);
   console.log('Active user ID:', record?.id);
 });
+```
+
+---
+
+## Modular v3 Cloud-Plane Namespaces
+
+In v3.0.0, `NodeStackClient` targets `/api/v1/*` and exposes both domain-grouped namespaces and top-level accessors:
+
+```typescript
+// IAM & Access Control
+await client.iam.auth.login('user@example.com', 'secret');
+const users = await client.iam.users.list();
+const roles = await client.iam.access.listRoles();
+
+// Datastore & Storage
+const posts = await client.datastore.collection('posts').getList(1, 20);
+const fileUrl = client.storage.getUrl(posts.items[0], posts.items[0].cover);
+
+// Compute, Workflows, Messaging, Scheduler & Observability
+await client.compute.functions.invoke('resize-image', { id: posts.items[0].id });
+await client.workflows.flows.execute('order-pipeline', { orderId: 'ord_123' });
+await client.messaging.queue('emails').send({ to: 'user@example.com' });
+const schedules = await client.scheduler.cron.listSchedules();
+const logs = await client.observability.logs.list({ level: 'error' });
+
+// Control Plane (Superuser)
+const health = await client.controlPlane.health();
+const tenants = await client.controlPlane.tenants.getList(1, 50);
 ```
 
 ---

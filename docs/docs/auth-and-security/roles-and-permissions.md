@@ -207,7 +207,7 @@ Authorization in NodeStack is deeply woven into all runtime components:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│                   NodeStack Core Engine (v2.11.0)                      │
+│                   NodeStack Core Engine (v3.0.0)                      │
 ├────────────────────┬───────────────────────────────────────────────────┤
 │ Subsystem          │ Authorization Enforcement Mechanism               │
 ├────────────────────┼───────────────────────────────────────────────────┤
@@ -242,6 +242,11 @@ API keys support full RBAC:
 * **Granular Scopes**: e.g., `["products:read", "orders:*", "*:write"]`
 * **IP Whitelisting**: Restricted to specific client CIDRs or IP addresses.
 * Verified using timing-safe cryptographic comparisons.
+
+### 4. Central PoLP Policy Engine (v3.0.0)
+In v3.0.0, authorization decisions across all subsystems flow through a centralized Principle-of-Least-Privilege engine (`AuthorizationService` + `PolicyEvaluator` + `PermissionCatalogRegistry`) using canonical singular scopes and structured `ResourceName` (NRN) identifiers:
+* **Local Roles & Direct Scopes**: Manage tenant roles and user permissions via `/api/v1/tenants/:tenantId/iam/*` or `client.iam.access` (`client.access`).
+* **Policy Simulation & Evaluation**: Test principal access against any action and NRN resource before deploying via `POST /api/v1/tenants/:tenantId/iam/policies/evaluate` or `client.apiKeys.simulate(...)`.
 
 ---
 

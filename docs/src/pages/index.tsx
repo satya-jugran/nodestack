@@ -60,7 +60,7 @@ export default function Home(): ReactNode {
   return (
     <Layout
       title={`${siteConfig.title} — ${siteConfig.tagline}`}
-      description="The TypeScript-Native Multi-Application Backend Platform with embedded SQLite, instant CRUD, Auth, Realtime SSE, Snapshots, and Themed Admin UI.">
+      description="NodeStack — The Self-Hosted Cloud Platform for TypeScript. Database, IAM, storage, serverless compute, workflows, and queues — starting from one Node.js process.">
       <HomepageHeader />
       <main>
         <HomepageFeatures />

@@ -71,3 +71,17 @@ const record = await client.collection('documents').getOne('rec_98765');
 const fileUrl = client.getFileUrl(record, record.attachment);
 console.log('Download URL:', fileUrl);
 ```
+
+---
+
+## Pluggable Object Storage Drivers (v3.0.0)
+
+In **v3.0.0**, `FileStorageService` sits on top of a pluggable `ObjectStorageService` and `IObjectStorageDriver` contract (`src/modules/storage/`), with three built-in drivers:
+
+| Driver | Description |
+| :--- | :--- |
+| **`LocalFsStorageDriver`** *(default)* | Stores uploaded blobs on the local filesystem inside `<dataDir>/storage/` with tenant-scoped object keys. |
+| **`MemoryStorageDriver`** | Ephemeral in-memory object store ideal for fast unit/integration tests and stateless sandboxes. |
+| **`S3StorageDriver`** | Zero-SDK S3-compatible object storage driver powered by NodeStack's built-in **`SigV4Signer`**, supporting AWS S3, Cloudflare R2, and MinIO (also exposed via `@nodestackapp/plugin-s3`). |
+
+Custom storage drivers can be registered programmatically through `configureTenant` on `NodeStack.create(...)` by binding a custom `IObjectStorageDriver` into the tenant DI container.
