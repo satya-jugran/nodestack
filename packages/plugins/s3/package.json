@@ -1,6 +1,6 @@
 {
   "name": "@nodestackapp/plugin-s3",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Official S3 cloud storage plugin alias for NodeStack",
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
@@ -20,7 +20,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@nodestackapp/server": ">=2.0.0"
+    "@nodestackapp/server": ">=3.0.0"
   },
   "peerDependenciesMeta": {
     "@nodestackapp/server": {

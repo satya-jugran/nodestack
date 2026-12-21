@@ -28,8 +28,13 @@ jobs:
       - name: Run test suite
         run: npm test
 
-      - name: Build server, client, and plugins
+      - name: Build contracts, server, client, and plugins
         run: npm run build
+
+      - name: Publish @nodestackapp/contracts
+        run: npm --workspace=packages/contracts publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish @nodestackapp/server
         run: npm publish --access public

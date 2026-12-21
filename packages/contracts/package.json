@@ -2,6 +2,9 @@
   "name": "@nodestackapp/contracts",
   "version": "3.0.0",
   "description": "Shared domain contracts, ResourceName (NRN), CloudEvents envelopes, IAM policy models, and error codes for NodeStack v3.",
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -16,6 +19,15 @@
   "scripts": {
     "build": "tsc"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/satya-jugran/nodestack.git",
+    "directory": "packages/contracts"
+  },
+  "bugs": {
+    "url": "https://github.com/satya-jugran/nodestack/issues"
+  },
+  "homepage": "https://satya-jugran.github.io/nodestack/",
   "license": "MIT",
   "dependencies": {},
   "devDependencies": {}
