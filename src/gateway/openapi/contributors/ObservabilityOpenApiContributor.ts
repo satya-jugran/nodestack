@@ -47,9 +47,49 @@ export class ObservabilityOpenApiContributor implements IOpenApiContributor {
     schemas.AnalyticsMetricsResponse = {
       type: 'object',
       properties: {
-        totalRequests: { type: 'integer' },
-        errorRate: { type: 'number' },
-        hourly: { type: 'array', items: { $ref: '#/components/schemas/HourlyDataPoint' } },
+        database: {
+          type: 'object',
+          properties: {
+            provider: { type: 'string' },
+            sizeBytes: { type: 'integer' },
+            sizeFormatted: { type: 'string' },
+            totalRecords: { type: 'integer' },
+            collectionsBreakdown: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  collection: { type: 'string' },
+                  type: { type: 'string' },
+                  count: { type: 'integer', nullable: true },
+                  percentage: { type: 'number' },
+                },
+              },
+            },
+          },
+        },
+        realtime: {
+          type: 'object',
+          properties: {
+            connectedClients: { type: 'integer' },
+          },
+        },
+        traffic24h: {
+          type: 'object',
+          properties: {
+            totalRequests: { type: 'integer' },
+            avgDuration: { type: 'number' },
+            overallErrorRate: { type: 'number' },
+            peakHourRequests: { type: 'integer' },
+            series: { type: 'array', items: { $ref: '#/components/schemas/HourlyDataPoint' } },
+          },
+        },
+        system: {
+          type: 'object',
+          properties: {
+            uptime: { type: 'number' },
+          },
+        },
       },
     };
 

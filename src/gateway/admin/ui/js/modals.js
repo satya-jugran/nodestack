@@ -2432,8 +2432,9 @@
         await loadCollections();
         selectNav('home');
       } catch (err) {
-        const conflict = err && err.status === 409 && err.data && err.data.data && err.data.data.code === 'VIEW_DEPENDENCY_CONFLICT'
-          ? err.data.data
+        const errPayload = err && (err.details || err.data?.error?.details || err.data?.data);
+        const conflict = err && err.status === 409 && errPayload && errPayload.code === 'VIEW_DEPENDENCY_CONFLICT'
+          ? errPayload
           : null;
         const modalBody = document.querySelector('#modal-root .modal-body');
 

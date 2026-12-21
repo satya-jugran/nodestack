@@ -164,6 +164,7 @@ describe('DatabaseService & NodeSqliteDriver Transaction Tests', () => {
           mapFieldType: () => 'TEXT',
           createTableIfNotExists: () => 'SELECT 1;',
           createIndexIfNotExists: () => 'SELECT 1;',
+          addColumnSql: () => 'SELECT 1;',
           booleanLiteral: () => '0',
         },
         prepare: () => ({
@@ -187,6 +188,7 @@ describe('DatabaseService & NodeSqliteDriver Transaction Tests', () => {
           mapFieldType: () => 'TEXT',
           createTableIfNotExists: () => 'SELECT 1;',
           createIndexIfNotExists: () => 'SELECT 1;',
+          addColumnSql: () => 'SELECT 1;',
           booleanLiteral: () => '0',
         },
         prepare: () => ({

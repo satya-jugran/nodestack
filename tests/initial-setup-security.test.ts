@@ -323,11 +323,26 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       const beforeData = await tenantHasAdminsBefore.json();
       expect(beforeData.hasAdmins).toBe(false);
 
-      // 3. Create initial admin for tenant-alpha via POST /api/admins with x-nodestack-app
+      // 3a. Unauthenticated tenant admin creation must be blocked once host admin exists
+      const unauthTenantAdminRes = await fetch(`${baseUrl}/api/admins`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nodestack-app': 'tenant-alpha',
+        },
+        body: JSON.stringify({
+          email: 'tenant_admin@alpha.com',
+          password: 'TenantAlphaPassword123!',
+        }),
+      });
+      expect(unauthTenantAdminRes.status).toBe(403);
+
+      // 3b. Authenticated host super-admin creates initial admin in tenant-alpha scope
       const createTenantAdminRes = await fetch(`${baseUrl}/api/admins`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${superToken}`,
           'x-nodestack-app': 'tenant-alpha',
         },
         body: JSON.stringify({

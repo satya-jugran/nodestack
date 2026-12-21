@@ -396,6 +396,10 @@ export class CronService {
     return this.loop;
   }
 
+  public get activeRenewals(): Map<string, NodeJS.Timeout> {
+    return this.loop.getActiveRenewals();
+  }
+
   public async clearRuns(scheduleId?: string): Promise<number> {
     await this.ensureTablesIfNeeded();
     return this.repo.clearRuns(scheduleId);

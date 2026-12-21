@@ -187,6 +187,8 @@ export interface SendOptions extends Omit<RequestInit, 'body'> {
   headers?: Record<string, string>;
   /** Optional Idempotency-Key header for safe retries on mutating /api/v1/* endpoints */
   idempotencyKey?: string;
+  /** Skip attaching Authorization header from authStore / apiKey (used by login/bootstrap calls) */
+  skipAuth?: boolean;
   autoCancel?: boolean;
   chaos?: ChaosOptions;
   mockDelay?: number | string;

@@ -360,8 +360,9 @@
         await loadCollections();
         selectCollection(updated.name);
       } catch (e) {
-        const conflict = e && e.status === 409 && e.data && e.data.data && e.data.data.code === 'VIEW_DEPENDENCY_CONFLICT'
-          ? e.data.data
+        const errPayload = e && (e.details || e.data?.error?.details || e.data?.data);
+        const conflict = e && e.status === 409 && errPayload && errPayload.code === 'VIEW_DEPENDENCY_CONFLICT'
+          ? errPayload
           : null;
         if (conflict && !force && typeof openViewDependencyConfirmModal === 'function') {
           openViewDependencyConfirmModal(conflict, (nextOpts) => saveSchemaChanges(nextOpts));

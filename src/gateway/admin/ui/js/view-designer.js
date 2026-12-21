@@ -843,8 +843,9 @@
       await loadCollections();
       selectCollection(saved.name);
     } catch (err) {
-      const conflict = err && err.status === 409 && err.data && err.data.data && err.data.data.code === 'VIEW_DEPENDENCY_CONFLICT'
-        ? err.data.data
+      const errPayload = err && (err.details || err.data?.error?.details || err.data?.data);
+      const conflict = err && err.status === 409 && errPayload && errPayload.code === 'VIEW_DEPENDENCY_CONFLICT'
+        ? errPayload
         : null;
       if (conflict && !force && typeof openViewDependencyConfirmModal === 'function') {
         openViewDependencyConfirmModal(conflict, (nextOpts) => saveViewDesigner(nextOpts));

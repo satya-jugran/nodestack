@@ -274,7 +274,7 @@ describe('Analytics & Metrics Subsystem', () => {
 
       expect(spec.paths['/api/metrics']).toBeDefined();
       expect(spec.paths['/api/metrics'].get).toBeDefined();
-      expect(spec.paths['/api/metrics'].get.tags).toContain('System');
+      expect(spec.paths['/api/metrics'].get.tags).toContain('Observability');
       expect(spec.components.schemas.AnalyticsMetricsResponse).toBeDefined();
       expect(
         spec.components.schemas.AnalyticsMetricsResponse.properties.database.properties.collectionsBreakdown.items.properties.count

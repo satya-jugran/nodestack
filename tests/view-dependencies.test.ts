@@ -908,8 +908,9 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       }
       expect(delErr).toBeInstanceOf(ClientResponseError);
       expect(delErr.status).toBe(409);
-      expect(delErr.data?.data?.code).toBe('VIEW_DEPENDENCY_CONFLICT');
-      expect(delErr.data?.data?.dependentViews).toEqual(['item_titles']);
+      const conflictDetails = (delErr.details ?? delErr.data?.data) as any;
+      expect(conflictDetails?.code).toBe('VIEW_DEPENDENCY_CONFLICT');
+      expect(conflictDetails?.dependentViews).toEqual(['item_titles']);
       expect(fs.existsSync(path.join(colStorageDir, 'keep.txt'))).toBe(true);
 
       // 2. Reject non-boolean body/query force & cascade values (e.g. "false" string) rather than coercing to true
@@ -1185,25 +1186,28 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const method = init?.method || 'GET';
         calls.push({ url, method });
 
-        if (url === '/api/collections' && method === 'GET') {
+        if (url.endsWith('/collections') && method === 'GET') {
           return { ok: true, status: 200, json: async () => [], text: async () => '[]' };
         }
-        if (url === '/api/collections/orders' && method === 'DELETE') {
+        if (url.endsWith('/collections/orders') && method === 'DELETE') {
           const payload = {
-            statusCode: 409,
-            message: "Cannot delete 'orders' because views depend on it.",
-            data: {
-              code: 'VIEW_DEPENDENCY_CONFLICT',
-              operation: 'delete',
-              target: 'orders',
-              dependentViews: ['order_summary', 'vip_orders'],
-              requiresForce: true,
-              supportsCascade: true,
+            error: {
+              statusCode: 409,
+              code: 'CONFLICT',
+              message: "Cannot delete 'orders' because views depend on it.",
+              details: {
+                code: 'VIEW_DEPENDENCY_CONFLICT',
+                operation: 'delete',
+                target: 'orders',
+                dependentViews: ['order_summary', 'vip_orders'],
+                requiresForce: true,
+                supportsCascade: true,
+              },
             },
           };
           return { ok: false, status: 409, json: async () => payload, text: async () => JSON.stringify(payload) };
         }
-        if (url === '/api/collections/orders?force=true&cascade=true' && method === 'DELETE') {
+        if (url.endsWith('/collections/orders?force=true&cascade=true') && method === 'DELETE') {
           return { ok: true, status: 204, json: async () => ({}), text: async () => '' };
         }
         return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
@@ -1240,7 +1244,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       forceBtn.click();
       await new Promise((r) => setTimeout(r, 20));
 
-      expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/collections/orders?force=true&cascade=true')).toBe(
+      expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/collections/orders?force=true&cascade=true'))).toBe(
         true
       );
     });
@@ -1251,7 +1255,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const method = init?.method || 'GET';
         calls.push({ url, method });
 
-        if (url === '/api/collections' && method === 'GET') {
+        if (url.endsWith('/collections') && method === 'GET') {
           return {
             ok: true,
             status: 200,
@@ -1259,22 +1263,25 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             text: async () => '[]',
           };
         }
-        if (url === '/api/collections/orders' && method === 'PATCH') {
+        if (url.endsWith('/collections/orders') && method === 'PATCH') {
           const payload = {
-            statusCode: 409,
-            message: 'Dependent views exist',
-            data: {
-              code: 'VIEW_DEPENDENCY_CONFLICT',
-              operation: 'rename',
-              target: 'orders',
-              dependentViews: ['order_summary'],
-              requiresForce: true,
-              supportsCascade: true,
+            error: {
+              statusCode: 409,
+              code: 'CONFLICT',
+              message: 'Dependent views exist',
+              details: {
+                code: 'VIEW_DEPENDENCY_CONFLICT',
+                operation: 'rename',
+                target: 'orders',
+                dependentViews: ['order_summary'],
+                requiresForce: true,
+                supportsCascade: true,
+              },
             },
           };
           return { ok: false, status: 409, json: async () => payload, text: async () => JSON.stringify(payload) };
         }
-        if (url === '/api/collections/orders?force=true&cascade=true' && method === 'PATCH') {
+        if (url.endsWith('/collections/orders?force=true&cascade=true') && method === 'PATCH') {
           const updated = { name: 'orders_renamed', type: 'base', schema: [] };
           return { ok: true, status: 200, json: async () => updated, text: async () => JSON.stringify(updated) };
         }
@@ -1317,7 +1324,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
       expect(
         calls.some(
-          (c) => c.method === 'PATCH' && c.url === '/api/collections/orders?force=true&cascade=true'
+          (c) => c.method === 'PATCH' && c.url.endsWith('/collections/orders?force=true&cascade=true')
         )
       ).toBe(true);
     });
@@ -1328,7 +1335,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         const method = init?.method || 'GET';
         calls.push({ url, method });
 
-        if (url === '/api/collections' && method === 'GET') {
+        if (url.endsWith('/collections') && method === 'GET') {
           return {
             ok: true,
             status: 200,
@@ -1336,22 +1343,25 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             text: async () => '[]',
           };
         }
-        if (url === '/api/collections/parent_view' && method === 'PATCH') {
+        if (url.endsWith('/collections/parent_view') && method === 'PATCH') {
           const payload = {
-            statusCode: 409,
-            message: 'Dependent views exist',
-            data: {
-              code: 'VIEW_DEPENDENCY_CONFLICT',
-              operation: 'modify',
-              target: 'parent_view',
-              dependentViews: ['child_view'],
-              requiresForce: true,
-              supportsCascade: true,
+            error: {
+              statusCode: 409,
+              code: 'CONFLICT',
+              message: 'Dependent views exist',
+              details: {
+                code: 'VIEW_DEPENDENCY_CONFLICT',
+                operation: 'modify',
+                target: 'parent_view',
+                dependentViews: ['child_view'],
+                requiresForce: true,
+                supportsCascade: true,
+              },
             },
           };
           return { ok: false, status: 409, json: async () => payload, text: async () => JSON.stringify(payload) };
         }
-        if (url === '/api/collections/parent_view?force=true' && method === 'PATCH') {
+        if (url.endsWith('/collections/parent_view?force=true') && method === 'PATCH') {
           const saved = { name: 'parent_view', type: 'view', schema: [] };
           return { ok: true, status: 200, json: async () => saved, text: async () => JSON.stringify(saved) };
         }
@@ -1387,7 +1397,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       await new Promise((r) => setTimeout(r, 20));
 
       expect(
-        calls.some((c) => c.method === 'PATCH' && c.url === '/api/collections/parent_view?force=true')
+        calls.some((c) => c.method === 'PATCH' && c.url.endsWith('/collections/parent_view?force=true'))
       ).toBe(true);
     });
 
@@ -1413,7 +1423,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         if (init?.body) {
           sentBodies.push({ url, method, body: JSON.parse(init.body) });
         }
-        if (url === '/api/collections' && method === 'GET') {
+        if (url.endsWith('/collections') && method === 'GET') {
           return {
             ok: true,
             status: 200,
@@ -1421,12 +1431,12 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
             text: async () => JSON.stringify([existingCol]),
           };
         }
-        if (url === '/api/collections/custom_opts_view' && method === 'PATCH') {
+        if (url.endsWith('/collections/custom_opts_view') && method === 'PATCH') {
           const parsed = JSON.parse(init.body);
           const saved = { ...existingCol, name: parsed.name, options: parsed.options };
           return { ok: true, status: 200, json: async () => saved, text: async () => JSON.stringify(saved) };
         }
-        if (url === '/api/collections' && method === 'POST') {
+        if (url.endsWith('/collections') && method === 'POST') {
           const parsed = JSON.parse(init.body);
           const saved = { id: 'v_new', name: parsed.name, type: 'view', schema: [], options: parsed.options };
           return { ok: true, status: 201, json: async () => saved, text: async () => JSON.stringify(saved) };
@@ -1448,7 +1458,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       }
       await win.saveViewDesigner();
 
-      const patchReq = sentBodies.find((b) => b.method === 'PATCH' && b.url === '/api/collections/custom_opts_view');
+      const patchReq = sentBodies.find((b) => b.method === 'PATCH' && b.url.endsWith('/collections/custom_opts_view'));
       expect(patchReq).toBeDefined();
       expect(patchReq!.body.options).toEqual({
         customKey: 'preserve-me',
@@ -1474,7 +1484,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
       }
       await win.saveViewDesigner();
 
-      const postReq = sentBodies.find((b) => b.method === 'POST' && b.url === '/api/collections');
+      const postReq = sentBodies.find((b) => b.method === 'POST' && b.url.endsWith('/collections'));
       expect(postReq).toBeDefined();
       expect(postReq!.body.options).toEqual({
         viewQueries: {

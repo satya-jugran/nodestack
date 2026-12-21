@@ -23,6 +23,7 @@ export class AdminService extends BaseService {
     const res = await this.send<AdminAuthResponse>(this.controlPath('/admins/create-initial'), {
       method: 'POST',
       body: { email, password },
+      skipAuth: true,
     });
 
     if (res?.token) {
@@ -40,6 +41,7 @@ export class AdminService extends BaseService {
     const res = await this.send<AdminAuthResponse>(this.controlPath('/admins/auth-with-password'), {
       method: 'POST',
       body: { identity, password },
+      skipAuth: true,
     });
 
     if (res?.token) {

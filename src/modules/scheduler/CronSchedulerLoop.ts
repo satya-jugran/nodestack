@@ -38,6 +38,10 @@ export class CronSchedulerLoop {
     return this.lastScheduledDelayMs;
   }
 
+  public getActiveRenewals(): Map<string, NodeJS.Timeout> {
+    return this.activeRenewals;
+  }
+
   public resetDisposed(): void {
     this.isDisposed = false;
     this.consecutiveErrors = 0;

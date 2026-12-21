@@ -493,7 +493,7 @@ describe('Observability Logs Subsystem', () => {
         url: 'http://127.0.0.1:8090/_/',
         beforeParse(win: any) {
           win.fetch = async (url: string) => {
-            if (url.startsWith('/api/metrics')) {
+            if (url.includes('/metrics')) {
               return {
                 ok: true,
                 status: 200,
@@ -558,7 +558,7 @@ describe('Observability Logs Subsystem', () => {
         url: 'http://127.0.0.1:8090/_/logs',
         beforeParse(win: any) {
           win.fetch = async (url: string) => {
-            if (url.startsWith('/api/logs?')) {
+            if (url.includes('/logs?')) {
               return {
                 ok: true,
                 status: 200,
@@ -706,8 +706,8 @@ describe('Observability Logs Subsystem', () => {
       msInput.value = '150';
       await win.handleCwFilterChange();
 
-      const logsCall = requestedUrls.find((u) => u.startsWith('/api/logs?'));
-      const histCall = requestedUrls.find((u) => u.startsWith('/api/logs/histogram?'));
+      const logsCall = requestedUrls.find((u) => u.includes('/logs?'));
+      const histCall = requestedUrls.find((u) => u.includes('/logs/histogram?'));
       expect(logsCall).toContain('durationOp=gt');
       expect(logsCall).toContain('durationMs=150');
       expect(histCall).toContain('durationOp=gt');
@@ -726,7 +726,7 @@ describe('Observability Logs Subsystem', () => {
         beforeParse(win: any) {
           win.fetch = async (url: string) => {
             requestedUrls.push(url);
-            if (url.startsWith('/api/logs/groups')) {
+            if (url.includes('/logs/groups')) {
               return {
                 ok: true,
                 status: 200,
@@ -787,8 +787,8 @@ describe('Observability Logs Subsystem', () => {
 
       expect(menu.hidden).toBe(false);
       expect(triggerLabel.textContent).toBe('auth, http');
-      const multiLogsUrl = requestedUrls.find((u) => u.startsWith('/api/logs?'));
-      const multiHistUrl = requestedUrls.find((u) => u.startsWith('/api/logs/histogram?'));
+      const multiLogsUrl = requestedUrls.find((u) => u.includes('/logs?'));
+      const multiHistUrl = requestedUrls.find((u) => u.includes('/logs/histogram?'));
       expect(decodeURIComponent(multiLogsUrl || '')).toContain('category=auth,http');
       expect(decodeURIComponent(multiHistUrl || '')).toContain('category=auth,http');
 
@@ -815,7 +815,7 @@ describe('Observability Logs Subsystem', () => {
       expect(triggerLabel.textContent).toBe('All Log Groups');
       expect(win.cwLogState.categories.size).toBe(0);
       expect(win.cwLogState.category).toBe('all');
-      const resetLogsUrl = requestedUrls.find((u) => u.startsWith('/api/logs?'));
+      const resetLogsUrl = requestedUrls.find((u) => u.includes('/logs?'));
       expect(resetLogsUrl).not.toContain('category=');
 
       // Escape closes dropdown and restores focus to trigger button
@@ -914,7 +914,7 @@ describe('Observability Logs Subsystem', () => {
       expect(tailRequests).toHaveLength(1);
       expect(tailRequests[0].url).not.toContain('token=');
       expect(tailRequests[0].url).not.toContain('admin-jwt-secret-xyz');
-      expect(tailRequests[0].url).toContain('/api/apps/ecommerce-demo/logs/tail');
+      expect(tailRequests[0].url).toContain('/api/v1/tenants/ecommerce-demo/observability/logs/tail');
       expect(tailRequests[0].headers['Authorization']).toBe('Bearer admin-jwt-secret-xyz');
       expect(tailRequests[0].headers['x-nodestack-app']).toBe('ecommerce-demo');
       expect(doc.getElementById('logs-body')?.textContent).toContain('GET /api/products -> 200');

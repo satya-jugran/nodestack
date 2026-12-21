@@ -274,10 +274,12 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
       ...(options.headers || {}),
     };
 
-    if (this.apiKey && !headers['Authorization'] && !headers['authorization'] && !headers['x-api-key'] && !headers['X-API-Key']) {
-      headers['Authorization'] = `Bearer ${this.apiKey}`;
-    } else if (this.authStore.token && !headers['Authorization'] && !headers['authorization']) {
-      headers['Authorization'] = `Bearer ${this.authStore.token}`;
+    if (!options.skipAuth) {
+      if (this.apiKey && !headers['Authorization'] && !headers['authorization'] && !headers['x-api-key'] && !headers['X-API-Key']) {
+        headers['Authorization'] = `Bearer ${this.apiKey}`;
+      } else if (this.authStore.token && !headers['Authorization'] && !headers['authorization']) {
+        headers['Authorization'] = `Bearer ${this.authStore.token}`;
+      }
     }
 
     if (options.idempotencyKey && !headers['Idempotency-Key'] && !headers['idempotency-key']) {
@@ -345,6 +347,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
       const {
         query: _query,
         idempotencyKey: _idempotencyKey,
+        skipAuth: _skipAuth,
         autoCancel: _autoCancel,
         chaos: _chaos,
         mockDelay: _mockDelay,
