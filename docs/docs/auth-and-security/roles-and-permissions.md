@@ -9,7 +9,7 @@ description: How authorization works in NodeStack, modeling roles vs. personas, 
 
 Developers coming from traditional enterprise frameworks (such as Spring Security, Django, or ASP.NET Identity) often expect a rigid, pre-baked **Role-Based Access Control (RBAC)** matrix backed by five database tables: `users`, `roles`, `user_roles`, `permissions`, and `role_permissions`.
 
-NodeStack takes a modern, flexible approach inspired by **Row-Level Security (RLS)** and **Attribute-Based Access Control (ABAC)** (similar to PocketBase and Supabase). 
+NodeStack takes a modern, flexible approach inspired by **Row-Level Security (RLS)** and **Attribute-Based Access Control (ABAC)**.
 
 Instead of boxing your application into an inflexible role matrix, NodeStack combines:
 1. **Declarative Collection Access Rules (Fast-Path)** for 90% of day-to-day authorization (ownership, public/private state, status checks).
