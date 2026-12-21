@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>NodeStack Architecture Infographic (Compact Portrait)</title>
+  <title>NodeStack v3.0.0 Architecture Infographic</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700&display=swap');
@@ -112,12 +112,12 @@
       <h1 class="text-2xl font-extrabold text-[#0f172a] tracking-tight">
         NodeStack
       </h1>
-      <span class="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+      <span class="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
         v3.0.0
       </span>
     </div>
-    <p class="text-xs text-slate-500 font-medium mt-1">
-      One lightweight Node.js runtime combining databases, API engines, auth, queues, and serverless workflows.
+    <p class="text-xs text-slate-600 font-semibold mt-1">
+      The Self-Hosted Cloud Platform for TypeScript — Database, IAM, storage, compute, workflows, and queues from one runtime.
     </p>
   </div>
 
@@ -131,7 +131,6 @@
     <!-- ------------------------------------------------------------ -->
     <svg class="absolute inset-0 w-full h-full pointer-events-none z-0" viewBox="0 0 1176 950">
       <defs>
-        <!-- Gradients for Organic Island -->
         <linearGradient id="cloudGrad" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stop-color="#e3f0fd" stop-opacity="0.95" />
           <stop offset="50%" stop-color="#d4e6fa" stop-opacity="0.9" />
@@ -147,72 +146,82 @@
         </linearGradient>
       </defs>
 
-      <!-- Organic Island Shape Centered at X: 588, Y: 465 (Width: 560, Height: 540) -->
-      <path d="M 330 465 
-               C 310 320, 400 205, 520 210 
-               C 580 190, 680 185, 750 210 
-               C 840 205, 870 320, 850 465 
-               C 875 610, 840 720, 750 725 
-               C 670 740, 588 735, 520 730 
-               C 420 740, 340 720, 325 610 
-               C 310 540, 320 490, 330 465 Z" 
+      <!-- Organic Cloud Island Centered at X: 588, Y: 465 -->
+      <path d="M 340 465
+               C 320 320, 405 205, 520 210
+               C 580 190, 680 185, 750 210
+               C 835 205, 860 320, 840 465
+               C 865 610, 835 720, 750 725
+               C 670 740, 588 735, 520 730
+               C 420 740, 345 720, 335 610
+               C 320 540, 330 490, 340 465 Z"
             fill="url(#cloudGrad)" />
 
-      <!-- Inner Hill Contours Behind the 3 Nodes (Japanese Editorial Style) -->
-      <path d="M 390 625 
-               C 460 535, 520 500, 588 515 
-               C 656 500, 716 535, 786 625 Z" 
+      <!-- Inner Hill Contours Behind the 3 Core Nodes -->
+      <path d="M 390 625
+               C 460 535, 520 500, 588 515
+               C 656 500, 716 535, 786 625 Z"
             fill="url(#hillGrad)" opacity="0.65" />
-      <path d="M 450 625 
-               C 500 560, 550 545, 588 560 
-               C 626 545, 676 560, 726 625 Z" 
+      <path d="M 450 625
+               C 500 560, 550 545, 588 560
+               C 626 545, 676 560, 726 625 Z"
             fill="url(#deepHillGrad)" opacity="0.45" />
 
       <!-- Precise Dashed Leader Lines -->
-      <!-- Line 1: North (From Top Cluster bottom X: 588, Y: 150 -> Top Island Pill X: 588, Y: 216) -->
+      <!-- North: Top Cluster bottom (Y: 150) -> Top Island Pill (Y: 216) -->
       <path d="M 588 150 L 588 216" class="dashed-line" />
 
-      <!-- Line 2: West (From Left Card X: 280, Y: 465 -> Left Island Pill tail X: 345, Y: 465) -->
-      <path d="M 280 465 L 345 465" class="dashed-line" />
+      <!-- West: Left Card right edge (X: 296) -> Left Island Pill tail (X: 356) -->
+      <path d="M 296 465 L 356 465" class="dashed-line" />
 
-      <!-- Line 3: East (From Right Island Pill tail X: 831, Y: 465 -> Right Card X: 896, Y: 465) -->
-      <path d="M 831 465 L 896 465" class="dashed-line" />
+      <!-- East: Right Island Pill tail (X: 820) -> Right Card left edge (X: 880) -->
+      <path d="M 820 465 L 880 465" class="dashed-line" />
 
-      <!-- Line 4: South (From Bottom Island Pill tail X: 588, Y: 706 -> Top of Bottom Card X: 588, Y: 780) -->
+      <!-- South: Bottom Island Pill tail (Y: 706) -> Bottom Cluster top (Y: 780) -->
       <path d="M 588 706 L 588 780" class="dashed-line" />
     </svg>
 
     <!-- ------------------------------------------------------------ -->
-    <!-- 3. TOP CLUSTER: DEVELOPER INTERFACES & CLIENT FRONTENDS -->
-    <!-- (2 Rows x 3 Columns) -->
+    <!-- 3. TOP CLUSTER: GATEWAY & CLIENT ECOSYSTEM (2 Rows x 3 Cols) -->
     <!-- ------------------------------------------------------------ -->
     <div class="white-cluster absolute top-0 left-0 right-0 p-4 z-10">
       <div class="flex items-center justify-between pb-1.5 mb-2 border-b border-slate-100">
         <div class="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-          Developer Touchpoints &amp; Client Ecosystem
+          Gateway &amp; Client Ecosystem
         </div>
-        <div class="text-[10px] font-mono font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
-          6 Core Interfaces
+        <div class="text-[10px] font-mono font-semibold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">
+          /api/v1 Control &amp; Data Planes
         </div>
       </div>
 
-      <!-- Row 1: Dev Interfaces -->
+      <!-- Row 1 -->
       <div class="grid grid-cols-3 gap-6 mb-2 pb-2 border-b border-slate-100">
-        
-        <!-- Item 1: Web Admin -->
+
+        <!-- Item 1: Versioned HTTP Gateway -->
         <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0">
+          <div class="w-9 h-9 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0 font-bold text-[10.5px]">
+            v1
+          </div>
+          <div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">Plane-Separated HTTP Gateway</div>
+            <div class="text-[10px] text-slate-500 font-medium">Control &amp; tenant APIs, idempotency &amp; cloud errors</div>
+          </div>
+        </div>
+
+        <!-- Item 2: Web Admin Console -->
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-full border-2 border-indigo-500 bg-white flex items-center justify-center text-indigo-600 shadow-xs shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
             </svg>
           </div>
           <div>
             <div class="text-xs font-bold text-slate-900 leading-tight">Web Admin Console</div>
-            <div class="text-[10px] text-slate-500 font-medium">UI, Logs Explorer &amp; Metrics at <code>/_/</code></div>
+            <div class="text-[10px] text-slate-500 font-medium">Unified IAM, Logs Explorer &amp; Metrics at <code>/_/</code></div>
           </div>
         </div>
 
-        <!-- Item 2: Scalar & OpenAPI -->
+        <!-- Item 3: Interactive OpenAPI Docs -->
         <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-full border-2 border-purple-500 bg-white flex items-center justify-center text-purple-600 shadow-xs shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -220,12 +229,41 @@
             </svg>
           </div>
           <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">Interactive Scalar &amp; OpenAPI Docs</div>
-            <div class="text-[10px] text-slate-500 font-medium">Zero-config live testing at <code>/_/docs</code></div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">Decentralized OpenAPI &amp; Scalar</div>
+            <div class="text-[10px] text-slate-500 font-medium">Auto-aggregated module specs at <code>/_/docs</code></div>
           </div>
         </div>
 
-        <!-- Item 3: Live TypeScript Typegen -->
+      </div>
+
+      <!-- Row 2 -->
+      <div class="grid grid-cols-3 gap-6">
+
+        <!-- Item 4: Zero-Install CLI & Roles -->
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-full border-2 border-emerald-500 bg-white flex items-center justify-center text-emerald-600 shadow-xs shrink-0">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+          </div>
+          <div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">Zero-Install CLI &amp; Runtime Roles</div>
+            <div class="text-[10px] text-slate-500 font-medium"><code>npx @nodestackapp/server</code> + split role modes</div>
+          </div>
+        </div>
+
+        <!-- Item 5: Modular v3 Client SDK -->
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0 font-bold text-[11px]">
+            SDK
+          </div>
+          <div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">Modular v3 Client SDK</div>
+            <div class="text-[10px] text-slate-500 font-medium">Cloud namespaces + shared <code>@nodestackapp/contracts</code></div>
+          </div>
+        </div>
+
+        <!-- Item 6: Live TypeScript Typegen -->
         <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-full border-2 border-cyan-500 bg-white flex items-center justify-center text-cyan-600 shadow-xs shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -234,414 +272,401 @@
           </div>
           <div>
             <div class="text-xs font-bold text-slate-900 leading-tight">Live TypeScript Type Generation</div>
-            <div class="text-[10px] text-slate-500 font-medium">Auto-generated dynamic <code>types.d.ts</code></div>
+            <div class="text-[10px] text-slate-500 font-medium">End-to-end typed schemas via <code>types.d.ts</code></div>
           </div>
         </div>
 
       </div>
-
-      <!-- Row 2: Downstream Clients & CLI -->
-      <div class="grid grid-cols-3 gap-6">
-
-        <!-- Item 4: Zero-Install CLI -->
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-full border-2 border-emerald-500 bg-white flex items-center justify-center text-emerald-600 shadow-xs shrink-0">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
-          </div>
-          <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">Zero-Install Runtime CLI</div>
-            <div class="text-[10px] text-slate-500 font-medium">Instant launch: <code>npx @nodestackapp/server</code></div>
-          </div>
-        </div>
-
-        <!-- Item 5: Isomorphic Client SDK -->
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0 font-bold text-[11px]">
-            SDK
-          </div>
-          <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">Isomorphic Client SDK</div>
-            <div class="text-[10px] text-slate-500 font-medium">Zero-dep TypeScript SDK (&lt; 10 KB)</div>
-          </div>
-        </div>
-
-        <!-- Item 6: Multiplexed Realtime & Webhooks -->
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-full border-2 border-indigo-500 bg-white flex items-center justify-center text-indigo-600 shadow-xs shrink-0 font-bold text-[11px]">
-            SSE
-          </div>
-          <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">Multiplexed Realtime &amp; Webhooks</div>
-            <div class="text-[10px] text-slate-500 font-medium">Live SSE streams &amp; HMAC callbacks</div>
-          </div>
-        </div>
-
-      </div>
-
     </div>
 
     <!-- ------------------------------------------------------------ -->
-    <!-- 4. CENTRAL LEVEL: LEFT CARD | ISLAND | RIGHT CARD -->
-    <!-- (Left & Right cards reduced to 276px, vertically centered at Y: 465) -->
+    <!-- 4. CENTRAL LEVEL: LEFT CARD (8) | CLOUD ISLAND | RIGHT CARD (8) -->
+    <!-- Left & Right cards: top-[210px] h-[510px] -> exact center Y: 465 -->
     <!-- ------------------------------------------------------------ -->
 
-    <!-- ==================== LEFT CARD: SECURITY & ACCESS ==================== -->
-    <div class="white-cluster absolute left-0 top-[307px] w-[280px] h-[316px] p-3.5 flex flex-col justify-between z-10">
+    <!-- ==================== LEFT CARD: IAM, SECURITY & GOVERNANCE ==================== -->
+    <div class="white-cluster absolute left-0 top-[233px] w-[296px] h-[464px] p-4 flex flex-col justify-between z-10">
       <div>
-        <div class="flex items-center justify-between pb-1 mb-2 border-b border-slate-100">
+        <div class="flex items-center justify-between pb-1.5 mb-3 border-b border-slate-100">
           <div class="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-            Security &amp; Sandboxing
+            IAM &amp; Governance
           </div>
           <span class="text-[9px] font-mono font-semibold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full">
-            OIDC • PoLP
+            PoLP • OIDC • NRN
           </span>
         </div>
 
-        <div class="space-y-1.5">
-          <!-- Item 1: External OIDC -->
+        <div class="space-y-2.5">
+          <!-- Item 1: Unified IAM Users -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0 font-bold text-[8.5px]">
-              OIDC
+            <div class="w-8 h-8 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0 font-bold text-[9px]">
+              IAM
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">External OIDC</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Per-app JWKS, Hybrid &amp; _identities</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Unified IAM Users (_users)</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Stable usr_ ULIDs, Local auth &amp; OAuth2 PKCE</div>
             </div>
           </div>
 
-          <!-- Item 2: Unified RBAC & API Keys -->
+          <!-- Item 2: External OIDC / JWKS -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-rose-500 bg-white flex items-center justify-center text-rose-600 shadow-xs shrink-0">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+            <div class="w-8 h-8 rounded-full border-2 border-indigo-500 bg-white flex items-center justify-center text-indigo-600 shadow-xs shrink-0 font-bold text-[8.5px]">
+              OIDC
+            </div>
+            <div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">External OIDC &amp; JWKS</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Hybrid mode, DPoP &amp; Post-Quantum ML-DSA</div>
+            </div>
+          </div>
+
+          <!-- Item 3: Central PoLP Policy Engine -->
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-full border-2 border-rose-500 bg-white flex items-center justify-center text-rose-600 shadow-xs shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
               </svg>
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Unified RBAC &amp; API Keys</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Matrix auth &amp; permission simulator</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Central PoLP Policy Engine</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Canonical scopes, Local Roles &amp; evaluator API</div>
             </div>
           </div>
 
-          <!-- Item 3: Plugin Sandboxing -->
+          <!-- Item 4: Scoped M2M API Keys -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-purple-500 bg-white flex items-center justify-center text-purple-600 shadow-xs shrink-0 font-bold text-[10px]">
-              PoLP
+            <div class="w-8 h-8 rounded-full border-2 border-rose-500 bg-white flex items-center justify-center text-rose-600 shadow-xs shrink-0 font-bold text-[9px]">
+              KEY
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Plugin Sandboxing</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Least-privilege DI capability container</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Scoped M2M API Keys</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">HMAC-SHA256, IP allowlists &amp; key simulator</div>
             </div>
           </div>
 
-          <!-- Item 4: Tenant Routing -->
+          <!-- Item 5: Hierarchical Multi-Tenancy -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-rose-500 bg-white flex items-center justify-center text-rose-600 shadow-xs shrink-0 font-bold text-[10px]">
-              T:ID
+            <div class="w-8 h-8 rounded-full border-2 border-purple-500 bg-white flex items-center justify-center text-purple-600 shadow-xs shrink-0 font-bold text-[9.5px]">
+              NRN
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Multi-Tenant Router</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Zero-leak schema separation per tenant</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Hierarchical Multi-Tenancy</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Isolated tenant DI containers &amp; NRN IDs</div>
             </div>
           </div>
 
-          <!-- Item 5: AST View Security -->
+          <!-- Item 6: AES-GCM Secret Vault -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-indigo-500 bg-white flex items-center justify-center text-indigo-600 shadow-xs shrink-0 font-bold text-[9px]">
+            <div class="w-8 h-8 rounded-full border-2 border-emerald-500 bg-white flex items-center justify-center text-emerald-600 shadow-xs shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
+            </div>
+            <div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">AES-GCM Secret Vault</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Pluggable encryption for keys &amp; configs</div>
+            </div>
+          </div>
+
+          <!-- Item 7: Row-Level & AST Security -->
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-full border-2 border-indigo-500 bg-white flex items-center justify-center text-indigo-600 shadow-xs shrink-0 font-bold text-[9px]">
               AST
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">AST View Security</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Column masking &amp; auth leak prevention</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Row-Level &amp; AST Security</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Compiled SQL rules &amp; view leak guards</div>
             </div>
           </div>
 
-          <!-- Item 6: Audit Trail & Observability -->
+          <!-- Item 8: Observability & Audit Trail -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-cyan-500 bg-white flex items-center justify-center text-cyan-600 shadow-xs shrink-0">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+            <div class="w-8 h-8 rounded-full border-2 border-cyan-500 bg-white flex items-center justify-center text-cyan-600 shadow-xs shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
               </svg>
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Audit Trail &amp; Observability</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Audit diffs, trace IDs &amp; system metrics</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Observability &amp; Audit Trail</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Structured logs, live tailing &amp; field-level diffs</div>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="pt-1.5 mt-1.5 border-t border-slate-100 text-[9px] font-mono text-slate-400 text-center font-medium">
-        Zero Trust Process Sandbox
+      <div class="pt-2 mt-2 border-t border-slate-100 text-[9px] font-mono text-slate-400 text-center font-medium">
+        Zero-Trust Multi-Tenant Sandbox
       </div>
     </div>
 
-    <!-- ==================== CENTER ISLAND: MASTER NODESTACK & 3 ENGINE NODES ==================== -->
-    <!-- Island Top Anchor: Developer APIs (North) -->
+    <!-- ==================== CENTER ISLAND: CLOUD CORE & 3 SPINE NODES ==================== -->
+    <!-- Island Top Anchor: North -->
     <div class="absolute left-1/2 -translate-x-1/2 top-[230px] -translate-y-1/2 z-10">
       <div class="navy-pill pill-tail-top shadow-sm">
         <svg class="w-3.5 h-3.5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
         </svg>
-        <span>Developer APIs &amp; Stream</span>
+        <span>v1 Gateway &amp; Clients</span>
       </div>
     </div>
 
-    <!-- ============================================================== -->
-    <!-- MASTER NODESTACK HERO: HIGH VISIBILITY CORE                     -->
-    <!-- ============================================================== -->
-    <div class="absolute left-1/2 top-[320px] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-20">
+    <!-- MASTER NODESTACK HERO -->
+    <div class="absolute left-1/2 top-[326px] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-20">
       <div class="relative flex flex-col items-center">
-        <!-- Radial Pulse Glow -->
         <div class="absolute -inset-3.5 bg-blue-500/25 rounded-3xl blur-md -z-10"></div>
 
-        <!-- Master Navy Hero Box -->
         <div class="bg-[#0f172a] text-white rounded-2xl px-8 py-3.5 shadow-2xl border-2 border-white flex flex-col items-center text-center">
-          
           <div class="flex items-center gap-3.5">
-            <!-- NodeStack Stylized Cube/Stack Mark -->
             <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white shadow-sm">
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
               </svg>
             </div>
-            
-            <!-- BOLD PROMINENT NODESTACK TITLE -->
             <span class="text-3xl font-black tracking-tight text-white font-sans">
               NodeStack
             </span>
-
-            <!-- v3.0.0 Tag -->
             <span class="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-blue-500/30 text-blue-300 border border-blue-400/40">
               v3.0.0
             </span>
           </div>
-
-          <!-- Clear Architectural Subtitle -->
           <div class="text-[11px] font-semibold text-slate-300 tracking-wide mt-1">
-            Runtime Core
+            7-Layer Modular Cloud Core
           </div>
         </div>
 
-        <!-- Operational Status Bar (PID • RAM • WAL • Zero Docker) -->
-        <div class="mt-2.5 bg-white/95 border border-blue-200/90 rounded-full px-4 py-1.5 font-mono text-[10px] text-slate-700 font-semibold shadow-xs flex items-center gap-2">
+        <!-- Operational Status Bar -->
+        <div class="mt-2.5 bg-white/95 border border-blue-200/90 rounded-full px-4 py-1.5 font-mono text-[10px] text-slate-700 font-semibold shadow-xs flex items-center gap-2 whitespace-nowrap">
           <span class="flex items-center gap-1.5 text-blue-700 font-bold">
-            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            PID: 8090
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            ~40–80 MB
           </span>
           <span class="text-slate-300">•</span>
-          <span class="text-slate-800 font-bold">~40–80 MB</span>
+          <span class="text-slate-800 font-bold">7-Layer DI</span>
           <span class="text-slate-300">•</span>
-          <span class="text-indigo-700 font-bold">node:sqlite WAL</span>
+          <span class="text-indigo-700 font-bold">Split Roles</span>
           <span class="text-slate-300">•</span>
           <span class="text-emerald-700 font-bold">Zero Docker</span>
         </div>
-
       </div>
     </div>
 
-    <!-- Island Anchor West: Security (Exact vertical center Y: 465, tail pointing left to Left Card) -->
-    <div class="absolute left-[415px] top-[465px] -translate-x-1/2 -translate-y-1/2 z-10">
+    <!-- Island Anchor West -->
+    <div class="absolute left-[422px] top-[465px] -translate-x-1/2 -translate-y-1/2 z-10">
       <div class="navy-pill pill-tail-left shadow-sm">
         <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
         </svg>
-        <span>Unified Security</span>
+        <span>IAM &amp; Security</span>
       </div>
     </div>
 
-    <!-- Island Anchor East: Compute (Exact vertical center Y: 465, tail pointing right to Right Card) -->
-    <div class="absolute left-[761px] top-[465px] -translate-x-1/2 -translate-y-1/2 z-10">
+    <!-- Island Anchor East -->
+    <div class="absolute left-[754px] top-[465px] -translate-x-1/2 -translate-y-1/2 z-10">
       <div class="navy-pill pill-tail-right shadow-sm">
         <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
         </svg>
-        <span>Compute &amp; Flows</span>
+        <span>Compute &amp; Events</span>
       </div>
     </div>
 
-    <!-- ============================================================== -->
-    <!-- 3 ENGINE CIRCULAR NODES: SQLite WAL ⇄ Event Loop ⇄ SSE Stream -->
-    <!-- ============================================================== -->
-    <div class="absolute left-1/2 -translate-x-1/2 top-[575px] -translate-y-1/2 z-10 flex items-center justify-center gap-7">
-      
-      <!-- Circle 1: SQLite WAL -->
+    <!-- 3 CORE ARCHITECTURAL SPINE NODES: Control Plane ⇄ Kernel DI ⇄ Data Plane -->
+    <div class="absolute left-1/2 -translate-x-1/2 top-[578px] -translate-y-1/2 z-10 flex items-center justify-center gap-6">
+
+      <!-- Circle 1: Control Plane -->
       <div class="flex flex-col items-center">
         <div class="w-12 h-12 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-md">
           <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
           </svg>
         </div>
-        <span class="text-[11px] font-mono font-bold text-slate-800 mt-1.5">SQLite WAL</span>
+        <span class="text-[11px] font-mono font-bold text-slate-800 mt-1.5">Control Plane</span>
       </div>
 
-      <!-- Arrow 1 -->
       <span class="text-blue-500 text-base font-bold select-none">⇄</span>
 
-      <!-- Circle 2: Event Loop -->
+      <!-- Circle 2: Kernel DI -->
       <div class="flex flex-col items-center">
         <div class="w-12 h-12 rounded-full border-2 border-cyan-500 bg-white flex items-center justify-center text-cyan-600 shadow-md">
           <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
           </svg>
         </div>
-        <span class="text-[11px] font-mono font-bold text-slate-800 mt-1.5">Event Loop</span>
+        <span class="text-[11px] font-mono font-bold text-slate-800 mt-1.5">Kernel DI</span>
       </div>
 
-      <!-- Arrow 2 -->
       <span class="text-blue-500 text-base font-bold select-none">⇄</span>
 
-      <!-- Circle 3: SSE Stream -->
+      <!-- Circle 3: Data Plane -->
       <div class="flex flex-col items-center">
         <div class="w-12 h-12 rounded-full border-2 border-emerald-500 bg-white flex items-center justify-center text-emerald-600 shadow-md">
           <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
           </svg>
         </div>
-        <span class="text-[11px] font-mono font-bold text-slate-800 mt-1.5">SSE Stream</span>
+        <span class="text-[11px] font-mono font-bold text-slate-800 mt-1.5">Data Plane</span>
       </div>
 
     </div>
 
-    <!-- Island Bottom Anchor: Multi-Database Substrate (South) -->
+    <!-- Island Bottom Anchor: South -->
     <div class="absolute left-1/2 -translate-x-1/2 top-[690px] -translate-y-1/2 z-10">
       <div class="navy-pill pill-tail-bottom shadow-sm">
         <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
         </svg>
-        <span>Database &amp; Async Queue Substrate</span>
+        <span>Datastore &amp; Pluggable Storage</span>
       </div>
     </div>
 
-    <!-- ==================== RIGHT CARD: COMPUTE & WORKFLOWS ==================== -->
-    <div class="white-cluster absolute right-0 top-[307px] w-[280px] h-[316px] p-3.5 flex flex-col justify-between z-10">
+    <!-- ==================== RIGHT CARD: COMPUTE, WORKFLOWS & MESSAGING ==================== -->
+    <div class="white-cluster absolute right-0 top-[233px] w-[296px] h-[464px] p-4 flex flex-col justify-between z-10">
       <div>
-        <div class="flex items-center justify-between pb-1 mb-2 border-b border-slate-100">
+        <div class="flex items-center justify-between pb-1.5 mb-3 border-b border-slate-100">
           <div class="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-            Compute &amp; Workflows
+            Compute &amp; Messaging
           </div>
           <span class="text-[9px] font-mono font-semibold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">
-            Serverless &amp; DAG
+            Serverless • Async
           </span>
         </div>
 
-        <div class="space-y-1.5">
-          <!-- Item 1: QuickJS -->
+        <div class="space-y-2.5">
+          <!-- Item 1: QuickJS-Wasm Functions -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-amber-500 bg-white flex items-center justify-center text-amber-600 shadow-xs shrink-0 font-bold text-[10px]">
+            <div class="w-8 h-8 rounded-full border-2 border-amber-500 bg-white flex items-center justify-center text-amber-600 shadow-xs shrink-0 font-bold text-[10px]">
               JS
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">QuickJS-Wasm Serverless</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">&lt; 1ms cold start isolated execution</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">QuickJS-Wasm Functions</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Sub-ms cold starts, SSRF guard &amp; hooks</div>
             </div>
           </div>
 
-          <!-- Item 2: Function Flows -->
+          <!-- Item 2: State Machine Flows -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-indigo-500 bg-white flex items-center justify-center text-indigo-600 shadow-xs shrink-0 font-bold text-[10px]">
+            <div class="w-8 h-8 rounded-full border-2 border-indigo-500 bg-white flex items-center justify-center text-indigo-600 shadow-xs shrink-0 font-bold text-[9.5px]">
               DAG
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Function Flows</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Visual 9-state machine DAG &amp; retry</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">State Machine Flows</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Visual 9-state workflow DAG, DSL &amp; retries</div>
             </div>
           </div>
 
-          <!-- Item 3: Embedded Queue -->
+          <!-- Item 3: Durable Message Queues -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-emerald-500 bg-white flex items-center justify-center text-emerald-600 shadow-xs shrink-0 font-bold text-[10px]">
+            <div class="w-8 h-8 rounded-full border-2 border-emerald-500 bg-white flex items-center justify-center text-emerald-600 shadow-xs shrink-0 font-bold text-[9.5px]">
               FIFO
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Message Queues</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Zero Redis, leased FIFO workers &amp; DLQ</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Durable Message Queues</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Pluggable async drivers, leases &amp; DLQ</div>
             </div>
           </div>
 
-          <!-- Item 4: Scheduled Cron -->
+          <!-- Item 4: Native Cron Scheduler -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-cyan-500 bg-white flex items-center justify-center text-cyan-600 shadow-xs shrink-0">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+            <div class="w-8 h-8 rounded-full border-2 border-cyan-500 bg-white flex items-center justify-center text-cyan-600 shadow-xs shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Native Cron &amp; Scheduler</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">5-field cron, priority wheel &amp; catchup</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Native Cron Scheduler</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">5-field cron, catchup &amp; multi-target triggers</div>
             </div>
           </div>
 
-          <!-- Item 5: Web IDE -->
+          <!-- Item 5: Realtime SSE & Pub/Sub -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-amber-500 bg-white flex items-center justify-center text-amber-600 shadow-xs shrink-0">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+            <div class="w-8 h-8 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0 font-bold text-[9.5px]">
+              SSE
+            </div>
+            <div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Realtime SSE &amp; Pub/Sub</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Pluggable broker with row-level filtering</div>
+            </div>
+          </div>
+
+          <!-- Item 6: Outbound Webhooks -->
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-full border-2 border-teal-500 bg-white flex items-center justify-center text-teal-600 shadow-xs shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
               </svg>
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">In-Browser Web IDE</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Monaco editor with live syntax dry-runs</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Outbound Webhooks</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">HMAC-SHA256 signing, delivery logs &amp; retries</div>
             </div>
           </div>
 
-          <!-- Item 6: Visual View Designer -->
+          <!-- Item 7: Hardened Plugin System -->
           <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-full border-2 border-purple-500 bg-white flex items-center justify-center text-purple-600 shadow-xs shrink-0">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+            <div class="w-8 h-8 rounded-full border-2 border-purple-500 bg-white flex items-center justify-center text-purple-600 shadow-xs shrink-0 font-bold text-[9px]">
+              MOD
+            </div>
+            <div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Hardened Plugins &amp; Modules</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Sealed DI, custom modules &amp; official plugins</div>
+            </div>
+          </div>
+
+          <!-- Item 8: Visual IDEs & Designers -->
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-full border-2 border-amber-500 bg-white flex items-center justify-center text-amber-600 shadow-xs shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
               </svg>
             </div>
             <div>
-              <div class="text-xs font-bold text-slate-900 leading-tight">Visual View Designer</div>
-              <div class="text-[10px] text-slate-500 font-medium leading-tight">Dialect SQL authoring &amp; schema diffs</div>
+              <div class="text-xs font-bold text-slate-900 leading-tight">Visual IDEs &amp; Designers</div>
+              <div class="text-[10px] text-slate-500 font-medium leading-tight">Functions IDE, Flow canvas &amp; SQL View builder</div>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="pt-1.5 mt-1.5 border-t border-slate-100 text-[9px] font-mono text-slate-400 text-center font-medium">
-        Embedded Event Substrate
+      <div class="pt-2 mt-2 border-t border-slate-100 text-[9px] font-mono text-slate-400 text-center font-medium">
+        Event-Driven Async Runtime
       </div>
     </div>
 
     <!-- ------------------------------------------------------------ -->
-    <!-- 5. LOWER CLUSTER: MULTI-DATABASE & STORAGE SUBSTRATE -->
-    <!-- (2 Rows x 3 Columns) -->
+    <!-- 5. LOWER CLUSTER: DATASTORE & PLUGGABLE ADAPTERS (2 x 3)     -->
     <!-- ------------------------------------------------------------ -->
     <div class="white-cluster absolute top-[780px] left-0 right-0 p-4 z-10">
       <div class="flex items-center justify-between pb-1.5 mb-2 border-b border-slate-100">
         <div class="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-          Storage Substrate &amp; Multi-Database Engine
+          Datastore &amp; Pluggable Storage Substrate
         </div>
         <div class="text-[10px] font-mono font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full">
-          Async Drivers • Tables &amp; SQL Views
+          Pure Async Drivers • Object Storage • SQL Views
         </div>
       </div>
 
       <!-- Row 1: Relational Engines -->
       <div class="grid grid-cols-3 gap-6 mb-2 pb-2 border-b border-slate-100">
 
-        <!-- Item 1: SQLite WAL -->
+        <!-- Item 1: SQLite WAL + FTS5 -->
         <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-full border-2 border-blue-500 bg-white flex items-center justify-center text-blue-600 shadow-xs shrink-0 font-bold text-xs">
             SQL
           </div>
           <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">SQLite (node:sqlite WAL Mode)</div>
-            <div class="text-[10px] text-slate-500 font-medium">Default zero-config local storage, sub-ms queries</div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">SQLite (node:sqlite WAL + FTS5)</div>
+            <div class="text-[10px] text-slate-500 font-medium">Zero-config default with built-in BM25 search</div>
           </div>
         </div>
 
-        <!-- Item 2: Postgres -->
+        <!-- Item 2: PostgreSQL -->
         <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-full border-2 border-indigo-500 bg-white flex items-center justify-center text-indigo-600 shadow-xs shrink-0 font-bold text-xs">
             PG
           </div>
           <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">PostgreSQL Replication</div>
-            <div class="text-[10px] text-slate-500 font-medium">Zero-downtime live schema &amp; data migration</div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">PostgreSQL</div>
+            <div class="text-[10px] text-slate-500 font-medium">Async driver, schema isolation &amp; live migrations</div>
           </div>
         </div>
 
@@ -651,30 +676,39 @@
             MS
           </div>
           <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">SQL Server (MSSQL Enterprise)</div>
-            <div class="text-[10px] text-slate-500 font-medium">Enterprise database driver with full ACID safety</div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">SQL Server (MSSQL)</div>
+            <div class="text-[10px] text-slate-500 font-medium">Enterprise async driver with full ACID safety</div>
           </div>
         </div>
 
       </div>
 
-      <!-- Row 2: Search & Storage Services -->
+      <!-- Row 2: Object Storage, Views & Recovery -->
       <div class="grid grid-cols-3 gap-6">
 
-        <!-- Item 4: FTS5 BM25 -->
+        <!-- Item 4: Pluggable Object Storage -->
         <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-full border-2 border-teal-500 bg-white flex items-center justify-center text-teal-600 shadow-xs shrink-0">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+          <div class="w-9 h-9 rounded-full border-2 border-teal-500 bg-white flex items-center justify-center text-teal-600 shadow-xs shrink-0 font-bold text-[10.5px]">
+            S3
           </div>
           <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">SQLite FTS5 (BM25 Search)</div>
-            <div class="text-[10px] text-slate-500 font-medium">Instant full-text ranking, zero Elasticsearch overhead</div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">Pluggable Object Storage</div>
+            <div class="text-[10px] text-slate-500 font-medium">LocalFS, Memory &amp; zero-SDK SigV4 S3 / R2 / MinIO</div>
           </div>
         </div>
 
-        <!-- Item 5: Snapshots -->
+        <!-- Item 5: SQL Views & Lineage -->
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-full border-2 border-purple-500 bg-white flex items-center justify-center text-purple-600 shadow-xs shrink-0 font-bold text-[10px]">
+            VIEW
+          </div>
+          <div>
+            <div class="text-xs font-bold text-slate-900 leading-tight">SQL Views &amp; Cascade Lineage</div>
+            <div class="text-[10px] text-slate-500 font-medium">Cross-dialect views, schema inference &amp; AST validation</div>
+          </div>
+        </div>
+
+        <!-- Item 6: Atomic Snapshots -->
         <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-full border-2 border-amber-500 bg-white flex items-center justify-center text-amber-600 shadow-xs shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -683,23 +717,11 @@
           </div>
           <div>
             <div class="text-xs font-bold text-slate-900 leading-tight">Atomic Snapshot Checkpoints</div>
-            <div class="text-[10px] text-slate-500 font-medium">Point-in-time recovery &amp; automatic schema rollback</div>
-          </div>
-        </div>
-
-        <!-- Item 6: SQL View Collections -->
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-full border-2 border-purple-500 bg-white flex items-center justify-center text-purple-600 shadow-xs shrink-0 font-bold text-[10px]">
-            VIEW
-          </div>
-          <div>
-            <div class="text-xs font-bold text-slate-900 leading-tight">SQL View Collections &amp; Lineage</div>
-            <div class="text-[10px] text-slate-500 font-medium">Declarative SQLite / PG / MSSQL views, AST query validation &amp; auto-inferred schema</div>
+            <div class="text-[10px] text-slate-500 font-medium">Point-in-time recovery, drift detection &amp; rollbacks</div>
           </div>
         </div>
 
       </div>
-
     </div>
 
   </div>
@@ -707,38 +729,38 @@
   <!-- ============================================================== -->
   <!-- 6. EDITORIAL BOTTOM LEGEND -->
   <!-- ============================================================== -->
-  <div class="pt-2.5 border-t border-[#cbdcf5] flex items-center justify-between text-xs font-semibold text-slate-600">
-    
-    <div class="flex items-center gap-5">
-      <span class="text-slate-400 font-bold uppercase text-[10px] font-mono tracking-wider">ECOSYSTEM PILLARS:</span>
+  <div class="pt-2.5 border-t border-[#cbdcf5] flex items-center justify-between gap-4 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+
+    <div class="flex items-center gap-4">
+      <span class="text-slate-400 font-bold uppercase text-[10px] font-mono tracking-wider">CLOUD PILLARS:</span>
       <div class="flex items-center gap-1.5">
-        <span class="w-3.5 h-3.5 rounded-full border-2 border-blue-500 bg-white"></span>
-        <span>Core Runtime</span>
+        <span class="w-3 h-3 rounded-full border-2 border-blue-500 bg-white"></span>
+        <span>Cloud Core</span>
       </div>
       <div class="flex items-center gap-1.5">
-        <span class="w-3.5 h-3.5 rounded-full border-2 border-rose-500 bg-white"></span>
-        <span>Unified Security</span>
+        <span class="w-3 h-3 rounded-full border-2 border-rose-500 bg-white"></span>
+        <span>IAM</span>
       </div>
       <div class="flex items-center gap-1.5">
-        <span class="w-3.5 h-3.5 rounded-full border-2 border-amber-500 bg-white"></span>
-        <span>Compute &amp; Flows</span>
+        <span class="w-3 h-3 rounded-full border-2 border-amber-500 bg-white"></span>
+        <span>Compute</span>
       </div>
       <div class="flex items-center gap-1.5">
-        <span class="w-3.5 h-3.5 rounded-full border-2 border-emerald-500 bg-white"></span>
-        <span>Async Queues</span>
+        <span class="w-3 h-3 rounded-full border-2 border-emerald-500 bg-white"></span>
+        <span>Messaging</span>
       </div>
       <div class="flex items-center gap-1.5">
-        <span class="w-3.5 h-3.5 rounded-full border-2 border-teal-500 bg-white"></span>
-        <span>Storage Substrate</span>
+        <span class="w-3 h-3 rounded-full border-2 border-teal-500 bg-white"></span>
+        <span>Datastore</span>
       </div>
       <div class="flex items-center gap-1.5">
-        <span class="w-3.5 h-3.5 rounded-full border-2 border-purple-500 bg-white"></span>
-        <span>Developer Touchpoints</span>
+        <span class="w-3 h-3 rounded-full border-2 border-purple-500 bg-white"></span>
+        <span>Gateway</span>
       </div>
     </div>
 
-    <div class="text-[11px] font-mono text-slate-500">
-      *: Replaces 5+ Docker containers with a single Node.js runtime process (~40–80 MB)
+    <div class="text-[10.5px] font-mono text-slate-500">
+      One Node.js process (~40–80 MB) · Scales into split cloud roles.
     </div>
   </div>
 
