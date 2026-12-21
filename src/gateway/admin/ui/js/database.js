@@ -63,11 +63,14 @@ function updateDatabaseStatusUI(status) {
   // Home view header badge
   const homeBadge = document.getElementById('home-status-db-label');
   if (homeBadge) {
-    homeBadge.textContent = `DB: ${providerLabel}`;
+    homeBadge.textContent = providerLabel;
   }
   const homeKpi = document.getElementById('home-kpi-db-engine');
   if (homeKpi) {
     homeKpi.textContent = providerLabel;
+  }
+  if (typeof updateDemoHomeCardUI === 'function') {
+    updateDemoHomeCardUI(provider);
   }
 }
 

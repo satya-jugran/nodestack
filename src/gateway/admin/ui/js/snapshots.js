@@ -247,14 +247,26 @@ function renderSnapshotsView() {
   `;
 }
 
-function updateDemoHomeCardUI() {
+function updateDemoHomeCardUI(providerOverride) {
   const card = document.getElementById('demo-state-home-card');
   if (!card) return;
+
+  if (providerOverride && typeof databaseState !== 'undefined') {
+    databaseState.status = { ...(databaseState.status || {}), provider: providerOverride };
+  }
+
+  const dbProvider = String(
+    providerOverride ||
+    (typeof databaseState !== 'undefined' && databaseState.status?.provider) ||
+    (typeof window !== 'undefined' && window.databaseState?.status?.provider) ||
+    'sqlite'
+  ).toLowerCase();
 
   const total = state.demo?.total || (state.demo?.snapshots?.length) || (state.demo?.hasSnapshot ? 1 : 0);
   const active = state.demo?.activeSnapshot || state.demo?.snapshot;
 
   if (state.demo && state.demo.hasSnapshot && active) {
+    card.style.display = '';
     const drift = state.demo.liveStats?.drift;
     const isModified = Boolean(drift?.isModified);
     const recDelta = drift?.recordsDelta !== undefined
@@ -282,15 +294,19 @@ function updateDemoHomeCardUI() {
         </div>
       </div>
     `;
+  } else if (dbProvider !== 'sqlite') {
+    card.style.display = 'none';
+    card.innerHTML = '';
   } else {
+    card.style.display = '';
     card.innerHTML = `
       <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
-        <div>
-          <span style="color: var(--text-heading); font-size:13px; font-weight:600;">Application Snapshots & Checkpoints</span>
-          <span class="badge" style="font-size:10.5px; opacity:0.7; margin-left:6px;">No Snapshots Saved</span>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="color: var(--text-heading); font-size:12.5px; font-weight:600;">Snapshots</span>
+          <span style="font-size:12px; color: var(--text-muted);">None saved</span>
         </div>
         <button class="btn btn-secondary btn-sm" onclick="selectNav('snapshots')" style="padding:3px 9px; font-size:11px;">
-          Open Snapshots →
+          Manage →
         </button>
       </div>
     `;

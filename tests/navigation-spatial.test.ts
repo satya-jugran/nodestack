@@ -684,14 +684,15 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
   });
 
   describe('Overview Page Hub & Vitals', () => {
-    it('should render 11 KPI vital cards including Webhooks, Functions, Flows, Queues, Schedules, API Keys, and Plugins and exclude Quick Access Collections table', () => {
+    it('should render 12 KPI vital cards including IAM Users, Webhooks, Functions, Flows, Queues, Schedules, API Keys, and Plugins and exclude Quick Access Collections table', () => {
       const { win, doc } = createTestDOM({ activeNav: 'home' });
       win.renderHomeView();
 
-      // Verify 11 KPI vitals are present
+      // Verify 12 KPI vitals are present (3x4 balanced responsive grid)
       expect(doc.getElementById('home-stat-collections')).not.toBeNull();
       expect(doc.getElementById('home-stat-records')).not.toBeNull();
       expect(doc.getElementById('home-stat-size')).not.toBeNull();
+      expect(doc.getElementById('home-stat-iam-users')).not.toBeNull();
       expect(doc.getElementById('home-stat-realtime')).not.toBeNull();
       expect(doc.getElementById('home-stat-webhooks')).not.toBeNull();
       expect(doc.getElementById('home-stat-functions')).not.toBeNull();
@@ -700,6 +701,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(doc.getElementById('home-stat-schedules')).not.toBeNull();
       expect(doc.getElementById('home-stat-api-keys')).not.toBeNull();
       expect(doc.getElementById('home-stat-plugins')).not.toBeNull();
+      expect(doc.querySelectorAll('.home-kpi-grid > .home-kpi-card').length).toBe(12);
 
       // Verify arbitrary Quick Access Collections table is NOT present
       expect(doc.body.innerHTML).not.toContain('Quick Access Collections');
@@ -720,11 +722,13 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       const queuesCard = doc.getElementById('home-stat-queues')?.closest('[onclick*="selectNav"]');
       const schedulesCard = doc.getElementById('home-stat-schedules')?.closest('[onclick*="selectNav"]');
       const apiKeysCard = doc.getElementById('home-stat-api-keys')?.closest('[onclick*="selectNav"]');
+      const iamUsersCard = doc.getElementById('home-stat-iam-users')?.closest('[onclick*="selectNav"]');
 
       expect(flowsCard).not.toBeNull();
       expect(queuesCard).not.toBeNull();
       expect(schedulesCard).not.toBeNull();
       expect(apiKeysCard).not.toBeNull();
+      expect(iamUsersCard).not.toBeNull();
 
       (flowsCard as HTMLElement)?.click();
       expect(win.selectNav).toHaveBeenCalledWith('flows');
@@ -737,6 +741,9 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
 
       (apiKeysCard as HTMLElement)?.click();
       expect(win.selectNav).toHaveBeenCalledWith('api-keys');
+
+      (iamUsersCard as HTMLElement)?.click();
+      expect(win.selectNav).toHaveBeenCalledWith('auth');
     });
 
     it('should dynamically enrich Schedules and API Keys cards with stats', async () => {
@@ -775,6 +782,45 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
 
       expect(apiKeysCount).toBe('3');
       expect(apiKeysSub).toBe('2 active • 85 reqs');
+    });
+
+    it('should hide role pill in all-in-one mode, show it for split roles, and hide empty Snapshots row on non-SQLite DBs', async () => {
+      const { win, doc } = createTestDOM({ activeNav: 'home' });
+
+      // 1. Default all-in-one role + PostgreSQL DB with no snapshots
+      win.databaseState = { status: { provider: 'postgres' } };
+      win.state.demo = { hasSnapshot: false, total: 0, snapshots: [] };
+      win.api = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes('/api/health')) return { status: 'ok', role: 'all-in-one' };
+        if (url.includes('/api/metrics')) return { database: { provider: 'postgres' } };
+        return {};
+      });
+
+      win.renderHomeView();
+      await new Promise(r => setTimeout(r, 50));
+
+      const rolePill = doc.getElementById('home-status-role-pill') as HTMLElement;
+      const snapshotsRow = doc.getElementById('demo-state-home-card') as HTMLElement;
+      expect(rolePill.style.display).toBe('none');
+      expect(snapshotsRow.style.display).toBe('none');
+
+      // 2. Split role (api-gateway) + SQLite DB should show both
+      win.databaseState = { status: { provider: 'sqlite' } };
+      win.api = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes('/api/health')) return { status: 'ok', role: 'api-gateway' };
+        if (url.includes('/api/metrics')) return { database: { provider: 'sqlite' } };
+        return {};
+      });
+
+      win.renderHomeView();
+      await new Promise(r => setTimeout(r, 50));
+
+      const rolePill2 = doc.getElementById('home-status-role-pill') as HTMLElement;
+      const roleLabel2 = doc.getElementById('home-status-role-label') as HTMLElement;
+      const snapshotsRow2 = doc.getElementById('demo-state-home-card') as HTMLElement;
+      expect(rolePill2.style.display).toBe('inline-flex');
+      expect(roleLabel2.textContent).toBe('api-gateway');
+      expect(snapshotsRow2.style.display).not.toBe('none');
     });
 
     it('should open Import JSON modal when clicking Import JSON button in collections hub', () => {

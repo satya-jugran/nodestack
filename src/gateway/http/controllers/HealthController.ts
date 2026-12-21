@@ -3,7 +3,10 @@ import { BaseController } from './BaseController';
 import { ConfigService } from '../../../kernel/config/ConfigService';
 
 export class HealthController extends BaseController {
-  constructor(private config: ConfigService) {
+  constructor(
+    private config: ConfigService,
+    private role: string = 'all-in-one'
+  ) {
     super();
   }
 
@@ -11,6 +14,7 @@ export class HealthController extends BaseController {
     this.ok(reply, {
       status: 'ok',
       version: '3.0.0',
+      role: this.role,
       appName: this.config.appName,
       uptime: process.uptime(),
       memory: process.memoryUsage(),
@@ -21,6 +25,7 @@ export class HealthController extends BaseController {
     this.ok(reply, {
       appName: this.config.appName,
       version: '3.0.0',
+      role: this.role,
     });
   }
 }

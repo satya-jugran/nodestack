@@ -325,7 +325,7 @@ export class NodeStack {
     const fileCtrl = new FileController(this.files, this.schema, ruleEngine, this.db, this.authz);
     const realtimeCtrl = new RealtimeController(this.realtime, this.apps);
     const logCtrl = new LogController(this.logs, this.config);
-    const healthCtrl = new HealthController(this.config);
+    const healthCtrl = new HealthController(this.config, this.role);
     const analyticsCtrl = new AnalyticsController(this.analytics);
     const templateCtrl = new TemplateController(this.templates);
     this.container.bindInstance(TOKENS.TemplateController, templateCtrl);

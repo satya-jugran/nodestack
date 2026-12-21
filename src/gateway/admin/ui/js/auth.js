@@ -25,6 +25,7 @@ function updateSidebarAuthBadge() {
   if (!badge) return;
 
   const activeMode = (typeof state !== 'undefined' && state.activeApp?.authMode) || 'local';
+  const modeLabel = activeMode === 'external_oidc' ? 'OIDC' : (activeMode === 'hybrid' ? 'Hybrid' : 'Local');
   if (activeMode === 'external_oidc') {
     badge.textContent = 'OIDC';
     badge.className = 'badge badge-primary sidebar-status-pill is-oidc';
@@ -37,6 +38,11 @@ function updateSidebarAuthBadge() {
     badge.textContent = 'Local';
     badge.className = 'badge badge-primary sidebar-status-pill';
     badge.style.display = 'inline-flex';
+  }
+
+  const homeIamBadge = document.getElementById('home-status-iam-label');
+  if (homeIamBadge) {
+    homeIamBadge.textContent = modeLabel;
   }
 }
 

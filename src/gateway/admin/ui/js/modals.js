@@ -585,7 +585,7 @@
     }
 
     // New Collection Modal
-    function openNewCollectionModal() {
+    function openNewCollectionModal(defaultType = 'base') {
       const modal = document.getElementById('modal-root');
       modal.innerHTML = `
         <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
@@ -621,8 +621,8 @@
               <div class="form-group">
                 <label class="form-label">Type</label>
                 <select class="form-select" id="new-col-type" onchange="toggleNewCollectionViewQuery(this.value)">
-                  <option value="base">Base Collection</option>
-                  <option value="view">SQL View (Read-Only)</option>
+                  <option value="base" ${defaultType === 'view' ? '' : 'selected'}>Base Collection</option>
+                  <option value="view" ${defaultType === 'view' ? 'selected' : ''}>SQL View (Read-Only)</option>
                 </select>
               </div>
             </div>
@@ -633,6 +633,9 @@
           </div>
         </div>
       `;
+      if (defaultType === 'view' && typeof toggleNewCollectionViewQuery === 'function') {
+        toggleNewCollectionViewQuery('view');
+      }
       focusFirstModalField(modal);
     }
 
