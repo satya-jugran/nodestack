@@ -145,6 +145,9 @@ function updateAppSwitcherUI() {
 
 function toggleAppSwitcher(e) {
   if (e) e.stopPropagation();
+  if (typeof closeUserMenu === 'function') {
+    closeUserMenu(false);
+  }
   const menu = document.getElementById('app-switcher-menu');
   if (!menu) return;
 

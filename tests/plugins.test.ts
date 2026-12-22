@@ -2363,23 +2363,29 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
         const titleEl = doc.getElementById('view-title');
         expect(titleEl.textContent).toBe('Stripe Payments');
+        expect(titleEl.style.display).toBe('none');
 
         const badgeEl = doc.getElementById('view-badge');
-        expect(badgeEl.textContent).toBe('TEST MODE');
-        expect(badgeEl.style.display).toBe('inline-block');
+        expect(badgeEl.style.display).toBe('none');
 
         const mainBody = doc.getElementById('main-body');
         expect(mainBody.innerHTML).toContain('Stripe Payments Extension');
+        expect(mainBody.innerHTML).toContain('TEST MODE');
         expect(mainBody.innerHTML).toContain('Plugin ID');
         expect(mainBody.innerHTML).toContain('stripe');
         expect(mainBody.innerHTML).toContain('Test Plugin');
         expect(mainBody.innerHTML).toContain('Back to Plugins');
         expect(mainBody.innerHTML).not.toContain('Developer Testing Workbench');
 
-        // Verify top header has no redundant Test button
+        // Verify top header stays clean and "All Plugins" sits at top of Installed Plugins rail
         const viewActions = doc.getElementById('view-actions');
-        expect(viewActions.textContent).toContain('All Plugins');
+        expect(viewActions.textContent).not.toContain('All Plugins');
         expect(viewActions.textContent).not.toContain('Test Plugin');
+        const railBackBtn = doc.getElementById('btn-all-plugins-rail');
+        expect(railBackBtn).not.toBeNull();
+        expect(railBackBtn.textContent).toContain('All Plugins');
+        expect(railBackBtn.style.display).toBe('inline-flex');
+        expect(doc.getElementById('plugins-submenu-rail')?.contains(railBackBtn)).toBe(true);
 
         // Verify custom-html plugin views also receive the unified header consistently
         win.state.pluginNavItems.push({

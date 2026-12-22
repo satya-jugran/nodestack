@@ -25,125 +25,46 @@
         document.documentElement.classList.add(resolved);
         document.documentElement.setAttribute('data-theme', stored);
         document.documentElement.setAttribute('data-color-scheme', resolved);
+        if (localStorage.getItem('nodestack_sidebar_collapsed') === 'true') {
+          document.documentElement.classList.add('sidebar-collapsed');
+        }
       } catch (e) {}
     })();
   </script>
 </head>
 <body>
   <div id="app">
-    <!-- Sidebar -->
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-logo" onclick="selectNav('home')" style="cursor: pointer;" title="Go to Dashboard Overview">
-          <div class="brand-icon" style="background: transparent; padding: 0;">
-            <img src="/_/icon.svg" width="28" height="28" alt="NodeStack" style="display: block; border-radius: 6px;" />
-          </div>
-          <span>NodeStack</span>
-        </div>
-        <span class="version-tag">v3.0.0</span>
-      </div>
+    <!-- Unified Full-Width Top Header -->
+    <header class="top-bar" id="app-header">
+      <div class="header-left">
+        <button
+          type="button"
+          class="sidebar-toggle-btn"
+          id="btn-sidebar-toggle"
+          onclick="toggleSidebar()"
+          aria-label="Collapse sidebar"
+          aria-expanded="true"
+          aria-controls="app-sidebar"
+          title="Collapse sidebar (Ctrl+B)"
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="9" y1="3" x2="9" y2="21"></line>
+          </svg>
+        </button>
 
-      <div style="padding: 0.75rem 1rem 0.25rem; display: flex; flex-direction: column; gap: 4px;">
-        <div class="sidebar-nav-item active" id="nav-home" onclick="selectNav('home')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
-          <span>Overview</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-collections" onclick="selectNav('collections')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-          <span>Collections</span>
-          <span class="badge badge-primary sidebar-count-badge" id="sidebar-collections-count">0</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-auth" onclick="selectNav('auth')">
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span>IAM</span>
-          <span class="badge badge-primary sidebar-status-pill" id="sidebar-auth-badge">Local</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-webhooks" onclick="selectNav('webhooks')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c0-2.21 1.79-4 4-4h5.99c1.1 0 1.95-.94 2.48-1.9A4 4 0 0 1 22 13c0 2.21-1.79 4-4 4z"/><circle cx="6" cy="17" r="1"/><circle cx="18" cy="13" r="1"/></svg>
-          <span>Webhooks</span>
-          <span class="badge badge-primary sidebar-count-badge" id="sidebar-webhooks-count" style="display: none;">0</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-functions" onclick="selectNav('functions')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
-          <span>Functions</span>
-          <span class="badge badge-primary sidebar-count-badge" id="sidebar-functions-count" style="display: none;">0</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-flows" onclick="selectNav('flows')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="3"></circle><line x1="12" y1="8" x2="12" y2="12"></line><circle cx="6" cy="19" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M12 12h-6v4"></path><path d="M12 12h6v4"></path></svg>
-          <span>Flows</span>
-          <span class="badge badge-primary sidebar-count-badge" id="sidebar-flows-count" style="display: none;">0</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-queues" onclick="selectNav('queues')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
-          <span>Queues</span>
-          <span class="badge badge-primary sidebar-count-badge" id="sidebar-queues-count" style="display: none;">0</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-schedules" onclick="selectNav('schedules')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-          <span>Schedules</span>
-          <span class="badge badge-primary sidebar-count-badge" id="sidebar-schedules-count" style="display: none;">0</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-plugins" onclick="selectNav('plugins')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-          <span>Plugins</span>
-          <span class="badge badge-primary sidebar-count-badge" id="sidebar-plugins-badge" style="display: none;">0</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-snapshots" onclick="selectNav('snapshots')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-          <span>Snapshots</span>
-          <span id="sidebar-snapshot-dot" style="margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: #10b981; display: none;"></span>
-        </div>
-        <div class="sidebar-nav-item" id="sidebar-database-link" onclick="selectNav('database')" style="cursor: pointer;" title="Configure & Switch Database Engine">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
-          <span>Database</span>
-          <span class="badge badge-primary sidebar-status-pill" id="sidebar-database-badge">SQLite</span>
-        </div>
-        <div class="sidebar-nav-item" id="nav-logs" onclick="selectNav('logs')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          <span>Observability</span>
-        </div>
-      </div>
-
-      <div class="sidebar-bottom" style="margin-top: auto;">
-        <!-- Theme Selector (Light, Dark, System) -->
-        <div class="sidebar-theme-container">
-          <div class="sidebar-theme-selector" id="sidebar-theme-selector" role="radiogroup" aria-label="Appearance Theme">
-            <button type="button" class="theme-picker-btn" id="theme-btn-light" data-theme-value="light" onclick="setTheme('light')" title="Light Theme" aria-label="Light Theme">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-              <span>Light</span>
-            </button>
-            <button type="button" class="theme-picker-btn" id="theme-btn-dark" data-theme-value="dark" onclick="setTheme('dark')" title="Dark Theme" aria-label="Dark Theme">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-              <span>Dark</span>
-            </button>
-            <button type="button" class="theme-picker-btn" id="theme-btn-system" data-theme-value="system" onclick="setTheme('system')" title="System Theme" aria-label="System Theme">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-              <span>Auto</span>
-            </button>
-          </div>
+        <div class="header-brand">
+          <button type="button" class="brand-logo" onclick="selectNav('home')" title="Go to Dashboard Overview">
+            <div class="brand-icon" style="background: transparent; padding: 0;">
+              <img src="/_/icon.svg" width="26" height="26" alt="NodeStack" style="display: block; border-radius: 6px;" />
+            </div>
+            <span>NodeStack</span>
+          </button>
+          <span class="version-tag">v3.0.0</span>
         </div>
 
-        <a href="/documentation/" target="_blank" class="sidebar-nav-item" id="nav-documentation" style="text-decoration: none; color: inherit;" title="NodeStack Documentation & Guides">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
-          <span>Documentation</span>
-          <span style="margin-left: auto; font-size: 11px; opacity: 0.6; color: var(--accent-primary);">↗</span>
-        </a>
-        <a href="/_/docs" target="_blank" class="sidebar-nav-item" id="nav-docs" onclick="openDocsWithApp(event)" style="text-decoration: none; color: inherit;" title="Interactive OpenAPI 3.0 Reference">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-          <span>API Docs (OpenAPI)</span>
-          <span style="margin-left: auto; font-size: 11px; opacity: 0.6; color: var(--accent-primary);">↗</span>
-        </a>
-        <div class="sidebar-nav-item" onclick="logout()" style="margin-top: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
-          <span id="admin-user-email">Logout</span>
-        </div>
-      </div>
-    </aside>
+        <span class="header-divider" aria-hidden="true"></span>
 
-    <!-- Main Content -->
-    <main class="main-content">
-      <!-- Top Bar -->
-      <div class="top-bar">
         <div class="page-title-box">
           <nav class="breadcrumb-nav" id="breadcrumb-nav" aria-label="Breadcrumb navigation">
             <ol class="breadcrumb-trail" id="breadcrumb-trail">
@@ -152,46 +73,197 @@
           </nav>
           <h1 class="page-title" id="view-title" style="display:none;">Collections</h1>
           <span class="badge" id="view-badge" style="display:none;"></span>
-          <div style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); margin-left: 0.5rem;">
+          <div class="realtime-status-pill">
             <span class="live-dot"></span>
             <span>Realtime Live</span>
           </div>
         </div>
-        <div class="top-bar-right-group" style="display: flex; align-items: center; gap: 8px;">
-                    <!-- Application Switcher -->
-          <div class="app-switcher-wrapper" id="app-switcher-wrapper" style="position: relative;">
-            <button class="btn btn-secondary btn-sm" id="btn-app-switcher" onclick="toggleAppSwitcher(event)" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; font-weight: 600; font-size: 12px; border-radius: 6px; background: var(--bg-card-hover); border: 1px solid var(--border-subtle); cursor: pointer;" title="Switch Active App">
-              <span id="app-switcher-icon">⚡</span>
-              <span id="app-switcher-label">Default App</span>
-              <span class="badge app-switcher-env-pill" id="app-switcher-env-badge" style="font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;">DEV</span>
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </div>
+
+      <div class="top-bar-right-group">
+        <!-- Application Switcher -->
+        <div class="app-switcher-wrapper" id="app-switcher-wrapper" style="position: relative;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-app-switcher" onclick="toggleAppSwitcher(event)" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; font-weight: 600; font-size: 12px; border-radius: 6px; background: var(--bg-card-hover); border: 1px solid var(--border-subtle); cursor: pointer;" title="Switch Active App">
+            <span id="app-switcher-icon">⚡</span>
+            <span id="app-switcher-label">Default App</span>
+            <span class="badge app-switcher-env-pill" id="app-switcher-env-badge" style="font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;">DEV</span>
+            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="dropdown-menu-popover" id="app-switcher-menu" style="display: none; position: absolute; top: calc(100% + 6px); right: 0; min-width: 240px; z-index: 1000; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; box-shadow: var(--shadow-dropdown); padding: 4px;">
+            <div style="padding: 6px 10px 4px 10px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Active Application</div>
+            <div id="app-switcher-items" style="max-height: 240px; overflow-y: auto;">
+              <!-- Populated dynamically -->
+            </div>
+            <div style="border-top: 1px solid var(--border-subtle); margin: 4px 0;"></div>
+            <button type="button" class="menu-popover-item" onclick="openCreateAppModal()" style="display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; text-align: left; background: none; border: none; color: var(--accent-primary); cursor: pointer;">
+              <span>＋</span>
+              <span>Create New App...</span>
             </button>
-            <div class="dropdown-menu-popover" id="app-switcher-menu" style="display: none; position: absolute; top: calc(100% + 6px); right: 0; min-width: 240px; z-index: 1000; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; box-shadow: var(--shadow-dropdown); padding: 4px;">
-              <div style="padding: 6px 10px 4px 10px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Active Application</div>
-              <div id="app-switcher-items" style="max-height: 240px; overflow-y: auto;">
-                <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <button type="button" class="command-palette-trigger-btn" id="btn-command-palette-trigger" onclick="openCommandPalette()" title="Open Command Palette (Ctrl+K or ⌘K)">
+          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <span class="command-palette-trigger-label">Jump to...</span>
+          <kbd class="palette-kbd">⌘K</kbd>
+        </button>
+
+        <div class="top-actions" id="view-actions">
+          <!-- Dynamic Action Buttons -->
+        </div>
+
+        <span class="header-divider" aria-hidden="true"></span>
+
+        <!-- User Account & Logout (Top Right) -->
+        <div class="user-menu-wrapper" id="user-menu-wrapper">
+          <button
+            type="button"
+            class="user-menu-trigger"
+            id="btn-user-menu"
+            onclick="toggleUserMenu(event)"
+            onkeydown="handleUserMenuTriggerKeyDown(event)"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="user-menu-popover"
+            title="Account &amp; Logout"
+          >
+            <span class="user-avatar" id="user-avatar-initial" aria-hidden="true">A</span>
+            <span class="user-email-label" id="admin-user-email">Admin</span>
+            <svg aria-hidden="true" class="user-menu-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <div class="dropdown-menu-popover user-menu-popover" id="user-menu-popover" role="menu" aria-labelledby="btn-user-menu" style="display: none;">
+            <div class="user-menu-header">
+              <div class="user-menu-avatar-lg" id="user-menu-avatar-lg" aria-hidden="true">A</div>
+              <div class="user-menu-meta">
+                <div class="user-menu-role">Administrator</div>
+                <div class="user-menu-email" id="user-menu-email">Not signed in</div>
               </div>
-              <div style="border-top: 1px solid var(--border-subtle); margin: 4px 0;"></div>
-              <button class="menu-popover-item" onclick="openCreateAppModal()" style="display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; text-align: left; background: none; border: none; color: var(--accent-primary); cursor: pointer;">
-                <span>＋</span>
-                <span>Create New App...</span>
+            </div>
+            <hr class="user-menu-separator" aria-hidden="true">
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-popover-item user-logout-item"
+              id="btn-header-logout"
+              onclick="handleHeaderLogout()"
+            >
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <polyline points="16 17 21 12 16 7"></polyline>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+              </svg>
+              <span>Logout</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Separated Body: Collapsible Left Sidebar + Main Workspace -->
+    <div class="app-shell-body">
+      <!-- Sidebar -->
+      <aside class="sidebar" id="app-sidebar" aria-label="Primary navigation">
+        <div class="sidebar-nav-list" style="display: flex; flex-direction: column; gap: 4px;">
+          <div class="sidebar-nav-item active" id="nav-home" tabindex="0" role="button" data-tooltip="Overview" onclick="selectNav('home')" onkeydown="handleSidebarNavKeyDown(event, 'home')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+            <span class="sidebar-nav-label">Overview</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-collections" tabindex="0" role="button" data-tooltip="Collections" onclick="selectNav('collections')" onkeydown="handleSidebarNavKeyDown(event, 'collections')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+            <span class="sidebar-nav-label">Collections</span>
+            <span class="badge badge-primary sidebar-count-badge" id="sidebar-collections-count">0</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-auth" tabindex="0" role="button" data-tooltip="IAM" onclick="selectNav('auth')" onkeydown="handleSidebarNavKeyDown(event, 'auth')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span class="sidebar-nav-label">IAM</span>
+            <span class="badge badge-primary sidebar-status-pill" id="sidebar-auth-badge">Local</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-webhooks" tabindex="0" role="button" data-tooltip="Webhooks" onclick="selectNav('webhooks')" onkeydown="handleSidebarNavKeyDown(event, 'webhooks')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c0-2.21 1.79-4 4-4h5.99c1.1 0 1.95-.94 2.48-1.9A4 4 0 0 1 22 13c0 2.21-1.79 4-4 4z"/><circle cx="6" cy="17" r="1"/><circle cx="18" cy="13" r="1"/></svg>
+            <span class="sidebar-nav-label">Webhooks</span>
+            <span class="badge badge-primary sidebar-count-badge" id="sidebar-webhooks-count" style="display: none;">0</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-functions" tabindex="0" role="button" data-tooltip="Functions" onclick="selectNav('functions')" onkeydown="handleSidebarNavKeyDown(event, 'functions')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+            <span class="sidebar-nav-label">Functions</span>
+            <span class="badge badge-primary sidebar-count-badge" id="sidebar-functions-count" style="display: none;">0</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-flows" tabindex="0" role="button" data-tooltip="Flows" onclick="selectNav('flows')" onkeydown="handleSidebarNavKeyDown(event, 'flows')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="3"></circle><line x1="12" y1="8" x2="12" y2="12"></line><circle cx="6" cy="19" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M12 12h-6v4"></path><path d="M12 12h6v4"></path></svg>
+            <span class="sidebar-nav-label">Flows</span>
+            <span class="badge badge-primary sidebar-count-badge" id="sidebar-flows-count" style="display: none;">0</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-queues" tabindex="0" role="button" data-tooltip="Queues" onclick="selectNav('queues')" onkeydown="handleSidebarNavKeyDown(event, 'queues')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+            <span class="sidebar-nav-label">Queues</span>
+            <span class="badge badge-primary sidebar-count-badge" id="sidebar-queues-count" style="display: none;">0</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-schedules" tabindex="0" role="button" data-tooltip="Schedules" onclick="selectNav('schedules')" onkeydown="handleSidebarNavKeyDown(event, 'schedules')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            <span class="sidebar-nav-label">Schedules</span>
+            <span class="badge badge-primary sidebar-count-badge" id="sidebar-schedules-count" style="display: none;">0</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-plugins" tabindex="0" role="button" data-tooltip="Plugins" onclick="selectNav('plugins')" onkeydown="handleSidebarNavKeyDown(event, 'plugins')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+            <span class="sidebar-nav-label">Plugins</span>
+            <span class="badge badge-primary sidebar-count-badge" id="sidebar-plugins-badge" style="display: none;">0</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-snapshots" tabindex="0" role="button" data-tooltip="Snapshots" onclick="selectNav('snapshots')" onkeydown="handleSidebarNavKeyDown(event, 'snapshots')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+            <span class="sidebar-nav-label">Snapshots</span>
+            <span id="sidebar-snapshot-dot" style="margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: #10b981; display: none;"></span>
+          </div>
+          <div class="sidebar-nav-item" id="sidebar-database-link" tabindex="0" role="button" data-tooltip="Database" onclick="selectNav('database')" onkeydown="handleSidebarNavKeyDown(event, 'database')" style="cursor: pointer;" title="Configure & Switch Database Engine">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+            <span class="sidebar-nav-label">Database</span>
+            <span class="badge badge-primary sidebar-status-pill" id="sidebar-database-badge">SQLite</span>
+          </div>
+          <div class="sidebar-nav-item" id="nav-logs" tabindex="0" role="button" data-tooltip="Observability" onclick="selectNav('logs')" onkeydown="handleSidebarNavKeyDown(event, 'logs')">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span class="sidebar-nav-label">Observability</span>
+          </div>
+        </div>
+
+        <div class="sidebar-bottom" style="margin-top: auto;">
+          <!-- Theme Selector (Light, Dark, System) -->
+          <div class="sidebar-theme-container">
+            <div class="sidebar-theme-selector" id="sidebar-theme-selector" role="radiogroup" aria-label="Appearance Theme">
+              <button type="button" class="theme-picker-btn" id="theme-btn-light" data-theme-value="light" data-tooltip="Light Theme" onclick="setTheme('light')" title="Light Theme" aria-label="Light Theme">
+                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+                <span class="theme-picker-label">Light</span>
+              </button>
+              <button type="button" class="theme-picker-btn" id="theme-btn-dark" data-theme-value="dark" data-tooltip="Dark Theme" onclick="setTheme('dark')" title="Dark Theme" aria-label="Dark Theme">
+                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                <span class="theme-picker-label">Dark</span>
+              </button>
+              <button type="button" class="theme-picker-btn" id="theme-btn-system" data-theme-value="system" data-tooltip="Auto (System) Theme" onclick="setTheme('system')" title="System Theme" aria-label="System Theme">
+                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <span class="theme-picker-label">Auto</span>
               </button>
             </div>
           </div>
 
-          <button class="command-palette-trigger-btn" id="btn-command-palette-trigger" onclick="openCommandPalette()" title="Open Command Palette (Ctrl+K or ⌘K)">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <span>Jump to...</span>
-            <kbd class="palette-kbd">⌘K</kbd>
-          </button>
-          <div class="top-actions" id="view-actions">
-            <!-- Dynamic Action Buttons -->
-          </div>
+          <a href="/documentation/" target="_blank" class="sidebar-nav-item" id="nav-documentation" data-tooltip="Documentation ↗" style="text-decoration: none; color: inherit;" title="NodeStack Documentation & Guides">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
+            <span class="sidebar-nav-label">Documentation</span>
+            <span class="sidebar-ext-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a href="/_/docs" target="_blank" class="sidebar-nav-item" id="nav-docs" data-tooltip="API Docs (OpenAPI) ↗" onclick="openDocsWithApp(event)" style="text-decoration: none; color: inherit;" title="Interactive OpenAPI 3.0 Reference">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+            <span class="sidebar-nav-label">API Docs (OpenAPI)</span>
+            <span class="sidebar-ext-arrow" aria-hidden="true">↗</span>
+          </a>
         </div>
-      </div>
+      </aside>
+
+      <!-- Main Content -->
+      <main class="main-content">
 
       <!-- Collection Tabs (shown only for collections) -->
       <div class="tabs-bar" id="collection-tabs" style="display:none;">
@@ -298,6 +370,16 @@
           <div class="page-layout-master-detail">
             <!-- Submenu Rail: Installed Plugins list and quick actions -->
             <aside class="page-submenu-rail" id="plugins-submenu-rail" aria-label="Plugins sub-navigation">
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm plugins-rail-back-btn"
+                id="btn-all-plugins-rail"
+                onclick="selectNav('plugins')"
+                style="display: none;"
+              >
+                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+                <span>All Plugins</span>
+              </button>
               <div class="submenu-rail-header">
                 <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
                   <div style="display: flex; align-items: center; gap: 6px;">
@@ -365,7 +447,11 @@
 
       </div>
     </main>
+    </div>
   </div>
+
+  <!-- Collapsed Sidebar Floating Tooltip -->
+  <div id="sidebar-tooltip" class="sidebar-floating-tooltip" role="tooltip" aria-hidden="true"></div>
 
   <!-- Toast Container -->
   <div id="toast-container"></div>

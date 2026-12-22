@@ -71,19 +71,18 @@ function renderPluginView(item) {
   document.getElementById('nav-' + item.id)?.classList.add('active');
 
   document.getElementById('view-title').textContent = item.title;
-  document.getElementById('view-title').style.display = 'inline-block';
+  document.getElementById('view-title').style.display = 'none';
   const badgeEl = document.getElementById('view-badge');
-  if (item.badge) {
-    badgeEl.textContent = item.badge;
-    badgeEl.className = 'badge ' + (item.badgeVariant ? 'badge-' + item.badgeVariant : 'badge-get');
-    badgeEl.style.display = 'inline-block';
-  } else {
+  if (badgeEl) {
+    badgeEl.textContent = '';
     badgeEl.style.display = 'none';
   }
 
-  document.getElementById('view-actions').innerHTML = `
-    <button class="btn btn-secondary btn-sm" onclick="selectNav('plugins')">← All Plugins</button>
-  `;
+  document.getElementById('view-actions').innerHTML = '';
+  const railBackBtn = document.getElementById('btn-all-plugins-rail');
+  if (railBackBtn) {
+    railBackBtn.style.display = 'inline-flex';
+  }
 
   const target = document.getElementById('plugins-detail-pane') || document.getElementById('main-body');
   if (!target) return;
@@ -184,7 +183,6 @@ function syncPluginOverview(pluginId, fields) {
   const descEl = document.getElementById('plugin-overview-desc-' + pluginId);
   const badgeEl = document.getElementById('plugin-overview-badge-' + pluginId);
   const bodyEl = document.getElementById('plugin-overview-body-' + pluginId);
-  const topBadgeEl = document.getElementById('view-badge');
 
   if (pluginId === 's3' || pluginId === 's3-storage') {
     const bucketField = fields.find(f => f.name === 'bucket');
@@ -202,10 +200,6 @@ function syncPluginOverview(pluginId, fields) {
     const badgeClass = isConfigured ? 'badge-info' : 'badge-warning';
     if (badgeEl) {
       badgeEl.innerHTML = `<span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>`;
-    }
-    if (topBadgeEl) {
-      topBadgeEl.textContent = badgeText;
-      topBadgeEl.className = 'badge ' + badgeClass;
     }
     if (bodyEl) {
       bodyEl.innerHTML = `
@@ -235,10 +229,6 @@ function syncPluginOverview(pluginId, fields) {
     const badgeText = !isConfigured ? 'UNCONFIGURED' : isLive ? 'LIVE' : 'TEST MODE';
     const badgeClass = !isConfigured ? 'badge-warning' : isLive ? 'badge-danger' : 'badge-warning';
     if (badgeEl) badgeEl.innerHTML = `<span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>`;
-    if (topBadgeEl) {
-      topBadgeEl.textContent = badgeText;
-      topBadgeEl.className = 'badge ' + badgeClass;
-    }
     if (descEl) {
       descEl.textContent = !isConfigured
         ? 'Unconfigured — Stripe Secret Key (sk_test_... or sk_live_...) required.'
@@ -254,10 +244,6 @@ function syncPluginOverview(pluginId, fields) {
     const badgeText = isConfigured ? 'ACTIVE' : 'UNCONFIGURED';
     const badgeClass = isConfigured ? 'badge-success' : 'badge-warning';
     if (badgeEl) badgeEl.innerHTML = `<span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>`;
-    if (topBadgeEl) {
-      topBadgeEl.textContent = badgeText;
-      topBadgeEl.className = 'badge ' + badgeClass;
-    }
     if (descEl) {
       descEl.textContent = isConfigured
         ? `Configured with default sender "${fromAddr}"`
@@ -272,10 +258,6 @@ function syncPluginOverview(pluginId, fields) {
     const badgeText = isConfigured ? 'ACTIVE' : 'UNCONFIGURED';
     const badgeClass = isConfigured ? 'badge-success' : 'badge-warning';
     if (badgeEl) badgeEl.innerHTML = `<span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>`;
-    if (topBadgeEl) {
-      topBadgeEl.textContent = badgeText;
-      topBadgeEl.className = 'badge ' + badgeClass;
-    }
     if (descEl) {
       descEl.textContent = isConfigured
         ? `Syncing collections with Algolia application "${curAppId}"`

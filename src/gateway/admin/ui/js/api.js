@@ -375,6 +375,7 @@
           state.admin = me;
           localStorage.setItem('nodestack_admin', JSON.stringify(me));
           localStorage.setItem('nodestack_last_email', me.email);
+          if (typeof updateAdminUserUI === 'function') updateAdminUserUI();
         }
       } catch (e) {
         logout();
@@ -486,9 +487,11 @@
         state.admin = res.admin;
         localStorage.setItem('nodestack_token', res.token);
         localStorage.setItem('nodestack_admin', JSON.stringify(res.admin));
+        if (typeof updateAdminUserUI === 'function') updateAdminUserUI();
         if (res.admin?.email) {
           localStorage.setItem('nodestack_last_email', res.admin.email);
         }
+        if (typeof updateAdminUserUI === 'function') updateAdminUserUI();
 
         closeModal();
         if (typeof fetchApps === 'function') {
@@ -564,6 +567,7 @@
         state.admin = res.admin;
         localStorage.setItem('nodestack_token', res.token);
         localStorage.setItem('nodestack_admin', JSON.stringify(res.admin));
+        if (typeof updateAdminUserUI === 'function') updateAdminUserUI();
 
         closeModal();
         if (typeof fetchApps === 'function') {
@@ -599,6 +603,8 @@
       state.admin = null;
       localStorage.removeItem('nodestack_token');
       localStorage.removeItem('nodestack_admin');
+      if (typeof closeUserMenu === 'function') closeUserMenu(false);
+      if (typeof updateAdminUserUI === 'function') updateAdminUserUI();
       if (state.realtimeEventSource) {
         state.realtimeEventSource.close();
       }

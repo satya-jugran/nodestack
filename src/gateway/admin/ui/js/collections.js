@@ -230,10 +230,12 @@ function renderCollectionsList() {
     renderCollectionsHubView();
   }
 
-  if (state.admin) {
+  if (typeof updateAdminUserUI === 'function') {
+    updateAdminUserUI();
+  } else if (state.admin) {
     const emailEl = document.getElementById('admin-user-email');
     if (emailEl) {
-      emailEl.textContent = `Logout (${state.admin.email})`;
+      emailEl.textContent = state.admin.email;
     }
   }
 }
@@ -279,12 +281,11 @@ async function selectCollection(name, pushState = true, initialTab) {
   syncCollectionTabButtons(state.collectionTab);
 
   document.getElementById('view-title').textContent = state.activeCollection ? state.activeCollection.name : name;
-  document.getElementById('view-title').style.display = 'inline-block';
+  document.getElementById('view-title').style.display = 'none';
   const badge = document.getElementById('view-badge');
-  if (badge && state.activeCollection) {
-    badge.style.display = 'inline-flex';
-    badge.textContent = state.activeCollection.type.toUpperCase();
-    badge.className = 'badge ' + (state.activeCollection.type === 'view' ? 'badge-warning' : 'badge-get');
+  if (badge) {
+    badge.textContent = '';
+    badge.style.display = 'none';
   }
 
   updateBreadcrumbs();

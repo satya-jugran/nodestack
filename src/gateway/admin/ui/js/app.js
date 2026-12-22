@@ -387,12 +387,12 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('collection-tabs').style.display = 'none';
     document.getElementById('nav-collections')?.classList.add('active');
     document.getElementById('view-title').textContent = 'Collections';
-    document.getElementById('view-title').style.display = 'inline-block';
-    const count = state.collections ? state.collections.length : 0;
+    document.getElementById('view-title').style.display = 'none';
     const badgeEl = document.getElementById('view-badge');
-    badgeEl.textContent = count + ' Tables';
-    badgeEl.className = 'badge badge-get';
-    badgeEl.style.display = 'inline-block';
+    if (badgeEl) {
+      badgeEl.textContent = '';
+      badgeEl.style.display = 'none';
+    }
     document.getElementById('view-actions').innerHTML = '';
     if (typeof renderCollectionsHubView === 'function') renderCollectionsHubView();
   } else if (nav === 'plugins') {
@@ -402,15 +402,17 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('collection-tabs').style.display = 'none';
     document.getElementById('nav-plugins')?.classList.add('active');
     document.getElementById('view-title').textContent = 'Plugins';
-    document.getElementById('view-title').style.display = 'inline-block';
-    const pCount = (state.pluginNavItems || []).length;
+    document.getElementById('view-title').style.display = 'none';
     const badgeEl = document.getElementById('view-badge');
-    badgeEl.textContent = pCount + ' Active';
-    badgeEl.className = 'badge badge-primary';
-    badgeEl.style.display = pCount > 0 ? 'inline-block' : 'none';
-    document.getElementById('view-actions').innerHTML = `
-      <a href="/_/docs" target="_blank" onclick="openDocsWithApp(event)" class="btn btn-secondary btn-sm" style="text-decoration:none;">OpenAPI Specs ↗</a>
-    `;
+    if (badgeEl) {
+      badgeEl.textContent = '';
+      badgeEl.style.display = 'none';
+    }
+    document.getElementById('view-actions').innerHTML = '';
+    const railBackBtn = document.getElementById('btn-all-plugins-rail');
+    if (railBackBtn) {
+      railBackBtn.style.display = 'none';
+    }
     if (typeof renderPluginNavItems === 'function') renderPluginNavItems();
     if (typeof renderPluginsHubView === 'function') renderPluginsHubView();
   } else if (nav === 'webhooks') {
@@ -643,22 +645,301 @@ async function selectNav(nav, pushState = true) {
   }
 }
 
-// Close dropdown menu when clicking outside
+// ==========================================
+// Collapsible Sidebar & Floating Tooltips
+// ==========================================
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'nodestack_sidebar_collapsed';
+
+function isSidebarCollapsed() {
+  if (typeof document === 'undefined') return false;
+  const sidebar = document.getElementById('app-sidebar');
+  return (
+    document.documentElement.classList.contains('sidebar-collapsed') ||
+    Boolean(sidebar && sidebar.classList.contains('collapsed'))
+  );
+}
+
+function hideSidebarTooltip() {
+  if (typeof document === 'undefined') return;
+  const tip = document.getElementById('sidebar-tooltip');
+  if (!tip) return;
+  tip.classList.remove('is-visible');
+  tip.setAttribute('aria-hidden', 'true');
+}
+
+function showSidebarTooltip(targetEl) {
+  if (typeof document === 'undefined' || !targetEl || !isSidebarCollapsed()) {
+    hideSidebarTooltip();
+    return;
+  }
+  const tip = document.getElementById('sidebar-tooltip');
+  if (!tip) return;
+
+  const label = targetEl.getAttribute('data-tooltip') || targetEl.getAttribute('aria-label') || '';
+  if (!label) {
+    hideSidebarTooltip();
+    return;
+  }
+
+  // Include active count or status pill inside the collapsed tooltip when present
+  let badgeText = '';
+  const badgeEl = targetEl.querySelector('.sidebar-count-badge, .sidebar-status-pill');
+  if (badgeEl && badgeEl.style.display !== 'none') {
+    badgeText = (badgeEl.textContent || '').trim();
+  }
+
+  tip.innerHTML = badgeText
+    ? `<span>${escapeHtml(label)}</span><span class="sidebar-tooltip-badge">${escapeHtml(badgeText)}</span>`
+    : `<span>${escapeHtml(label)}</span>`;
+
+  const rect = targetEl.getBoundingClientRect();
+  const top = Math.round(rect.top + rect.height / 2);
+  const left = Math.round(rect.right + 10);
+  tip.style.top = `${top}px`;
+  tip.style.left = `${left}px`;
+  tip.setAttribute('aria-hidden', 'false');
+  tip.classList.add('is-visible');
+}
+
+function setSidebarCollapsed(collapsed, persist = true) {
+  if (typeof document === 'undefined') return;
+  const isCollapsed = Boolean(collapsed);
+  document.documentElement.classList.toggle('sidebar-collapsed', isCollapsed);
+
+  const sidebar = document.getElementById('app-sidebar');
+  if (sidebar) {
+    sidebar.classList.toggle('collapsed', isCollapsed);
+    sidebar.querySelectorAll('[data-tooltip]').forEach((el) => {
+      if (isCollapsed) {
+        if (el.hasAttribute('title')) {
+          el.setAttribute('data-orig-title', el.getAttribute('title') || '');
+          el.removeAttribute('title');
+        }
+      } else if (el.hasAttribute('data-orig-title')) {
+        el.setAttribute('title', el.getAttribute('data-orig-title') || '');
+        el.removeAttribute('data-orig-title');
+      }
+    });
+  }
+
+  const toggleBtn = document.getElementById('btn-sidebar-toggle');
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
+    toggleBtn.setAttribute('aria-label', isCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    toggleBtn.setAttribute('title', isCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)');
+  }
+
+  hideSidebarTooltip();
+
+  if (persist) {
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, isCollapsed ? 'true' : 'false');
+    } catch (_) {}
+  }
+}
+
+function toggleSidebar() {
+  setSidebarCollapsed(!isSidebarCollapsed(), true);
+}
+
+function handleSidebarNavKeyDown(e, nav) {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    selectNav(nav);
+  }
+}
+
+let isSidebarInitialized = false;
+
+function initSidebar() {
+  if (typeof document === 'undefined' || isSidebarInitialized) return;
+  isSidebarInitialized = true;
+
+  let storedCollapsed = false;
+  try {
+    storedCollapsed = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch (_) {}
+  setSidebarCollapsed(storedCollapsed, false);
+
+  const sidebar = document.getElementById('app-sidebar');
+  if (sidebar) {
+    const findTooltipTarget = (node) =>
+      node && typeof node.closest === 'function'
+        ? node.closest('.sidebar-nav-item[data-tooltip], .theme-picker-btn[data-tooltip]')
+        : null;
+
+    sidebar.addEventListener('mouseover', (e) => {
+      if (!isSidebarCollapsed()) return;
+      const item = findTooltipTarget(e.target);
+      if (item) {
+        showSidebarTooltip(item);
+      }
+    });
+
+    sidebar.addEventListener('mouseout', (e) => {
+      const fromItem = findTooltipTarget(e.target);
+      const toItem = findTooltipTarget(e.relatedTarget);
+      if (fromItem && fromItem !== toItem) {
+        hideSidebarTooltip();
+      }
+    });
+
+    sidebar.addEventListener('focusin', (e) => {
+      if (!isSidebarCollapsed()) return;
+      const item = findTooltipTarget(e.target);
+      if (item) {
+        showSidebarTooltip(item);
+      }
+    });
+
+    sidebar.addEventListener('focusout', (e) => {
+      const fromItem = findTooltipTarget(e.target);
+      const toItem = findTooltipTarget(e.relatedTarget);
+      if (fromItem && fromItem !== toItem) {
+        hideSidebarTooltip();
+      }
+    });
+
+    const navList = sidebar.querySelector('.sidebar-nav-list');
+    if (navList) {
+      navList.addEventListener('scroll', hideSidebarTooltip, { passive: true });
+    }
+  }
+}
+
+// ==========================================
+// Top-Right User Account & Logout Menu
+// ==========================================
+
+function updateAdminUserUI() {
+  if (typeof document === 'undefined') return;
+  const email = (typeof state !== 'undefined' && state.admin && state.admin.email)
+    ? String(state.admin.email).trim()
+    : '';
+  const initial = email ? email.charAt(0).toUpperCase() : 'A';
+
+  const triggerLabelEl = document.getElementById('admin-user-email');
+  if (triggerLabelEl) {
+    triggerLabelEl.textContent = email || 'Admin';
+  }
+  const menuEmailEl = document.getElementById('user-menu-email');
+  if (menuEmailEl) {
+    menuEmailEl.textContent = email || 'Not signed in';
+  }
+  const avatarEl = document.getElementById('user-avatar-initial');
+  if (avatarEl) {
+    avatarEl.textContent = initial;
+  }
+  const avatarLgEl = document.getElementById('user-menu-avatar-lg');
+  if (avatarLgEl) {
+    avatarLgEl.textContent = initial;
+  }
+  const triggerBtn = document.getElementById('btn-user-menu');
+  if (triggerBtn) {
+    triggerBtn.title = email ? `${email} — Account & Logout` : 'Account & Logout';
+  }
+}
+
+function closeUserMenu(restoreFocus = false) {
+  if (typeof document === 'undefined') return;
+  const menu = document.getElementById('user-menu-popover');
+  const trigger = document.getElementById('btn-user-menu');
+  const wasOpen = Boolean(menu && menu.style.display === 'block');
+  if (menu) {
+    menu.style.display = 'none';
+  }
+  if (trigger) {
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && wasOpen) {
+      trigger.focus();
+    }
+  }
+}
+
+function toggleUserMenu(e) {
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('user-menu-popover');
+  const trigger = document.getElementById('btn-user-menu');
+  if (!menu) return;
+
+  const isVisible = menu.style.display === 'block';
+  if (typeof closeAppSwitcher === 'function') {
+    closeAppSwitcher();
+  }
+
+  if (isVisible) {
+    closeUserMenu(false);
+  } else {
+    updateAdminUserUI();
+    menu.style.display = 'block';
+    if (trigger) {
+      trigger.setAttribute('aria-expanded', 'true');
+    }
+  }
+}
+
+function handleUserMenuTriggerKeyDown(e) {
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    const menu = document.getElementById('user-menu-popover');
+    if (menu && menu.style.display !== 'block') {
+      toggleUserMenu();
+    }
+    document.getElementById('btn-header-logout')?.focus();
+  }
+}
+
+function handleHeaderLogout() {
+  closeUserMenu(false);
+  if (typeof logout === 'function') {
+    logout();
+  }
+}
+
+// Close dropdown menus when clicking outside
 window.addEventListener('click', (e) => {
   const menu = document.getElementById('collection-create-menu');
   if (menu && !e.target.closest('#btn-collection-new-dropdown') && !e.target.closest('#collection-create-menu')) {
     menu.style.display = 'none';
   }
+  const userMenu = document.getElementById('user-menu-popover');
+  if (userMenu && userMenu.style.display === 'block' && !e.target.closest('#user-menu-wrapper')) {
+    closeUserMenu(false);
+  }
 });
 
-// Global Keydown shortcuts: Ctrl+K / Cmd+K and Escape
+// Global Keydown shortcuts: Ctrl+K / Cmd+K, Ctrl+B / Cmd+B, and Escape
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
     e.preventDefault();
     if (typeof toggleCommandPalette === 'function') {
       toggleCommandPalette();
     }
+  } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'b' || e.key === 'B')) {
+    const target = e.target;
+    const isEditable =
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable ||
+        (typeof target.closest === 'function' && Boolean(target.closest('.cm-editor'))));
+    if (!isEditable) {
+      e.preventDefault();
+      toggleSidebar();
+    }
   } else if (e.key === 'Escape') {
+    const userMenu = document.getElementById('user-menu-popover');
+    if (userMenu && userMenu.style.display === 'block') {
+      e.preventDefault();
+      closeUserMenu(true);
+      return;
+    }
+    const appMenu = document.getElementById('app-switcher-menu');
+    if (appMenu && appMenu.style.display === 'block') {
+      if (typeof closeAppSwitcher === 'function') closeAppSwitcher();
+    }
     if (typeof closeCollectionCreateMenu === 'function') {
       closeCollectionCreateMenu();
     }
@@ -740,6 +1021,18 @@ if (typeof window !== 'undefined') {
   window.updateUrl = updateUrl;
   window.parseUrlAndNavigate = parseUrlAndNavigate;
   window.initRouter = initRouter;
+  window.isSidebarCollapsed = isSidebarCollapsed;
+  window.setSidebarCollapsed = setSidebarCollapsed;
+  window.toggleSidebar = toggleSidebar;
+  window.initSidebar = initSidebar;
+  window.handleSidebarNavKeyDown = handleSidebarNavKeyDown;
+  window.showSidebarTooltip = showSidebarTooltip;
+  window.hideSidebarTooltip = hideSidebarTooltip;
+  window.updateAdminUserUI = updateAdminUserUI;
+  window.toggleUserMenu = toggleUserMenu;
+  window.closeUserMenu = closeUserMenu;
+  window.handleHeaderLogout = handleHeaderLogout;
+  window.handleUserMenuTriggerKeyDown = handleUserMenuTriggerKeyDown;
 
   // Mirror modular exports to window if present
   if (typeof selectCollection !== 'undefined') window.selectCollection = selectCollection;
@@ -777,6 +1070,15 @@ if (typeof window !== 'undefined') {
 
 if (typeof window !== 'undefined') {
   initRouter();
+  if (document.getElementById('app-sidebar')) {
+    initSidebar();
+    updateAdminUserUI();
+  } else {
+    document.addEventListener('DOMContentLoaded', () => {
+      initSidebar();
+      updateAdminUserUI();
+    });
+  }
 }
 
 // Run on startup

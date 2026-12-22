@@ -12,7 +12,7 @@
 
 .content-body:has(#page-view-flows:not([style*="display: none"])) {
   overflow: hidden !important;
-  padding: 1rem 1.25rem !important;
+  padding: 0 !important;
 }
 
 .flows-container {

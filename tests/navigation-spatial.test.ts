@@ -231,6 +231,99 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(doc.querySelector('.sidebar-bottom')?.textContent).not.toContain('System Info');
     });
 
+    it('should render a single unified header above the separated collapsible sidebar with user/logout in the top right', () => {
+      const { win, doc } = createTestDOM();
+
+      // 1. Unified header is a direct top-level child of #app and holds brand, toggle, breadcrumbs, app switcher, and user menu
+      const header = doc.querySelector('#app > header#app-header.top-bar') as HTMLElement;
+      expect(header).not.toBeNull();
+      expect(header.querySelector('.brand-logo')).not.toBeNull();
+      expect(header.querySelector('#btn-sidebar-toggle')).not.toBeNull();
+      expect(header.querySelector('#breadcrumb-trail')).not.toBeNull();
+      expect(header.querySelector('#app-switcher-wrapper')).not.toBeNull();
+      expect(header.querySelector('#btn-command-palette-trigger')).not.toBeNull();
+
+      // 2. Left sidebar is separated inside .app-shell-body alongside main.main-content and has no brand header or logout
+      const shellBody = doc.querySelector('#app > .app-shell-body') as HTMLElement;
+      expect(shellBody).not.toBeNull();
+      const sidebar = shellBody.querySelector(':scope > aside#app-sidebar.sidebar') as HTMLElement;
+      const mainContent = shellBody.querySelector(':scope > main.main-content') as HTMLElement;
+      expect(sidebar).not.toBeNull();
+      expect(mainContent).not.toBeNull();
+      expect(sidebar.querySelector('.brand')).toBeNull();
+      expect(sidebar.querySelector('#admin-user-email')).toBeNull();
+      expect(sidebar.textContent).not.toContain('Logout');
+
+      // 3. User/Logout control is in the top-right group of the unified header
+      const rightGroup = header.querySelector('.top-bar-right-group') as HTMLElement;
+      expect(rightGroup).not.toBeNull();
+      const userTrigger = rightGroup.querySelector('#btn-user-menu') as HTMLButtonElement;
+      const userPopover = rightGroup.querySelector('#user-menu-popover') as HTMLElement;
+      const logoutBtn = rightGroup.querySelector('#btn-header-logout') as HTMLButtonElement;
+      expect(userTrigger).not.toBeNull();
+      expect(userPopover).not.toBeNull();
+      expect(logoutBtn).not.toBeNull();
+      expect(userPopover.style.display).toBe('none');
+
+      // Update admin identity & verify top-right display
+      win.state.admin = { email: 'admin@example.com' };
+      win.updateAdminUserUI();
+      expect(doc.getElementById('admin-user-email')?.textContent).toBe('admin@example.com');
+      expect(doc.getElementById('user-menu-email')?.textContent).toBe('admin@example.com');
+      expect(doc.getElementById('user-avatar-initial')?.textContent).toBe('A');
+
+      // Open user menu, close on Escape, reopen and trigger logout
+      userTrigger.click();
+      expect(userPopover.style.display).toBe('block');
+      expect(userTrigger.getAttribute('aria-expanded')).toBe('true');
+
+      win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(userPopover.style.display).toBe('none');
+      expect(userTrigger.getAttribute('aria-expanded')).toBe('false');
+
+      const logoutSpy = vi.spyOn(win, 'logout').mockImplementation(() => {});
+      userTrigger.click();
+      logoutBtn.click();
+      expect(userPopover.style.display).toBe('none');
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('should collapse and expand the left sidebar into icon-only mode with persistence, tooltips, and Ctrl+B shortcut', () => {
+      const { win, doc } = createTestDOM();
+
+      const toggleBtn = doc.getElementById('btn-sidebar-toggle') as HTMLButtonElement;
+      const sidebar = doc.getElementById('app-sidebar') as HTMLElement;
+      const tooltip = doc.getElementById('sidebar-tooltip') as HTMLElement;
+
+      expect(win.isSidebarCollapsed()).toBe(false);
+      expect(sidebar.classList.contains('collapsed')).toBe(false);
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+
+      // Collapse via button click
+      toggleBtn.click();
+      expect(win.isSidebarCollapsed()).toBe(true);
+      expect(doc.documentElement.classList.contains('sidebar-collapsed')).toBe(true);
+      expect(sidebar.classList.contains('collapsed')).toBe(true);
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+      expect(toggleBtn.getAttribute('aria-label')).toBe('Expand sidebar');
+      expect(win.localStorage.getItem('nodestack_sidebar_collapsed')).toBe('true');
+
+      // Hovering a nav item in collapsed mode displays the floating tooltip with label & badge
+      const collectionsNav = doc.getElementById('nav-collections') as HTMLElement;
+      collectionsNav.dispatchEvent(new win.MouseEvent('mouseover', { bubbles: true }));
+      expect(tooltip.classList.contains('is-visible')).toBe(true);
+      expect(tooltip.textContent).toContain('Collections');
+      expect(tooltip.textContent).toContain('4');
+
+      // Expand via Ctrl+B shortcut
+      win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
+      expect(win.isSidebarCollapsed()).toBe(false);
+      expect(sidebar.classList.contains('collapsed')).toBe(false);
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+      expect(win.localStorage.getItem('nodestack_sidebar_collapsed')).toBe('false');
+      expect(tooltip.classList.contains('is-visible')).toBe(false);
+    });
+
     it('should display system uptime in the Analytics header', async () => {
       const { win, doc } = createTestDOM();
 
@@ -706,6 +799,11 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       // Verify arbitrary Quick Access Collections table is NOT present
       expect(doc.body.innerHTML).not.toContain('Quick Access Collections');
       expect(doc.getElementById('col-count-products')).toBeNull();
+
+      // Verify redundant NodeStack logo & version tag are omitted from Overview status bar (already in unified header)
+      const homeView = doc.getElementById('page-view-home');
+      expect(homeView?.querySelector('.version-tag')).toBeNull();
+      expect(homeView?.querySelector('img[alt="NodeStack"]')).toBeNull();
 
       // Verify New Collection button is in Starter Accelerators
       const homeTools = doc.querySelector('.home-tools-grid');

@@ -90,16 +90,11 @@
       main.innerHTML = `
         <div style="width: 100%; display: flex; flex-direction: column; gap: 1.15rem;">
           
-          <!-- Consolidated Header & Cloud Runtime Status Bar -->
-          <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 0.8rem 1.2rem; display: flex; flex-direction: column; gap: 0.6rem;">
-            <!-- Core Header Status Line -->
+          <!-- Cloud Runtime Status Bar -->
+          <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 0.7rem 1.15rem; display: flex; flex-direction: column; gap: 0.6rem;">
+            <!-- Runtime Status Line -->
             <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
-              <div style="display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap;">
-                <div style="width: 30px; height: 30px; border-radius: 7px; background: var(--bg-main); border: 1px solid rgba(59, 130, 246, 0.35); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                  <img src="/_/icon.svg" width="19" height="19" alt="NodeStack" style="display: block;" />
-                </div>
-                <span style="font-weight: 800; font-size: 15px; color: var(--text-heading); letter-spacing: -0.02em;">NodeStack</span>
-                <span class="version-tag version-tag-accent">v3.0.0</span>
+              <div style="display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
                 <span class="badge badge-get" style="font-size: 10.5px; display: inline-flex; align-items: center; gap: 5px;">
                   <span class="live-dot" style="width: 6px; height: 6px;"></span>
                   <span>Online</span>
