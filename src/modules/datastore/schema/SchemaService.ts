@@ -173,9 +173,13 @@ export class SchemaService {
           .map((f) => ({ ...f, id: f.id || generateId('fld') }));
 
         if (fieldsToAdd.length > 0) {
-          return await this.updateCollection(existing.id, {
-            schema: [...currentSchema, ...fieldsToAdd],
-          });
+          return await this.updateCollection(
+            existing.id,
+            {
+              schema: [...currentSchema, ...fieldsToAdd],
+            },
+            { allowSystemSchemaMutation: true }
+          );
         }
         return existing;
       }
@@ -219,7 +223,7 @@ export class SchemaService {
   public async updateCollection(
     nameOrId: string,
     dto: UpdateCollectionDto,
-    options?: { force?: boolean; cascade?: boolean }
+    options?: { force?: boolean; cascade?: boolean; allowSystemSchemaMutation?: boolean }
   ): Promise<CollectionModel> {
     return this.runSerialized(async () => {
       const force = this.resolveStrictBooleanFlag('force', options?.force, dto.force);
@@ -231,6 +235,11 @@ export class SchemaService {
       const now = new Date().toISOString();
 
       const cleanNewName = this.resolveRenameTargetName(current, dto.name);
+      this.assertSystemCollectionUpdateAllowed(
+        current,
+        dto,
+        Boolean(options?.allowSystemSchemaMutation)
+      );
       if (cleanNewName) {
         const existing = await this.getCollection(cleanNewName);
         if (existing && existing.id !== current.id) {
@@ -489,6 +498,68 @@ export class SchemaService {
       schema: (dto.schema || []).map((f) => ({ ...f, id: f.id || generateId('fld') })),
       effectiveRlsEnabled: Boolean(dto.rlsEnabled),
     };
+  }
+
+  private normalizeSchemaForComparison(schema?: any[]): string {
+    return JSON.stringify(
+      (schema || []).map((f) => ({
+        name: String(f?.name ?? ''),
+        type: String(f?.type ?? ''),
+        required: Boolean(f?.required),
+        unique: Boolean(f?.unique),
+        adminOnly: Boolean(f?.adminOnly),
+        defaultValue: f?.defaultValue === undefined ? null : f.defaultValue,
+        options: f?.options && typeof f.options === 'object' ? f.options : {},
+      }))
+    );
+  }
+
+  private assertSystemCollectionUpdateAllowed(
+    current: CollectionModel,
+    dto: UpdateCollectionDto,
+    allowSystemSchemaMutation: boolean
+  ): void {
+    if (!current.system || allowSystemSchemaMutation) return;
+
+    if (dto.schema !== undefined) {
+      const currentNorm = this.normalizeSchemaForComparison(current.schema);
+      const nextNorm = this.normalizeSchemaForComparison(dto.schema);
+      if (nextNorm !== currentNorm) {
+        throw new AppError(
+          `Cannot modify schema of system collection '${current.name}'`,
+          400
+        );
+      }
+    }
+
+    if (dto.displayName !== undefined) {
+      const nextDisplayName = String(dto.displayName || '').trim() || current.name;
+      const currentDisplayName = String(current.displayName || '').trim() || current.name;
+      if (nextDisplayName !== currentDisplayName) {
+        throw new AppError(
+          `Cannot modify display name of system collection '${current.name}'`,
+          400
+        );
+      }
+    }
+
+    if (dto.indexes !== undefined) {
+      if (JSON.stringify(dto.indexes || []) !== JSON.stringify(current.indexes || [])) {
+        throw new AppError(
+          `Cannot modify indexes of system collection '${current.name}'`,
+          400
+        );
+      }
+    }
+
+    if (dto.options !== undefined) {
+      if (JSON.stringify(dto.options || {}) !== JSON.stringify(current.options || {})) {
+        throw new AppError(
+          `Cannot modify options of system collection '${current.name}'`,
+          400
+        );
+      }
+    }
   }
 
   private resolveRenameTargetName(current: CollectionModel, rawName: unknown): string | undefined {

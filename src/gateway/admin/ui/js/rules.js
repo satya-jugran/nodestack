@@ -242,6 +242,7 @@
       if (!container) return;
 
       const rlsEnabled = Boolean(col?.rlsEnabled);
+      const isSystem = Boolean(col?.system);
       const colName = col?.name || '';
       const activePolicies =
         typeof policiesState !== 'undefined' && Array.isArray(policiesState.policies)
@@ -264,30 +265,34 @@
                 </span>
               </div>
               <p style="font-size:12px; color:var(--text-muted); margin-top:4px; max-width: 560px;">
-                Per Principle of Least Privilege (PoLP), collections with RLS disabled are strictly <strong>Admin-only</strong>.
-                Enable RLS to allow non-admin subjects governed by central <strong>Access Policies</strong>.
+                ${isSystem
+                  ? 'System tables are strictly <strong>Admin-only</strong> and managed by NodeStack.'
+                  : 'Per Principle of Least Privilege (PoLP), collections with RLS disabled are strictly <strong>Admin-only</strong>. Enable RLS to allow non-admin subjects governed by central <strong>Access Policies</strong>.'}
               </p>
             </div>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              onclick="if (typeof openPoliciesForResource === 'function') openPoliciesForResource('collection', '${escapeHtml(colName)}')"
-            >
-              Manage Policies &rarr;
-            </button>
+            ${!isSystem ? `
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                onclick="if (typeof openPoliciesForResource === 'function') openPoliciesForResource('collection', '${escapeHtml(colName)}')"
+              >
+                Manage Policies &rarr;
+              </button>
+            ` : ''}
           </div>
 
-          <div style="margin-top: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: var(--bg-card-hover); border: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; gap: 1rem;">
-            <label for="schema-rls-enabled" style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13px; font-weight: 600;">
+          <div style="margin-top: 1rem; padding: 0.85rem 1rem; border-radius: 6px; background: var(--bg-card-hover); border: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; gap: 1rem; opacity: ${isSystem ? 0.75 : 1};">
+            <label for="schema-rls-enabled" style="display: flex; align-items: center; gap: 10px; cursor: ${isSystem ? 'default' : 'pointer'}; font-size: 13px; font-weight: 600;">
               <input
                 type="checkbox"
                 id="schema-rls-enabled"
                 ${rlsEnabled ? 'checked' : ''}
-                onchange="if (state.activeCollection) { state.activeCollection.rlsEnabled = this.checked; renderAccessRulesSection(state.activeCollection); }"
+                ${isSystem ? 'disabled' : ''}
+                onchange="if (state.activeCollection && !state.activeCollection.system) { state.activeCollection.rlsEnabled = this.checked; renderAccessRulesSection(state.activeCollection); }"
               />
               <span>Enable Row-Level Security (allow policy-controlled non-admin access)</span>
             </label>
-            <span style="font-size: 11.5px; color: var(--text-muted);">Remember to click Save Schema</span>
+            <span style="font-size: 11.5px; color: var(--text-muted);">${isSystem ? 'Locked on system tables' : 'Remember to click Save Schema'}</span>
           </div>
 
           ${activePolicies.length > 0 ? `

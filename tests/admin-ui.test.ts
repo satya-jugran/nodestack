@@ -833,6 +833,58 @@ describe('Schema Designer & Visual Rules Builder (schema.js & rules.js)', () => 
       dispatchDragEvent(doc.querySelectorAll('.schema-field-row')[1], 'drop', undefined);
       expect(win.state.activeCollection.schema.map((f: any) => f.name)).toEqual(validOrder);
     });
+
+    it('should render system table schemas in read-only mode and block mutations', async () => {
+      const { win, doc } = createSchemaAndRulesDOM({
+        collection: {
+          name: '_algolia_sync_queue',
+          displayName: '_algolia_sync_queue',
+          type: 'base',
+          system: true,
+          rlsEnabled: false,
+          schema: [
+            { id: 'f_idx', name: 'indexName', type: 'text', required: true, unique: false },
+            { id: 'f_col', name: 'collection', type: 'text', required: true, unique: false },
+          ],
+        },
+      });
+
+      expect(doc.getElementById('system-schema-readonly-banner')).not.toBeNull();
+      expect(doc.getElementById('schema-readonly-badge')).not.toBeNull();
+
+      // Display name, collection name, and RLS toggle are disabled
+      expect((doc.getElementById('schema-col-display-name') as HTMLInputElement).disabled).toBe(true);
+      expect((doc.getElementById('schema-col-name') as HTMLInputElement).disabled).toBe(true);
+      expect((doc.getElementById('schema-rls-enabled') as HTMLInputElement).disabled).toBe(true);
+
+      // Save Schema, + Add Field, Delete Collection, reorder handles, and remove buttons are hidden
+      const paneText = doc.getElementById('collections-detail-pane')?.textContent || '';
+      expect(paneText).not.toContain('Save Schema');
+      expect(paneText).not.toContain('+ Add Field');
+      expect(paneText).not.toContain('Delete Collection');
+      expect(paneText).not.toContain('Manage Policies');
+      expect(doc.querySelectorAll('.field-drag-handle').length).toBe(0);
+      expect(doc.querySelectorAll('.schema-field-row button[title="Remove field"]').length).toBe(0);
+
+      // All field inputs, selects, and checkboxes are disabled
+      const fieldInputs = doc.querySelectorAll('#schema-fields-container input, #schema-fields-container select');
+      expect(fieldInputs.length).toBeGreaterThan(0);
+      for (const el of fieldInputs) {
+        expect((el as HTMLInputElement | HTMLSelectElement).disabled).toBe(true);
+      }
+
+      // Programmatic mutation helpers and saveSchemaChanges are no-ops on system collections
+      const apiSpy = vi.fn();
+      win.api = apiSpy;
+      win.addFieldToSchema();
+      win.removeField(0);
+      win.updateField(0, 'name', 'hacked');
+      win.moveField(0, 1);
+      await win.saveSchemaChanges();
+
+      expect(win.state.activeCollection.schema.map((f: any) => f.name)).toEqual(['indexName', 'collection']);
+      expect(apiSpy).not.toHaveBeenCalled();
+    });
   });
 
   describe('Collection PoLP Row-Level Security Section', () => {

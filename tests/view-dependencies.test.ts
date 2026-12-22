@@ -584,14 +584,35 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
         'SELECT id, customer, total FROM orders'
       );
 
-      // System collection update with unchanged name succeeds; renaming system collection fails
+      // System collection update with unchanged name succeeds; renaming or mutating system schema/metadata fails
       const sysCol = await schema.registerSystemCollection({
         name: '_sys_audit',
         type: 'base',
         schema: [{ id: 'f_msg', name: 'msg', type: 'text' }],
       });
-      expect(() => schema.updateCollection(sysCol.id, { ...sysCol, name: ' _SYS_AUDIT ' })).not.toThrow();
+      await expect(schema.updateCollection(sysCol.id, { ...sysCol, name: ' _SYS_AUDIT ' })).resolves.toBeDefined();
       await expect(schema.updateCollection(sysCol.id, { name: 'accounts' })).rejects.toThrow(/Cannot rename system collections/i);
+      await expect(
+        schema.updateCollection(sysCol.id, {
+          schema: [
+            { id: 'f_msg', name: 'msg', type: 'text' },
+            { id: 'f_extra', name: 'extra', type: 'text' },
+          ],
+        })
+      ).rejects.toThrow(/Cannot modify schema of system collection/i);
+      await expect(
+        schema.updateCollection(sysCol.id, { displayName: 'Modified Audit' })
+      ).rejects.toThrow(/Cannot modify display name of system collection/i);
+      // Internal plugin/system upgrades via registerSystemCollection can still append new system fields
+      const upgradedSysCol = await schema.registerSystemCollection({
+        name: '_sys_audit',
+        type: 'base',
+        schema: [
+          { id: 'f_msg', name: 'msg', type: 'text' },
+          { id: 'f_level', name: 'level', type: 'text' },
+        ],
+      });
+      expect(upgradedSysCol.schema.map((f) => f.name)).toEqual(['msg', 'level']);
 
       // Async path (non-sqlite dialect)
       const innerDriver = new NodeSqliteDriver(':memory:');

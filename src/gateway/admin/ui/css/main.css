@@ -200,7 +200,7 @@ html.light {
       background: var(--border-default);
       border-radius: 999px;
     }
-    .sidebar-theme-cycle-btn {
+    .sidebar-nav-item.sidebar-theme-cycle-btn {
       display: none;
       background: transparent;
       font-family: var(--font-main);
@@ -927,6 +927,8 @@ html.light {
     .breadcrumb-nav {
       display: flex;
       align-items: center;
+      min-inline-size: 0;
+      overflow: hidden;
     }
     .breadcrumb-trail {
       display: flex;
@@ -937,17 +939,23 @@ html.light {
       gap: 0;
       flex-wrap: nowrap;
       white-space: nowrap;
+      min-inline-size: 0;
+      overflow: hidden;
     }
     .breadcrumb-crumb {
       display: flex;
       align-items: center;
+      min-inline-size: 0;
     }
     .breadcrumb-item {
-      display: inline-flex;
-      align-items: center;
+      display: inline-block;
       font-size: 0.9rem;
       font-weight: 500;
       color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-inline-size: 200px;
     }
     .breadcrumb-item.active { font-weight: 700; color: var(--text-heading); }
     .breadcrumb-link {
