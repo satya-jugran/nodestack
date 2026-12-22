@@ -187,6 +187,36 @@ html.light {
       overflow-y: auto;
       overflow-x: hidden;
       overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-default) transparent;
+    }
+    .sidebar-nav-list::-webkit-scrollbar {
+      width: 5px;
+    }
+    .sidebar-nav-list::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .sidebar-nav-list::-webkit-scrollbar-thumb {
+      background: var(--border-default);
+      border-radius: 999px;
+    }
+    .sidebar-theme-cycle-btn {
+      display: none;
+      background: transparent;
+      font-family: var(--font-main);
+    }
+    .theme-cycle-icon {
+      display: none;
+    }
+    html[data-theme="light"] .theme-cycle-icon-light {
+      display: block;
+    }
+    html[data-theme="dark"] .theme-cycle-icon-dark {
+      display: block;
+    }
+    html[data-theme="system"] .theme-cycle-icon-system,
+    html:not([data-theme]) .theme-cycle-icon-system {
+      display: block;
     }
     .sidebar-nav-label {
       white-space: nowrap;
@@ -260,27 +290,27 @@ html.light {
     }
     html.sidebar-collapsed .sidebar .sidebar-theme-container,
     .sidebar.collapsed .sidebar-theme-container {
-      padding: 0 0 0.45rem;
+      padding: 0;
       display: flex;
       justify-content: center;
       inline-size: 100%;
     }
     html.sidebar-collapsed .sidebar .sidebar-theme-selector,
     .sidebar.collapsed .sidebar-theme-selector {
-      flex-direction: column;
-      inline-size: 40px;
-      padding: 3px;
-      gap: 2px;
+      display: none !important;
     }
-    html.sidebar-collapsed .sidebar .theme-picker-btn,
-    .sidebar.collapsed .theme-picker-btn {
-      flex: none;
-      inline-size: 100%;
-      block-size: 28px;
-      min-block-size: 28px;
-      padding: 0;
-      gap: 0;
-      position: relative;
+    html.sidebar-collapsed .sidebar .sidebar-theme-cycle-btn,
+    .sidebar.collapsed .sidebar-theme-cycle-btn {
+      display: inline-flex;
+      background: var(--bg-input);
+      border-color: var(--border-subtle);
+      color: var(--accent-primary);
+    }
+    html.sidebar-collapsed .sidebar .sidebar-theme-cycle-btn:hover,
+    .sidebar.collapsed .sidebar-theme-cycle-btn:hover {
+      background: var(--bg-card-hover);
+      border-color: var(--border-default);
+      color: var(--accent-primary);
     }
 
     /* Floating Tooltip for Collapsed Icon-Only Sidebar */

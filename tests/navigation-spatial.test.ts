@@ -315,6 +315,21 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(tooltip.textContent).toContain('Collections');
       expect(tooltip.textContent).toContain('4');
 
+      // Single collapsed theme button cycles round-robin: system -> light -> dark -> system
+      const cycleBtn = doc.getElementById('btn-theme-cycle') as HTMLButtonElement;
+      expect(cycleBtn).not.toBeNull();
+      win.setTheme('system');
+      expect(cycleBtn.getAttribute('data-tooltip')).toBe('Theme: Auto');
+      cycleBtn.click();
+      expect(doc.documentElement.getAttribute('data-theme')).toBe('light');
+      expect(cycleBtn.getAttribute('data-tooltip')).toBe('Theme: Light');
+      cycleBtn.click();
+      expect(doc.documentElement.getAttribute('data-theme')).toBe('dark');
+      expect(cycleBtn.getAttribute('data-tooltip')).toBe('Theme: Dark');
+      cycleBtn.click();
+      expect(doc.documentElement.getAttribute('data-theme')).toBe('system');
+      expect(cycleBtn.getAttribute('data-tooltip')).toBe('Theme: Auto');
+
       // Expand via Ctrl+B shortcut
       win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
       expect(win.isSidebarCollapsed()).toBe(false);
