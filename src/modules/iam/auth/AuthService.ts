@@ -273,7 +273,27 @@ export class AuthService {
     return this.verifyUserDecodedClaims(decoded);
   }
 
+  private get useRegistryAdminStore(): boolean {
+    return Boolean(this.registry && this.isControlPlane);
+  }
+
+  private get isTenantNonControlPlane(): boolean {
+    return this.options?.isControlPlane === false && !this.registry;
+  }
+
+  private assertControlPlaneAdminStore(): void {
+    if (this.isTenantNonControlPlane) {
+      throw new ForbiddenError(
+        'Super-admins are managed exclusively on the host control plane (system.db). Use IAM users (app:admin) or API keys for tenant-scoped administration.'
+      );
+    }
+  }
+
   private async verifyAdminDecodedClaims(decoded: AuthClaims): Promise<AuthClaims> {
+    if (this.isTenantNonControlPlane) {
+      throw new UnauthorizedError('Authentication token has been revoked or expired');
+    }
+
     const isTenantBound = Boolean(
       decoded.isTenantScoped ||
         (decoded.appName && decoded.appName !== 'default') ||
@@ -285,6 +305,9 @@ export class AuthService {
       if (cachedEntry.tokenKey !== decoded.tokenKey) {
         throw new UnauthorizedError('Authentication token has been revoked or expired');
       }
+      if (cachedEntry.disabled) {
+        throw new ForbiddenError('Admin account is disabled', { code: 'ACCOUNT_DISABLED' });
+      }
       decoded.principalType = 'admin';
       decoded.isSuperAdmin =
         cachedEntry.isSuperAdmin !== undefined
@@ -294,37 +317,30 @@ export class AuthService {
       return decoded;
     }
 
-    let admin =
-      this.registry && this.isControlPlane
-        ? await this.registry.getAdminById(decoded.id)
-        : undefined;
-    if (!admin) {
-      admin = await this.db.get<any>('SELECT * FROM _admins WHERE id = ?', decoded.id);
-    }
-
-    if (admin) {
-      const syncRes = this.syncAdminToRegistry(admin);
-      if (syncRes && typeof (syncRes as any).then === 'function') {
-        await syncRes;
+    // Control plane reads exclusively from system.db (AppRegistry) — never falls back to default tenant DB.
+    let admin: any;
+    let verifiedInRegistry = false;
+    if (this.useRegistryAdminStore) {
+      try {
+        admin = await this.registry!.getAdminById(decoded.id);
+        verifiedInRegistry = Boolean(admin);
+      } catch {
+        verifiedInRegistry = false;
       }
+    } else {
+      admin = await this.db.get<any>('SELECT * FROM _admins WHERE id = ?', decoded.id);
     }
 
     if (!admin || !admin.tokenKey || admin.tokenKey !== decoded.tokenKey) {
       throw new UnauthorizedError('Authentication token has been revoked or expired');
     }
 
-    let verifiedInRegistry = false;
-    if (this.registry && this.isControlPlane) {
-      try {
-        const regAdmin = await this.registry.getAdminById(admin.id);
-        verifiedInRegistry = Boolean(regAdmin);
-      } catch {
-        verifiedInRegistry = false;
-      }
+    if (UserService.toBoolean(admin.disabled)) {
+      throw new ForbiddenError('Admin account is disabled', { code: 'ACCOUNT_DISABLED' });
     }
 
     const isSuperAdmin = !isTenantBound && Boolean(this.isControlPlane && verifiedInRegistry);
-    this.tokenService.setCachedAdminEntry(admin.id, admin.tokenKey, isSuperAdmin);
+    this.tokenService.setCachedAdminEntry(admin.id, admin.tokenKey, isSuperAdmin, false);
     decoded.principalType = 'admin';
     decoded.isSuperAdmin = isSuperAdmin;
     decoded.isTenantScoped = isTenantBound || !this.isControlPlane;
@@ -359,58 +375,63 @@ export class AuthService {
     };
   }
 
-  private syncAdminToRegistry(admin: any): Promise<void> | void {
-    if (!admin || !this.registry || !this.isControlPlane) {
-      return;
-    }
-    try {
-      const driver = this.registry.getDriver();
-      const columns = ['id', 'email', 'passwordHash', 'tokenKey', 'avatar', 'verified', 'created', 'updated'];
-      const updateColumns = ['email', 'passwordHash', 'tokenKey', 'avatar', 'verified', 'created', 'updated'];
-      const upsertSql = driver.dialect.upsertSql('_admins', columns, 'id', updateColumns);
-      const isVerifiedVal =
-        admin.verified === true ||
-        admin.verified === 1 ||
-        String(admin.verified) === 'true' ||
-        String(admin.verified) === '1'
-          ? 1
-          : 0;
-      const runRes = driver
-        .prepare(upsertSql)
-        .run(
-          admin.id,
-          admin.email,
-          admin.passwordHash,
-          admin.tokenKey,
-          admin.avatar || null,
-          isVerifiedVal,
-          admin.created,
-          admin.updated
-        );
-
-      if (runRes && typeof (runRes as any).then === 'function') {
-        return (runRes as Promise<any>).then(
-          () => undefined,
-          () => undefined
-        );
-      }
-    } catch {
-      // non-fatal registry sync
-    }
-  }
-
   // ==========================================
   // Admin Authentication (_admins)
   // ==========================================
 
+  private adminBoolDbVal(val: boolean): boolean | number {
+    return this.db.dialect?.name === 'postgres' ? Boolean(val) : val ? 1 : 0;
+  }
+
+  private async countActiveAdmins(): Promise<number> {
+    if (this.useRegistryAdminStore) {
+      return await this.registry!.countActiveAdmins();
+    }
+    const boolFalse = this.db.dialect ? this.db.dialect.booleanLiteral(false) : '0';
+    const row = await this.db.get<any>(
+      `SELECT COUNT(*) as count FROM _admins WHERE disabled = ${boolFalse} OR disabled IS NULL`
+    );
+    return Number(row?.count || 0);
+  }
+
+  private async getRawAdminByIdOrEmail(idOrEmail: string): Promise<any | undefined> {
+    const raw = String(idOrEmail || '').trim();
+    if (!raw) return undefined;
+    const clean = raw.toLowerCase();
+    if (this.useRegistryAdminStore) {
+      return (await this.registry!.getAdminById(raw)) || (await this.registry!.getAdminByEmail(clean));
+    }
+    return await this.db.get<any>('SELECT * FROM _admins WHERE id = ? OR LOWER(email) = ?', raw, clean);
+  }
+
   public async hasAdmins(): Promise<boolean> {
-    const registryHas = this.registry && this.isControlPlane ? await this.registry.hasAdmins() : false;
-    if (registryHas) return true;
+    if (this.isTenantNonControlPlane) {
+      return false;
+    }
+    if (this.useRegistryAdminStore) {
+      return await this.registry!.hasAdmins();
+    }
     const row = await this.db.get<any>('SELECT COUNT(*) as count FROM _admins');
     return (row?.count || 0) > 0;
   }
 
-  public async createInitialAdmin(email: string, password: string, avatar?: string): Promise<Record<string, any>> {
+  public async listAdmins(): Promise<Record<string, any>[]> {
+    if (this.isTenantNonControlPlane) {
+      return [];
+    }
+    const rows = this.useRegistryAdminStore
+      ? await this.registry!.getAllAdmins()
+      : await this.db.all<any>('SELECT * FROM _admins ORDER BY created ASC');
+    return (rows || []).map((r) => this.sanitizeAdminRecord(r));
+  }
+
+  public async createInitialAdmin(
+    email: string,
+    password: string,
+    avatar?: string,
+    displayName?: string
+  ): Promise<Record<string, any>> {
+    this.assertControlPlaneAdminStore();
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       throw new AppError('Valid email is required', 400);
@@ -425,48 +446,78 @@ export class AuthService {
     const passwordHash = await this.hashPassword(password);
     const tokenKey = crypto.randomBytes(16).toString('hex');
     const now = new Date().toISOString();
+    const cleanDisplayName =
+      displayName !== undefined && displayName !== null && String(displayName).trim() !== ''
+        ? String(displayName).trim()
+        : null;
+    const cleanAvatar =
+      avatar !== undefined && avatar !== null && String(avatar).trim() !== ''
+        ? String(avatar).trim()
+        : null;
 
-    const insertSql = `
-      INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-      SELECT ?, ?, ?, ?, ?, ?, ?
-      WHERE NOT EXISTS (SELECT 1 FROM _admins)
-    `;
+    if (this.useRegistryAdminStore) {
+      const created = await this.registry!.createInitialAdminAtomic({
+        id,
+        email: cleanEmail,
+        displayName: cleanDisplayName,
+        passwordHash,
+        tokenKey,
+        avatar: cleanAvatar,
+        verified: false,
+        disabled: false,
+        created: now,
+        updated: now,
+      });
+      if (!created) {
+        throw new AppError('Initial admin setup is already complete', 400);
+      }
+    } else {
+      const insertSql = `
+        INSERT INTO _admins (id, email, displayName, passwordHash, tokenKey, avatar, verified, disabled, lastLoginAt, created, updated)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM _admins)
+      `;
 
-    const result = await this.db.run(
-      insertSql,
-      id,
-      cleanEmail,
-      passwordHash,
-      tokenKey,
-      avatar || null,
-      now,
-      now
-    );
+      const result = await this.db.run(
+        insertSql,
+        id,
+        cleanEmail,
+        cleanDisplayName,
+        passwordHash,
+        tokenKey,
+        cleanAvatar,
+        this.adminBoolDbVal(false),
+        this.adminBoolDbVal(false),
+        now,
+        now
+      );
 
-    if (result && Number(result.changes || 0) === 0) {
-      throw new AppError('Initial admin setup is already complete', 400);
-    }
-
-    if (this.registry && this.isControlPlane) {
-      try {
-        const regStmt = this.registry.getDriver().prepare(`
-          INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-          SELECT ?, ?, ?, ?, ?, ?, ?
-          WHERE NOT EXISTS (SELECT 1 FROM _admins)
-        `);
-        const regRes = regStmt.run(id, cleanEmail, passwordHash, tokenKey, avatar || null, now, now);
-        if (regRes && typeof (regRes as any).then === 'function') {
-          await regRes;
-        }
-      } catch {
-        // ignore duplicate in system DB
+      if (result && Number(result.changes || 0) === 0) {
+        throw new AppError('Initial admin setup is already complete', 400);
       }
     }
+
+    this.logService?.emit(
+      {
+        category: 'auth',
+        stream: 'admin-auth',
+        level: 'info',
+        message: `Initial admin '${cleanEmail}' created`,
+        authId: id,
+        authCollection: '_admins',
+        data: { adminId: id, email: cleanEmail, action: 'admin.create_initial' },
+      },
+      { skipConsole: true }
+    );
 
     return {
       id,
       email: cleanEmail,
-      avatar: avatar || null,
+      displayName: cleanDisplayName,
+      avatar: cleanAvatar,
+      verified: false,
+      disabled: false,
+      lastLoginAt: null,
       created: now,
       updated: now,
     };
@@ -491,7 +542,13 @@ export class AuthService {
     }
   }
 
-  public async createAdmin(email: string, password: string, avatar?: string): Promise<Record<string, any>> {
+  public async createAdmin(
+    email: string,
+    password: string,
+    avatar?: string,
+    displayName?: string
+  ): Promise<Record<string, any>> {
+    this.assertControlPlaneAdminStore();
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       throw new AppError('Valid email is required', 400);
@@ -499,43 +556,71 @@ export class AuthService {
     validatePasswordStrength(password);
 
     return this.withRegistrationLock(`_admins:${cleanEmail}`, async () => {
-      if (this.registry && this.isControlPlane) {
-        const regExisting = await this.registry.getAdminByEmail(cleanEmail);
+      if (this.useRegistryAdminStore) {
+        const regExisting = await this.registry!.getAdminByEmail(cleanEmail);
         if (regExisting) {
           throw new ConflictError(`Admin with email '${cleanEmail}' already exists`);
         }
-      }
-      const existing = await this.db.get<any>('SELECT id FROM _admins WHERE LOWER(email) = ?', cleanEmail);
-      if (existing) {
-        throw new ConflictError(`Admin with email '${cleanEmail}' already exists`);
+      } else {
+        const existing = await this.db.get<any>('SELECT id FROM _admins WHERE LOWER(email) = ?', cleanEmail);
+        if (existing) {
+          throw new ConflictError(`Admin with email '${cleanEmail}' already exists`);
+        }
       }
 
       const id = generateId('adm');
       const passwordHash = await this.hashPassword(password);
       const tokenKey = crypto.randomBytes(16).toString('hex');
       const now = new Date().toISOString();
-
-      const insertSql = `
-        INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-        SELECT ?, ?, ?, ?, ?, ?, ?
-        WHERE NOT EXISTS (SELECT 1 FROM _admins WHERE LOWER(email) = ?)
-      `;
+      const cleanDisplayName =
+        displayName !== undefined && displayName !== null && String(displayName).trim() !== ''
+          ? String(displayName).trim()
+          : null;
+      const cleanAvatar =
+        avatar !== undefined && avatar !== null && String(avatar).trim() !== ''
+          ? String(avatar).trim()
+          : null;
 
       try {
-        const result = await this.db.run(
-          insertSql,
-          id,
-          cleanEmail,
-          passwordHash,
-          tokenKey,
-          avatar || null,
-          now,
-          now,
-          cleanEmail
-        );
-
-        if (result && Number(result.changes || 0) === 0) {
-          throw new ConflictError(`Admin with email '${cleanEmail}' already exists`);
+        if (this.useRegistryAdminStore) {
+          const created = await this.registry!.createAdminAtomic({
+            id,
+            email: cleanEmail,
+            displayName: cleanDisplayName,
+            passwordHash,
+            tokenKey,
+            avatar: cleanAvatar,
+            verified: false,
+            disabled: false,
+            created: now,
+            updated: now,
+          });
+          if (!created) {
+            throw new ConflictError(`Admin with email '${cleanEmail}' already exists`);
+          }
+        } else {
+          const insertSql = `
+            INSERT INTO _admins (id, email, displayName, passwordHash, tokenKey, avatar, verified, disabled, lastLoginAt, created, updated)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?
+            WHERE NOT EXISTS (SELECT 1 FROM _admins WHERE LOWER(email) = ?)
+          `;
+          const result = await this.db.run(
+            insertSql,
+            id,
+            cleanEmail,
+            cleanDisplayName,
+            passwordHash,
+            tokenKey,
+            cleanAvatar,
+            this.adminBoolDbVal(false),
+            this.adminBoolDbVal(false),
+            now,
+            now,
+            cleanEmail
+          );
+          if (result && Number(result.changes || 0) === 0) {
+            throw new ConflictError(`Admin with email '${cleanEmail}' already exists`);
+          }
         }
       } catch (err: any) {
         if (
@@ -551,26 +636,27 @@ export class AuthService {
         throw err;
       }
 
-      if (this.registry && this.isControlPlane) {
-        try {
-          const regStmt = this.registry.getDriver().prepare(`
-            INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-            SELECT ?, ?, ?, ?, ?, ?, ?
-            WHERE NOT EXISTS (SELECT 1 FROM _admins WHERE LOWER(email) = ?)
-          `);
-          const regRes = regStmt.run(id, cleanEmail, passwordHash, tokenKey, avatar || null, now, now, cleanEmail);
-          if (regRes && typeof (regRes as any).then === 'function') {
-            await regRes;
-          }
-        } catch {
-          // ignore duplicate in system DB
-        }
-      }
+      this.logService?.emit(
+        {
+          category: 'auth',
+          stream: 'admin-auth',
+          level: 'info',
+          message: `Admin '${cleanEmail}' created`,
+          authId: id,
+          authCollection: '_admins',
+          data: { adminId: id, email: cleanEmail, action: 'admin.create' },
+        },
+        { skipConsole: true }
+      );
 
       return {
         id,
         email: cleanEmail,
-        avatar: avatar || null,
+        displayName: cleanDisplayName,
+        avatar: cleanAvatar,
+        verified: false,
+        disabled: false,
+        lastLoginAt: null,
         created: now,
         updated: now,
       };
@@ -578,17 +664,14 @@ export class AuthService {
   }
 
   public async authenticateAdmin(email: string, password: string): Promise<AuthResult> {
-    const cleanEmail = email.trim().toLowerCase();
-    let admin =
-      this.registry && this.isControlPlane
-        ? await this.registry.getAdminByEmail(cleanEmail)
-        : undefined;
-    if (!admin) {
-      admin = await this.db.get<any>('SELECT * FROM _admins WHERE email = ?', cleanEmail);
-      if (admin && this.registry && this.isControlPlane) {
-        await this.syncAdminToRegistry(admin);
-      }
+    if (this.isTenantNonControlPlane) {
+      throw new UnauthorizedError('Invalid admin credentials');
     }
+    const cleanEmail = email.trim().toLowerCase();
+    const admin = this.useRegistryAdminStore
+      ? await this.registry!.getAdminByEmail(cleanEmail)
+      : await this.db.get<any>('SELECT * FROM _admins WHERE LOWER(email) = ?', cleanEmail);
+
     if (!admin) {
       this.logService?.emit(
         {
@@ -603,6 +686,7 @@ export class AuthService {
       throw new UnauthorizedError('Invalid admin credentials');
     }
 
+    // Verify password BEFORE checking disabled status to prevent unauthenticated account-status enumeration
     const valid = await this.verifyPassword(password, admin.passwordHash);
     if (!valid) {
       this.logService?.emit(
@@ -620,10 +704,38 @@ export class AuthService {
       throw new UnauthorizedError('Invalid admin credentials');
     }
 
+    if (UserService.toBoolean(admin.disabled)) {
+      this.logService?.emit(
+        {
+          category: 'auth',
+          stream: 'admin-auth',
+          level: 'warn',
+          message: `Blocked admin login attempt for disabled account '${cleanEmail}'`,
+          authId: admin.id,
+          authCollection: '_admins',
+          data: { email: cleanEmail },
+        },
+        { skipConsole: true }
+      );
+      throw new ForbiddenError('Admin account is disabled', { code: 'ACCOUNT_DISABLED' });
+    }
+
+    const now = new Date().toISOString();
+    if (this.useRegistryAdminStore) {
+      await this.registry!.touchAdminLastLogin(admin.id, now);
+    } else {
+      try {
+        await this.db.run('UPDATE _admins SET lastLoginAt = ? WHERE id = ?', now, admin.id);
+      } catch {
+        // non-fatal
+      }
+    }
+
     const isSuper = Boolean(this.isControlPlane && (!this.options?.appName || this.options.appName === 'default'));
     const claims: AuthClaims = {
       id: admin.id,
       email: admin.email,
+      displayName: admin.displayName ?? null,
       principalType: 'admin',
       tokenKey: admin.tokenKey,
       isAdmin: true,
@@ -634,7 +746,7 @@ export class AuthService {
     };
 
     const token = this.generateToken(claims, '14d');
-    const adminSafe = this.sanitizeAdminRecord(admin);
+    const adminSafe = this.sanitizeAdminRecord({ ...admin, lastLoginAt: now });
 
     return {
       token,
@@ -646,110 +758,404 @@ export class AuthService {
     return {
       id: admin.id,
       email: admin.email,
+      displayName: admin.displayName ?? null,
       avatar: admin.avatar || null,
       created: admin.created,
       updated: admin.updated,
-      verified: admin.verified !== undefined ? Boolean(admin.verified) : true,
+      verified: admin.verified !== undefined ? UserService.toBoolean(admin.verified) : true,
+      disabled: UserService.toBoolean(admin.disabled),
+      lastLoginAt: admin.lastLoginAt ?? null,
     };
   }
 
   public async getAdminById(id: string): Promise<Record<string, any> | undefined> {
-    let admin =
-      this.registry && this.isControlPlane ? await this.registry.getAdminById(id) : undefined;
-    if (!admin) {
-      admin = await this.db.get<any>('SELECT * FROM _admins WHERE id = ?', id);
+    if (this.isTenantNonControlPlane) {
+      return undefined;
     }
+    const admin = this.useRegistryAdminStore
+      ? await this.registry!.getAdminById(id)
+      : await this.db.get<any>('SELECT * FROM _admins WHERE id = ?', id);
     if (!admin) return undefined;
     return this.sanitizeAdminRecord(admin);
   }
 
-  public async updateAdminPassword(email: string, newPassword: string): Promise<void> {
-    const cleanEmail = email.trim().toLowerCase();
-    const admin =
-      this.registry && this.isControlPlane
-        ? await this.registry.getAdminByEmail(cleanEmail)
-        : await this.db.get<any>('SELECT id FROM _admins WHERE email = ?', cleanEmail);
-    if (!admin) {
-      throw new NotFoundError(`Admin with email '${cleanEmail}' not found`);
+  public async updateAdmin(
+    idOrEmail: string,
+    dto: {
+      displayName?: string | null;
+      avatar?: string | null;
+      password?: string;
+      disabled?: boolean;
+    },
+    actorId?: string
+  ): Promise<Record<string, any>> {
+    this.assertControlPlaneAdminStore();
+
+    return this.withRegistrationLock('_admins:lifecycle', async () => {
+      const existing = await this.getRawAdminByIdOrEmail(idOrEmail);
+      if (!existing) {
+        throw new NotFoundError(`Admin '${idOrEmail}' not found`);
+      }
+
+      const patch: {
+        displayName?: string | null;
+        avatar?: string | null;
+        disabled?: boolean;
+        passwordHash?: string;
+        tokenKey?: string;
+        updated?: string;
+      } = {};
+
+      let shouldRevokeSessions = false;
+      let requireAnotherActiveAdmin = false;
+
+      if (dto.displayName !== undefined) {
+        patch.displayName =
+          dto.displayName !== null && String(dto.displayName).trim() !== ''
+            ? String(dto.displayName).trim()
+            : null;
+      }
+
+      if (dto.avatar !== undefined) {
+        patch.avatar =
+          dto.avatar !== null && String(dto.avatar).trim() !== ''
+            ? String(dto.avatar).trim()
+            : null;
+      }
+
+      if (dto.disabled !== undefined) {
+        const nextDisabled = Boolean(dto.disabled);
+        const currentlyDisabled = UserService.toBoolean(existing.disabled);
+        if (nextDisabled && actorId && existing.id === actorId) {
+          throw new AppError('You cannot disable your own admin account', 400);
+        }
+        if (nextDisabled && !currentlyDisabled) {
+          const activeCount = await this.countActiveAdmins();
+          if (activeCount <= 1) {
+            throw new AppError('Cannot disable the last active super-admin account', 400);
+          }
+          requireAnotherActiveAdmin = true;
+          patch.tokenKey = crypto.randomBytes(16).toString('hex');
+          shouldRevokeSessions = true;
+        }
+        patch.disabled = nextDisabled;
+      }
+
+      if (dto.password !== undefined && dto.password !== '') {
+        validatePasswordStrength(String(dto.password));
+        patch.passwordHash = await this.hashPassword(String(dto.password));
+        patch.tokenKey = crypto.randomBytes(16).toString('hex');
+        shouldRevokeSessions = true;
+      }
+
+      const now = new Date().toISOString();
+      patch.updated = now;
+
+      if (Object.keys(patch).length > 1) {
+        if (this.useRegistryAdminStore) {
+          const updatedOk = await this.registry!.updateAdmin(existing.id, patch, {
+            requireAnotherActiveAdmin,
+          });
+          if (!updatedOk && requireAnotherActiveAdmin) {
+            throw new AppError('Cannot disable the last active super-admin account', 400);
+          }
+        } else {
+          const sets: string[] = [];
+          const params: any[] = [];
+          if (patch.displayName !== undefined) {
+            sets.push('displayName = ?');
+            params.push(patch.displayName);
+          }
+          if (patch.avatar !== undefined) {
+            sets.push('avatar = ?');
+            params.push(patch.avatar);
+          }
+          if (patch.disabled !== undefined) {
+            sets.push('disabled = ?');
+            params.push(this.adminBoolDbVal(patch.disabled));
+          }
+          if (patch.passwordHash !== undefined) {
+            sets.push('passwordHash = ?');
+            params.push(patch.passwordHash);
+          }
+          if (patch.tokenKey !== undefined) {
+            sets.push('tokenKey = ?');
+            params.push(patch.tokenKey);
+          }
+          sets.push('updated = ?');
+          params.push(now);
+          params.push(existing.id);
+
+          let whereSql = 'WHERE id = ?';
+          if (requireAnotherActiveAdmin) {
+            const boolFalse = this.db.dialect ? this.db.dialect.booleanLiteral(false) : '0';
+            whereSql += ` AND (SELECT COUNT(*) FROM _admins WHERE (disabled = ${boolFalse} OR disabled IS NULL) AND id != ?) >= 1`;
+            params.push(existing.id);
+          }
+          const res = await this.db.run(`UPDATE _admins SET ${sets.join(', ')} ${whereSql}`, ...params);
+          if (Number(res?.changes || 0) === 0 && requireAnotherActiveAdmin) {
+            throw new AppError('Cannot disable the last active super-admin account', 400);
+          }
+        }
+      }
+
+      if (shouldRevokeSessions || dto.disabled !== undefined) {
+        this.invalidateTokenCache('admin', existing.id);
+        if (shouldRevokeSessions) {
+          this.notifySessionRevoked({
+            principalType: 'admin',
+            id: existing.id,
+            email: existing.email,
+          });
+        }
+      }
+
+      this.logService?.emit(
+        {
+          category: 'auth',
+          stream: 'admin-auth',
+          level: 'info',
+          message: `Admin '${existing.email}' updated`,
+          authId: actorId || existing.id,
+          authCollection: '_admins',
+          data: {
+            targetAdminId: existing.id,
+            email: existing.email,
+            disabled: patch.disabled,
+            passwordChanged: Boolean(patch.passwordHash),
+            action: 'admin.update',
+          },
+        },
+        { skipConsole: true }
+      );
+
+      const updated = await this.getAdminById(existing.id);
+      if (!updated) {
+        throw new NotFoundError(`Admin '${idOrEmail}' not found`);
+      }
+      return updated;
+    });
+  }
+
+  public async updateAdminMe(
+    claims: AuthClaims,
+    dto: Record<string, any>
+  ): Promise<{ admin: Record<string, any>; token?: string }> {
+    this.assertControlPlaneAdminStore();
+    if (!claims || !claims.id || !this.isAdminPrincipal(claims)) {
+      throw new UnauthorizedError('Admin authentication required');
+    }
+
+    const allowedSelfFields = new Set(['displayName', 'avatar', 'password', 'oldPassword']);
+    for (const key of Object.keys(dto || {})) {
+      if (!allowedSelfFields.has(key)) {
+        throw new ForbiddenError(`Field '${key}' cannot be modified via /admins/me`);
+      }
+    }
+
+    const existing = await this.getRawAdminByIdOrEmail(claims.id);
+    if (!existing) {
+      throw new NotFoundError('Admin not found');
+    }
+
+    let passwordChanged = false;
+    if (dto.password !== undefined && dto.password !== '') {
+      if (!dto.oldPassword) {
+        throw new AppError('Current password (oldPassword) is required to change password', 400);
+      }
+      const valid = await this.verifyPassword(String(dto.oldPassword), existing.passwordHash);
+      if (!valid) {
+        throw new AppError('Current password is incorrect', 400);
+      }
+      passwordChanged = true;
+    }
+
+    const updated = await this.updateAdmin(
+      existing.id,
+      {
+        ...(dto.displayName !== undefined ? { displayName: dto.displayName } : {}),
+        ...(dto.avatar !== undefined ? { avatar: dto.avatar } : {}),
+        ...(passwordChanged ? { password: String(dto.password) } : {}),
+      },
+      existing.id
+    );
+
+    let token: string | undefined;
+    if (passwordChanged) {
+      const refreshed = await this.getRawAdminByIdOrEmail(existing.id);
+      if (refreshed) {
+        const isSuper = Boolean(claims.isSuperAdmin && this.isControlPlane);
+        token = this.generateToken(
+          {
+            id: refreshed.id,
+            email: refreshed.email,
+            displayName: refreshed.displayName ?? null,
+            principalType: 'admin',
+            tokenKey: refreshed.tokenKey,
+            isAdmin: true,
+            isSuperAdmin: isSuper,
+            isTenantScoped: !isSuper,
+            appId: this.options?.appId || (isSuper ? 'default' : undefined),
+            appName: this.options?.appName || (isSuper ? 'default' : undefined),
+          },
+          '14d'
+        );
+      }
+    }
+
+    return { admin: updated, ...(token ? { token } : {}) };
+  }
+
+  public async deleteAdmin(idOrEmail: string, actorId?: string): Promise<void> {
+    this.assertControlPlaneAdminStore();
+
+    return this.withRegistrationLock('_admins:lifecycle', async () => {
+      const existing = await this.getRawAdminByIdOrEmail(idOrEmail);
+      if (!existing) {
+        throw new NotFoundError(`Admin '${idOrEmail}' not found`);
+      }
+
+      if (actorId && existing.id === actorId) {
+        throw new AppError('You cannot delete your own admin account', 400);
+      }
+
+      const isActive = !UserService.toBoolean(existing.disabled);
+      if (isActive) {
+        const activeCount = await this.countActiveAdmins();
+        if (activeCount <= 1) {
+          throw new AppError('Cannot delete the last active super-admin account', 400);
+        }
+      }
+
+      if (this.useRegistryAdminStore) {
+        const deleted = await this.registry!.deleteAdmin(existing.id, {
+          requireAnotherActiveAdmin: true,
+        });
+        if (!deleted) {
+          throw new AppError('Cannot delete the last active super-admin account', 400);
+        }
+      } else {
+        const boolFalse = this.db.dialect ? this.db.dialect.booleanLiteral(false) : '0';
+        const boolTrue = this.db.dialect ? this.db.dialect.booleanLiteral(true) : '1';
+        const res = await this.db.run(
+          `DELETE FROM _admins
+           WHERE id = ?
+             AND (disabled = ${boolTrue}
+               OR (SELECT COUNT(*) FROM _admins WHERE (disabled = ${boolFalse} OR disabled IS NULL) AND id != ?) >= 1)`,
+          existing.id,
+          existing.id
+        );
+        if (Number(res?.changes || 0) === 0) {
+          throw new AppError('Cannot delete the last active super-admin account', 400);
+        }
+      }
+
+      this.invalidateTokenCache('admin', existing.id);
+      this.notifySessionRevoked({
+        principalType: 'admin',
+        id: existing.id,
+        email: existing.email,
+      });
+
+      this.logService?.emit(
+        {
+          category: 'auth',
+          stream: 'admin-auth',
+          level: 'info',
+          message: `Admin '${existing.email}' deleted`,
+          authId: actorId || existing.id,
+          authCollection: '_admins',
+          data: { targetAdminId: existing.id, email: existing.email, action: 'admin.delete' },
+        },
+        { skipConsole: true }
+      );
+    });
+  }
+
+  public async updateAdminPassword(emailOrId: string, newPassword: string): Promise<void> {
+    this.assertControlPlaneAdminStore();
+    const existing = await this.getRawAdminByIdOrEmail(emailOrId);
+    if (!existing) {
+      throw new NotFoundError(`Admin '${emailOrId.trim().toLowerCase()}' not found`);
     }
     validatePasswordStrength(newPassword);
     const passwordHash = await this.hashPassword(newPassword);
     const tokenKey = crypto.randomBytes(16).toString('hex');
     const now = new Date().toISOString();
 
-    if (this.registry && this.isControlPlane) {
-      await this.registry.updateAdminPassword(cleanEmail, passwordHash, tokenKey);
-    }
-
-    try {
+    if (this.useRegistryAdminStore) {
+      await this.registry!.updateAdminPassword(existing.id, passwordHash, tokenKey);
+    } else {
       await this.db.run(
-        'UPDATE _admins SET passwordHash = ?, tokenKey = ?, updated = ? WHERE email = ?',
+        'UPDATE _admins SET passwordHash = ?, tokenKey = ?, updated = ? WHERE id = ?',
         passwordHash,
         tokenKey,
         now,
-        cleanEmail
+        existing.id
       );
-    } catch {
-      // non-fatal
     }
 
-    this.invalidateTokenCache('admin', admin.id);
+    this.invalidateTokenCache('admin', existing.id);
     this.notifySessionRevoked({
       principalType: 'admin',
-      id: admin.id,
-      email: cleanEmail,
+      id: existing.id,
+      email: existing.email,
     });
+
+    this.logService?.emit(
+      {
+        category: 'auth',
+        stream: 'admin-auth',
+        level: 'info',
+        message: `Password reset for admin '${existing.email}'`,
+        authId: existing.id,
+        authCollection: '_admins',
+        data: { targetAdminId: existing.id, email: existing.email, action: 'admin.reset_password' },
+      },
+      { skipConsole: true }
+    );
   }
 
   public async revokeAdminSessions(idOrEmail: string): Promise<void> {
-    const clean = idOrEmail.trim().toLowerCase();
-    const tokenKey = crypto.randomBytes(16).toString('hex');
-    const now = new Date().toISOString();
-
-    let registryFound = false;
-    let targetId: string | undefined;
-    if (this.registry && this.isControlPlane) {
-      const regAdmin = (await this.registry.getAdminById(idOrEmail)) || (await this.registry.getAdminByEmail(clean));
-      if (regAdmin) {
-        await this.registry.revokeAdminSessions(idOrEmail, tokenKey);
-        registryFound = true;
-        targetId = regAdmin.id;
-      }
-    }
-
-    if (!targetId) {
-      const dbAdmin = await this.db.get<{ id: string }>(
-        'SELECT id FROM _admins WHERE id = ? OR email = ?',
-        idOrEmail,
-        clean
-      );
-      if (dbAdmin) targetId = dbAdmin.id;
-    }
-
-    let dbChanges = 0;
-    try {
-      const result = await this.db.run(
-        'UPDATE _admins SET tokenKey = ?, updated = ? WHERE id = ? OR email = ?',
-        tokenKey,
-        now,
-        idOrEmail,
-        clean
-      );
-      dbChanges = Number(result.changes);
-    } catch {
-      // non-fatal
-    }
-
-    if (dbChanges === 0 && !registryFound) {
+    this.assertControlPlaneAdminStore();
+    const existing = await this.getRawAdminByIdOrEmail(idOrEmail);
+    if (!existing) {
       throw new NotFoundError(`Admin '${idOrEmail}' not found`);
     }
 
-    this.invalidateTokenCache('admin', targetId);
+    const tokenKey = crypto.randomBytes(16).toString('hex');
+    const now = new Date().toISOString();
+
+    if (this.useRegistryAdminStore) {
+      await this.registry!.revokeAdminSessions(existing.id, tokenKey);
+    } else {
+      await this.db.run(
+        'UPDATE _admins SET tokenKey = ?, updated = ? WHERE id = ?',
+        tokenKey,
+        now,
+        existing.id
+      );
+    }
+
+    this.invalidateTokenCache('admin', existing.id);
     this.notifySessionRevoked({
       principalType: 'admin',
-      id: targetId,
-      email: clean,
+      id: existing.id,
+      email: existing.email,
     });
+
+    this.logService?.emit(
+      {
+        category: 'auth',
+        stream: 'admin-auth',
+        level: 'info',
+        message: `Sessions revoked for admin '${existing.email}'`,
+        authId: existing.id,
+        authCollection: '_admins',
+        data: { targetAdminId: existing.id, email: existing.email, action: 'admin.revoke_sessions' },
+      },
+      { skipConsole: true }
+    );
   }
 
   // ==========================================
@@ -1194,11 +1600,9 @@ export class AuthService {
     }
 
     if (decoded.targetType === 'admin') {
-      let admin =
-        this.registry && this.isControlPlane ? await this.registry.getAdminById(decoded.id) : undefined;
-      if (!admin) {
-        admin = await this.db.get<any>('SELECT * FROM _admins WHERE id = ?', decoded.id);
-      }
+      const admin = this.useRegistryAdminStore
+        ? await this.registry!.getAdminById(decoded.id)
+        : await this.db.get<any>('SELECT * FROM _admins WHERE id = ?', decoded.id);
       if (!admin) {
         throw new NotFoundError('Admin account for verification not found');
       }
@@ -1255,10 +1659,9 @@ export class AuthService {
     let targetTokenKey: string;
 
     if (targetType === 'admin') {
-      let admin = await this.db.get<any>('SELECT id, tokenKey, verified FROM _admins WHERE LOWER(email) = ?', cleanEmail);
-      if (!admin && this.registry && this.isControlPlane) {
-        admin = await this.registry.getAdminByEmail(cleanEmail);
-      }
+      const admin = this.useRegistryAdminStore
+        ? await this.registry!.getAdminByEmail(cleanEmail)
+        : await this.db.get<any>('SELECT id, tokenKey, verified FROM _admins WHERE LOWER(email) = ?', cleanEmail);
       if (!admin) {
         throw new NotFoundError(`Admin with email '${cleanEmail}' not found`);
       }
@@ -1326,23 +1729,20 @@ export class AuthService {
     const verifiedVal = isPg ? true : 1;
 
     if (claims.targetType === 'admin') {
-      const result = await this.db.run(
-        'UPDATE _admins SET verified = ?, updated = ? WHERE id = ?',
-        verifiedVal,
-        now,
-        claims.id
-      );
-      if (result && Number(result.changes || 0) === 0) {
-        throw new NotFoundError(`Admin '${claims.id}' not found`);
-      }
-      if (this.registry && this.isControlPlane) {
-        try {
-          const res = this.registry.updateAdminVerified(claims.id, true);
-          if (res && typeof (res as any).then === 'function') {
-            await res;
-          }
-        } catch {
-          // non-fatal
+      if (this.useRegistryAdminStore) {
+        const res = await this.registry!.updateAdminVerified(claims.id, true);
+        if (res && Number(res.changes || 0) === 0) {
+          throw new NotFoundError(`Admin '${claims.id}' not found`);
+        }
+      } else {
+        const result = await this.db.run(
+          'UPDATE _admins SET verified = ?, updated = ? WHERE id = ?',
+          verifiedVal,
+          now,
+          claims.id
+        );
+        if (result && Number(result.changes || 0) === 0) {
+          throw new NotFoundError(`Admin '${claims.id}' not found`);
         }
       }
       const admin = await this.getAdminById(claims.id);

@@ -355,7 +355,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       expect(expandedAdmin.email).toBe('secret@nodestack.test');
     });
 
-    it('should not set isSuperAdmin when registry.getAdminById resolves to undefined and preserve it on cache hit', async () => {
+    it('should reject control-plane admin token when registry.getAdminById resolves to undefined (no default-DB fallback)', async () => {
       const adminAuth = await app.auth.authenticateAdmin('admin@nodestack.test', 'AdminPassword123!');
       const registry = (app.auth as any).registry;
       expect(registry).toBeDefined();
@@ -367,15 +367,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       const spy = vi.spyOn(registry, 'getAdminById').mockResolvedValue(undefined);
 
       try {
-        // Initial verification (cache miss)
-        const claims = await app.auth.verifyToken(adminAuth.token);
-        expect(claims.isAdmin).toBe(true);
-        expect(claims.isSuperAdmin).toBe(false);
-
-        // Second verification (cache hit)
-        const cachedClaims = await app.auth.verifyToken(adminAuth.token);
-        expect(cachedClaims.isAdmin).toBe(true);
-        expect(cachedClaims.isSuperAdmin).toBe(false);
+        await expect(app.auth.verifyToken(adminAuth.token)).rejects.toThrow(/revoked or expired/i);
       } finally {
         spy.mockRestore();
         app.auth.invalidateTokenCache('_admins', adminAuth.record.id);

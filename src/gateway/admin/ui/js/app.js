@@ -238,6 +238,8 @@ async function parseUrlAndNavigate(initial = false) {
     }
     await selectNav('logs', false);
     if (typeof switchLogsSubTab === 'function') switchLogsSubTab(subTab, false);
+  } else if (root === 'admins') {
+    await selectNav('admins', false);
   } else if (root === "database") {
     await selectNav("database", false);
   } else if (state.pluginNavItems && state.pluginNavItems.some(p => p.id === root)) {
@@ -277,7 +279,7 @@ function initRouter() {
 
 
 function showPageView(viewName) {
-  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'auth', 'snapshots', 'database', 'logs'];
+  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'auth', 'snapshots', 'database', 'logs', 'admins'];
   for (const v of views) {
     const el = document.getElementById('page-view-' + v);
     if (el) {
@@ -566,6 +568,17 @@ async function selectNav(nav, pushState = true) {
         }
       });
     }
+  } else if (nav === 'admins') {
+    state.activeCollection = null;
+    if (typeof renderCollectionsList === 'function') renderCollectionsList();
+    showPageView('admins');
+    document.getElementById('collection-tabs').style.display = 'none';
+    document.getElementById('view-badge').style.display = 'none';
+    document.getElementById('view-title').textContent = 'Super-Admins';
+    document.getElementById('view-title').style.display = 'none';
+    document.getElementById('view-actions').innerHTML = '';
+    if (typeof renderSuperAdminsView === 'function') renderSuperAdminsView();
+    if (typeof loadSuperAdmins === 'function') loadSuperAdmins();
   } else if (nav === 'logs') {
     state.activeCollection = null;
     if (pushState && typeof auditState !== 'undefined') {
@@ -634,6 +647,8 @@ async function selectNav(nav, pushState = true) {
       updateUrl('/_/snapshots');
     } else if (nav === 'database') {
       updateUrl('/_/database');
+    } else if (nav === 'admins') {
+      updateUrl('/_/admins');
     } else if (nav === 'logs') {
       const subTab = typeof auditState !== 'undefined' ? auditState.subTab : 'metrics';
       updateUrl(subTab === 'audit' ? '/_/logs/audit' : (subTab === 'traffic' ? '/_/logs' : '/_/logs/metrics'));
@@ -817,11 +832,15 @@ function updateAdminUserUI() {
   const email = (typeof state !== 'undefined' && state.admin && state.admin.email)
     ? String(state.admin.email).trim()
     : '';
-  const initial = email ? email.charAt(0).toUpperCase() : 'A';
+  const displayName = (typeof state !== 'undefined' && state.admin && state.admin.displayName)
+    ? String(state.admin.displayName).trim()
+    : '';
+  const label = displayName || email;
+  const initial = label ? label.charAt(0).toUpperCase() : 'A';
 
   const triggerLabelEl = document.getElementById('admin-user-email');
   if (triggerLabelEl) {
-    triggerLabelEl.textContent = email || 'Admin';
+    triggerLabelEl.textContent = label || 'Admin';
   }
   const menuEmailEl = document.getElementById('user-menu-email');
   if (menuEmailEl) {
@@ -838,6 +857,11 @@ function updateAdminUserUI() {
   const triggerBtn = document.getElementById('btn-user-menu');
   if (triggerBtn) {
     triggerBtn.title = email ? `${email} — Account & Logout` : 'Account & Logout';
+  }
+  const manageAdminsBtn = document.getElementById('btn-header-manage-admins');
+  if (manageAdminsBtn) {
+    const isSuper = typeof state === 'undefined' || !state.admin || state.admin.isSuperAdmin !== false;
+    manageAdminsBtn.style.display = isSuper ? '' : 'none';
   }
 }
 
@@ -887,6 +911,18 @@ function handleUserMenuTriggerKeyDown(e) {
       toggleUserMenu();
     }
     document.getElementById('btn-header-logout')?.focus();
+  }
+}
+
+function handleHeaderManageAdmins() {
+  closeUserMenu(false);
+  selectNav('admins');
+}
+
+function handleHeaderMyAccount() {
+  closeUserMenu(false);
+  if (typeof openMyAccountModal === 'function') {
+    openMyAccountModal();
   }
 }
 
@@ -1031,6 +1067,8 @@ if (typeof window !== 'undefined') {
   window.updateAdminUserUI = updateAdminUserUI;
   window.toggleUserMenu = toggleUserMenu;
   window.closeUserMenu = closeUserMenu;
+  window.handleHeaderManageAdmins = handleHeaderManageAdmins;
+  window.handleHeaderMyAccount = handleHeaderMyAccount;
   window.handleHeaderLogout = handleHeaderLogout;
   window.handleUserMenuTriggerKeyDown = handleUserMenuTriggerKeyDown;
 

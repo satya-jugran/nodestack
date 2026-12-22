@@ -65,8 +65,43 @@ export interface RecordModel extends BaseSystemFields {
 
 export interface AdminModel extends BaseSystemFields {
   email: string;
-  avatar?: string;
+  displayName?: string | null;
+  avatar?: string | null;
+  verified?: boolean;
+  disabled?: boolean;
+  lastLoginAt?: string | null;
+  isSuperAdmin?: boolean;
   [key: string]: any;
+}
+
+export interface AdminListResponse {
+  items: AdminModel[];
+  totalItems: number;
+}
+
+export interface CreateAdminDto {
+  email: string;
+  password: string;
+  displayName?: string;
+  avatar?: string;
+}
+
+export interface UpdateAdminDto {
+  displayName?: string | null;
+  avatar?: string | null;
+  password?: string;
+  disabled?: boolean;
+}
+
+export interface UpdateAdminMeDto {
+  displayName?: string | null;
+  avatar?: string | null;
+  oldPassword?: string;
+  password?: string;
+}
+
+export interface AdminMeUpdateResponse extends AdminModel {
+  token?: string;
 }
 
 export interface ListResult<T = any> {

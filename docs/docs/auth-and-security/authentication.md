@@ -15,6 +15,10 @@ Every end user—whether registered via local email/password, OAuth2 social logi
 Each application can be configured in `local`, `external_oidc`, or `hybrid` mode with stateless JWKS verification (including Post-Quantum `ML-DSA-*`), optional DPoP and Token Introspection, and JIT provisioning into the unified `_users` directory. See the [**External OIDC & Identity Federation Guide**](./external-oidc.md).
 :::
 
+:::info Tenant IAM Users vs. Host Super-Admins
+The `_users` directory is **tenant-scoped** (isolated per application). Host-level platform operators (**Super-Admins**) are stored separately and exclusively in `system.db` (`_admins`) and managed via `/api/v1/control/admins/*`, the `superuser` CLI, or the top-right Account menu in the Admin UI. See [**Super-Admins & Session Revocation**](./session-revocation.md).
+:::
+
 ---
 
 ## Built-in IAM Users (`_users`)

@@ -303,6 +303,12 @@ function renderIamUsersView() {
 
   mount.innerHTML = `
     <div class="auth-page-container">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 1rem; border-radius: 8px; background: var(--bg-card-hover); border: 1px solid var(--border-subtle); font-size: 12.5px; color: var(--text-muted);">
+        <span>
+          <strong>Tenant IAM Directory:</strong> Users below belong to the active application. To add or manage host-wide platform operators, open Super-Admins.
+        </span>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="selectNav('admins')">Manage Super-Admins</button>
+      </div>
       <div class="webhooks-header" style="margin-bottom: 1rem;">
         <div class="webhooks-title-area">
           <h2>

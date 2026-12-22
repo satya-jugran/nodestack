@@ -7,6 +7,7 @@ import { UnauthorizedError } from '../../kernel/errors/AppError';
 export interface CachedAdminTokenKey {
   readonly tokenKey: string;
   readonly isSuperAdmin?: boolean;
+  readonly disabled?: boolean;
   readonly expiresAt: number;
 }
 
@@ -102,10 +103,11 @@ export class TokenService {
     this.localAdminCache.set(adminId, entry);
   }
 
-  public setCachedAdminEntry(adminId: string, tokenKey: string, isSuperAdmin?: boolean): void {
+  public setCachedAdminEntry(adminId: string, tokenKey: string, isSuperAdmin?: boolean, disabled = false): void {
     const entry: CachedAdminTokenKey = {
       tokenKey,
       isSuperAdmin,
+      disabled,
       expiresAt: Date.now() + this.cacheTtlMs,
     };
     this.setLocalAdminEntry(adminId, entry);

@@ -3523,11 +3523,11 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
   });
 
   // ============================================================
-  // AuthService Admin Registry Sync Dialect Compatibility
+  // AppRegistry Control-Plane _admins Dialect Compatibility
   // ============================================================
-  describe('AuthService Dialect-Aware Admin Registry Synchronization', () => {
-    it('should use PostgreSQL ON CONFLICT upsert instead of INSERT OR REPLACE when syncing admins to registry', async () => {
-      const config = new ConfigService({ dataDir: testDir, jwtSecret: 'pg-admin-sync-secret-12345' });
+  describe('AppRegistry Dialect-Aware Control-Plane Super-Admin Store', () => {
+    it('should emit valid PostgreSQL boolean literals and atomic guards for AppRegistry _admins operations', async () => {
+      const config = new ConfigService({ dataDir: testDir, jwtSecret: 'pg-admin-store-secret-12345' });
       const executedQueries: Array<{ sql: string; params: any[] }> = [];
 
       const mockPgPool: any = {
@@ -3548,76 +3548,43 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       };
 
       const pgRegistryDriver = new PostgresDriver({ pool: mockPgPool });
-      const mockRegistry: any = {
-        getDriver: () => pgRegistryDriver,
-        getAdminById: async () => undefined,
-        getAdminByEmail: async () => undefined,
-      };
-
-      const appDb = new NodeSqliteDriver(':memory:');
-      await appDb.exec(`
-        CREATE TABLE _admins (
-          id TEXT PRIMARY KEY,
-          email TEXT UNIQUE NOT NULL,
-          passwordHash TEXT NOT NULL,
-          tokenKey TEXT NOT NULL,
-          avatar TEXT,
-          created TEXT NOT NULL,
-          updated TEXT NOT NULL
-        );
-      `);
-      const dbService = new DatabaseService(config, appDb);
-      const schemaService = new SchemaService(dbService);
-      const userService = new UserService(dbService, schemaService);
-      const identityService = new IdentityService(dbService, userService);
-      const authService = new AuthService(
-        dbService,
-        config,
-        userService,
-        identityService,
-        mockRegistry,
-        undefined,
-        undefined,
-        undefined,
-        { isControlPlane: true }
-      );
-
-      const passwordHash = await authService.hashPassword('PgAdminPass123!');
+      const registry = new AppRegistry(config, pgRegistryDriver);
       const now = new Date().toISOString();
-      await appDb.prepare(`
-        INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run('adm_pg1', 'pgadmin@nodestack.dev', passwordHash, 'tk_pg_1', null, now, now);
 
-      // 1. authenticateAdmin triggers registry sync when admin exists in appDb but not yet in registry
-      const authRes = await authService.authenticateAdmin('pgadmin@nodestack.dev', 'PgAdminPass123!');
-      expect(authRes.token).toBeDefined();
+      const created = await registry.createAdminAtomic({
+        id: 'adm_pg1',
+        email: 'pgadmin@nodestack.dev',
+        displayName: 'PG Admin',
+        passwordHash: 'hashed_pw',
+        tokenKey: 'tk_pg_1',
+        verified: false,
+        disabled: false,
+        created: now,
+        updated: now,
+      });
+      expect(created).toBe(true);
+      const insertQuery = executedQueries.find((q) => q.sql.includes('INSERT INTO') && q.sql.includes('_admins'));
+      expect(insertQuery).toBeDefined();
+      expect(insertQuery!.params).toContain(false);
 
-      const authSyncCall = executedQueries.find((q) => q.sql.includes('"_admins"'));
-      expect(authSyncCall).toBeDefined();
-      expect(authSyncCall!.sql).not.toContain('INSERT OR REPLACE');
-      expect(authSyncCall!.sql).toContain('INSERT INTO "_admins"');
-      expect(authSyncCall!.sql).toContain('VALUES ($1, $2, $3, $4, $5, $6, $7, $8)');
-      expect(authSyncCall!.sql).toContain('ON CONFLICT ("id") DO UPDATE SET');
-      expect(authSyncCall!.params).toEqual(['adm_pg1', 'pgadmin@nodestack.dev', passwordHash, 'tk_pg_1', null, 0, now, now]);
-
-      // 2. verifyToken triggers registry sync on cache miss
       executedQueries.length = 0;
-      const claims = await authService.verifyToken(authRes.token);
-      expect(claims.id).toBe('adm_pg1');
+      await registry.updateAdmin('adm_pg1', { disabled: true }, { requireAnotherActiveAdmin: true });
+      const updateQuery = executedQueries.find((q) => q.sql.includes('UPDATE') && q.sql.includes('_admins'));
+      expect(updateQuery).toBeDefined();
+      expect(updateQuery!.sql).toContain('FALSE');
 
-      const verifySyncCall = executedQueries.find((q) => q.sql.includes('"_admins"'));
-      expect(verifySyncCall).toBeDefined();
-      expect(verifySyncCall!.sql).not.toContain('INSERT OR REPLACE');
-      expect(verifySyncCall!.sql).toContain('ON CONFLICT ("id") DO UPDATE SET');
-      expect(verifySyncCall!.params).toEqual(['adm_pg1', 'pgadmin@nodestack.dev', passwordHash, 'tk_pg_1', null, 0, now, now]);
+      executedQueries.length = 0;
+      await registry.deleteAdmin('adm_pg1', { requireAnotherActiveAdmin: true });
+      const deleteQuery = executedQueries.find((q) => q.sql.includes('DELETE FROM') && q.sql.includes('_admins'));
+      expect(deleteQuery).toBeDefined();
+      expect(deleteQuery!.sql).toContain('TRUE');
+      expect(deleteQuery!.sql).toContain('FALSE');
 
       await pgRegistryDriver.close();
-      await appDb.close();
     });
 
-    it('should use MSSQL MERGE INTO upsert without corrupting bracketed identifiers or UPDATE SET', async () => {
-      const config = new ConfigService({ dataDir: testDir, jwtSecret: 'mssql-admin-sync-secret-12345' });
+    it('should emit valid MSSQL bracketed identifiers and numeric boolean literals for AppRegistry _admins operations', async () => {
+      const config = new ConfigService({ dataDir: testDir, jwtSecret: 'mssql-admin-store-secret-12345' });
       const executedQueries: Array<{ sql: string; inputs: Record<string, any> }> = [];
 
       const mockMssqlPool: any = {
@@ -3640,104 +3607,42 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         connectionPool: mockMssqlPool,
         schemaName: 'control_plane',
       });
-      const mockRegistry: any = {
-        getDriver: () => mssqlRegistryDriver,
-        getAdminById: async () => undefined,
-        getAdminByEmail: async () => undefined,
-      };
-
-      const appDb = new NodeSqliteDriver(':memory:');
-      await appDb.exec(`
-        CREATE TABLE _admins (
-          id TEXT PRIMARY KEY,
-          email TEXT UNIQUE NOT NULL,
-          passwordHash TEXT NOT NULL,
-          tokenKey TEXT NOT NULL,
-          avatar TEXT,
-          created TEXT NOT NULL,
-          updated TEXT NOT NULL
-        );
-      `);
-      const dbService = new DatabaseService(config, appDb);
-      const schemaService = new SchemaService(dbService);
-      const userService = new UserService(dbService, schemaService);
-      const identityService = new IdentityService(dbService, userService);
-      const authService = new AuthService(
-        dbService,
-        config,
-        userService,
-        identityService,
-        mockRegistry,
-        undefined,
-        undefined,
-        undefined,
-        { isControlPlane: true }
-      );
-
-      const passwordHash = await authService.hashPassword('MssqlAdminPass123!');
+      const registry = new AppRegistry(config, mssqlRegistryDriver);
       const now = new Date().toISOString();
-      await appDb.prepare(`
-        INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run('adm_ms1', 'mssqladmin@nodestack.dev', passwordHash, 'tk_ms_1', 'avatar.png', now, now);
 
-      // 1. authenticateAdmin triggers registry sync
-      const authRes = await authService.authenticateAdmin('mssqladmin@nodestack.dev', 'MssqlAdminPass123!');
-      expect(authRes.token).toBeDefined();
-
-      const authSyncCall = executedQueries.find((q) => q.sql.includes('[_admins]'));
-      expect(authSyncCall).toBeDefined();
-      expect(authSyncCall!.sql).not.toContain('INSERT OR REPLACE');
-      expect(authSyncCall!.sql).toContain('MERGE INTO [control_plane].[_admins] AS target');
-      expect(authSyncCall!.sql).toContain('USING (VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8))');
-      expect(authSyncCall!.sql).toContain('WHEN MATCHED THEN UPDATE SET');
-      expect(authSyncCall!.sql).not.toContain('[control_plane].[SET]');
-      expect(authSyncCall!.sql).toContain('[passwordHash]');
-      expect(authSyncCall!.sql).toContain('[tokenKey]');
-      expect(authSyncCall!.sql).not.toContain('["passwordHash"]');
-      expect(authSyncCall!.sql).not.toContain('["tokenKey"]');
-      expect(authSyncCall!.inputs).toEqual({
-        p1: 'adm_ms1',
-        p2: 'mssqladmin@nodestack.dev',
-        p3: passwordHash,
-        p4: 'tk_ms_1',
-        p5: 'avatar.png',
-        p6: 0,
-        p7: now,
-        p8: now,
+      await registry.createAdminAtomic({
+        id: 'adm_ms1',
+        email: 'mssqladmin@nodestack.dev',
+        displayName: 'MSSQL Admin',
+        passwordHash: 'hashed_pw',
+        tokenKey: 'tk_ms_1',
+        avatar: 'avatar.png',
+        verified: false,
+        disabled: false,
+        created: now,
+        updated: now,
       });
+      const insertQuery = executedQueries.find((q) => q.sql.includes('[_admins]'));
+      expect(insertQuery).toBeDefined();
+      expect(insertQuery!.sql).toContain('[control_plane].[_admins]');
+      expect(insertQuery!.inputs.p7).toBe(0);
+      expect(insertQuery!.inputs.p8).toBe(0);
 
-      // 2. verifyToken triggers registry sync on cache miss
       executedQueries.length = 0;
-      const claims = await authService.verifyToken(authRes.token);
-      expect(claims.id).toBe('adm_ms1');
-
-      const verifySyncCall = executedQueries.find((q) => q.sql.includes('[_admins]'));
-      expect(verifySyncCall).toBeDefined();
-      expect(verifySyncCall!.sql).toContain('MERGE INTO [control_plane].[_admins] AS target');
-      expect(verifySyncCall!.sql).toContain('WHEN MATCHED THEN UPDATE SET');
+      await registry.deleteAdmin('adm_ms1', { requireAnotherActiveAdmin: true });
+      const deleteQuery = executedQueries.find((q) => q.sql.includes('DELETE FROM'));
+      expect(deleteQuery).toBeDefined();
+      expect(deleteQuery!.sql).toContain('[control_plane].[_admins]');
 
       await mssqlRegistryDriver.close();
-      await appDb.close();
     });
 
-    it('should synchronize and update admin records in SQLite AppRegistry using ON CONFLICT upsert', async () => {
-      const config = new ConfigService({ dataDir: testDir, jwtSecret: 'sqlite-admin-sync-secret-12345' });
+    it('should manage super-admins exclusively in SQLite AppRegistry without dual-writing to appDb', async () => {
+      const config = new ConfigService({ dataDir: testDir, jwtSecret: 'sqlite-admin-store-secret-12345' });
       const registry = new AppRegistry(config, new NodeSqliteDriver(':memory:'));
       await registry.init();
 
       const appDb = new NodeSqliteDriver(':memory:');
-      await appDb.exec(`
-        CREATE TABLE _admins (
-          id TEXT PRIMARY KEY,
-          email TEXT UNIQUE NOT NULL,
-          passwordHash TEXT NOT NULL,
-          tokenKey TEXT NOT NULL,
-          avatar TEXT,
-          created TEXT NOT NULL,
-          updated TEXT NOT NULL
-        );
-      `);
       const dbService = new DatabaseService(config, appDb);
       const schemaService = new SchemaService(dbService);
       const userService = new UserService(dbService, schemaService);
@@ -3754,22 +3659,15 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
         { isControlPlane: true }
       );
 
-      const passwordHash = await authService.hashPassword('SqliteAdminPass123!');
-      const now = new Date().toISOString();
-      await appDb.prepare(`
-        INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run('adm_sq1', 'sqliteadmin@nodestack.dev', passwordHash, 'tk_sq_1', null, now, now);
+      const created = await authService.createInitialAdmin('sqliteadmin@nodestack.dev', 'SqliteAdminPass123!', undefined, 'SQLite Ops');
+      const stored = await registry.getAdminById(created.id);
+      expect(stored).toBeDefined();
+      expect(stored.email).toBe('sqliteadmin@nodestack.dev');
+      expect(stored.displayName).toBe('SQLite Ops');
 
       const authRes = await authService.authenticateAdmin('sqliteadmin@nodestack.dev', 'SqliteAdminPass123!');
-      const synced1 = await registry.getAdminById('adm_sq1');
-      expect(synced1).toBeDefined();
-      expect(synced1.email).toBe('sqliteadmin@nodestack.dev');
-      expect(synced1.tokenKey).toBe('tk_sq_1');
-
-      // verifyToken when admin is already in registry (upserts updated record)
       const claims = await authService.verifyToken(authRes.token);
-      expect(claims.id).toBe('adm_sq1');
+      expect(claims.id).toBe(created.id);
       expect(claims.isSuperAdmin).toBe(true);
 
       await registry.getDriver().close();

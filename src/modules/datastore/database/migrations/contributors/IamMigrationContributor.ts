@@ -111,19 +111,6 @@ export class IamMigrationContributor implements IMigrationContributor {
       `
       ),
       dialect.createTableIfNotExists(
-        '_admins',
-        `
-        id ${pk} PRIMARY KEY,
-        email ${unq} UNIQUE NOT NULL,
-        passwordHash ${txt} NOT NULL,
-        tokenKey ${txt} NOT NULL,
-        avatar ${txt},
-        verified ${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)},
-        created ${date} NOT NULL,
-        updated ${date} NOT NULL
-      `
-      ),
-      dialect.createTableIfNotExists(
         '_api_keys',
         `
         id ${pk} PRIMARY KEY,
@@ -156,14 +143,8 @@ export class IamMigrationContributor implements IMigrationContributor {
 
   private async upgradeLegacyIamTables(driver: IDatabaseDriver): Promise<void> {
     const dialect = driver.dialect;
-    const { idx, bool } = getDialectTypes(driver);
+    const { idx } = getDialectTypes(driver);
 
-    await addColumnIfMissing(
-      driver,
-      '_admins',
-      'verified',
-      `${bool} NOT NULL DEFAULT ${dialect.booleanLiteral(false)}`
-    );
     await addColumnIfMissing(driver, '_identities', 'userId', idx);
     await addColumnIfMissing(
       driver,

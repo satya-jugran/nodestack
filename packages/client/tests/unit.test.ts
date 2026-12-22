@@ -924,4 +924,121 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(captured[2].url).toBe('http://127.0.0.1:8090/api/v1/tenants/acme/observability/metrics');
     });
   });
+
+  describe('AdminService Control-Plane Lifecycle Methods', () => {
+    it('supports list, getOne, create, update, revokeSessions, delete, and updateMe with authStore token rotation', async () => {
+      const captured: Array<{ url: string; method: string; body?: any }> = [];
+      const mockFetch = vi.fn().mockImplementation(async (url, opts) => {
+        const parsedBody = opts?.body ? JSON.parse(String(opts.body)) : undefined;
+        captured.push({ url: String(url), method: opts?.method || 'GET', body: parsedBody });
+
+        const u = String(url);
+        const m = opts?.method || 'GET';
+        if (m === 'GET' && u.endsWith('/api/v1/control/admins')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({
+              items: [{ id: 'adm_1', email: 'founder@nodestack.io', displayName: 'Founder', disabled: false, created: '', updated: '' }],
+              totalItems: 1,
+            }),
+          };
+        }
+        if (m === 'GET' && u.endsWith('/api/v1/control/admins/adm_1')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ id: 'adm_1', email: 'founder@nodestack.io', displayName: 'Founder', disabled: false, created: '', updated: '' }),
+          };
+        }
+        if (m === 'POST' && u.endsWith('/api/v1/control/admins')) {
+          return {
+            ok: true,
+            status: 201,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ id: 'adm_2', email: parsedBody.email, displayName: parsedBody.displayName, disabled: false, created: '', updated: '' }),
+          };
+        }
+        if (m === 'PATCH' && u.endsWith('/api/v1/control/admins/adm_2')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ id: 'adm_2', email: 'ops@nodestack.io', displayName: parsedBody.displayName ?? 'Ops', disabled: Boolean(parsedBody.disabled), created: '', updated: '' }),
+          };
+        }
+        if (m === 'POST' && u.endsWith('/api/v1/control/admins/adm_2/revoke-sessions')) {
+          return { ok: true, status: 204, headers: { get: () => '' }, text: async () => '' };
+        }
+        if (m === 'DELETE' && u.endsWith('/api/v1/control/admins/adm_2')) {
+          return { ok: true, status: 204, headers: { get: () => '' }, text: async () => '' };
+        }
+        if (m === 'PATCH' && u.endsWith('/api/v1/control/admins/me')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({
+              id: 'adm_1',
+              email: 'founder@nodestack.io',
+              displayName: parsedBody.displayName,
+              token: 'rotated_jwt_token_999',
+              created: '',
+              updated: '',
+            }),
+          };
+        }
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) };
+      });
+
+      const client = new NodeStackClient('http://127.0.0.1:8090', {
+        fetch: mockFetch as any,
+        logs: { autoFlush: false },
+      });
+      client.authStore.save('initial_jwt_token', { id: 'adm_1', email: 'founder@nodestack.io', created: '', updated: '' });
+
+      const listed = await client.admins.list();
+      expect(listed.totalItems).toBe(1);
+      expect(listed.items[0].id).toBe('adm_1');
+
+      const one = await client.admins.getOne('adm_1');
+      expect(one.email).toBe('founder@nodestack.io');
+
+      const created = await client.admins.create({
+        email: 'ops@nodestack.io',
+        password: 'OpsPassword123!',
+        displayName: 'Ops',
+      });
+      expect((created as any).id).toBe('adm_2');
+
+      const updated = await client.admins.update('adm_2', { displayName: 'Senior Ops', disabled: true });
+      expect(updated.displayName).toBe('Senior Ops');
+      expect(updated.disabled).toBe(true);
+
+      await client.admins.revokeSessions('adm_2');
+      await client.admins.delete('adm_2');
+
+      const meRes = await client.admins.updateMe({
+        displayName: 'Lead Founder',
+        oldPassword: 'OldPassword123!',
+        password: 'NewPassword456!',
+      });
+      expect(meRes.displayName).toBe('Lead Founder');
+      expect(meRes.token).toBe('rotated_jwt_token_999');
+      expect(client.authStore.token).toBe('rotated_jwt_token_999');
+      expect(client.authStore.model?.displayName).toBe('Lead Founder');
+
+      expect(captured.map((c) => `${c.method} ${c.url}`)).toEqual([
+        'GET http://127.0.0.1:8090/api/v1/control/admins',
+        'GET http://127.0.0.1:8090/api/v1/control/admins/adm_1',
+        'POST http://127.0.0.1:8090/api/v1/control/admins',
+        'PATCH http://127.0.0.1:8090/api/v1/control/admins/adm_2',
+        'POST http://127.0.0.1:8090/api/v1/control/admins/adm_2/revoke-sessions',
+        'DELETE http://127.0.0.1:8090/api/v1/control/admins/adm_2',
+        'PATCH http://127.0.0.1:8090/api/v1/control/admins/me',
+      ]);
+    });
+  });
 });

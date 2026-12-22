@@ -98,9 +98,15 @@ await client.messaging.queue('emails').send({ to: 'user@example.com' });
 const schedules = await client.scheduler.cron.listSchedules();
 const logs = await client.observability.logs.list({ level: 'error' });
 
-// Control Plane (Superuser)
+// Control Plane (Super-Admin)
 const health = await client.controlPlane.health();
 const tenants = await client.controlPlane.tenants.getList(1, 50);
+const admins = await client.controlPlane.admins.list();
+await client.controlPlane.admins.create({
+  email: 'ops@nodestack.io',
+  password: 'OpsPassword123!',
+  displayName: 'Ops Engineer',
+});
 ```
 
 ---

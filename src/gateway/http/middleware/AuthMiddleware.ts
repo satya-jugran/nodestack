@@ -490,6 +490,29 @@ export class AuthMiddleware {
     };
   }
 
+  public requireSuperAdminOrInitialSetup() {
+    return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+      await this.handle(req, reply);
+      if (reply.sent) return;
+      // Always check host control-plane admin existence (never empty non-default tenant _admins)
+      const hasAdmins = await this.authService.hasAdmins();
+      if (!hasAdmins && this.isInitialSetupRequest(req)) {
+        return;
+      }
+      const isAuthorized = Boolean(req.auth?.isSuperAdmin);
+
+      if (!isAuthorized) {
+        this.sendAuthError(
+          req,
+          reply,
+          403,
+          ErrorCode.IAM_SUPER_ADMIN_REQUIRED,
+          'Only super-admins are authorized to access this resource'
+        );
+      }
+    };
+  }
+
   public requireAuth() {
     return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
       await this.handle(req, reply);

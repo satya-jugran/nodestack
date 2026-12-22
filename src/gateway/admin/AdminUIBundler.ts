@@ -71,6 +71,7 @@ export class AdminUIBundler {
         'iam-users.js',
         'api-keys.js',
         'database.js',
+        'admins.js',
         'app.js',
       ];
 

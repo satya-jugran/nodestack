@@ -280,14 +280,14 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       // All other 5 must fail with 400 or 403
       expect(failures.length).toBe(5);
 
-      // Verify that in the database, exactly 1 admin exists
-      const dbAdmins = await (raceApp as any).db.prepare('SELECT id, email FROM _admins').all();
-      expect(dbAdmins.length).toBe(1);
+      // Verify that in the authoritative control-plane store (system.db), exactly 1 admin exists
+      const regAdmins = await raceApp.registry.getAllAdmins();
+      expect(regAdmins.length).toBe(1);
     });
   });
 
-  describe('5. Tenant-Scoped Initial Admin Creation via x-nodestack-app Isolation', () => {
-    it('should create an admin in tenant scope without polluting global store', async () => {
+  describe('5. Exclusive Control-Plane Admin Store Isolation with x-nodestack-app', () => {
+    it('should keep _admins exclusively in system.db regardless of x-nodestack-app header', async () => {
       // 1. Create a sub-app via super-admin
       const loginRes = await fetch(`${baseUrl}/api/admins/auth-with-password`, {
         method: 'POST',
@@ -313,69 +313,39 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       });
       expect(createAppRes.status).toBe(201);
 
-      // 2. Query has-admins with x-nodestack-app header
-      const tenantHasAdminsBefore = await fetch(`${baseUrl}/api/admins/has-admins`, {
+      // 2. has-admins always reflects the host control-plane store even with x-nodestack-app
+      const tenantHasAdmins = await fetch(`${baseUrl}/api/admins/has-admins`, {
         headers: {
           'x-nodestack-app': 'tenant-alpha',
         },
       });
-      expect(tenantHasAdminsBefore.status).toBe(200);
-      const beforeData = await tenantHasAdminsBefore.json();
-      expect(beforeData.hasAdmins).toBe(false);
+      expect(tenantHasAdmins.status).toBe(200);
+      const hasData = await tenantHasAdmins.json();
+      expect(hasData.hasAdmins).toBe(true);
 
-      // 3a. Unauthenticated tenant admin creation must be blocked once host admin exists
-      const unauthTenantAdminRes = await fetch(`${baseUrl}/api/admins`, {
+      // 3. Unauthenticated POST /api/admins with x-nodestack-app must be rejected (403)
+      const unauthRes = await fetch(`${baseUrl}/api/admins`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-nodestack-app': 'tenant-alpha',
         },
         body: JSON.stringify({
-          email: 'tenant_admin@alpha.com',
+          email: 'attacker_tenant@alpha.com',
           password: 'TenantAlphaPassword123!',
         }),
       });
-      expect(unauthTenantAdminRes.status).toBe(403);
+      expect(unauthRes.status).toBe(403);
 
-      // 3b. Authenticated host super-admin creates initial admin in tenant-alpha scope
-      const createTenantAdminRes = await fetch(`${baseUrl}/api/admins`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${superToken}`,
-          'x-nodestack-app': 'tenant-alpha',
-        },
-        body: JSON.stringify({
-          email: 'tenant_admin@alpha.com',
-          password: 'TenantAlphaPassword123!',
-        }),
-      });
-      expect(createTenantAdminRes.status).toBe(201);
-      const tenantAdminData = await createTenantAdminRes.json();
-      expect(tenantAdminData.token).toBeDefined();
-
-      // 4. Decode claims: must be tenant-scoped
+      // 4. Tenant DB must not have an _admins table and tenantScope.auth.createAdmin must be forbidden
       const tenantScope = await (app as any).apps.get('tenant-alpha');
-      const verified = await tenantScope.auth.verifyToken(tenantAdminData.token);
-      expect(verified.isTenantScoped).toBe(true);
-      expect(verified.isSuperAdmin).toBe(false);
-
-      // 5. Query has-admins for tenant-alpha: now true
-      const tenantHasAdminsAfter = await fetch(`${baseUrl}/api/admins/has-admins`, {
-        headers: {
-          'x-nodestack-app': 'tenant-alpha',
-        },
-      });
-      const afterData = await tenantHasAdminsAfter.json();
-      expect(afterData.hasAdmins).toBe(true);
-
-      // 6. Global admins list must NOT contain tenant_admin@alpha.com
-      const globalAdmins = await (app as any).db.prepare('SELECT email FROM _admins WHERE email = ?').all('tenant_admin@alpha.com');
-      expect(globalAdmins.length).toBe(0);
-
-      // 7. Tenant DB must contain tenant_admin@alpha.com
-      const tenantAdmins = await tenantScope.db.prepare('SELECT email FROM _admins WHERE email = ?').all('tenant_admin@alpha.com');
-      expect(tenantAdmins.length).toBe(1);
+      const tenantAdminsTable = await tenantScope.db.get(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_admins'"
+      );
+      expect(tenantAdminsTable).toBeUndefined();
+      await expect(
+        tenantScope.auth.createAdmin('tenant_admin@alpha.com', 'TenantAlphaPassword123!')
+      ).rejects.toThrow(/managed exclusively on the host control plane/i);
     });
   });
 });

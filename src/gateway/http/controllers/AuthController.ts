@@ -124,25 +124,24 @@ export class AuthController extends BaseController {
   }
 
   // ==========================================
-  // Super-Admin Authentication (/api/admins/*)
+  // Super-Admin Authentication (/api/v1/control/admins/*)
+  // Always operates against the host control-plane AuthService (system.db).
   // ==========================================
 
-  public async hasAdmins(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-    const auth = this.getAuth(req);
-    const hasAdmins = await auth.hasAdmins();
+  public async hasAdmins(_req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const hasAdmins = await this.authService.hasAdmins();
     this.ok(reply, { hasAdmins });
   }
 
   public async createInitialAdmin(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     return AuthController.withInitialSetupLock(async () => {
-      const auth = this.getAuth(req);
-      if (await auth.hasAdmins()) {
+      if (await this.authService.hasAdmins()) {
         throw new AppError('Initial admin setup is already complete', 400);
       }
 
-      const { email, password, avatar } = (req.body as any) || {};
-      const admin = await auth.createInitialAdmin(email, password, avatar);
-      const authResult = await auth.authenticateAdmin(email, password);
+      const { email, password, avatar, displayName } = (req.body as any) || {};
+      const admin = await this.authService.createInitialAdmin(email, password, avatar, displayName);
+      const authResult = await this.authService.authenticateAdmin(email, password);
 
       this.ok(
         reply,
@@ -157,20 +156,20 @@ export class AuthController extends BaseController {
 
   public async createAdmin(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     return AuthController.withInitialSetupLock(async () => {
-      const auth = this.getAuth(req);
-      const hasAdmins = await auth.hasAdmins();
-      if (hasAdmins && !req.auth?.isAdmin) {
-        throw new AppError('Only admins are authorized to create admins', 403);
+      const hostHasAdmins = await this.authService.hasAdmins();
+
+      if (hostHasAdmins && !req.auth?.isSuperAdmin) {
+        throw new ForbiddenError('Only super-admins are authorized to create admins');
       }
 
-      const { email, password, avatar } = (req.body as any) || {};
+      const { email, password, avatar, displayName } = (req.body as any) || {};
       if (!email || !password) {
         throw new AppError('Email and password are required', 400);
       }
 
-      if (!hasAdmins) {
-        const admin = await auth.createInitialAdmin(email, password, avatar);
-        const authResult = await auth.authenticateAdmin(email, password);
+      if (!hostHasAdmins) {
+        const admin = await this.authService.createInitialAdmin(email, password, avatar, displayName);
+        const authResult = await this.authService.authenticateAdmin(email, password);
         return this.ok(
           reply,
           {
@@ -181,9 +180,74 @@ export class AuthController extends BaseController {
         );
       }
 
-      const admin = await auth.createAdmin(email, password, avatar);
+      const admin = await this.authService.createAdmin(email, password, avatar, displayName);
       this.ok(reply, admin, 201);
     });
+  }
+
+  public async listAdmins(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    if (!req.auth?.isSuperAdmin) {
+      throw new ForbiddenError('Only super-admins are authorized to list super-admins');
+    }
+    const items = await this.authService.listAdmins();
+    this.ok(reply, { items, totalItems: items.length });
+  }
+
+  public async getAdmin(
+    req: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    if (!req.auth?.isSuperAdmin) {
+      throw new ForbiddenError('Only super-admins are authorized to view super-admins');
+    }
+    const admin = await this.authService.getAdminById(req.params.id);
+    if (!admin) {
+      throw new AppError(`Admin '${req.params.id}' not found`, 404);
+    }
+    this.ok(reply, admin);
+  }
+
+  public async updateAdmin(
+    req: FastifyRequest<{ Params: { id: string }; Body: Record<string, any> }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    if (!req.auth?.isSuperAdmin) {
+      throw new ForbiddenError('Only super-admins are authorized to update super-admins');
+    }
+    const body = (req.body as Record<string, any>) || {};
+    const updated = await this.authService.updateAdmin(
+      req.params.id,
+      {
+        ...(body.displayName !== undefined ? { displayName: body.displayName } : {}),
+        ...(body.avatar !== undefined ? { avatar: body.avatar } : {}),
+        ...(body.password !== undefined ? { password: body.password } : {}),
+        ...(body.disabled !== undefined ? { disabled: Boolean(body.disabled) } : {}),
+      },
+      req.auth.id
+    );
+    this.ok(reply, updated);
+  }
+
+  public async deleteAdmin(
+    req: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    if (!req.auth?.isSuperAdmin) {
+      throw new ForbiddenError('Only super-admins are authorized to delete super-admins');
+    }
+    await this.authService.deleteAdmin(req.params.id, req.auth.id);
+    this.noContent(reply);
+  }
+
+  public async revokeAdminSessions(
+    req: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    if (!req.auth?.isSuperAdmin) {
+      throw new ForbiddenError('Only super-admins are authorized to revoke super-admin sessions');
+    }
+    await this.authService.revokeAdminSessions(req.params.id);
+    this.noContent(reply);
   }
 
   public async adminLogin(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -193,17 +257,7 @@ export class AuthController extends BaseController {
       throw new AppError('Email/identity and password are required', 400);
     }
 
-    const auth = this.getAuth(req);
-    let result;
-    try {
-      result = await auth.authenticateAdmin(targetEmail, password);
-    } catch (err) {
-      if (auth !== this.authService) {
-        result = await this.authService.authenticateAdmin(targetEmail, password);
-      } else {
-        throw err;
-      }
-    }
+    const result = await this.authService.authenticateAdmin(targetEmail, password);
     this.ok(reply, {
       token: result.token,
       admin: result.record,
@@ -211,15 +265,32 @@ export class AuthController extends BaseController {
   }
 
   public async getAdminMe(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-    if (!req.auth || !req.auth.isAdmin) {
+    if (!req.auth || !req.auth.isSuperAdmin || req.auth.elevatedByPolicy) {
       throw new AppError('Unauthorized', 401);
     }
-    const auth = this.getAuth(req);
-    const admin = (await auth.getAdminById(req.auth.id)) || (await this.authService.getAdminById(req.auth.id));
+    const admin = await this.authService.getAdminById(req.auth.id);
     if (!admin) {
       throw new AppError('Admin not found', 404);
     }
-    this.ok(reply, admin);
+    this.ok(reply, {
+      ...admin,
+      isSuperAdmin: true,
+    });
+  }
+
+  public async updateAdminMe(
+    req: FastifyRequest<{ Body: Record<string, any> }>,
+    reply: FastifyReply
+  ): Promise<void> {
+    if (!req.auth || !req.auth.isSuperAdmin || req.auth.elevatedByPolicy) {
+      throw new AppError('Unauthorized', 401);
+    }
+    const result = await this.authService.updateAdminMe(req.auth, (req.body as Record<string, any>) || {});
+    this.ok(reply, {
+      ...result.admin,
+      isSuperAdmin: true,
+      ...(result.token ? { token: result.token } : {}),
+    });
   }
 
   public async requestAdminVerification(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -227,8 +298,7 @@ export class AuthController extends BaseController {
     if (!email) {
       throw new AppError('Email is required', 400);
     }
-    const auth = this.getAuth(req);
-    await auth.requestVerification('admin', email);
+    await this.authService.requestVerification('admin', email);
     this.ok(reply, { message: 'Verification email sent successfully' });
   }
 
@@ -237,8 +307,7 @@ export class AuthController extends BaseController {
     if (!token) {
       throw new AppError('Verification token is required', 400);
     }
-    const auth = this.getAuth(req);
-    const record = await auth.confirmVerification(token);
+    const record = await this.authService.confirmVerification(token);
     this.ok(reply, record);
   }
 

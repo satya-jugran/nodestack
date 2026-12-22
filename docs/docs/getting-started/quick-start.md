@@ -38,8 +38,10 @@ This immediately:
 Alternatively, you can create the first superuser directly via the CLI:
 
 ```bash
-npx @nodestackapp/server superuser create admin@example.com MySecretPassword123!
+npx @nodestackapp/server superuser create admin@example.com MySecretPassword123! --name "Platform Admin"
 ```
+
+Once signed in, you can add or manage additional platform operators anytime from the top-right **Account menu → Manage Super-Admins** (`/_/admins`) or via `npx @nodestackapp/server superuser list|create|disable|enable|revoke-sessions|delete`.
 
 ---
 

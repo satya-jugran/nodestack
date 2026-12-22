@@ -113,6 +113,17 @@ describe('AdminUIBundler', () => {
     expect(bundled).toContain('function closeDeleteAppModal');
     expect(bundled).toContain('function submitDeleteApp');
     expect(bundled).toContain('btn-delete-app');
+
+    // Control-Plane Super-Admins & My Account UI (admins.js)
+    expect(bundled).not.toContain('<script src="./js/admins.js"></script>');
+    expect(bundled).toContain('function loadSuperAdmins');
+    expect(bundled).toContain('function renderSuperAdminsView');
+    expect(bundled).toContain('function openCreateSuperAdminModal');
+    expect(bundled).toContain('function openEditSuperAdminModal');
+    expect(bundled).toContain('function openMyAccountModal');
+    expect(bundled).toContain('btn-header-manage-admins');
+    expect(bundled).toContain('btn-header-my-account');
+    expect(bundled).not.toContain('class="modal-overlay"');
   });
 
   it('should return empty string if directory or index.html is missing', () => {
@@ -3060,5 +3071,100 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
     });
     expect(logoutSpy).not.toHaveBeenCalled();
     expect(win.state.token).toBe('valid-admin-jwt');
+  });
+
+  it('bundles admins.js, renders Super-Admins modals with .modal-backdrop, and logs out cleanly on self password reset', async () => {
+    const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
+    const bundledHtml = AdminUIBundler.bundle(uiDir);
+    const dom = new JSDOM(bundledHtml, {
+      url: 'http://localhost:8090/_/',
+      runScripts: 'dangerously',
+      beforeParse(window: any) {
+        window.fetch = vi.fn().mockResolvedValue({
+          ok: true,
+          json: async () => ({ hasAdmins: true }),
+        });
+      },
+    });
+    const win = dom.window as any;
+    const doc = win.document;
+
+    expect(typeof win.renderSuperAdminsView).toBe('function');
+    expect(typeof win.loadSuperAdmins).toBe('function');
+    expect(typeof win.openCreateSuperAdminModal).toBe('function');
+    expect(typeof win.openEditSuperAdminModal).toBe('function');
+    expect(typeof win.openMyAccountModal).toBe('function');
+
+    win.state.admin = {
+      id: 'adm_self_1',
+      email: 'self@nodestack.io',
+      displayName: 'Self Admin',
+      isSuperAdmin: true,
+    };
+    win.state.token = 'tok_self_1';
+
+    const mockAdmins = [
+      {
+        id: 'adm_self_1',
+        email: 'self@nodestack.io',
+        displayName: 'Self Admin',
+        disabled: false,
+        lastLoginAt: null,
+        created: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'adm_other_2',
+        email: 'other@nodestack.io',
+        displayName: 'Other Admin',
+        disabled: false,
+        lastLoginAt: null,
+        created: '2026-01-02T00:00:00.000Z',
+      },
+    ];
+
+    const apiCalls: Array<{ path: string; opts?: any }> = [];
+    win.api = vi.fn().mockImplementation(async (p: string, opts?: any) => {
+      apiCalls.push({ path: p, opts });
+      if (p === '/api/v1/control/admins' && (!opts || opts.method === 'GET')) {
+        return { items: mockAdmins, totalItems: mockAdmins.length };
+      }
+      if (p === '/api/v1/control/admins/adm_self_1' && opts?.method === 'PATCH') {
+        return { ...mockAdmins[0], displayName: 'Self Updated' };
+      }
+      return {};
+    });
+
+    // 1. Load & render Super-Admins view
+    await win.loadSuperAdmins();
+    const mount = doc.getElementById('page-view-admins');
+    expect(mount?.textContent).toContain('self@nodestack.io');
+    expect(mount?.textContent).toContain('other@nodestack.io');
+
+    // 2. Create modal uses .modal-backdrop (never .modal-overlay)
+    win.openCreateSuperAdminModal();
+    expect(doc.querySelector('#modal-root .modal-backdrop')).not.toBeNull();
+    expect(doc.querySelector('#modal-root .modal-overlay')).toBeNull();
+    expect(doc.querySelector('#modal-root [role="dialog"]')).not.toBeNull();
+
+    // 3. My Account modal uses .modal-backdrop
+    win.openMyAccountModal();
+    expect(doc.querySelector('#modal-root .modal-backdrop')).not.toBeNull();
+    expect(doc.querySelector('#modal-root .modal-overlay')).toBeNull();
+
+    // 4. Edit modal self password reset triggers logout() directly instead of re-fetching /admins
+    const logoutSpy = vi.spyOn(win, 'logout').mockImplementation(() => {
+      win.state.token = '';
+    });
+    win.openEditSuperAdminModal('adm_self_1');
+    expect(doc.querySelector('#modal-root .modal-backdrop')).not.toBeNull();
+    (doc.getElementById('edit-admin-name') as HTMLInputElement).value = 'Self Updated';
+    (doc.getElementById('edit-admin-password') as HTMLInputElement).value = 'BrandNewPassword123!';
+
+    apiCalls.length = 0;
+    await win.submitEditSuperAdmin({ preventDefault: () => {} }, 'adm_self_1');
+    expect(logoutSpy).toHaveBeenCalledTimes(1);
+    expect(apiCalls.map((c) => `${c.opts?.method || 'GET'} ${c.path}`)).toEqual([
+      'PATCH /api/v1/control/admins/adm_self_1',
+    ]);
   });
 });

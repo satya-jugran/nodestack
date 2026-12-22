@@ -58,6 +58,7 @@ NodeStack unifies the entire cloud backend into a **single TypeScript runtime** 
   * **Atomic Snapshots**: Point-in-time state checkpoints, live schema drift tracking, and non-destructive rollbacks.
 
 * **IAM**
+  * **Control-Plane Super-Admins (`_admins` in `system.db`)**: Host-wide operators stored exclusively in `system.db` (isolated from tenant DBs) with full lifecycle management across `/api/v1/control/admins/*`, CLI (`superuser list|create|disable|enable|revoke-sessions|delete`), SDK (`client.admins`), and the Admin UI Account menu, guarded by atomic last-active-admin and self-lockout invariants.
   * **Unified IAM Users (`_users`)**: Built-in principal directory (`usr_<ULID>` IDs) unifying local email/password, OAuth2 PKCE social login, and linked `_identities` with safe relational expansions.
   * **External OIDC & JWKS**: Per-tenant `local`, `external_oidc`, or `hybrid` auth supporting RS/ES/PS/EdDSA, Post-Quantum `ML-DSA-*`, DPoP (RFC 9449), and RFC 7662 token introspection.
   * **Central PoLP Policy Engine**: Canonical singular scopes, Local Roles, visual row-level access rules, and a live policy evaluation API.
@@ -101,11 +102,20 @@ npx @nodestackapp/server
 
 Visit **`http://localhost:8090/_/`** to complete first-time admin setup and start building. By default, data is stored globally at `~/.nodestack/data`; run `npx @nodestackapp/server init` in a project directory to isolate data and config under `./.nodestack/`.
 
-### 2. Create an Admin / Superuser via CLI
+### 2. Manage Super-Admins via CLI or Admin UI
 
 ```bash
-npx @nodestackapp/server superuser create admin@example.com MySecretPassword123!
+# Create a super-admin (initial or additional)
+npx @nodestackapp/server superuser create admin@example.com MySecretPassword123! --name "Platform Admin"
+
+# List, disable/enable, revoke sessions, reset password, or delete
+npx @nodestackapp/server superuser list
+npx @nodestackapp/server superuser disable ops@example.com
+npx @nodestackapp/server superuser revoke-sessions ops@example.com
+npx @nodestackapp/server superuser delete ops@example.com
 ```
+
+You can also manage super-admins and update your own account from the top-right **Account menu → Manage Super-Admins** (`/_/admins`) in the Admin UI.
 
 ---
 

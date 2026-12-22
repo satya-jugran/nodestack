@@ -110,19 +110,29 @@ export class AppRegistry {
           `
         id ${pk} PRIMARY KEY,
         email ${unq} UNIQUE NOT NULL,
+        displayName ${txt},
         passwordHash ${txt} NOT NULL,
         tokenKey ${txt} NOT NULL,
         avatar ${txt},
         verified ${bool} NOT NULL DEFAULT ${boolFalse},
+        disabled ${bool} NOT NULL DEFAULT ${boolFalse},
+        lastLoginAt ${txt},
         created ${txt} NOT NULL,
         updated ${txt} NOT NULL
       `
         )
       );
-      try {
-        const alterSql = dialect.addColumnSql('_admins', `verified ${bool} NOT NULL DEFAULT ${boolFalse}`);
-        await this.driver.exec(alterSql);
-      } catch {}
+      if (dialect.name === 'postgres') {
+        try { await this.driver.exec(`ALTER TABLE "_admins" ADD COLUMN IF NOT EXISTS "displayName" ${txt}`); } catch {}
+        try { await this.driver.exec(`ALTER TABLE "_admins" ADD COLUMN IF NOT EXISTS "verified" ${bool} NOT NULL DEFAULT ${boolFalse}`); } catch {}
+        try { await this.driver.exec(`ALTER TABLE "_admins" ADD COLUMN IF NOT EXISTS "disabled" ${bool} NOT NULL DEFAULT ${boolFalse}`); } catch {}
+        try { await this.driver.exec(`ALTER TABLE "_admins" ADD COLUMN IF NOT EXISTS "lastLoginAt" ${txt}`); } catch {}
+      } else {
+        try { await this.driver.exec(dialect.addColumnSql('_admins', `displayName ${txt}`)); } catch {}
+        try { await this.driver.exec(dialect.addColumnSql('_admins', `verified ${bool} NOT NULL DEFAULT ${boolFalse}`)); } catch {}
+        try { await this.driver.exec(dialect.addColumnSql('_admins', `disabled ${bool} NOT NULL DEFAULT ${boolFalse}`)); } catch {}
+        try { await this.driver.exec(dialect.addColumnSql('_admins', `lastLoginAt ${txt}`)); } catch {}
+      }
     } else {
       await this.driver.exec(`
         CREATE TABLE IF NOT EXISTS _apps (
@@ -146,10 +156,13 @@ export class AppRegistry {
         CREATE TABLE IF NOT EXISTS _admins (
           id TEXT PRIMARY KEY,
           email TEXT UNIQUE NOT NULL,
+          displayName TEXT,
           passwordHash TEXT NOT NULL,
           tokenKey TEXT NOT NULL,
           avatar TEXT,
           verified INTEGER NOT NULL DEFAULT 0,
+          disabled INTEGER NOT NULL DEFAULT 0,
+          lastLoginAt TEXT,
           created TEXT NOT NULL,
           updated TEXT NOT NULL
         );
@@ -176,7 +189,16 @@ export class AppRegistry {
         await this.driver.exec('ALTER TABLE _apps ADD COLUMN authConfig TEXT;');
       } catch {}
       try {
+        await this.driver.exec('ALTER TABLE _admins ADD COLUMN displayName TEXT;');
+      } catch {}
+      try {
         await this.driver.exec('ALTER TABLE _admins ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;');
+      } catch {}
+      try {
+        await this.driver.exec('ALTER TABLE _admins ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;');
+      } catch {}
+      try {
+        await this.driver.exec('ALTER TABLE _admins ADD COLUMN lastLoginAt TEXT;');
       } catch {}
     }
 
@@ -418,16 +440,30 @@ export class AppRegistry {
   }
 
   // ==========================================
-  // Super-Admin Methods (Global)
+  // Super-Admin Methods (Global Control Plane)
   // ==========================================
+
+  private adminBoolDbVal(val: boolean): boolean | number {
+    return this.driver.dialect?.name === 'postgres' ? Boolean(val) : val ? 1 : 0;
+  }
 
   public async hasAdmins(): Promise<boolean> {
     const row = await this.driver.prepare('SELECT COUNT(*) as count FROM _admins').get<any>();
     return Boolean(row && Number(row.count) > 0);
   }
 
+  public async countActiveAdmins(): Promise<number> {
+    const boolFalse = this.driver.dialect ? this.driver.dialect.booleanLiteral(false) : '0';
+    const row = await this.driver
+      .prepare(`SELECT COUNT(*) as count FROM _admins WHERE disabled = ${boolFalse} OR disabled IS NULL`)
+      .get<any>();
+    return Number(row?.count || 0);
+  }
+
   public async getAdminByEmail(email: string): Promise<any> {
-    return await this.driver.prepare('SELECT * FROM _admins WHERE email = ?').get<any>(email.toLowerCase().trim());
+    return await this.driver
+      .prepare('SELECT * FROM _admins WHERE LOWER(email) = ?')
+      .get<any>(email.toLowerCase().trim());
   }
 
   public async getAdminById(id: string): Promise<any> {
@@ -435,10 +471,88 @@ export class AppRegistry {
   }
 
   public async getAllAdmins(): Promise<any[]> {
-    return await this.driver.prepare('SELECT id, email, avatar, created, updated FROM _admins ORDER BY created ASC').all<any>();
+    return await this.driver
+      .prepare(
+        'SELECT id, email, displayName, avatar, verified, disabled, lastLoginAt, created, updated FROM _admins ORDER BY created ASC'
+      )
+      .all<any>();
   }
 
-  public async createAdmin(email: string, passwordHash: string, tokenKey: string): Promise<any> {
+  public async createInitialAdminAtomic(row: {
+    id: string;
+    email: string;
+    displayName?: string | null;
+    passwordHash: string;
+    tokenKey: string;
+    avatar?: string | null;
+    verified?: boolean;
+    disabled?: boolean;
+    created: string;
+    updated: string;
+  }): Promise<boolean> {
+    const cleanEmail = row.email.toLowerCase().trim();
+    const res = await this.driver
+      .prepare(
+        `INSERT INTO _admins (id, email, displayName, passwordHash, tokenKey, avatar, verified, disabled, lastLoginAt, created, updated)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM _admins)`
+      )
+      .run(
+        row.id,
+        cleanEmail,
+        row.displayName ?? null,
+        row.passwordHash,
+        row.tokenKey,
+        row.avatar ?? null,
+        this.adminBoolDbVal(Boolean(row.verified)),
+        this.adminBoolDbVal(Boolean(row.disabled)),
+        row.created,
+        row.updated
+      );
+    return Number(res?.changes || 0) > 0;
+  }
+
+  public async createAdminAtomic(row: {
+    id: string;
+    email: string;
+    displayName?: string | null;
+    passwordHash: string;
+    tokenKey: string;
+    avatar?: string | null;
+    verified?: boolean;
+    disabled?: boolean;
+    created: string;
+    updated: string;
+  }): Promise<boolean> {
+    const cleanEmail = row.email.toLowerCase().trim();
+    const res = await this.driver
+      .prepare(
+        `INSERT INTO _admins (id, email, displayName, passwordHash, tokenKey, avatar, verified, disabled, lastLoginAt, created, updated)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM _admins WHERE LOWER(email) = ?)`
+      )
+      .run(
+        row.id,
+        cleanEmail,
+        row.displayName ?? null,
+        row.passwordHash,
+        row.tokenKey,
+        row.avatar ?? null,
+        this.adminBoolDbVal(Boolean(row.verified)),
+        this.adminBoolDbVal(Boolean(row.disabled)),
+        row.created,
+        row.updated,
+        cleanEmail
+      );
+    return Number(res?.changes || 0) > 0;
+  }
+
+  public async createAdmin(
+    email: string,
+    passwordHash: string,
+    tokenKey: string,
+    extra?: { displayName?: string | null; avatar?: string | null }
+  ): Promise<any> {
     const cleanEmail = email.toLowerCase().trim();
     const existing = await this.getAdminByEmail(cleanEmail);
     if (existing) {
@@ -449,11 +563,120 @@ export class AppRegistry {
     const now = new Date().toISOString();
 
     await this.driver.prepare(`
-      INSERT INTO _admins (id, email, passwordHash, tokenKey, avatar, created, updated)
-      VALUES (?, ?, ?, ?, NULL, ?, ?)
-    `).run(id, cleanEmail, passwordHash, tokenKey, now, now);
+      INSERT INTO _admins (id, email, displayName, passwordHash, tokenKey, avatar, verified, disabled, lastLoginAt, created, updated)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+    `).run(
+      id,
+      cleanEmail,
+      extra?.displayName ?? null,
+      passwordHash,
+      tokenKey,
+      extra?.avatar ?? null,
+      this.adminBoolDbVal(false),
+      this.adminBoolDbVal(false),
+      now,
+      now
+    );
 
     return await this.getAdminById(id);
+  }
+
+  public async updateAdmin(
+    id: string,
+    patch: {
+      displayName?: string | null;
+      avatar?: string | null;
+      disabled?: boolean;
+      passwordHash?: string;
+      tokenKey?: string;
+      verified?: boolean;
+      lastLoginAt?: string | null;
+      updated?: string;
+    },
+    options?: { requireAnotherActiveAdmin?: boolean }
+  ): Promise<boolean> {
+    const sets: string[] = [];
+    const params: any[] = [];
+
+    if (patch.displayName !== undefined) {
+      sets.push('displayName = ?');
+      params.push(patch.displayName);
+    }
+    if (patch.avatar !== undefined) {
+      sets.push('avatar = ?');
+      params.push(patch.avatar);
+    }
+    if (patch.disabled !== undefined) {
+      sets.push('disabled = ?');
+      params.push(this.adminBoolDbVal(patch.disabled));
+    }
+    if (patch.passwordHash !== undefined) {
+      sets.push('passwordHash = ?');
+      params.push(patch.passwordHash);
+    }
+    if (patch.tokenKey !== undefined) {
+      sets.push('tokenKey = ?');
+      params.push(patch.tokenKey);
+    }
+    if (patch.verified !== undefined) {
+      sets.push('verified = ?');
+      params.push(this.adminBoolDbVal(patch.verified));
+    }
+    if (patch.lastLoginAt !== undefined) {
+      sets.push('lastLoginAt = ?');
+      params.push(patch.lastLoginAt);
+    }
+
+    if (sets.length === 0) {
+      return false;
+    }
+
+    sets.push('updated = ?');
+    params.push(patch.updated || new Date().toISOString());
+    params.push(id);
+
+    let whereSql = 'WHERE id = ?';
+    if (options?.requireAnotherActiveAdmin) {
+      const boolFalse = this.driver.dialect ? this.driver.dialect.booleanLiteral(false) : '0';
+      whereSql += ` AND (SELECT COUNT(*) FROM _admins WHERE (disabled = ${boolFalse} OR disabled IS NULL) AND id != ?) >= 1`;
+      params.push(id);
+    }
+
+    const res = await this.driver
+      .prepare(`UPDATE _admins SET ${sets.join(', ')} ${whereSql}`)
+      .run(...params);
+    return Number(res?.changes || 0) > 0;
+  }
+
+  public async touchAdminLastLogin(id: string, isoTimestamp: string): Promise<void> {
+    try {
+      await this.driver
+        .prepare('UPDATE _admins SET lastLoginAt = ? WHERE id = ?')
+        .run(isoTimestamp, id);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  public async deleteAdmin(
+    id: string,
+    options?: { requireAnotherActiveAdmin?: boolean }
+  ): Promise<boolean> {
+    if (options?.requireAnotherActiveAdmin) {
+      const boolFalse = this.driver.dialect ? this.driver.dialect.booleanLiteral(false) : '0';
+      const boolTrue = this.driver.dialect ? this.driver.dialect.booleanLiteral(true) : '1';
+      const res = await this.driver
+        .prepare(
+          `DELETE FROM _admins
+           WHERE id = ?
+             AND (disabled = ${boolTrue}
+               OR (SELECT COUNT(*) FROM _admins WHERE (disabled = ${boolFalse} OR disabled IS NULL) AND id != ?) >= 1)`
+        )
+        .run(id, id);
+      return Number(res?.changes || 0) > 0;
+    }
+    const res = await this.driver.prepare('DELETE FROM _admins WHERE id = ?').run(id);
+    return Number(res?.changes || 0) > 0;
   }
 
   public async updateAdminTokenKey(id: string, tokenKey: string): Promise<any> {
@@ -465,21 +688,21 @@ export class AppRegistry {
     const clean = emailOrId.toLowerCase().trim();
     const now = new Date().toISOString();
     return await this.driver.prepare(
-      'UPDATE _admins SET passwordHash = ?, tokenKey = ?, updated = ? WHERE email = ? OR id = ?'
-    ).run(passwordHash, tokenKey, now, clean, clean);
+      'UPDATE _admins SET passwordHash = ?, tokenKey = ?, updated = ? WHERE LOWER(email) = ? OR id = ?'
+    ).run(passwordHash, tokenKey, now, clean, emailOrId);
   }
 
   public async revokeAdminSessions(idOrEmail: string, tokenKey: string): Promise<any> {
     const clean = idOrEmail.toLowerCase().trim();
     const now = new Date().toISOString();
     return await this.driver.prepare(
-      'UPDATE _admins SET tokenKey = ?, updated = ? WHERE id = ? OR email = ?'
+      'UPDATE _admins SET tokenKey = ?, updated = ? WHERE id = ? OR LOWER(email) = ?'
     ).run(tokenKey, now, idOrEmail, clean);
   }
 
   public async updateAdminVerified(id: string, verified: boolean): Promise<any> {
     const now = new Date().toISOString();
-    const verifiedVal = this.driver.dialect?.name === 'postgres' ? Boolean(verified) : (verified ? 1 : 0);
+    const verifiedVal = this.adminBoolDbVal(verified);
     return await this.driver.prepare('UPDATE _admins SET verified = ?, updated = ? WHERE id = ?').run(verifiedVal, now, id);
   }
 

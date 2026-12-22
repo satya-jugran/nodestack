@@ -121,10 +121,31 @@ const client = new NodeStackClient('https://api.yourdomain.com', {
 const orders = await client.collection('orders').getList(1, 20);
 ```
 
-### Authenticate as a Superuser / Admin
+### Authenticate & Manage Control-Plane Super-Admins (`client.admins`)
+Super-admins are host-level operators stored exclusively in `system.db` (separate from tenant IAM `_users`):
+
 ```typescript
+// Authenticate as a super-admin
 const adminAuth = await client.admins.authWithPassword('admin@nodestack.io', 'MySecretAdminPassword');
-console.log('Logged in superuser:', adminAuth.admin.email);
+console.log('Logged in super-admin:', adminAuth.admin.email);
+
+// List, create, update, disable, revoke sessions, or delete super-admins
+const { items } = await client.admins.list();
+const ops = await client.admins.create({
+  email: 'ops@nodestack.io',
+  password: 'OpsPassword123!',
+  displayName: 'Ops Engineer',
+});
+await client.admins.update(ops.id, { disabled: true });
+await client.admins.revokeSessions(ops.id);
+await client.admins.delete(ops.id);
+
+// Update own profile or rotate password (automatically updates authStore token)
+await client.admins.updateMe({
+  displayName: 'Platform Owner',
+  oldPassword: 'MySecretAdminPassword',
+  password: 'NewStrongPassword456!',
+});
 ```
 
 ### Reactive Auth State Changes

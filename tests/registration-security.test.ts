@@ -397,11 +397,10 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
         expect(error.message).toContain('already exists');
       }
 
-      // Verify that database contains exactly ONE admin with this email
-      const countRow = await (app as any).db.prepare(
-        'SELECT COUNT(*) as count FROM _admins WHERE LOWER(email) = ?'
-      ).get(targetEmail);
-      expect(countRow.count).toBe(1);
+      // Verify that control-plane registry contains exactly ONE admin with this email
+      const allAdmins = await app.registry.getAllAdmins();
+      const matching = allAdmins.filter((a: any) => String(a.email).toLowerCase() === targetEmail);
+      expect(matching.length).toBe(1);
     });
 
     it('should atomically serialize concurrent IAM user registration in _users', async () => {

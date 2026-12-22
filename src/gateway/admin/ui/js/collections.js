@@ -366,6 +366,8 @@ function updateBreadcrumbs() {
         active: true
       });
     }
+  } else if (state.activeNav === 'admins') {
+    crumbs.push({ label: 'Super-Admins', active: true });
   } else if (state.activeNav === 'collections') {
     crumbs.push({ label: 'Collections', active: true });
   } else if (state.activeNav === 'view-designer') {

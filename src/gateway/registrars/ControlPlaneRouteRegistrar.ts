@@ -21,7 +21,7 @@ export class ControlPlaneRouteRegistrar implements IBuiltInRouteRegistrar {
       this.controllers;
 
     const requireSuperAdmin = authMiddleware.requireSuperAdmin();
-    const requireAdminOrInitial = authMiddleware.requireAdminOrInitialSetup();
+    const requireSuperAdminOrInitial = authMiddleware.requireSuperAdminOrInitialSetup();
     const regLimit = this.rateLimiters.registration;
     const verLimit = this.rateLimiters.verification;
 
@@ -29,12 +29,9 @@ export class ControlPlaneRouteRegistrar implements IBuiltInRouteRegistrar {
     app.get(`${prefix}/health`, (req, reply) => healthController.getHealth(req, reply));
     app.get(`${prefix}/settings`, (req, reply) => healthController.getSettings(req, reply));
 
-    // Super-Admin Bootstrap & Auth
+    // Super-Admin Bootstrap, Auth & Lifecycle Management
     app.get(`${prefix}/admins/has-admins`, (req, reply) => authController.hasAdmins(req, reply));
-    app.post(`${prefix}/admins`, { preHandler: [regLimit, requireAdminOrInitial] }, (req, reply) =>
-      authController.createAdmin(req, reply)
-    );
-    app.post(`${prefix}/admins/create-initial`, { preHandler: [regLimit, requireAdminOrInitial] }, (req, reply) =>
+    app.post(`${prefix}/admins/create-initial`, { preHandler: [regLimit, requireSuperAdminOrInitial] }, (req, reply) =>
       authController.createInitialAdmin(req, reply)
     );
     app.post(`${prefix}/admins/request-verification`, { preHandler: verLimit }, (req, reply) =>
@@ -45,6 +42,25 @@ export class ControlPlaneRouteRegistrar implements IBuiltInRouteRegistrar {
     );
     app.post(`${prefix}/admins/auth-with-password`, (req, reply) => authController.adminLogin(req, reply));
     app.get(`${prefix}/admins/me`, (req, reply) => authController.getAdminMe(req, reply));
+    app.patch(`${prefix}/admins/me`, (req: any, reply) => authController.updateAdminMe(req, reply));
+    app.get(`${prefix}/admins`, { preHandler: requireSuperAdmin }, (req, reply) =>
+      authController.listAdmins(req, reply)
+    );
+    app.post(`${prefix}/admins`, { preHandler: [regLimit, requireSuperAdminOrInitial] }, (req, reply) =>
+      authController.createAdmin(req, reply)
+    );
+    app.get(`${prefix}/admins/:id`, { preHandler: requireSuperAdmin }, (req: any, reply) =>
+      authController.getAdmin(req, reply)
+    );
+    app.patch(`${prefix}/admins/:id`, { preHandler: requireSuperAdmin }, (req: any, reply) =>
+      authController.updateAdmin(req, reply)
+    );
+    app.delete(`${prefix}/admins/:id`, { preHandler: requireSuperAdmin }, (req: any, reply) =>
+      authController.deleteAdmin(req, reply)
+    );
+    app.post(`${prefix}/admins/:id/revoke-sessions`, { preHandler: requireSuperAdmin }, (req: any, reply) =>
+      authController.revokeAdminSessions(req, reply)
+    );
 
     // Tenant Management (Super-Admin only)
     if (appController) {
@@ -97,7 +113,7 @@ export class ControlPlaneRouteRegistrar implements IBuiltInRouteRegistrar {
       this.controllers;
 
     const requireSuperAdmin = authMiddleware.requireSuperAdmin();
-    const requireAdminOrInitial = authMiddleware.requireAdminOrInitialSetup();
+    const requireSuperAdminOrInitial = authMiddleware.requireSuperAdminOrInitialSetup();
     const regLimit = this.rateLimiters.registration;
     const verLimit = this.rateLimiters.verification;
 
@@ -105,10 +121,7 @@ export class ControlPlaneRouteRegistrar implements IBuiltInRouteRegistrar {
     app.get('/api/settings', (req, reply) => healthController.getSettings(req, reply));
 
     app.get('/api/admins/has-admins', (req, reply) => authController.hasAdmins(req, reply));
-    app.post('/api/admins', { preHandler: [regLimit, requireAdminOrInitial] }, (req, reply) =>
-      authController.createAdmin(req, reply)
-    );
-    app.post('/api/admins/create-initial', { preHandler: [regLimit, requireAdminOrInitial] }, (req, reply) =>
+    app.post('/api/admins/create-initial', { preHandler: [regLimit, requireSuperAdminOrInitial] }, (req, reply) =>
       authController.createInitialAdmin(req, reply)
     );
     app.post('/api/admins/request-verification', { preHandler: verLimit }, (req, reply) =>
@@ -119,6 +132,25 @@ export class ControlPlaneRouteRegistrar implements IBuiltInRouteRegistrar {
     );
     app.post('/api/admins/auth-with-password', (req, reply) => authController.adminLogin(req, reply));
     app.get('/api/admins/me', (req, reply) => authController.getAdminMe(req, reply));
+    app.patch('/api/admins/me', (req: any, reply) => authController.updateAdminMe(req, reply));
+    app.get('/api/admins', { preHandler: requireSuperAdmin }, (req, reply) =>
+      authController.listAdmins(req, reply)
+    );
+    app.post('/api/admins', { preHandler: [regLimit, requireSuperAdminOrInitial] }, (req, reply) =>
+      authController.createAdmin(req, reply)
+    );
+    app.get('/api/admins/:id', { preHandler: requireSuperAdmin }, (req: any, reply) =>
+      authController.getAdmin(req, reply)
+    );
+    app.patch('/api/admins/:id', { preHandler: requireSuperAdmin }, (req: any, reply) =>
+      authController.updateAdmin(req, reply)
+    );
+    app.delete('/api/admins/:id', { preHandler: requireSuperAdmin }, (req: any, reply) =>
+      authController.deleteAdmin(req, reply)
+    );
+    app.post('/api/admins/:id/revoke-sessions', { preHandler: requireSuperAdmin }, (req: any, reply) =>
+      authController.revokeAdminSessions(req, reply)
+    );
 
     if (appController) {
       app.get('/api/apps', { preHandler: requireSuperAdmin }, (req, reply) => appController.list(req, reply));

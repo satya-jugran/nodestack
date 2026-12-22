@@ -1387,24 +1387,38 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       });
       expect(superDbStatusRes.status).toBe(200);
 
-      // 7. Verify Tenant Admin JWT Privilege Escalation Prevention
-      // 7.1 Create and authenticate tenant admin in tenantScope
-      await tenantScope.auth.createAdmin('tenant-admin@corp.com', 'password12345');
-      const tenantAdminAuth = await tenantScope.auth.authenticateAdmin('tenant-admin@corp.com', 'password12345');
-      const tenantJwt = tenantAdminAuth.token;
+      // 7. Verify Tenant-Admin IAM User JWT Privilege Escalation Prevention (and that tenant _admins is forbidden)
+      // 7.1 Tenant scope cannot create control-plane _admins
+      await expect(
+        tenantScope.auth.createAdmin('tenant-admin@corp.com', 'password12345')
+      ).rejects.toThrow(/managed exclusively on the host control plane/i);
+
+      // 7.2 Provision an IAM user in tenant-corp elevated via app:admin policy
+      await tenantScope.authz.setResourceAccess('app', '*', {
+        enabled: true,
+        rules: [{ id: 'rule_tenant_admin', subject: 'permissioned', actions: ['admin'] }],
+      });
+      await tenantScope.users.createUser(
+        {
+          email: 'tenant-admin@corp.com',
+          password: 'TenantAdminPassword123!',
+          verified: true,
+          permissions: ['app:admin'],
+        },
+        { isAdmin: true }
+      );
+      const tenantUserAuth = await tenantScope.auth.loginWithPassword(
+        'tenant-admin@corp.com',
+        'TenantAdminPassword123!'
+      );
+      const tenantJwt = tenantUserAuth.token;
       expect(tenantJwt).toBeDefined();
 
-      // Verify claims decoded by tenant auth service
-      const verifiedClaims = await tenantScope.auth.verifyToken(tenantJwt);
-      expect(verifiedClaims.isAdmin).toBe(true);
-      expect(verifiedClaims.isSuperAdmin).toBe(false);
-      expect(verifiedClaims.isTenantScoped).toBe(true);
-
-      // 7.2 Verify tenant admin is NOT persisted into global AppRegistry
+      // Verify tenant user is NOT persisted into global AppRegistry
       const globalRegAdmin = await server.apps.registry.getAdminByEmail('tenant-admin@corp.com');
       expect(globalRegAdmin).toBeUndefined();
 
-      // 7.3 Verify tenant admin JWT CAN manage resources inside tenant-corp
+      // 7.3 Verify tenant-elevated IAM user JWT CAN manage resources inside tenant-corp
       const tenantColRes = await fetch(`http://127.0.0.1:${port}/api/apps/tenant-corp/collections`, {
         method: 'POST',
         headers: {
@@ -1419,7 +1433,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       });
       expect(tenantColRes.status).toBe(201);
 
-      // 7.4 Verify tenant admin JWT is strictly DENIED access to all host-level endpoints
+      // 7.4 Verify tenant-elevated IAM user JWT is strictly DENIED access to all host-level endpoints
       // GET /api/apps
       const jwtListApps = await fetch(`http://127.0.0.1:${port}/api/apps`, {
         headers: {
@@ -1427,7 +1441,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           'x-nodestack-app': 'tenant-corp',
         },
       });
-      expect(jwtListApps.status).toBe(401);
+      expect([401, 403]).toContain(jwtListApps.status);
 
       // POST /api/apps
       const jwtCreateApp = await fetch(`http://127.0.0.1:${port}/api/apps`, {
@@ -1442,7 +1456,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           displayName: 'JWT Rogue App',
         }),
       });
-      expect(jwtCreateApp.status).toBe(401);
+      expect([401, 403]).toContain(jwtCreateApp.status);
 
       // DELETE /api/apps/tenant-corp
       const jwtDeleteApp = await fetch(`http://127.0.0.1:${port}/api/apps/tenant-corp`, {
@@ -1451,7 +1465,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           Authorization: `Bearer ${tenantJwt}`,
         },
       });
-      expect(jwtDeleteApp.status).toBe(401);
+      expect([401, 403]).toContain(jwtDeleteApp.status);
 
       // GET /api/system/database/status
       const jwtDbStatus = await fetch(`http://127.0.0.1:${port}/api/system/database/status`, {
@@ -1460,7 +1474,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           'x-nodestack-app': 'tenant-corp',
         },
       });
-      expect(jwtDbStatus.status).toBe(401);
+      expect([401, 403]).toContain(jwtDbStatus.status);
 
       // POST /api/system/database/switch
       const jwtDbSwitch = await fetch(`http://127.0.0.1:${port}/api/system/database/switch`, {
@@ -1474,7 +1488,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           config: { provider: 'sqlite', database: 'jwt_hacked.db' },
         }),
       });
-      expect(jwtDbSwitch.status).toBe(401);
+      expect([401, 403]).toContain(jwtDbSwitch.status);
 
       // POST /api/system/database/test
       const jwtDbTest = await fetch(`http://127.0.0.1:${port}/api/system/database/test`, {
@@ -1489,7 +1503,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
           database: 'test.db',
         }),
       });
-      expect(jwtDbTest.status).toBe(401);
+      expect([401, 403]).toContain(jwtDbTest.status);
 
       // 8. Verify Default-App Scoped (Non-Admin) API Key Cannot Access Tenant Collections (Cross-Tenant Isolation)
       // 8.1 Create a scoped API key in default app with narrow scopes

@@ -80,6 +80,20 @@ Starting in **v3.0.0**, NodeStack's `HttpGateway` exposes versioned, plane-separ
 | `PATCH` | `/api/collections/:collection/records/:id` | Update record fields. |
 | `DELETE` | `/api/collections/:collection/records/:id` | Delete record. |
 
+### Control Plane Super-Admins (`/api/v1/control/admins/*`)
+Host-wide operators stored exclusively in `system.db` (transitional `/api/admins/*` aliases also available):
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/control/admins/has-admins` | Check whether initial super-admin bootstrap has been completed. |
+| `POST` | `/api/v1/control/admins/create-initial` | Atomically create the first super-admin during initial setup and return `{ token, admin }`. |
+| `POST` | `/api/v1/control/admins/auth-with-password` | Authenticate a super-admin with email & password. |
+| `GET` / `PATCH` | `/api/v1/control/admins/me` | Fetch or update the authenticated super-admin's profile or password (returns rotated `token` on password change). |
+| `GET` | `/api/v1/control/admins` | List all control-plane super-admins (Super-Admin only). |
+| `POST` | `/api/v1/control/admins` | Create an additional super-admin (Super-Admin only after initial setup). |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/control/admins/:id` | Inspect, update (`displayName`, `avatar`, `password`, `disabled`), or delete a super-admin with self/last-active guards (Super-Admin only). |
+| `POST` | `/api/v1/control/admins/:id/revoke-sessions` | Rotate `tokenKey` and immediately invalidate active sessions for a super-admin (Super-Admin only). |
+
 ### Authentication, IAM Users, External OIDC & OAuth2
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |

@@ -35,10 +35,38 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
       properties: {
         id: { type: 'string', example: 'adm_01j...' },
         email: { type: 'string', format: 'email' },
+        displayName: { type: 'string', nullable: true },
         avatar: { type: 'string', nullable: true },
         verified: { type: 'boolean' },
+        disabled: { type: 'boolean' },
+        lastLoginAt: { type: 'string', format: 'date-time', nullable: true },
         created: { type: 'string', format: 'date-time' },
         updated: { type: 'string', format: 'date-time' },
+      },
+    };
+    schemas.AdminListResponse = {
+      type: 'object',
+      properties: {
+        items: { type: 'array', items: { $ref: '#/components/schemas/AdminModel' } },
+        totalItems: { type: 'integer' },
+      },
+    };
+    schemas.UpdateAdminRequest = {
+      type: 'object',
+      properties: {
+        displayName: { type: 'string', nullable: true },
+        avatar: { type: 'string', nullable: true },
+        password: { type: 'string', format: 'password' },
+        disabled: { type: 'boolean' },
+      },
+    };
+    schemas.UpdateAdminMeRequest = {
+      type: 'object',
+      properties: {
+        displayName: { type: 'string', nullable: true },
+        avatar: { type: 'string', nullable: true },
+        oldPassword: { type: 'string', format: 'password' },
+        password: { type: 'string', format: 'password' },
       },
     };
     schemas.AdminAuthResponse = {
@@ -61,6 +89,7 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
       properties: {
         email: { type: 'string', format: 'email' },
         password: { type: 'string', format: 'password' },
+        displayName: { type: 'string', nullable: true },
       },
       required: ['email', 'password'],
     };
@@ -163,6 +192,13 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Admin profile', content: jsonRef('AdminModel') } },
         },
+        patch: {
+          tags: ['Control Plane'],
+          summary: 'Update authenticated super-admin profile or password',
+          security: [{ BearerAuth: [] }],
+          requestBody: { required: true, content: jsonRef('UpdateAdminMeRequest') },
+          responses: { '200': { description: 'Updated admin profile', content: jsonRef('AdminModel') } },
+        },
       },
       includeLegacy
     );
@@ -172,6 +208,12 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
       `${controlPrefix}/admins`,
       `${legacyPrefix}/admins`,
       {
+        get: {
+          tags: ['Control Plane'],
+          summary: 'List all super-admin accounts',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'Super-admins list', content: jsonRef('AdminListResponse') } },
+        },
         post: {
           tags: ['Control Plane'],
           summary: 'Create a super-admin account',
@@ -192,6 +234,49 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
               },
             },
           },
+        },
+      },
+      includeLegacy
+    );
+
+    addDualPath(
+      spec,
+      `${controlPrefix}/admins/{id}`,
+      `${legacyPrefix}/admins/{id}`,
+      {
+        get: {
+          tags: ['Control Plane'],
+          summary: 'Get a super-admin account by ID',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'Admin profile', content: jsonRef('AdminModel') } },
+        },
+        patch: {
+          tags: ['Control Plane'],
+          summary: 'Update a super-admin account',
+          security: [{ BearerAuth: [] }],
+          requestBody: { required: true, content: jsonRef('UpdateAdminRequest') },
+          responses: { '200': { description: 'Updated admin profile', content: jsonRef('AdminModel') } },
+        },
+        delete: {
+          tags: ['Control Plane'],
+          summary: 'Delete a super-admin account',
+          security: [{ BearerAuth: [] }],
+          responses: { '204': { description: 'Admin deleted' } },
+        },
+      },
+      includeLegacy
+    );
+
+    addDualPath(
+      spec,
+      `${controlPrefix}/admins/{id}/revoke-sessions`,
+      `${legacyPrefix}/admins/{id}/revoke-sessions`,
+      {
+        post: {
+          tags: ['Control Plane'],
+          summary: 'Revoke all active sessions for a super-admin',
+          security: [{ BearerAuth: [] }],
+          responses: { '204': { description: 'Sessions revoked' } },
         },
       },
       includeLegacy
