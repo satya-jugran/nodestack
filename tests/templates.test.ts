@@ -16,7 +16,7 @@ describe('Starter Templates / Recipes Tests', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port,
       appName: 'Templates Test App',
@@ -463,7 +463,7 @@ describe('Starter Templates / Recipes Tests', () => {
         expect(output).toContain('categories, products, orders, reviews, favorites');
 
         // Verify SQLite database created on disk
-        const appCheck = await NodeStack.create({ dataDir: cliTestDir });
+        const appCheck = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: cliTestDir });
         const prods = await appCheck.db.all<any>('SELECT * FROM "products"');
         expect(prods.length).toBe(20);
         await appCheck.close();
@@ -481,7 +481,7 @@ describe('Starter Templates / Recipes Tests', () => {
       console.log = (...args: any[]) => logs.push(args.join(' '));
 
       try {
-        const appInstance = await NodeStack.create({ dataDir: cliStartDir });
+        const appInstance = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: cliStartDir });
         const res = await appInstance.templates.apply('ecommerce');
         expect(res.success).toBe(true);
         expect(res.collections).toContain('products');
@@ -521,7 +521,7 @@ describe('Starter Templates / Recipes Tests', () => {
         expect(output).toContain('were successfully deleted!');
 
         // Verify reviews and its dependent views are all gone
-        const appCheck = await NodeStack.create({ dataDir: cliTestDir });
+        const appCheck = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: cliTestDir });
         expect(await appCheck.schema.getCollection('reviews')).toBeUndefined();
         expect(await appCheck.schema.getCollection('product_social_proof')).toBeUndefined();
         expect(await appCheck.schema.getCollection('manager_catalog_insights')).toBeUndefined();

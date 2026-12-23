@@ -885,5 +885,197 @@ describe('Phase 4: Versioned Control/Data Plane HttpGateway, Error Envelope, Ide
       headers: { authorization: `Bearer ${superAdminToken}` },
     });
     expect(res.statusCode).toBe(200);
+
+    const neutralHealth = await app.server.inject({
+      method: 'GET',
+      url: '/api/v1/health?mock_error=500',
+    });
+    expect(neutralHealth.statusCode).toBe(200);
+    expect(neutralHealth.json().role).toBe('all-in-one');
+  });
+
+  it('serves /api/v1/* exclusively by default and emits RFC 8594 Deprecation headers when legacy routes are opted in', async () => {
+    // Default v3 app disables legacy /api/* routes
+    expect(app.server.isLegacyRoutesEnabled()).toBe(false);
+    const defaultLegacyHealth = await app.server.inject({ method: 'GET', url: '/api/health' });
+    expect(defaultLegacyHealth.statusCode).toBe(404);
+    const defaultLegacyOpenApi = await app.server.inject({ method: 'GET', url: '/api/openapi.json' });
+    expect(defaultLegacyOpenApi.statusCode).toBe(404);
+
+    // Opt-in legacy mode mounts /api/* with Deprecation + Link headers and marks OpenAPI legacy paths deprecated
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodestack-gw-legacy-optin-'));
+    const legacyApp = await NodeStack.create({
+      dataDir: legacyDir,
+      enableTransitionalLegacyRoutes: true,
+    });
+    try {
+      expect(legacyApp.server.isLegacyRoutesEnabled()).toBe(true);
+      const legacyHealth = await legacyApp.server.inject({ method: 'GET', url: '/api/health' });
+      expect(legacyHealth.statusCode).toBe(200);
+      expect(legacyHealth.headers['deprecation']).toBe('true');
+      expect(legacyHealth.headers['link']).toContain('rel="successor-version"');
+
+      const legacySpecRes = await legacyApp.server.inject({ method: 'GET', url: '/api/openapi.json' });
+      expect(legacySpecRes.statusCode).toBe(200);
+      expect(legacySpecRes.headers['deprecation']).toBe('true');
+      expect(legacySpecRes.json().paths['/api/health']?.get?.deprecated).toBe(true);
+    } finally {
+      await legacyApp.close();
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces RuntimeRole HTTP plane isolation between api-gateway and control-plane nodes', async () => {
+    // 1. api-gateway: serves /api/v1/health and data-plane routes; hides control plane, Admin UI, and extensions/plugin config
+    const gwDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodestack-gw-role-data-'));
+    const gwApp = await NodeStack.create({ dataDir: gwDir, role: 'api-gateway' });
+    try {
+      const gwHealth = await gwApp.server.inject({ method: 'GET', url: '/api/v1/health' });
+      expect(gwHealth.statusCode).toBe(200);
+      expect(gwHealth.json().role).toBe('api-gateway');
+
+      const gwDataRoute = await gwApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/tenants/default/iam/auth/config',
+      });
+      expect(gwDataRoute.statusCode).toBe(200);
+
+      const gwControlRoute = await gwApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/control/admins/has-admins',
+      });
+      expect(gwControlRoute.statusCode).toBe(404);
+
+      const gwAdminUi = await gwApp.server.inject({ method: 'GET', url: '/_/' });
+      expect(gwAdminUi.statusCode).toBe(404);
+
+      // Unmatched /_/* SPA fallback must also return 404 on api-gateway (serveAdminUi = false)
+      const gwSpaFallback = await gwApp.server.inject({ method: 'GET', url: '/_/settings' });
+      expect(gwSpaFallback.statusCode).toBe(404);
+
+      // Admin UI extensions & plugin config/mutation routes must NOT be exposed on api-gateway
+      for (const blockedPath of [
+        '/api/v1/control/tenants/default/extensions/nav-items',
+        '/api/v1/control/tenants/default/extensions/plugins',
+        '/api/v1/control/tenants/default/extensions/plugins/available',
+        '/api/v1/tenants/default/extensions/nav-items',
+        '/api/v1/tenants/default/extensions/plugins',
+        '/api/v1/tenants/default/extensions/plugins/available',
+      ]) {
+        const res = await gwApp.server.inject({ method: 'GET', url: blockedPath });
+        expect(res.statusCode).toBe(404);
+      }
+      const gwEnableRes = await gwApp.server.inject({
+        method: 'POST',
+        url: '/api/v1/control/tenants/default/extensions/plugins/stripe/enable',
+      });
+      expect(gwEnableRes.statusCode).toBe(404);
+    } finally {
+      await gwApp.close();
+      fs.rmSync(gwDir, { recursive: true, force: true });
+    }
+
+    // 1b. api-gateway with opt-in legacy routes: Link header points to tenant OpenAPI and 403 preHandlers carry Deprecation
+    const gwLegacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodestack-gw-role-legacy-'));
+    const gwLegacyApp = await NodeStack.create({
+      dataDir: gwLegacyDir,
+      role: 'api-gateway',
+      enableTransitionalLegacyRoutes: true,
+    });
+    try {
+      const legacyOpenApi = await gwLegacyApp.server.inject({ method: 'GET', url: '/api/openapi.json' });
+      expect(legacyOpenApi.statusCode).toBe(200);
+      expect(legacyOpenApi.headers['deprecation']).toBe('true');
+      expect(legacyOpenApi.headers['link']).toBe('</api/v1/tenants/default/openapi.json>; rel="successor-version"');
+
+      // preHandler 403 rejection on legacy route still includes Deprecation + Link headers
+      const rejectedLegacy = await gwLegacyApp.server.inject({ method: 'GET', url: '/api/collections' });
+      expect(rejectedLegacy.statusCode).toBe(403);
+      expect(rejectedLegacy.headers['deprecation']).toBe('true');
+      expect(rejectedLegacy.headers['link']).toContain('rel="successor-version"');
+    } finally {
+      await gwLegacyApp.close();
+      fs.rmSync(gwLegacyDir, { recursive: true, force: true });
+    }
+
+    // 2. control-plane: serves /api/v1/health, /api/v1/control/* (including extensions), Admin UI & /_/docs; hides data-plane
+    const cpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodestack-gw-role-ctrl-'));
+    const cpApp = await NodeStack.create({ dataDir: cpDir, role: 'control-plane' });
+    try {
+      const cpHealth = await cpApp.server.inject({ method: 'GET', url: '/api/v1/health' });
+      expect(cpHealth.statusCode).toBe(200);
+      expect(cpHealth.json().role).toBe('control-plane');
+
+      const cpControlRoute = await cpApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/control/admins/has-admins',
+      });
+      expect(cpControlRoute.statusCode).toBe(200);
+
+      const cpAdminUi = await cpApp.server.inject({ method: 'GET', url: '/_/' });
+      expect(cpAdminUi.statusCode).toBe(200);
+
+      const cpSpaFallback = await cpApp.server.inject({ method: 'GET', url: '/_/settings' });
+      expect(cpSpaFallback.statusCode).toBe(200);
+
+      // Interactive docs viewer on control-plane must reference mounted /_/openapi.json (not 404 data-plane URLs)
+      const cpDocs = await cpApp.server.inject({ method: 'GET', url: '/_/docs' });
+      expect(cpDocs.statusCode).toBe(200);
+      expect(cpDocs.payload).not.toContain('/datastore/types.d.ts');
+      const specMatch = cpDocs.payload.match(/data-url="([^"]+)"/);
+      expect(specMatch).not.toBeNull();
+      expect(specMatch![1]).toBe('/_/openapi.json');
+      const cpSpecRes = await cpApp.server.inject({ method: 'GET', url: specMatch![1] });
+      expect(cpSpecRes.statusCode).toBe(200);
+      expect(cpSpecRes.json().paths['/api/v1/health']?.get).toBeDefined();
+
+      // Extensions endpoints on control-plane require super-admin auth & resolve tenant fail-closed
+      const unauthExt = await cpApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/control/tenants/default/extensions/plugins',
+      });
+      expect(unauthExt.statusCode).toBe(403);
+
+      await cpApp.auth.createAdmin('cp-root@nodestack.dev', 'StrongPass123!');
+      const { token: cpToken } = await cpApp.auth.authenticateAdmin('cp-root@nodestack.dev', 'StrongPass123!');
+
+      const authExtPlugins = await cpApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/control/tenants/default/extensions/plugins',
+        headers: { authorization: `Bearer ${cpToken}` },
+      });
+      expect(authExtPlugins.statusCode).toBe(200);
+
+      const authExtNav = await cpApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/control/tenants/default/extensions/nav-items',
+        headers: { authorization: `Bearer ${cpToken}` },
+      });
+      expect(authExtNav.statusCode).toBe(200);
+
+      const authExtAvail = await cpApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/control/tenants/default/extensions/plugins/available',
+        headers: { authorization: `Bearer ${cpToken}` },
+      });
+      expect(authExtAvail.statusCode).toBe(200);
+
+      const missingTenantExt = await cpApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/control/tenants/nonexistent-tenant/extensions/plugins',
+        headers: { authorization: `Bearer ${cpToken}` },
+      });
+      expect(missingTenantExt.statusCode).toBe(404);
+      expect(missingTenantExt.json().error.code).toBe(ErrorCode.TENANT_NOT_FOUND);
+
+      const cpDataRoute = await cpApp.server.inject({
+        method: 'GET',
+        url: '/api/v1/tenants/default/iam/auth/config',
+      });
+      expect(cpDataRoute.statusCode).toBe(404);
+    } finally {
+      await cpApp.close();
+      fs.rmSync(cpDir, { recursive: true, force: true });
+    }
   });
 });

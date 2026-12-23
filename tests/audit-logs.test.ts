@@ -15,7 +15,7 @@ describe('Audit Log & Change History System', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8097,
     });

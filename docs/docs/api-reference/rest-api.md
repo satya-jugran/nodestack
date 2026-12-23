@@ -36,7 +36,8 @@ http://localhost:8090/_/docs?ui=swagger
 Download the complete JSON schema spec for tools like Postman, Insomnia, or custom code generators:
 
 ```
-GET /api/openapi.json
+GET /api/v1/control/openapi.json
+GET /api/v1/tenants/:tenantId/openapi.json
 GET /_/openapi.json
 ```
 
@@ -44,11 +45,17 @@ GET /_/openapi.json
 
 ## v3 Plane-Separated `/api/v1/*` Architecture (v3.0.0)
 
-Starting in **v3.0.0**, NodeStack's `HttpGateway` exposes versioned, plane-separated REST APIs alongside transitional unversioned `/api/*` aliases (disable legacy routes via `--disable-legacy-routes` or `enableTransitionalLegacyRoutes: false`):
+Starting in **v3.0.0**, NodeStack's `HttpGateway` serves versioned, plane-separated `/api/v1/*` REST APIs exclusively by default. Deprecated v2 `/api/*` aliases are disabled by default and can be opted into via `--enable-legacy-routes` or `enableTransitionalLegacyRoutes: true` (emitting `Deprecation: true` and `Link` successor headers).
+
+`HttpGateway` also enforces `RuntimeRole` plane isolation:
+* **`all-in-one`**: Mounts both Control Plane and Data Plane routes plus the Admin UI (`/_/`).
+* **`control-plane`**: Mounts `/api/v1/control/*`, `/api/v1/health`, and the Admin UI (`/_/`).
+* **`api-gateway`**: Mounts `/api/v1/tenants/:tenantId/*` and `/api/v1/health` only (no control-plane routes or Admin UI).
 
 | Plane | Prefix | Purpose |
 | :--- | :--- | :--- |
-| **Control Plane** | `/api/v1/control/*` | Host-scoped administration: `/health`, `/settings`, `/admins/*`, `/tenants[/:tenantId]`, and `/database/*`. |
+| **Liveness Probe** | `/api/v1/health` | Role-neutral health endpoint available on `all-in-one`, `control-plane`, and `api-gateway` nodes. |
+| **Control Plane** | `/api/v1/control/*` | Host-scoped administration: `/health`, `/settings`, `/admins/*`, `/tenants[/:tenantId]`, `/tenants/:tenantId/extensions/*` (Admin UI nav items, plugin catalog, enable/disable, and config), and `/database/*`. |
 | **Data Plane** | `/api/v1/tenants/:tenantId/<service>/*` | Fail-closed tenant-scoped APIs across `iam`, `datastore` (`collections`, `records`, `snapshots`), `storage` (`files`), `compute` (`functions`), `workflows` (`flows`), `messaging` (`realtime`, `webhooks`, `queues`), `scheduler` (`cron`), and `observability` (`logs`, `audit-logs`, `metrics`). |
 
 ### v3 Gateway Capabilities

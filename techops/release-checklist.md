@@ -1,6 +1,6 @@
 # NodeStack Release Checklist & Operations Guide
 
-This document defines the standardized release process for **NodeStack** (`@nodestackapp/server`, `nodestack-client`, official plugins, and standalone single-executable binaries).
+This document defines the standardized release process for **NodeStack** (`@nodestackapp/contracts`, `@nodestackapp/server`, `nodestack-client`, official plugins, and standalone single-executable binaries).
 
 ---
 
@@ -26,11 +26,16 @@ Complete and verify each item before tagging and publishing any release.
 ---
 
 ### 1.2 Package Builds & Compilation
+- [ ] **Build Shared Contracts (`@nodestackapp/contracts`)**:
+  ```bash
+  npm run build:contracts
+  ```
+  *Verify `packages/contracts/dist` is cleaned and emits ESM (`dist/index.mjs`), CJS (`dist/index.cjs`), and TypeScript declaration files (`dist/index.d.ts`).*
 - [ ] **Build Server & Bundled Admin UI**:
   ```bash
   npm run build:server
   ```
-  *Verify that TypeScript compiles (`tsc`) and `dist/admin/ui/index.html` is bundled with inline styles and assets via `AdminUIBundler`.*
+  *Verify that TypeScript compiles (`tsc`) and `dist/gateway/admin/ui/index.html` is bundled with inline styles and assets via `AdminUIBundler`.*
 - [ ] **Build First-Party Client SDK**:
   ```bash
   npm run build:client
@@ -52,13 +57,15 @@ Complete and verify each item before tagging and publishing any release.
 Confirm that the new SemVer version (`X.Y.Z`) is updated across all required manifest and source references:
 
 - [ ] **Root Package**: `package.json` (`"version": "X.Y.Z"`) & `package-lock.json`
-- [ ] **Client SDK**: `packages/client/package.json` (`"version": "X.Y.Z"`) & `package-lock.json`
+- [ ] **Shared Contracts**: `packages/contracts/package.json` (`"version": "X.Y.Z"`)
+- [ ] **Client SDK**: `packages/client/package.json` (`"version": "X.Y.Z"`)
+- [ ] **Official Plugins**: `packages/plugins/*/package.json` (`"version": "X.Y.Z"`)
 - [ ] **CLI Version**: `src/cli/cli.ts` (`.version('X.Y.Z')`)
-- [ ] **Health & Settings Controller**: `src/http/controllers/HealthController.ts` (`version: 'X.Y.Z'`)
-- [ ] **OpenAPI Specification Generator**: `src/schema/OpenApiGenerator.ts` (`options.version || 'X.Y.Z'`)
-- [ ] **Sandboxed QuickJS Runtime Bridge**: `src/functions/runtime/QuickJsWasmRuntime.ts` (`globalThis.core.version = 'X.Y.Z'`)
-- [ ] **Webhook User-Agent**: `src/webhooks/WebhookService.ts` (`'User-Agent': 'NodeStack-Webhooks/X.Y.Z'`)
-- [ ] **Admin UI Header & Dashboard**: `src/admin/ui/index.html` (`vX.Y.Z`) and `src/admin/ui/js/views.js` (`vX.Y.Z`)
+- [ ] **Health & Settings Controller**: `src/gateway/http/controllers/HealthController.ts` (`version: 'X.Y.Z'`)
+- [ ] **OpenAPI Specification Generator**: `src/gateway/openapi/OpenApiAggregator.ts` (`options.version || 'X.Y.Z'`) and `src/gateway/openapi/contributors/ControlPlaneOpenApiContributor.ts`
+- [ ] **Sandboxed QuickJS Runtime Bridge**: `src/modules/compute/functions/runtime/QuickJsWasmRuntime.ts` (`version: 'X.Y.Z'`)
+- [ ] **Webhook User-Agent**: `src/modules/messaging/webhooks/WebhookService.ts` (`'User-Agent': 'NodeStack-Webhooks/X.Y.Z'`)
+- [ ] **Admin UI Header & Dashboard**: `src/gateway/admin/ui/index.html` (`vX.Y.Z`) and `src/gateway/admin/ui/js/views.js` (`vX.Y.Z`)
 - [ ] **Project README**: `README.md` version badge (`https://img.shields.io/badge/version-X.Y.Z-blue.svg`)
 - [ ] **OpenWiki Quickstart**: `openwiki/quickstart.md` (`nodestack vX.Y.Z`)
 - [ ] **Functions Test Assertion**: `tests/functions.test.ts` (`expect(data.version).toBe('X.Y.Z')`)
@@ -148,21 +155,28 @@ npm whoami
 npm login
 ```
 
-#### 2. Publish Server Package (`@nodestackapp/server`)
+#### 2. Publish Shared Contracts (`@nodestackapp/contracts`)
+```bash
+npm --workspace=packages/contracts publish --access public
+# If npm account enforces 2FA:
+npm --workspace=packages/contracts publish --access public --otp=<6-digit-code>
+```
+
+#### 3. Publish Server Package (`@nodestackapp/server`)
 ```bash
 npm publish --access public
 # If npm account enforces 2FA:
 npm publish --access public --otp=<6-digit-code>
 ```
 
-#### 3. Publish Client SDK (`nodestack-client`)
+#### 4. Publish Client SDK (`nodestack-client`)
 ```bash
 npm --workspace=packages/client publish --access public
 # If npm account enforces 2FA:
 npm --workspace=packages/client publish --access public --otp=<6-digit-code>
 ```
 
-#### 4. Publish Official Plugins (`@nodestackapp/plugin-*`)
+#### 5. Publish Official Plugins (`@nodestackapp/plugin-*`)
 Run the interactive plugin publisher script, which handles dependency ordering and 2FA OTP prompt:
 ```bash
 node scripts/publish-plugins.js
@@ -176,8 +190,9 @@ node scripts/publish-plugins.js --otp=<6-digit-code>
 
 Verify that all release artifacts are live, accessible, and functioning:
 
-- [ ] **Verify Server on npm Registry**:
+- [ ] **Verify Contracts & Server on npm Registry**:
   ```bash
+  npm view @nodestackapp/contracts version
   npm view @nodestackapp/server version
   npm view @nodestackapp/server dist-tags
   ```

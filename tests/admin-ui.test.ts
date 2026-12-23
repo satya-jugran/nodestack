@@ -2999,10 +2999,10 @@ describe('Admin UI Flow & Cron Slug Form Handling (Round 1 B4)', () => {
     expect(win.resolveV1ApiPath('/api/flows')).toBe('/api/v1/tenants/acme/workflows/flows');
     expect(win.resolveV1ApiPath('/api/queues/stats')).toBe('/api/v1/tenants/acme/messaging/queues/stats');
     expect(win.resolveV1ApiPath('/api/cron/schedules')).toBe('/api/v1/tenants/acme/scheduler/cron/schedules');
-    expect(win.resolveV1ApiPath('/api/plugins')).toBe('/api/v1/tenants/acme/extensions/plugins');
-    expect(win.resolveV1ApiPath('/api/plugins/s3/config')).toBe('/api/v1/tenants/acme/extensions/plugins/s3/config');
-    expect(win.resolveV1ApiPath('/api/admin/nav-items')).toBe('/api/v1/tenants/acme/extensions/nav-items');
-    expect(win.resolveV1ApiPath('/api/apps/shop/admin/nav-items')).toBe('/api/v1/tenants/shop/extensions/nav-items');
+    expect(win.resolveV1ApiPath('/api/plugins')).toBe('/api/v1/control/tenants/acme/extensions/plugins');
+    expect(win.resolveV1ApiPath('/api/plugins/s3/config')).toBe('/api/v1/control/tenants/acme/extensions/plugins/s3/config');
+    expect(win.resolveV1ApiPath('/api/admin/nav-items')).toBe('/api/v1/control/tenants/acme/extensions/nav-items');
+    expect(win.resolveV1ApiPath('/api/apps/shop/admin/nav-items')).toBe('/api/v1/control/tenants/shop/extensions/nav-items');
     // Dynamic plugin routes preserved
     expect(win.resolveV1ApiPath('/api/s3/status')).toBe('/api/s3/status');
     expect(win.resolveV1ApiPath('/api/webhooks/status')).toBe('/api/webhooks/status');

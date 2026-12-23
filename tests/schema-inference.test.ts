@@ -22,7 +22,7 @@ describe('"Paste JSON → Instant API" (Schema Auto-Inference) Tests', () => {
       try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8104,
       appName: 'Schema Inference Test App',

@@ -318,7 +318,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
   // ============================================================
   describe('DatabaseController HTTP Integration', () => {
     it('should expose /api/system/database/status and return active SQLite provider status', async () => {
-      const app = await NodeStack.create({ dataDir: testDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDir });
 
       await app.auth.createAdmin('admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('admin@nodestack.dev', 'password123');
@@ -343,7 +343,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     });
 
     it('should test connections via /api/system/database/test including read replicas', async () => {
-      const app = await NodeStack.create({ dataDir: testDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDir });
 
       await app.auth.createAdmin('admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('admin@nodestack.dev', 'password123');
@@ -656,7 +656,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
     // Finding 11: CLI Active Database Driver Loading
     it('Finding 11: should expose loadActiveDatabaseDriver on NodeStack instance', async () => {
-      const app = await NodeStack.create({ dataDir: testDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDir });
       expect(typeof app.loadActiveDatabaseDriver).toBe('function');
       await expect(app.loadActiveDatabaseDriver()).resolves.toBeUndefined();
       await app.close();
@@ -666,7 +666,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const failClosedDir = path.join(testDir, 'fail_closed_test_' + Date.now());
       fs.mkdirSync(failClosedDir, { recursive: true });
 
-      const app = await NodeStack.create({ dataDir: failClosedDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: failClosedDir });
       await app.auth.createAdmin('failclosed_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('failclosed_admin@nodestack.dev', 'password123');
 
@@ -855,7 +855,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
 
     // 2. 5-second self-drain delay exemption on /database/switch
     it('Round 2 Item 2: should exempt POST /api/system/database/switch from MaintenanceGate blocking', async () => {
-      const app = await NodeStack.create({ dataDir: testDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDir });
       await app.auth.createAdmin('admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('admin@nodestack.dev', 'password123');
 
@@ -1075,7 +1075,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(await appManager.get('tenant-x')).toBe(tenantScope);
 
       // 4. NodeStack construction with customDriver keeps control plane on SQLite while data plane uses customDriver
-      const stack = new NodeStack({ customDriver: mockAsyncDriver });
+      const stack = new NodeStack({ enableTransitionalLegacyRoutes: true, customDriver: mockAsyncDriver });
       expect(stack.defaultApp).toBeDefined();
       expect(stack.registry.getDriver() instanceof NodeSqliteDriver).toBe(true);
       expect(stack.defaultApp.db.getRootDriver()).toBe(mockAsyncDriver);
@@ -2503,7 +2503,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
     });
 
     it('should expose GET /api/system/database/migration-progress via HTTP injection', async () => {
-      const app = await NodeStack.create({ dataDir: testDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDir });
 
       await app.auth.createAdmin('admin_prog@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('admin_prog@nodestack.dev', 'password123');
@@ -2548,7 +2548,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const snapTestDir = path.join(testDir, 'universal_snap_test');
       fs.mkdirSync(snapTestDir, { recursive: true });
 
-      const app = await NodeStack.create({ dataDir: snapTestDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: snapTestDir });
       await app.auth.createAdmin('snap_admin@nodestack.dev', 'password123');
 
       await app.schema.createCollection({
@@ -2578,7 +2578,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const snapTestDir = path.join(testDir, 'logical_into_sqlite');
       fs.mkdirSync(snapTestDir, { recursive: true });
 
-      const app = await NodeStack.create({ dataDir: snapTestDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: snapTestDir });
       await app.auth.createAdmin('snap_admin2@nodestack.dev', 'password123');
 
       const snapId = 'snap_pg_originated';
@@ -2677,7 +2677,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const testAppDir = path.join(testDir, 'consent_gate_test');
       fs.mkdirSync(testAppDir, { recursive: true });
 
-      const app = await NodeStack.create({ dataDir: testAppDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testAppDir });
       await app.auth.createAdmin('consent_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('consent_admin@nodestack.dev', 'password123');
 
@@ -2728,7 +2728,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const testIsoDir = path.join(testDir, 'app_isolation_test');
       fs.mkdirSync(testIsoDir, { recursive: true });
 
-      const app = await NodeStack.create({ dataDir: testIsoDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testIsoDir });
       await app.auth.createAdmin('iso_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('iso_admin@nodestack.dev', 'password123');
 
@@ -2774,7 +2774,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const testSameDir = path.join(testDir, 'app_same_db_test');
       fs.mkdirSync(testSameDir, { recursive: true });
 
-      const app = await NodeStack.create({ dataDir: testSameDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testSameDir });
       await app.auth.createAdmin('same_db_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('same_db_admin@nodestack.dev', 'password123');
 
@@ -2807,7 +2807,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       const snapResetDir = path.join(testDir, 'snap_reset_test');
       fs.mkdirSync(snapResetDir, { recursive: true });
 
-      const app = await NodeStack.create({ dataDir: snapResetDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: snapResetDir });
       await app.auth.createAdmin('snap_reset_admin@nodestack.dev', 'password123');
       const { token: adminToken } = await app.auth.authenticateAdmin('snap_reset_admin@nodestack.dev', 'password123');
 

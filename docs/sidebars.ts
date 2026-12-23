@@ -10,6 +10,7 @@ const sidebars: SidebarsConfig = {
         'getting-started/overview',
         'getting-started/quick-start',
         'getting-started/configuration',
+        'getting-started/migrating-to-v3',
       ],
     },
     {

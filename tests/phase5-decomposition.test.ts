@@ -282,8 +282,8 @@ describe('Phase 5: Decentralized Migrations, OpenAPI & Decomposed Services', () 
         expect(spec.paths['/api/v1/tenants/default/scheduler/cron']).toBeUndefined();
         expect(spec.paths['/api/v1/tenants/default/observability/metrics']).toBeDefined();
         expect(spec.paths['/api/v1/tenants/default/observability/analytics/metrics']).toBeUndefined();
-        // No non-existent GET /api/v1/control/admins
-        expect(spec.paths['/api/v1/control/admins']?.get).toBeUndefined();
+        // Control-plane super-admin list & create endpoints
+        expect(spec.paths['/api/v1/control/admins']?.get).toBeDefined();
         expect(spec.paths['/api/v1/control/admins']?.post).toBeDefined();
 
         // Collection record security & PATCH multipart/form-data preserved
@@ -296,12 +296,15 @@ describe('Phase 5: Decentralized Migrations, OpenAPI & Decomposed Services', () 
         expect(itemPath.delete.security).toEqual([{ BearerAuth: [] }, {}]);
         expect(itemPath.patch.requestBody.content['multipart/form-data']).toBeDefined();
 
-        // includeLegacyPaths: false omits all transitional /api/* paths
-        const v1OnlySpec = await app.defaultApp.openapi.generate({ includeLegacyPaths: false });
-        const legacyOnlyKeys = Object.keys(v1OnlySpec.paths).filter(
+        // Default OpenAPI spec omits transitional /api/* paths
+        const defaultLegacyKeys = Object.keys(spec.paths).filter(
           (p) => p.startsWith('/api/') && !p.startsWith('/api/v1/')
         );
-        expect(legacyOnlyKeys).toEqual([]);
+        expect(defaultLegacyKeys).toEqual([]);
+
+        // includeLegacyPaths: true emits deprecated transitional /api/* paths
+        const withLegacySpec = await app.defaultApp.openapi.generate({ includeLegacyPaths: true });
+        expect(withLegacySpec.paths['/api/health']?.get?.deprecated).toBe(true);
 
         // Non-default tenant OpenAPI must NOT emit bogus /api/apps/crm/health or /api/apps/crm/admins/*
         await app.auth.createAdmin('admin@example.com', 'SuperSecret123!');
@@ -317,7 +320,7 @@ describe('Phase 5: Decentralized Migrations, OpenAPI & Decomposed Services', () 
         expect(crmSpec.paths['/api/apps/crm/health']).toBeUndefined();
         expect(crmSpec.paths['/api/apps/crm/admins/me']).toBeUndefined();
         expect(crmSpec.paths['/api/apps/crm/apps']).toBeUndefined();
-        expect(crmSpec.paths['/api/health']).toBeDefined();
+        expect(crmSpec.paths['/api/health']).toBeUndefined();
 
         // /api/v1/control/openapi.json must be consistently accessible (200) for unauthenticated, super-admin, AND tenant credentials
         const unauthControlRes = await app.server.app.inject({

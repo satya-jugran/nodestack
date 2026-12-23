@@ -20,7 +20,7 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
       }
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port,
       appName: 'Generic Snapshots Test App',
@@ -81,7 +81,7 @@ describe('Generic Multi-Snapshot Application State & FIFO Retention Tests', () =
 
       expect(snap1.id).toBeDefined();
       expect(snap1.name).toBe('Checkpoint 1 - Initial 2 Projects');
-      expect(snap1.totalRecords).toBeGreaterThanOrEqual(3); // 2 projects + 1 admin
+      expect(snap1.totalRecords).toBeGreaterThanOrEqual(2); // 2 projects (super-admins live in system.db)
       snap1Id = snap1.id;
 
       const list = app.snapshots.listSnapshots();

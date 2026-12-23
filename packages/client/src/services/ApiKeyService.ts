@@ -44,10 +44,14 @@ export class ApiKeyService extends BaseService {
   /**
    * Creates a new API key and returns `{ apiKey, secretKey }` (plaintext `secretKey` is returned only once).
    */
-  public async create(data: CreateApiKeyOptions): Promise<ApiKeySecretResult> {
+  public async create(
+    data: CreateApiKeyOptions,
+    options?: { idempotencyKey?: string }
+  ): Promise<ApiKeySecretResult> {
     return this.send<ApiKeySecretResult>(this.keysPrefix, {
       method: 'POST',
       body: data,
+      idempotencyKey: options?.idempotencyKey,
     });
   }
 

@@ -7,7 +7,7 @@ export class ObservabilityOpenApiContributor implements IOpenApiContributor {
   public contribute(spec: Record<string, any>, options: OpenApiBuildContext = {}): void {
     const obsPrefix = `${options.tenantPrefix || '/api/v1/tenants/default'}/observability`;
     const legacyPrefix = options.legacyPrefix || '/api';
-    const includeLegacy = options.includeLegacyPaths ?? true;
+    const includeLegacy = options.includeLegacyPaths ?? false;
     const schemas = spec.components.schemas;
 
     ensureTag(spec, 'Observability', 'Structured logs, retention policies, audit trails, and analytics.');

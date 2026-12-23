@@ -16,7 +16,7 @@ describe('Latency & Chaos Simulation (For Testing Frontend States)', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port,
       appName: 'Chaos Simulation Test App',
@@ -573,7 +573,7 @@ describe('Latency & Chaos Simulation (For Testing Frontend States)', () => {
         fs.rmSync(prodDir, { recursive: true, force: true });
       }
 
-      const prodApp = await NodeStack.create({
+      const prodApp = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
         dataDir: prodDir,
         dev: false,
         chaosEnabled: false,

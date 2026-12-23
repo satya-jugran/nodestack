@@ -125,14 +125,18 @@ export class MessagingRouteRegistrar implements IBuiltInRouteRegistrar {
           const handler = this.dynamicRoutes.getHandler();
 
           if (matcher && matcher('GET', urlPath) && handler) {
+            (req as any)._handledByDynamicPlugin = true;
             const handled = await handler(req, reply);
             if (handled || reply.sent) return;
+            (req as any)._handledByDynamicPlugin = false;
           }
 
           if (id === 'status') {
             if (handler) {
+              (req as any)._handledByDynamicPlugin = true;
               const handled = await handler(req, reply);
               if (handled || reply.sent) return;
+              (req as any)._handledByDynamicPlugin = false;
             }
             return reply.status(404).send({
               statusCode: 404,

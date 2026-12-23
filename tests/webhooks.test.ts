@@ -56,7 +56,7 @@ describe('Webhooks Manager — Outbound Webhooks & Delivery Logs', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8098,
     });

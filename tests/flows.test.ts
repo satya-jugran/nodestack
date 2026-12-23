@@ -21,7 +21,7 @@ describe('Functions Flow ("NodeStack Functions Flow & State Machine")', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8197,
     });

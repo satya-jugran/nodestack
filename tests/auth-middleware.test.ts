@@ -15,7 +15,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8149,
     });
@@ -384,7 +384,7 @@ describe('AuthMiddleware - Token Validation & Immediate 401 Rejection', () => {
       if (fs.existsSync(onboardingDir)) {
         fs.rmSync(onboardingDir, { recursive: true, force: true });
       }
-      freshApp = await NodeStack.create({
+      freshApp = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
         dataDir: onboardingDir,
         host: '127.0.0.1',
         port: 0,

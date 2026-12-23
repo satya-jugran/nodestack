@@ -121,7 +121,7 @@ describe('End-to-End Unified IDs, Slugs, resourceId & Slug-Based Authorization',
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-rid-test-'));
-    ns = await NodeStack.create({ dataDir: tmpDir, dev: true });
+    ns = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: tmpDir, dev: true });
     await ns.defaultApp.ensureInitialized();
     await ns.auth.createAdmin('admin@rid.test', 'SuperSecret123!');
     const login = await ns.auth.authenticateAdmin('admin@rid.test', 'SuperSecret123!');

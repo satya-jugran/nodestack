@@ -1,6 +1,7 @@
 import fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { Readable } from 'stream';
 import multipart from '@fastify/multipart';
+import type { RuntimeRole } from '@nodestackapp/contracts';
 import type { Container } from '../kernel/di/Container';
 import { MULTI_TOKENS } from '../kernel/di/Tokens';
 import type { IRouteRegistrar } from '../contracts/http';
@@ -32,7 +33,7 @@ import {
   type GatewayRateLimiters,
   type IBuiltInRouteRegistrar,
 } from './registrars';
-import { withSafeReplyReturn } from './registrars/types';
+import { withLegacyDeprecationHeader, withSafeReplyReturn } from './registrars/types';
 
 export interface HttpGatewayOptions {
   readonly rootContainer: Container;
@@ -45,20 +46,23 @@ export interface HttpGatewayOptions {
   readonly maintenanceGate?: MaintenanceGate;
   readonly appManager?: AppManager;
   readonly appResolutionMiddleware?: AppResolutionMiddleware;
-  /** Mounts transitional unversioned `/api/*` routes alongside `/api/v1/*` until Admin UI & SDK migrate. Default: true */
+  /** RuntimeRole governing which planes (control vs data) are mounted on this gateway. Default: `'all-in-one'`. */
+  readonly role?: RuntimeRole;
+  /** Mounts deprecated transitional unversioned `/api/*` routes alongside `/api/v1/*`. Default: `false` (v3 serves `/api/v1/*` exclusively unless opted in). */
   readonly enableTransitionalLegacyRoutes?: boolean;
 }
 
 /**
  * Thin, versioned, plane-separated Fastify HTTP Gateway.
  *
- * - Control Plane: `/api/v1/control/*` (host-scoped, super-admin guarded)
- * - Data Plane: `/api/v1/tenants/:tenantId/<service>/*` (fail-closed tenant resolution)
+ * - Control Plane: `/api/v1/control/*` (host-scoped, super-admin guarded; mounted in `all-in-one` and `control-plane` roles)
+ * - Data Plane: `/api/v1/tenants/:tenantId/<service>/*` (fail-closed tenant resolution; mounted in `all-in-one` and `api-gateway` roles)
  * - Extensible via multi-bound `MULTI_TOKENS.RouteRegistrar` contributions
  * - Enforces `ExecutionContext`, `CloudErrorResponse` envelope, and `Idempotency-Key`
  */
 export class HttpGateway {
   public readonly app: FastifyInstance;
+  public readonly role: RuntimeRole;
   public readonly chaosMiddleware: ChaosMiddleware;
   public readonly maintenanceGate?: MaintenanceGate;
 
@@ -86,9 +90,10 @@ export class HttpGateway {
     this.controllers = options.controllers;
     this.adminUiService = options.adminUiService;
     this.docsService = options.docsService;
+    this.role = options.role || 'all-in-one';
     this.maintenanceGate = options.maintenanceGate;
     this.chaosMiddleware = options.chaosMiddleware || new ChaosMiddleware(options.config);
-    this.enableTransitionalLegacyRoutes = options.enableTransitionalLegacyRoutes !== false;
+    this.enableTransitionalLegacyRoutes = options.enableTransitionalLegacyRoutes === true;
 
     if (options.appManager) {
       this.tenantScopeMiddleware = new TenantScopeMiddleware(
@@ -121,7 +126,19 @@ export class HttpGateway {
     new IdempotencyMiddleware(this.rootContainer).register(this.app);
     this.setupBuiltInRoutes();
     this.mountRouteRegistrars();
-    new ErrorHandlerConfigurator(options.logService, this.adminUiService, this.dynamicBridge).register(this.app);
+    new ErrorHandlerConfigurator(
+      options.logService,
+      this.adminUiService,
+      this.dynamicBridge,
+      this.shouldMountPlane('control')
+    ).register(this.app);
+  }
+
+  public shouldMountPlane(plane: 'control' | 'data'): boolean {
+    if (this.role === 'all-in-one') return true;
+    if (this.role === 'control-plane') return plane === 'control';
+    if (this.role === 'api-gateway') return plane === 'data';
+    return false;
   }
 
   public setDynamicRouteHandler(handler: (req: FastifyRequest, reply: FastifyReply) => Promise<boolean>): void {
@@ -160,7 +177,7 @@ export class HttpGateway {
       const maintRes = await this.maintenanceMiddleware.handle(req, reply);
       if (reply.sent || maintRes !== undefined) return maintRes;
 
-      await this.controllers.authMiddleware.handle(req, reply);
+      const authRes = await this.controllers.authMiddleware.handle(req, reply);
       if (req.auth) {
         ExecutionContext.patch({ actorId: req.auth.id, principal: req.auth });
         if (req._logContext) {
@@ -168,10 +185,10 @@ export class HttpGateway {
           req._logContext.actorCollection = getPrincipalCollectionTag(req.auth);
         }
       }
-      if (reply.sent) return;
+      if (reply.sent || authRes !== undefined) return authRes ?? reply;
 
       const guardRes = this.hostGuardMiddleware.handle(req, reply);
-      if (reply.sent || guardRes !== undefined) return guardRes;
+      if (reply.sent || guardRes !== undefined) return guardRes ?? reply;
 
       if (this.chaosMiddleware) {
         const shortCircuited = await this.chaosMiddleware.handle(req, reply);
@@ -179,7 +196,7 @@ export class HttpGateway {
           if (req.raw?.destroyed) {
             this.maintenanceMiddleware.release(req);
           }
-          return;
+          return reply;
         }
       }
 
@@ -187,7 +204,7 @@ export class HttpGateway {
         const urlPath = (req.url || '').split('?')[0];
         if (urlPath === '/api/webhooks/status' && this.dynamicRouteMatcher?.('GET', urlPath) && this.dynamicRouteHandler) {
           const handled = await this.dynamicRouteHandler(req, reply);
-          if (handled || reply.sent) return;
+          if (handled || reply.sent) return reply;
         }
       }
     });
@@ -227,6 +244,12 @@ export class HttpGateway {
   }
 
   private setupBuiltInRoutes(): void {
+    // Role-neutral liveness probe available on every HTTP-serving role (all-in-one, control-plane, api-gateway)
+    if (this.shouldMountPlane('control') || this.shouldMountPlane('data')) {
+      const safeApp = withSafeReplyReturn(this.app);
+      safeApp.get('/api/v1/health', (req, reply) => this.controllers.healthController.getHealth(req, reply));
+    }
+
     const builtInRegistrars = createBuiltInRouteRegistrars(
       this.controllers,
       this.rateLimiters,
@@ -237,10 +260,15 @@ export class HttpGateway {
     }
 
     if (this.docsService) {
-      this.docsService.registerRoutes(this.app);
+      this.docsService.registerRoutes(this.app, {
+        enableTransitionalLegacyRoutes: this.enableTransitionalLegacyRoutes,
+        role: this.role,
+      });
     }
     this.adminUiService.registerRoutes(this.app, {
       enableTransitionalLegacyRoutes: this.enableTransitionalLegacyRoutes,
+      role: this.role,
+      requireSuperAdmin: this.controllers.authMiddleware.requireSuperAdmin(),
     });
   }
 
@@ -261,6 +289,7 @@ export class HttpGateway {
 
   private mountSingleRegistrar(registrar: IRouteRegistrar | IBuiltInRouteRegistrar): void {
     if (!registrar || this.mountedRegistrars.has(registrar)) return;
+    if (!this.shouldMountPlane(registrar.plane)) return;
     this.mountedRegistrars.add(registrar);
 
     const prefix =
@@ -284,7 +313,7 @@ export class HttpGateway {
       'registerTransitionalRoutes' in registrar &&
       registrar.registerTransitionalRoutes
     ) {
-      registrar.registerTransitionalRoutes(safeApp, ctx);
+      registrar.registerTransitionalRoutes(withLegacyDeprecationHeader(safeApp), ctx);
     }
   }
 

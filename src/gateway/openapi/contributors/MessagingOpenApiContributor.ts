@@ -7,7 +7,7 @@ export class MessagingOpenApiContributor implements IOpenApiContributor {
   public contribute(spec: Record<string, any>, options: OpenApiBuildContext = {}): void {
     const msgPrefix = `${options.tenantPrefix || '/api/v1/tenants/default'}/messaging`;
     const legacyPrefix = options.legacyPrefix || '/api';
-    const includeLegacy = options.includeLegacyPaths ?? true;
+    const includeLegacy = options.includeLegacyPaths ?? false;
     const schemas = spec.components.schemas;
 
     ensureTag(spec, 'Messaging & Realtime', 'Outbound webhooks, queues, and Server-Sent Events realtime streams.');

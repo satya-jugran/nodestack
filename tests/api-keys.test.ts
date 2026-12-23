@@ -16,7 +16,7 @@ describe('API Keys & Machine-to-Machine (M2M) Tokens', () => {
       fs.rmSync(testDataDir, { recursive: true, force: true });
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDataDir,
       port: 8145,
       jwtSecret: 'test_api_keys_secret_12345678901234567890',

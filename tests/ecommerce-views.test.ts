@@ -18,7 +18,7 @@ describe('E-Commerce SQL View Collections', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    server = await NodeStack.create({
+    server = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port,
       appName: 'E-Commerce Views Test',

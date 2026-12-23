@@ -12,8 +12,8 @@ import type {
 } from '../types';
 
 /**
- * Admin IAM User directory & identity management service (`/api/auth/users/*`).
- * Automatically respects the client's configured `app` scope.
+ * Admin IAM User directory & identity management service (`/api/v1/tenants/:tenantId/iam/auth/users/*`).
+ * Automatically respects the client's configured tenant scope.
  */
 export class IamUsersService extends BaseService {
   private get usersPrefix(): string {
@@ -42,10 +42,14 @@ export class IamUsersService extends BaseService {
   /**
    * Creates a new IAM user (Admin only).
    */
-  public async create(data: CreateIamUserDto): Promise<IamUserModel> {
+  public async create(
+    data: CreateIamUserDto,
+    options?: { idempotencyKey?: string }
+  ): Promise<IamUserModel> {
     return this.send<IamUserModel>(this.usersPrefix, {
       method: 'POST',
       body: data,
+      idempotencyKey: options?.idempotencyKey,
     });
   }
 

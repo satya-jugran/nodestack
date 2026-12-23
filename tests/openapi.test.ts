@@ -13,7 +13,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
     if (fs.existsSync(testDir)) {
       try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
     }
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8101,
       appName: 'NodeStack Docs Test',
@@ -85,6 +85,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
 
     it('should generate a valid OpenAPI 3.0.3 specification structure', () => {
       const spec = OpenApiGenerator.generateFromCollections(mockCollections, {
+        includeLegacyPaths: true,
         title: 'Custom Test API',
         version: '1.2.3',
       });
@@ -99,7 +100,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
     });
 
     it('should map collection schemas and field types properly', () => {
-      const spec = OpenApiGenerator.generateFromCollections(mockCollections);
+      const spec = OpenApiGenerator.generateFromCollections(mockCollections, { includeLegacyPaths: true });
       const schemas = spec.components.schemas;
 
       // Check Articles schemas
@@ -154,7 +155,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
     });
 
     it('should generate CRUD paths and file upload schemas', () => {
-      const spec = OpenApiGenerator.generateFromCollections(mockCollections);
+      const spec = OpenApiGenerator.generateFromCollections(mockCollections, { includeLegacyPaths: true });
       const paths = spec.paths;
 
       // GET /api/collections/articles/records
@@ -190,9 +191,10 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       expect(deleteOp.description).toContain('RLS enabled');
 
       // When RLS is disabled on a collection, OpenAPI describes it as Admin only
-      const lockedSpec = OpenApiGenerator.generateFromCollections([
-        { ...mockCollections[0], rlsEnabled: false },
-      ]);
+      const lockedSpec = OpenApiGenerator.generateFromCollections(
+        [{ ...mockCollections[0], rlsEnabled: false }],
+        { includeLegacyPaths: true }
+      );
       expect(lockedSpec.paths['/api/collections/articles/records/{id}']?.delete.description).toContain('Admin only');
 
       // Unified IAM auth endpoints (legacy per-collection auth-with-password removed)
@@ -207,7 +209,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
     });
 
     it('should generate standard system endpoints and security definitions', () => {
-      const spec = OpenApiGenerator.generateFromCollections(mockCollections);
+      const spec = OpenApiGenerator.generateFromCollections(mockCollections, { includeLegacyPaths: true });
       const paths = spec.paths;
 
       expect(paths['/api/health']?.get).toBeDefined();
@@ -245,7 +247,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
     });
 
     it('should generate complete OpenAPI specifications for all webhook endpoints and schemas', () => {
-      const spec = OpenApiGenerator.generateFromCollections([]);
+      const spec = OpenApiGenerator.generateFromCollections([], { includeLegacyPaths: true });
       const { paths, components } = spec;
 
       // 1. Webhook Schemas
@@ -324,7 +326,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       expect(res.headers['content-type']).toContain('text/html');
       expect(res.payload).toContain('Interactive API Reference');
       expect(res.payload).toContain('@scalar/api-reference');
-      expect(res.payload).toContain('/api/openapi.json');
+      expect(res.payload).toContain('/api/v1/tenants/default/openapi.json');
       expect(res.payload).toContain('Scalar');
       expect(res.payload).toContain('Swagger UI');
 
@@ -346,7 +348,7 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       expect(res.headers['content-type']).toContain('text/html');
       expect(res.payload).toContain('swagger-ui-bundle.js');
       expect(res.payload).toContain('swagger-ui');
-      expect(res.payload).toContain('/api/openapi.json');
+      expect(res.payload).toContain('/api/v1/tenants/default/openapi.json');
     });
 
     it('should redirect /api/docs and /api/docs/ to /_/docs', async () => {
@@ -437,7 +439,8 @@ describe('OpenAPI 3.0 Specification & Interactive Viewer Tests', () => {
       const content = fs.readFileSync(tmpOut, 'utf-8');
       const parsed = JSON.parse(content);
       expect(parsed.openapi).toBe('3.0.3');
-      expect(parsed.paths['/api/health']).toBeDefined();
+      expect(parsed.paths['/api/v1/control/health']).toBeDefined();
+      expect(parsed.paths['/api/health']).toBeUndefined();
 
       fs.unlinkSync(tmpOut);
     });

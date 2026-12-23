@@ -32,10 +32,11 @@ export class CollectionService extends BaseService {
   /**
    * Creates a new collection schema.
    */
-  public async create(data: any): Promise<any> {
+  public async create(data: any, options?: { idempotencyKey?: string }): Promise<any> {
     return this.send<any>(this.collectionsPrefix, {
       method: 'POST',
       body: data,
+      idempotencyKey: options?.idempotencyKey,
     });
   }
 

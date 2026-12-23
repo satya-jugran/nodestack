@@ -1905,7 +1905,9 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
       expect(ts).not.toContain('export interface AuthorStatsRecord extends BaseSystemFields');
       expect(ts).toContain('article_count?: number;');
 
-      const spec = OpenApiGenerator.generateFromCollections(await schema.getAllCollections());
+      const spec = OpenApiGenerator.generateFromCollections(await schema.getAllCollections(), {
+        includeLegacyPaths: true,
+      });
       expect(spec.components.schemas.AuthorStatsRecord).toBeDefined();
       expect(spec.components.schemas.AuthorStatsCreate).toBeUndefined();
       expect(spec.components.schemas.AuthorStatsUpdate).toBeUndefined();

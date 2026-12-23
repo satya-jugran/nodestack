@@ -855,7 +855,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
 
     beforeAll(async () => {
       if (fs.existsSync(testDir)) fs.rmSync(testDir, { recursive: true, force: true });
-      server = await NodeStack.create({ dataDir: testDir, port, appName: 'View Dep Test' });
+      server = await NodeStack.create({ dataDir: testDir, port, appName: 'View Dep Test', enableTransitionalLegacyRoutes: true });
       await server.start(port);
 
       client = new NodeStackClient(`http://127.0.0.1:${port}`, {
@@ -889,7 +889,7 @@ describe('SQL View Dependency Validation, Force & Cascade', () => {
     });
 
     it('exposes force, cascade, 400, and 409 in OpenAPI spec', async () => {
-      const spec = OpenApiGenerator.generateFromCollections(await server.schema.getAllCollections(), { title: 'Test' });
+      const spec = OpenApiGenerator.generateFromCollections(await server.schema.getAllCollections(), { title: 'Test', includeLegacyPaths: true });
       const colPath = spec.paths['/api/collections/{collection}'];
       expect(colPath.patch.parameters.map((p: any) => p.name)).toEqual(
         expect.arrayContaining(['force', 'cascade'])

@@ -326,16 +326,16 @@ describe('Phase 7: Public Module Extensibility Contract (Zero Core Forking)', ()
       });
       expect(legacyAvailableRes.statusCode).toBe(404);
 
-      // Canonical /api/v1/tenants/:tenantId/extensions/* endpoints remain active
+      // Canonical Control Plane /api/v1/control/tenants/:tenantId/extensions/* endpoints remain active
       const v1PluginsRes = await app.server.inject({
         method: 'GET',
-        url: '/api/v1/tenants/default/extensions/plugins',
+        url: '/api/v1/control/tenants/default/extensions/plugins',
         headers: { authorization: `Bearer ${token}` },
       });
       expect(v1PluginsRes.statusCode).toBe(200);
       const v1AvailableRes = await app.server.inject({
         method: 'GET',
-        url: '/api/v1/tenants/default/extensions/plugins/available',
+        url: '/api/v1/control/tenants/default/extensions/plugins/available',
         headers: { authorization: `Bearer ${token}` },
       });
       expect(v1AvailableRes.statusCode).toBe(200);

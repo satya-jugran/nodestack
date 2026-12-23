@@ -8,7 +8,7 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
     const controlPrefix = options.controlPrefix || '/api/v1/control';
     // Host-level control-plane legacy endpoints are always mounted under '/api' (never '/api/apps/:appId')
     const legacyPrefix = '/api';
-    const includeLegacy = options.includeLegacyPaths ?? true;
+    const includeLegacy = options.includeLegacyPaths ?? false;
     const schemas = spec.components.schemas;
 
     ensureTag(spec, 'Control Plane', 'Host health, settings, super-admin auth, and tenant lifecycle.');
@@ -18,8 +18,9 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
       properties: {
         status: { type: 'string', example: 'ok' },
         version: { type: 'string', example: '3.0.0' },
+        role: { type: 'string', example: 'all-in-one' },
+        appName: { type: 'string', example: 'NodeStack' },
         uptime: { type: 'number', example: 1234.5 },
-        timestamp: { type: 'string', format: 'date-time' },
       },
     };
     schemas.SettingsResponse = {
@@ -108,6 +109,20 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
     };
 
     const jsonRef = (ref: string) => ({ 'application/json': { schema: { $ref: `#/components/schemas/${ref}` } } });
+
+    addDualPath(
+      spec,
+      '/api/v1/health',
+      null,
+      {
+        get: {
+          tags: ['Control Plane'],
+          summary: 'Role-neutral liveness health probe (available on all HTTP roles)',
+          responses: { '200': { description: 'Node is healthy', content: jsonRef('HealthResponse') } },
+        },
+      },
+      false
+    );
 
     addDualPath(
       spec,

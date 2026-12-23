@@ -52,7 +52,7 @@ export class AuthMiddleware {
     return (req as any)?.appScope?.authz || this.authzService;
   }
 
-  public async handle(req: FastifyRequest, reply?: FastifyReply): Promise<void> {
+  public async handle(req: FastifyRequest, reply?: FastifyReply): Promise<FastifyReply | void> {
     req.auth = null;
     requestAuthRevalidators.delete(req);
 
@@ -172,7 +172,7 @@ export class AuthMiddleware {
         const dpopHeader = req.headers.dpop;
         if (typeof dpopHeader !== 'string' || !dpopHeader.trim()) {
           if (reply && !reply.sent) {
-            this.sendAuthError(
+            return this.sendAuthError(
               req,
               reply,
               401,
@@ -306,21 +306,19 @@ export class AuthMiddleware {
                 : statusCode === 409
                   ? ErrorCode.CONFLICT
                   : ErrorCode.IAM_UNAUTHENTICATED);
-            CloudErrorSerializer.send(reply, req, {
+            return CloudErrorSerializer.send(reply, req, {
               statusCode,
               code,
               message,
               details: authError instanceof AppError ? authError.data : undefined,
             });
-            return;
           }
-          reply.status(statusCode).send({
+          return reply.status(statusCode).send({
             statusCode,
             ...(authError instanceof AppError && authError.code ? { code: authError.code } : {}),
             ...(authError instanceof AppError && authError.data ? { data: authError.data } : {}),
             message,
           });
-          return;
         }
         return;
       }
@@ -383,12 +381,11 @@ export class AuthMiddleware {
     code: ErrorCodeValue,
     message: string,
     extraLegacy?: Record<string, unknown>
-  ): void {
+  ): FastifyReply {
     if (req.isV1Api) {
-      CloudErrorSerializer.send(reply, req, { statusCode, code, message });
-      return;
+      return CloudErrorSerializer.send(reply, req, { statusCode, code, message });
     }
-    reply.status(statusCode).send({
+    return reply.status(statusCode).send({
       statusCode,
       message,
       ...(extraLegacy || {}),
@@ -396,13 +393,13 @@ export class AuthMiddleware {
   }
 
   public requireSuperAdmin() {
-    return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
-      await this.handle(req, reply);
-      if (reply.sent) return;
+    return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
+      const authRes = await this.handle(req, reply);
+      if (reply.sent || authRes !== undefined) return authRes ?? reply;
       const isAuthorized = Boolean(req.auth?.isSuperAdmin);
 
       if (!isAuthorized) {
-        this.sendAuthError(
+        return this.sendAuthError(
           req,
           reply,
           403,
@@ -414,13 +411,13 @@ export class AuthMiddleware {
   }
 
   public requireAdmin() {
-    return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
-      await this.handle(req, reply);
-      if (reply.sent) return;
+    return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
+      const authRes = await this.handle(req, reply);
+      if (reply.sent || authRes !== undefined) return authRes ?? reply;
       const isAuthorized = Boolean(req.auth?.isAdmin);
 
       if (!isAuthorized) {
-        this.sendAuthError(
+        return this.sendAuthError(
           req,
           reply,
           403,
@@ -468,9 +465,9 @@ export class AuthMiddleware {
   }
 
   public requireAdminOrInitialSetup() {
-    return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
-      await this.handle(req, reply);
-      if (reply.sent) return;
+    return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
+      const authRes = await this.handle(req, reply);
+      if (reply.sent || authRes !== undefined) return authRes ?? reply;
       // Always check host control-plane admin existence (never empty non-default tenant _admins)
       const hasAdmins = await this.authService.hasAdmins();
       if (!hasAdmins && this.isInitialSetupRequest(req)) {
@@ -479,7 +476,7 @@ export class AuthMiddleware {
       const isAuthorized = Boolean(req.auth?.isAdmin);
 
       if (!isAuthorized) {
-        this.sendAuthError(
+        return this.sendAuthError(
           req,
           reply,
           403,
@@ -491,9 +488,9 @@ export class AuthMiddleware {
   }
 
   public requireSuperAdminOrInitialSetup() {
-    return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
-      await this.handle(req, reply);
-      if (reply.sent) return;
+    return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
+      const authRes = await this.handle(req, reply);
+      if (reply.sent || authRes !== undefined) return authRes ?? reply;
       // Always check host control-plane admin existence (never empty non-default tenant _admins)
       const hasAdmins = await this.authService.hasAdmins();
       if (!hasAdmins && this.isInitialSetupRequest(req)) {
@@ -502,7 +499,7 @@ export class AuthMiddleware {
       const isAuthorized = Boolean(req.auth?.isSuperAdmin);
 
       if (!isAuthorized) {
-        this.sendAuthError(
+        return this.sendAuthError(
           req,
           reply,
           403,
@@ -514,11 +511,11 @@ export class AuthMiddleware {
   }
 
   public requireAuth() {
-    return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
-      await this.handle(req, reply);
-      if (reply.sent) return;
+    return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
+      const authRes = await this.handle(req, reply);
+      if (reply.sent || authRes !== undefined) return authRes ?? reply;
       if (!req.auth) {
-        this.sendAuthError(
+        return this.sendAuthError(
           req,
           reply,
           401,
@@ -537,9 +534,9 @@ export class AuthMiddleware {
     action: PolicyAction,
     resourceNameParam?: string
   ) {
-    return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
-      await this.handle(req, reply);
-      if (reply.sent) return;
+    return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
+      const authRes = await this.handle(req, reply);
+      if (reply.sent || authRes !== undefined) return authRes ?? reply;
 
       if (req.auth?.isAdmin) {
         return;
@@ -565,7 +562,7 @@ export class AuthMiddleware {
             const q = await (req as any).appScope.queue.getQueue(resourceName);
             if (q?.name) {
               if (q.isSystem || q.name.startsWith('_system:')) {
-                this.sendAuthError(
+                return this.sendAuthError(
                   req,
                   reply,
                   403,
@@ -573,11 +570,10 @@ export class AuthMiddleware {
                   `Cannot access reserved system queue '${resourceName}'`,
                   { error: 'Forbidden' }
                 );
-                return;
               }
               resourceName = q.name;
             } else if (resourceName.startsWith('_system:')) {
-              this.sendAuthError(
+              return this.sendAuthError(
                 req,
                 reply,
                 403,
@@ -585,7 +581,6 @@ export class AuthMiddleware {
                 `Cannot access reserved system queue '${resourceName}'`,
                 { error: 'Forbidden' }
               );
-              return;
             }
           } catch {
             // Fall through
@@ -595,7 +590,7 @@ export class AuthMiddleware {
 
       if (!authz) {
         const status = req.auth ? 403 : 401;
-        this.sendAuthError(
+        return this.sendAuthError(
           req,
           reply,
           status,
@@ -604,20 +599,18 @@ export class AuthMiddleware {
             ? `Access denied for '${action}' on ${resourceType} '${resourceName}'`
             : 'Authentication required to access this resource'
         );
-        return;
       }
 
       const decision = await authz.authorizeEntity(req.auth, resourceType, resourceName, action);
       if (!decision.allowed) {
         const status = req.auth ? 403 : 401;
-        this.sendAuthError(
+        return this.sendAuthError(
           req,
           reply,
           status,
           req.auth ? ErrorCode.IAM_ACCESS_DENIED : ErrorCode.IAM_UNAUTHENTICATED,
           decision.reason
         );
-        return;
       }
     };
   }

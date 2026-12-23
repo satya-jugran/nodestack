@@ -12,7 +12,7 @@ describe('NodeStack End-to-End System Tests', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8099,
     });
@@ -250,7 +250,7 @@ describe('NodeStack End-to-End System Tests', () => {
 
   it('should gracefully handle asynchronous close() without unhandled rejections', async () => {
     const dummyDir = path.resolve(__dirname, '../.test_nodestack_close_data');
-    const dummyApp = await NodeStack.create({
+    const dummyApp = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: dummyDir,
       port: 8192,
     });

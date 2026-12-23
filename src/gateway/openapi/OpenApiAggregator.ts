@@ -15,7 +15,7 @@ export interface OpenApiBuildContext {
   readonly tenantPrefix?: string;
   /** Transitional legacy prefix (`/api` or `/api/apps/${appName}`) */
   readonly legacyPrefix?: string;
-  /** Whether to emit transitional `/api/*` paths alongside `/api/v1/*` (default: true until Phase 7) */
+  /** Whether to emit deprecated transitional `/api/*` paths alongside `/api/v1/*` (default: false) */
   readonly includeLegacyPaths?: boolean;
 }
 
@@ -46,7 +46,7 @@ export class OpenApiAggregator {
     const legacyPrefix = options.legacyPrefix ?? (isScoped ? `/api/apps/${appName}` : '/api');
     const controlPrefix = options.controlPrefix ?? '/api/v1/control';
     const tenantPrefix = options.tenantPrefix ?? `/api/v1/tenants/${appName}`;
-    const includeLegacyPaths = options.includeLegacyPaths ?? true;
+    const includeLegacyPaths = options.includeLegacyPaths ?? false;
 
     const spec: Record<string, any> = {
       openapi: '3.0.3',
@@ -181,6 +181,11 @@ export function addDualPath(
   spec.paths[v1Path] = { ...(spec.paths[v1Path] || {}), ...v1Ops };
   if (includeLegacy && legacyPath) {
     const legacyOps = ensurePathParametersForPath(legacyPath, structuredClone(operationDef));
+    for (const [method, op] of Object.entries(legacyOps)) {
+      if (HTTP_METHODS.has(method.toLowerCase()) && op && typeof op === 'object') {
+        op.deprecated = true;
+      }
+    }
     spec.paths[legacyPath] = { ...(spec.paths[legacyPath] || {}), ...legacyOps };
   }
 }

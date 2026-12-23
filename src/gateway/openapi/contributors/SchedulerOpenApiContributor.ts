@@ -7,7 +7,7 @@ export class SchedulerOpenApiContributor implements IOpenApiContributor {
   public contribute(spec: Record<string, any>, options: OpenApiBuildContext = {}): void {
     const schedPrefix = `${options.tenantPrefix || '/api/v1/tenants/default'}/scheduler`;
     const legacyPrefix = options.legacyPrefix || '/api';
-    const includeLegacy = options.includeLegacyPaths ?? true;
+    const includeLegacy = options.includeLegacyPaths ?? false;
 
     ensureTag(spec, 'Scheduler (Cron)', 'Recurring cron schedules, manual triggers, and run history.');
 

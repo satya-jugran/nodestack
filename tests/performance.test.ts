@@ -10,10 +10,12 @@ import { IdentityService } from '../src/modules/iam/auth/IdentityService';
 import { AuthorizationService } from '../src/modules/iam/authz/AuthorizationService';
 import { RecordService } from '../src/modules/datastore/records/RecordService';
 import { EventBus } from '../src/kernel/events/EventBus';
+import { AppRegistry } from '../src/control-plane/tenants/AppRegistry';
 
 describe('Sprint 3 Performance & Architecture Tests', () => {
   const testDir = path.resolve(__dirname, '../.test_performance_data');
   let config: ConfigService;
+  let registry: AppRegistry;
   let db: DatabaseService;
   let schema: SchemaService;
   let authz: AuthorizationService;
@@ -32,6 +34,8 @@ describe('Sprint 3 Performance & Architecture Tests', () => {
     fs.mkdirSync(testDir, { recursive: true });
 
     config = new ConfigService({ dataDir: testDir, jwtSecret: 'perf_test_secret_32_bytes_long!!' });
+    registry = new AppRegistry(config);
+    await registry.init();
     db = new DatabaseService(config);
     await db.init();
 
@@ -42,8 +46,9 @@ describe('Sprint 3 Performance & Architecture Tests', () => {
     userService = new UserService(db, schema, authz);
     await userService.ensureSystemCollection();
     identityService = new IdentityService(db, userService, authz);
-    authService = new AuthService(db, config, userService, identityService, undefined, undefined, eventBus);
+    authService = new AuthService(db, config, userService, identityService, registry, undefined, eventBus);
     authService.setAuthorizationService(authz);
+    await authService.init();
 
     recordService = new RecordService(db, schema, undefined, eventBus, undefined, undefined, undefined, authz);
 
@@ -66,6 +71,9 @@ describe('Sprint 3 Performance & Architecture Tests', () => {
   afterEach(async () => {
     if (db && db.isOpen()) {
       await db.close();
+    }
+    if (registry) {
+      await registry.close();
     }
     if (fs.existsSync(testDir)) {
       try {

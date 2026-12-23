@@ -44,6 +44,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   public readonly realtime: RealtimeService;
   public readonly admins: AdminService;
   public readonly auth: AuthService;
+  public readonly users: IamUsersService;
   public readonly apiKeys: ApiKeyService;
   public readonly access: AccessService;
   public readonly collections: CollectionService;
@@ -116,6 +117,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.realtime = new RealtimeService(this, options.EventSource);
     this.admins = new AdminService(this);
     this.auth = new AuthService(this);
+    this.users = new IamUsersService(this);
     this.apiKeys = new ApiKeyService(this);
     this.access = new AccessService(this);
     this.collections = new CollectionService(this);
@@ -139,7 +141,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     };
     this.iam = {
       auth: this.auth,
-      users: new IamUsersService(this),
+      users: this.users,
       access: this.access,
       apiKeys: this.apiKeys,
     };

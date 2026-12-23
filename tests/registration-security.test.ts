@@ -15,7 +15,7 @@ describe('Registration Security: Rate Limiting, Email Verification & Atomic Conc
       } catch {}
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 0,
       host: '127.0.0.1',

@@ -78,7 +78,7 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
       });
     });
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 0,
       dev: true,

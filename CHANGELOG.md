@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [3.0.0] - 2026-12-21
+## [3.0.0] - 2026-12-23
 
 Release v3.0.0 is a major architectural milestone that consolidates NodeStack into a strict **7-layer modular architecture**, introduces a **plane-separated v3 HTTP Gateway (`/api/v1/*`)**, unifies **IAM Users (`_users`) and Central Principle-of-Least-Privilege (PoLP) Policy Evaluation**, adds **pluggable Storage, Messaging, and Secret Adapters**, transitions persistence and service lifecycles to **pure async**, and upgrades **`nodestack-client`** and the **Admin UI** to v3 APIs.
 
@@ -27,14 +27,17 @@ Release v3.0.0 is a major architectural milestone that consolidates NodeStack in
   * Implemented unified `AuthorizationService`, `PolicyEvaluator`, `PolicyRepository`, `RoleRepository`, `PermissionCatalogRegistry`, `SwitchboardAdapter`, and `PolicyController` with canonical singular scopes and centralized Principle-of-Least-Privilege policy mapping across all subsystems.
 * **Unified IAM Users System (`UserService`, `IdentityService`, `SessionService`, `TokenService`, `IamUserController`)**:
   * Consolidated end-user identity into the built-in `_users` directory (`usr_<ULID>` IDs) paired with `_identities` for OAuth2 PKCE and External OIDC/JWKS federation, with self-service `/auth/*` endpoints, admin `/auth/users/*` CRUD, safe `relation -> _users` expansions, and guarded SQL View joins.
+* **Hardened Super-Admin Lifecycle Management (`ddd0cac`)**:
+  * Consolidated control-plane super-admins in `system.db` with full `/api/v1/control/admins/*` CRUD, profile/password self-service (`/admins/me`), token-key session revocation (`/admins/:id/revoke-sessions`), self-disable/last-active-admin protection guards, dedicated Admin UI management view, `nodestack superuser` CLI lifecycle commands, and `client.admins` SDK support.
 * **Unified Resource Identifiers & Environments (`src/kernel/id.ts`, `src/kernel/resourceId.ts`)**:
   * Standardized prefixed ULIDs, canonical slugs, singular scopes, and environment-aware resource naming (`ResourceName` / NRN).
 
 #### 3. Plane-Separated v3 `HttpGateway` & Modular Route Registrars (`b2a3a74`)
 * **v3 HTTP Gateway (`src/gateway/HttpGateway.ts`, `src/gateway/registrars/`)**:
-  * Replaced the monolithic `HttpServer` with a modular `HttpGateway` separating Control Plane (`/api/v1/control/*`) and Data Plane (`/api/v1/tenants/:tenantId/<service>/*`) routes across 9 domain registrars (`ControlPlane`, `Iam`, `Datastore`, `Storage`, `Compute`, `Workflows`, `Messaging`, `Scheduler`, `Observability`).
+  * Replaced the monolithic `HttpServer` with a modular `HttpGateway` separating Control Plane (`/api/v1/control/*`) and Data Plane (`/api/v1/tenants/:tenantId/<service>/*`) routes across 9 domain registrars (`ControlPlane`, `Iam`, `Datastore`, `Storage`, `Compute`, `Workflows`, `Messaging`, `Scheduler`, `Observability`), plus a role-neutral `GET /api/v1/health` liveness probe.
+  * Enforced `RuntimeRole` HTTP plane isolation: `control-plane` mounts `/api/v1/control/*` (including super-admin `/api/v1/control/tenants/:tenantId/extensions/*` for Admin UI nav items and plugin lifecycle/config), `/api/v1/health`, Admin UI (`/_/`), and interactive docs (`/_/docs` backed by `/_/openapi.json`); `api-gateway` mounts `/api/v1/tenants/:tenantId/*` and `/api/v1/health` only; `all-in-one` mounts both.
   * Added dedicated middleware configurators (`ExecutionContextMiddleware`, `CorsConfigurator`, `RateLimitConfigurator`, `ErrorHandlerConfigurator`, `TenantScopeMiddleware`, `MaintenanceMiddleware`, `HostGuardMiddleware`, `IdempotencyMiddleware`, `RequestLoggerMiddleware`) and standardized `CloudErrorSerializer` envelopes.
-  * Preserved transitional unversioned `/api/*` routes by default, with opt-out via `--disable-legacy-routes` or `enableTransitionalLegacyRoutes: false`.
+  * Serves `/api/v1/*` exclusively by default; deprecated unversioned `/api/*` aliases are opt-in via `--enable-legacy-routes` or `enableTransitionalLegacyRoutes: true` (emitting RFC 8594 `Deprecation: true` and `Link` successor headers, and marked `deprecated: true` in OpenAPI when enabled).
 
 #### 4. Pluggable Storage, Messaging & Secret Adapters (`72f96de`)
 * **Pluggable Object Storage (`src/modules/storage/`)**:
@@ -44,16 +47,17 @@ Release v3.0.0 is a major architectural milestone that consolidates NodeStack in
 
 #### 5. v3 Client SDK (`nodestack-client`) & Admin UI Migration (`9f4a56f`)
 * **Modular v3 Client SDK (`packages/client`)**:
-  * Upgraded `NodeStackClient` to target `/api/v1/*` with modular cloud-service namespaces (`controlPlane`, `iam`, `datastore`, `storage`, `compute`, `workflows`, `messaging`, `scheduler`, `observability`) alongside ergonomic top-level accessors.
-  * Added `AccessService`, `AuthService`, and `IamUsersService`, plus structured cloud error metadata on `ClientResponseError`.
-* **Admin UI & CLI (`src/gateway/admin/ui/`, `src/cli/`)**:
-  * Migrated the bundled Admin UI API layer and views to v3 endpoints, added `--role` and `--disable-legacy-routes` to `nodestack start`, and added 16 new test suites covering architecture fitness, hierarchical DI, async lifecycle, HTTP Gateway v3, IAM policy engine, resource identifiers, pluggable adapters, and module extensibility.
+  * Upgraded `NodeStackClient` to target `/api/v1/*` with modular cloud-service namespaces (`controlPlane`, `iam`, `datastore`, `storage`, `compute`, `workflows`, `messaging`, `scheduler`, `observability`) alongside ergonomic top-level accessors (including `client.users`).
+  * Added `AccessService`, `AuthService`, and `IamUsersService`, `idempotencyKey` support across mutating service methods, and structured cloud error metadata on `ClientResponseError`.
+* **Admin UI, CLI & Docs (`src/gateway/admin/ui/`, `src/cli/`, `docs/`)**:
+  * Migrated the bundled Admin UI API layer and views to v3 endpoints, introduced a unified header with collapsible sidebar and overview dashboard refinements (`aea7653`, `01b16d9`, `9fb1c8c`), locked system collection schemas against unsafe mutation (`963ede2`), added `--role` and `--enable-legacy-routes` to `nodestack start`, added a `Migrating from v2 to v3` guide, and added 17+ new test suites covering architecture fitness, hierarchical DI, async lifecycle, HTTP Gateway v3, IAM policy engine, super-admin lifecycle, resource identifiers, pluggable adapters, and module extensibility.
 
 ### Changed
 
-* **7-Layer `src/` Consolidation (`527edb8`, `6968997`)**:
+* **7-Layer `src/` Consolidation & Dual-Format Contracts (`527edb8`, `6968997`)**:
   * Reorganized `src/` into 7 explicit layers (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, `cli`) enforced by `tests/architecture-fitness.test.ts`.
-  * Updated `./plugins` export in `package.json` to `./dist/control-plane/plugins/official/index.js`, added `build:contracts` to the build pipeline, and removed the legacy `nodebase` CLI binary alias.
+  * Shipped `@nodestackapp/contracts` as a clean dual ESM/CJS package (`dist/index.mjs`, `dist/index.cjs`, `dist/index.d.ts`), removed the legacy `HttpServer` export in favor of `HttpGateway` (and `TOKENS.HttpGateway`), updated `./plugins` export in `package.json` to `./dist/control-plane/plugins/official/index.js`, added `build:contracts` to the build pipeline, and removed the legacy `nodebase` CLI binary alias.
+  * Defaulted `OpenApiAggregator` to `includeLegacyPaths: false` (v1-only specs by default) and updated `DocsService` interactive viewers to load `/api/v1/tenants/:tenantId/openapi.json` and `/api/v1/tenants/:tenantId/datastore/types.d.ts`.
 * **Pure Async Persistence & Decentralized Services (`1e03501`, `6f6867d`)**:
   * Converted persistence access and service startup/shutdown lifecycles to pure async (`await NodeStack.create(...)`).
   * Decentralized system migrations into 8 per-domain `MigrationContributor`s, decentralized OpenAPI spec generation into `OpenApiAggregator` + domain contributors, and decomposed large domain services into dedicated repositories, dispatchers, workers, and executors.

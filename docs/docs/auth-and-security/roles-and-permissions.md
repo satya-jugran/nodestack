@@ -157,7 +157,7 @@ When you need deep, multi-table authorization (e.g., verifying department hierar
 ```typescript
 import { NodeStack } from '@nodestackapp/server';
 
-const app = new NodeStack({ dataDir: './.nodestack/data' });
+const app = await NodeStack.create({ dataDir: './.nodestack/data' });
 
 app.onRecordBeforeCreate('orders', async (event) => {
   const { record, auth } = event;

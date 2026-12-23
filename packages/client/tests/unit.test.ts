@@ -894,6 +894,7 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(client.controlPlane.admins).toBe(client.admins);
       expect(client.controlPlane.tenants).toBe(client.apps);
       expect(client.iam.auth).toBe(client.auth);
+      expect(client.iam.users).toBe(client.users);
       expect(client.iam.apiKeys).toBe(client.apiKeys);
       expect(client.datastore.collections).toBe(client.collections);
       expect(client.datastore.snapshots).toBe(client.snapshots);
@@ -922,6 +923,24 @@ describe('Multi-Application & MVP SDK Support', () => {
 
       await client.observability.metrics();
       expect(captured[2].url).toBe('http://127.0.0.1:8090/api/v1/tenants/acme/observability/metrics');
+
+      await client.collections.create({ name: 'invoices', schema: [] }, { idempotencyKey: 'idem-col-1' });
+      expect(captured[3].headers['Idempotency-Key']).toBe('idem-col-1');
+
+      await client.users.create({ email: 'u@acme.dev', password: 'Password123!' }, { idempotencyKey: 'idem-usr-1' });
+      expect(captured[4].headers['Idempotency-Key']).toBe('idem-usr-1');
+
+      await client.apps.create({ name: 'beta' }, { idempotencyKey: 'idem-app-1' });
+      expect(captured[5].headers['Idempotency-Key']).toBe('idem-app-1');
+
+      await client.webhooks.create({ name: 'wh', url: 'https://example.com', events: ['*'] }, { idempotencyKey: 'idem-wh-1' });
+      expect(captured[6].headers['Idempotency-Key']).toBe('idem-wh-1');
+
+      await client.snapshots.create({ label: 'v1', idempotencyKey: 'idem-snap-1' });
+      expect(captured[7].headers['Idempotency-Key']).toBe('idem-snap-1');
+
+      await client.apiKeys.create({ name: 'ci', role: 'admin' }, { idempotencyKey: 'idem-key-1' });
+      expect(captured[8].headers['Idempotency-Key']).toBe('idem-key-1');
     });
   });
 

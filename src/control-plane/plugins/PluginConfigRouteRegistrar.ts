@@ -28,15 +28,20 @@ export class PluginConfigRouteRegistrar {
     const fastify = this.host.server?.app;
     if (!fastify) return;
 
-    this.mountPrefix('/api/v1/tenants/:tenantId/extensions');
+    const gateway = this.host.server as any;
+    if (typeof gateway?.shouldMountPlane === 'function' && !gateway.shouldMountPlane('control')) {
+      return;
+    }
+
+    this.mountPrefix('/api/v1/control/tenants/:tenantId/extensions', false);
 
     const includeLegacy =
-      typeof (this.host.server as any)?.isLegacyRoutesEnabled === 'function'
-        ? (this.host.server as any).isLegacyRoutesEnabled()
-        : true;
+      typeof gateway?.isLegacyRoutesEnabled === 'function'
+        ? gateway.isLegacyRoutesEnabled()
+        : false;
     if (includeLegacy) {
-      this.mountPrefix('/api');
-      this.mountPrefix('/api/apps/:appId');
+      this.mountPrefix('/api', true);
+      this.mountPrefix('/api/apps/:appId', true);
     }
   }
 
@@ -51,17 +56,25 @@ export class PluginConfigRouteRegistrar {
     return reply.status(statusCode).send({ statusCode, message });
   }
 
-  private mountPrefix(prefix: string): void {
+  private mountPrefix(prefix: string, isLegacy = false): void {
     const fastify = this.host.server.app;
-    const requireAdmin = { preHandler: this.host.authMiddleware.requireAdmin() };
+    const legacyOnSend = async (_req: FastifyRequest, reply: FastifyReply, payload: any) => {
+      reply.header('Deprecation', 'true');
+      reply.header('Link', '</api/v1/control/openapi.json>; rel="successor-version"');
+      return payload;
+    };
+    const routeOpts: Record<string, any> = {
+      preHandler: this.host.authMiddleware.requireSuperAdmin(),
+      ...(isLegacy ? { onSend: legacyOnSend } : {}),
+    };
 
-    fastify.get(`${prefix}/plugins/available`, requireAdmin, async (req: FastifyRequest, reply: FastifyReply) => {
+    fastify.get(`${prefix}/plugins/available`, routeOpts, async (req: FastifyRequest, reply: FastifyReply) => {
       const targetDb = (req as any).appScope?.db || this.host.db;
       await this.actions.ensureSettingsLoaded(targetDb);
       return reply.send({ plugins: this.actions.getOfficialCatalog(targetDb) });
     });
 
-    fastify.post(`${prefix}/plugins/:name/enable`, requireAdmin, async (req: FastifyRequest, reply: FastifyReply) => {
+    fastify.post(`${prefix}/plugins/:name/enable`, routeOpts, async (req: FastifyRequest, reply: FastifyReply) => {
       const { name } = req.params as { name: string };
       const targetScope = (req as any).appScope || this.host.defaultApp;
       try {
@@ -77,7 +90,7 @@ export class PluginConfigRouteRegistrar {
       }
     });
 
-    fastify.post(`${prefix}/plugins/:name/disable`, requireAdmin, async (req: FastifyRequest, reply: FastifyReply) => {
+    fastify.post(`${prefix}/plugins/:name/disable`, routeOpts, async (req: FastifyRequest, reply: FastifyReply) => {
       const { name } = req.params as { name: string };
       const targetScope = (req as any).appScope || this.host.defaultApp;
       try {
@@ -92,7 +105,7 @@ export class PluginConfigRouteRegistrar {
       }
     });
 
-    fastify.get(`${prefix}/plugins/:name/config`, requireAdmin, async (req: FastifyRequest, reply: FastifyReply) => {
+    fastify.get(`${prefix}/plugins/:name/config`, routeOpts, async (req: FastifyRequest, reply: FastifyReply) => {
       const { name } = req.params as { name: string };
       const targetDb = (req as any).appScope?.db || this.host.db;
       try {
@@ -104,7 +117,7 @@ export class PluginConfigRouteRegistrar {
       }
     });
 
-    fastify.put(`${prefix}/plugins/:name/config`, requireAdmin, async (req: FastifyRequest, reply: FastifyReply) => {
+    fastify.put(`${prefix}/plugins/:name/config`, routeOpts, async (req: FastifyRequest, reply: FastifyReply) => {
       const { name } = req.params as { name: string };
       const body = (req.body as any) || {};
       const targetDb = (req as any).appScope?.db || this.host.db;

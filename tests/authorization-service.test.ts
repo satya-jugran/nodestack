@@ -17,7 +17,7 @@ describe('Resource Access Switchboard & Implicit Canonical Scopes', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-access-test-'));
-    ns = await NodeStack.create({ dataDir: tmpDir, dev: true });
+    ns = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: tmpDir, dev: true });
     await ns.defaultApp.ensureInitialized();
     const admin = await ns.auth.createAdmin('admin@authz.test', 'SuperSecret123!');
     const login = await ns.auth.authenticateAdmin('admin@authz.test', 'SuperSecret123!');

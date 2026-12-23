@@ -9,7 +9,7 @@ export class DatastoreOpenApiContributor implements IOpenApiContributor {
   public contribute(spec: Record<string, any>, options: OpenApiBuildContext = {}): void {
     const dsPrefix = `${options.tenantPrefix || '/api/v1/tenants/default'}/datastore`;
     const legacyPrefix = options.legacyPrefix || '/api';
-    const includeLegacy = options.includeLegacyPaths ?? true;
+    const includeLegacy = options.includeLegacyPaths ?? false;
     const schemas = spec.components.schemas;
 
     ensureTag(spec, 'Datastore & Storage', 'Collections, dynamic records CRUD, files, snapshots, and codegen.');

@@ -15,7 +15,8 @@ export class ErrorHandlerConfigurator {
   constructor(
     private readonly logService: LogService,
     private readonly adminUiService: AdminUIService,
-    private readonly dynamicRoutes: GatewayDynamicRouteBridge
+    private readonly dynamicRoutes: GatewayDynamicRouteBridge,
+    private readonly serveAdminUi: boolean = true
   ) {}
 
   public register(app: FastifyInstance): void {
@@ -87,7 +88,7 @@ export class ErrorHandlerConfigurator {
         }
       }
 
-      if (req.url.startsWith('/_/')) {
+      if (this.serveAdminUi && req.url.startsWith('/_/')) {
         reply.header('Content-Type', 'text/html; charset=utf-8');
         return reply.send(this.adminUiService.getHtml());
       }

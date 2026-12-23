@@ -252,7 +252,6 @@ export {
 } from './modules/observability/analytics/AnalyticsService';
 
 // HTTP Gateway & Middleware
-export { HttpServer } from './gateway/http/HttpServer';
 export {
   HttpGateway,
   HttpGatewayOptions,

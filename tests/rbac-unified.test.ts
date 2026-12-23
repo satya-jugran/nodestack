@@ -17,7 +17,7 @@ describe('Unified Authorization: Hydrated Roles, Protected Fields, Custom Functi
       fs.rmSync(testDataDir, { recursive: true, force: true });
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDataDir,
       port: 0,
       host: '127.0.0.1',

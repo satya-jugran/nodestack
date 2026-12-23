@@ -13,7 +13,7 @@ describe('File Storage and Upload Integration Test', () => {
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
-    app = await NodeStack.create({ dataDir: testDir, port: 8096 });
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDir, port: 8096 });
 
     // Create collection with file field
     await app.schema.createCollection({

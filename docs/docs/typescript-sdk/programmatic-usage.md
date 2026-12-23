@@ -55,16 +55,16 @@ const app = await NodeStack.create({
   modules: [],
   // Customize platform-level bindings before startup
   configureHost: (rootContainer) => {
-    // rootContainer.registerInstance(...)
+    // rootContainer.bindInstance(TOKENS.CacheStore, myCustomCacheStore);
   },
-  // Customize per-tenant adapters (storage, pubsub, secrets, etc.)
-  configureTenant: (tenantContainer, { tenantId }) => {
-    // Override tenant-scoped bindings if needed
+  // Customize per-tenant adapters (storage, pubsub, secrets, policy decorators, etc.)
+  configureTenant: (tenantContainer, tenantApp) => {
+    // Override or decorate tenant-scoped bindings for tenantApp.name
   },
 });
 
 // Resolve typed host services from the root container
-const config = app.container.resolve(TOKENS.ConfigService);
+const config = app.container.get(TOKENS.ConfigService);
 const db = app.db;
 
 // Execute pure async SQL queries against the active driver (SQLite / PostgreSQL / MSSQL)

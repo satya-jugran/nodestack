@@ -30,7 +30,8 @@ export function registerStartCommand(program: Command): void {
     .option('-h, --http <address>', 'Server bind address (host:port) (default: "0.0.0.0:8090")')
     .option('--dev', 'Run in development mode with verbose error traces')
     .option('--role <role>', 'Node runtime role (all-in-one, control-plane, api-gateway, worker, scheduler) (default: "all-in-one")')
-    .option('--disable-legacy-routes', 'Disable transitional unversioned /api/* routes (serve /api/v1/* only)', false)
+    .option('--enable-legacy-routes', 'Enable deprecated transitional unversioned /api/* routes alongside /api/v1/* (disabled by default in v3)', false)
+    .option('--disable-legacy-routes', 'Explicitly disable transitional unversioned /api/* routes (default behavior in v3)', false)
     .option('--mock-delay <ms>', 'Simulate network latency in milliseconds across API requests (e.g. 1500)')
     .option('--mock-fail-rate <rate>', 'Simulate random network drop rate between 0.0 and 1.0 (e.g. 0.2 for 20%)')
     .option('--mock-error <code>', 'Simulate HTTP error status code for network drops (e.g. 500 or 503)')
@@ -62,13 +63,16 @@ export function registerStartCommand(program: Command): void {
         process.exit(1);
       }
 
+      const enableTransitionalLegacyRoutes =
+        Boolean(options.enableLegacyRoutes) && !Boolean(options.disableLegacyRoutes);
+
       const app = await NodeStack.create({
         dataDir: ctx.dataDir,
         host,
         port,
         dev: ctx.dev,
         role: rawRole,
-        enableTransitionalLegacyRoutes: !Boolean(options.disableLegacyRoutes),
+        enableTransitionalLegacyRoutes,
         mockDelay: options.mockDelay,
         mockFailRate: options.mockFailRate !== undefined ? parseFloat(options.mockFailRate) : undefined,
         mockError: options.mockError !== undefined ? (!isNaN(Number(options.mockError)) ? Number(options.mockError) : options.mockError) : undefined,

@@ -110,14 +110,14 @@
         return v1Tenant('scheduler');
       }
       if (subPath === '/admin/nav-items') {
-        return `/api/v1/tenants/${encodedTenant}/extensions/nav-items${qs}`;
+        return `/api/v1/control/tenants/${encodedTenant}/extensions/nav-items${qs}`;
       }
       if (
         subPath === '/plugins' ||
         subPath === '/plugins/available' ||
         /^\/plugins\/[^/]+\/(config|enable|disable)$/.test(subPath)
       ) {
-        return v1Tenant('extensions');
+        return `/api/v1/control/tenants/${encodedTenant}/extensions${subPath}${qs}`;
       }
 
       // Preserve plugin-registered dynamic routes unchanged
@@ -413,17 +413,14 @@
         loadApiKeys();
       }
       try {
-        const pRes = await fetch(resolveV1ApiPath('/api/plugins'));
-        if (pRes.ok) {
-          const data = await pRes.json();
-          if (data) {
-            if (data.navItems) {
-              state.pluginNavItems = data.navItems;
-              if (typeof renderPluginNavItems === 'function') renderPluginNavItems();
-            }
-            if (data.catalog) {
-              state.pluginCatalog = data.catalog;
-            }
+        const data = await api('/api/plugins');
+        if (data) {
+          if (data.navItems) {
+            state.pluginNavItems = data.navItems;
+            if (typeof renderPluginNavItems === 'function') renderPluginNavItems();
+          }
+          if (data.catalog) {
+            state.pluginCatalog = data.catalog;
           }
         }
       } catch (_) {}

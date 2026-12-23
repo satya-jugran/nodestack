@@ -22,9 +22,9 @@ Every log entry carries a severity level and category:
 
 ## Trace Context & Filtering
 
-NodeStack propagates `traceId` and `requestId` across incoming requests and subsystem executions (`HttpServer`, `AuthService`, `FunctionService`, `FlowService`, `QueueService`, `CronService`, `WebhookService`).
+NodeStack propagates `traceId` and `requestId` across incoming requests and subsystem executions (`HttpGateway`, `AuthService`, `FunctionService`, `FlowService`, `QueueService`, `CronService`, `WebhookService`).
 
-When querying `GET /api/logs` (or `GET /api/apps/:appId/logs`), you can filter by:
+When querying `GET /api/v1/tenants/:tenantId/observability/logs`, you can filter by:
 
 * `category`, `stream`, `level`, `traceId`, `actorId`, `search`
 * `from`, `to` (ISO timestamps)
@@ -43,23 +43,23 @@ Per-category retention policies control how long logs stay in hot storage and wh
 * `archiveEnabled`, `archiveRetentionDays`, and `maxArchiveRows`
 * `sampleRate` and `coldExportEnabled`
 
-Policies are managed via `GET /api/logs/policies`, `PUT /api/logs/policies`, and `POST /api/logs/archive` (or the Admin UI **Logs** explorer).
+Policies are managed via `GET /api/v1/tenants/:tenantId/observability/logs/policies`, `PUT /api/v1/tenants/:tenantId/observability/logs/policies`, and `POST /api/v1/tenants/:tenantId/observability/logs/archive` (or the Admin UI **Logs** explorer).
 
 ---
 
 ## Live SSE Tailing & Batch Ingestion
 
-* **Live Tail (`GET /api/logs/tail`)**: Streams matching log entries in real time over Server-Sent Events (SSE) using the same filter parameters (`category`, `stream`, `level`, `traceId`, `search`, `durationOp`, `durationMs`).
-* **Batch Ingest (`POST /api/logs/ingest`)**: Accepts a single entry or `{ entries: [...] }` (up to 100 entries per batch) authenticated via superuser/user token or an API key with the `logs:write` scope.
+* **Live Tail (`GET /api/v1/tenants/:tenantId/observability/logs/tail`)**: Streams matching log entries in real time over Server-Sent Events (SSE) using the same filter parameters (`category`, `stream`, `level`, `traceId`, `search`, `durationOp`, `durationMs`).
+* **Batch Ingest (`POST /api/v1/tenants/:tenantId/observability/logs/ingest`)**: Accepts a single entry or `{ entries: [...] }` (up to 100 entries per batch) authenticated via superuser/user token or an API key with the `logs:write` scope.
 
 ---
 
 ## Client SDK Usage (`client.logs`)
 
 ```typescript
-import NodeStack from 'nodestack-client';
+import { NodeStackClient } from 'nodestack-client';
 
-const client = new NodeStack('http://localhost:8090');
+const client = new NodeStackClient('http://localhost:8090');
 
 // Query slow HTTP errors
 const slowErrors = await client.logs.getList({

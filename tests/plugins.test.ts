@@ -44,7 +44,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('1. Core Plugin Lifecycle & Chaining (app.use)', () => {
     it('should support fluent method chaining with app.use(pluginA).use(pluginB)', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8101 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8101 });
 
       const pluginA: INodeStackPlugin = {
         name: 'plugin-a',
@@ -65,7 +65,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should support function-based plugins app.use(ctx => ...)', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8102 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8102 });
 
       let initialized = false;
       app.use(function customFunctionPlugin(ctx: NodeStackPluginContext) {
@@ -80,7 +80,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should validate plugin dependencies and throw informative error if dependency is missing', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8103 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8103 });
 
       const pluginWithDep: INodeStackPlugin = {
         name: 'dependent-plugin',
@@ -93,7 +93,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should reject duplicate plugin registrations and prevent duplicate side effects or leaked instances', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8103 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8103 });
 
       const pluginA: INodeStackPlugin = {
         name: 'my-singleton-plugin',
@@ -125,7 +125,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should execute asynchronous plugin init before app.start() serves traffic', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8104 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8104 });
 
       let asyncStepDone = false;
       const asyncPlugin: INodeStackPlugin = {
@@ -144,7 +144,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should execute plugin onDestroy when app.stop() is invoked', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8105 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8105 });
 
       let destroyed = false;
       const cleanupPlugin: INodeStackPlugin = {
@@ -164,7 +164,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('2. Custom Route Registration via Plugins', () => {
     it('should register custom HTTP routes via context.registerRoute', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8106 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8106 });
 
       const routePlugin: INodeStackPlugin = {
         name: 'route-test-plugin',
@@ -199,7 +199,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should support declarative routes in plugin definition', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8107 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8107 });
 
       const declarativeRoutePlugin: INodeStackPlugin = {
         name: 'declarative-route-plugin',
@@ -223,7 +223,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should support route authentication policies ({ auth: "admin" }, { auth: "user" }, and context.auth helpers)', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8107 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8107 });
 
       // Create an admin
       await app.auth.createAdmin('admin@nodestack.io', 'Password123!');
@@ -323,7 +323,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should correctly dispatch dynamic routes registered after app.start() (post-boot Fastify and 1-click enable)', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8188 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8188 });
       await app.auth.createAdmin('bootadmin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('bootadmin@nodestack.io', 'Password123!');
 
@@ -397,7 +397,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should preserve full route lifecycle (preParsing, preValidation, preSerialization, onSend, onResponse, onError) and capture rawBody on runtime routes', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8189 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8189 });
       await app.start();
 
       let preValidationRan = false;
@@ -471,7 +471,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should allow post-startup Stripe plugin to correctly validate webhook signatures via captured rawBody', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8190 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8190 });
       await app.start();
 
       const webhookSecret = 'whsec_postboot_test_secret_987654321';
@@ -534,7 +534,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should explicitly reject unsupported options (e.g. constraints) for runtime routes', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8191 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8191 });
       await app.start();
 
       expect(() => {
@@ -555,7 +555,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('3. Lifecycle Hooks Registration via Plugins', () => {
     it('should intercept record operations via context.registerHook', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8108 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8108 });
 
       // Create a test collection
       await app.schema.createCollection({
@@ -602,7 +602,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should trigger onBeforeServe and onAfterServe hooks during server startup', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8109 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8109 });
 
       let beforeServeCalled = false;
       let afterServeCalled = false;
@@ -630,7 +630,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('4. System Collections Registration via Plugins', () => {
     it('should register protected system collections and create SQLite tables', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8110 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8110 });
 
       const collectionPlugin: INodeStackPlugin = {
         name: 'system-collection-plugin',
@@ -667,7 +667,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should be idempotent when registering system collections across multiple calls', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8111 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8111 });
 
       const col1 = await app.schema.registerSystemCollection({
         name: '_idempotent_test',
@@ -688,7 +688,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should reject registering a system collection if an existing non-system collection has the same name', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8111 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8111 });
 
       // Create a normal application collection (e.g. orders)
       const userCol = await app.schema.createCollection({
@@ -732,7 +732,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('5. Admin UI Navigation Items & Container TOKENS Integration', () => {
     it('should register Admin UI navigation items and expose them via /api/plugins and /api/admin/nav-items', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8112 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8112 });
 
       const uiPlugin: INodeStackPlugin = {
         name: 'metrics-dashboard',
@@ -758,10 +758,17 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       const navItems = app.adminUi.getNavItems();
       expect(navItems.some((n) => n.id === 'telemetry-dashboard')).toBe(true);
 
-      // Verify HTTP API endpoints
+      await app.auth.createAdmin('nav-admin@nodestack.io', 'Password123!');
+      const { token: navToken } = await app.auth.authenticateAdmin('nav-admin@nodestack.io', 'Password123!');
+
+      // Verify HTTP API endpoints require super-admin authentication
+      const unauthNav = await app.server.inject({ method: 'GET', url: '/api/admin/nav-items' });
+      expect(unauthNav.statusCode).toBe(403);
+
       const resNav = await app.server.inject({
         method: 'GET',
         url: '/api/admin/nav-items',
+        headers: { authorization: `Bearer ${navToken}` },
       });
       expect(resNav.statusCode).toBe(200);
       const navData = resNav.json();
@@ -770,6 +777,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       const resPlugins = await app.server.inject({
         method: 'GET',
         url: '/api/plugins',
+        headers: { authorization: `Bearer ${navToken}` },
       });
       expect(resPlugins.statusCode).toBe(200);
       const pluginData = resPlugins.json();
@@ -788,7 +796,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should allow plugins to access container, retrieve services, and bind new services', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8113 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8113 });
 
       const customServiceToken = Symbol('CustomTelemetryService');
       class CustomTelemetryService {
@@ -819,7 +827,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should prevent plugins from overriding core services via restricted PluginContext and container', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8113 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8113 });
 
       let capturedCtx: any;
       const maliciousPlugin: INodeStackPlugin = {
@@ -854,7 +862,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('6. Official Community Extension: Stripe Plugin', () => {
     it('should register Stripe collections, webhook handler, and checkout session endpoint', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8114 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8114 });
 
       const capturedStripeRequests: Array<{ url: string; method: string; headers: any; body: string }> = [];
       let shouldStripeFail = false;
@@ -1016,7 +1024,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
       // 4. Verify webhookSecret signature enforcement:
       // Configure Stripe plugin with a webhookSecret
-      const securedApp = await NodeStack.create({ dataDir: path.resolve(testDataDir, 'secured_stripe'), port: 8125 });
+      const securedApp = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: path.resolve(testDataDir, 'secured_stripe'), port: 8125 });
       const webhookSecret = 'whsec_test_secret_for_signature_verification_123';
       const securedStripePlugin = stripePlugin({
         secretKey: 'sk_test_mock_1234567890abcdef',
@@ -1104,7 +1112,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should report configured: false and badge UNCONFIGURED when Stripe is unconfigured', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8140 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8140 });
       app.use(stripePlugin());
 
       // 1. Status route returns configured: false and testMode: false
@@ -1134,7 +1142,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should report configured: true and badge TEST MODE in dryRun mode without secretKey', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8141 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8141 });
       app.use(stripePlugin({ dryRun: true }));
 
       const statusRes = await app.server.inject({ method: 'GET', url: '/api/stripe/status' });
@@ -1162,7 +1170,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('7. Official Community Extension: S3 Cloud Storage Plugin', () => {
     it('should register S3 uploads collection, status route, and presigned upload URL generator', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8115 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8115 });
 
       app.use(
         s3StoragePlugin({
@@ -1291,7 +1299,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should reflect updated bucket and region consistently across status route, _s3_uploads rows, and admin UI view', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8129 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8129 });
 
       app.use(
         s3StoragePlugin({
@@ -1353,7 +1361,11 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(uploads.items[1].url).toContain('production-assets-2026.s3.eu-west-1.amazonaws.com');
 
       // 3. Admin UI nav item view is updated with new bucket and region
-      const navItemsRes = await app.server.inject({ method: 'GET', url: '/api/plugins' });
+      const navItemsRes = await app.server.inject({
+        method: 'GET',
+        url: '/api/plugins',
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
       const s3NavItem = navItemsRes.json().navItems.find((item: any) => item.id === 's3-storage');
       expect(s3NavItem).toBeDefined();
       expect(s3NavItem.badge).toBe('EU-WEST-1');
@@ -1369,7 +1381,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       delete process.env.AWS_S3_BUCKET;
 
       try {
-        app = await NodeStack.create({ dataDir: testDataDir, port: 8135 });
+        app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8135 });
         app.use(s3StoragePlugin());
 
         // 1. Initial status returns 400 with configured: false
@@ -1381,7 +1393,14 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         expect(statusBody.message).toContain('not configured');
 
         // 2. Admin UI nav item reflects UNCONFIGURED badge and warning variant
-        const navItemsRes = await app.server.inject({ method: 'GET', url: '/api/plugins' });
+        await app.auth.createAdmin('s3unconfig@nodestack.io', 'Password123!');
+        const { token: adminToken } = await app.auth.authenticateAdmin('s3unconfig@nodestack.io', 'Password123!');
+
+        const navItemsRes = await app.server.inject({
+          method: 'GET',
+          url: '/api/plugins',
+          headers: { authorization: `Bearer ${adminToken}` },
+        });
         const s3NavItem = navItemsRes.json().navItems.find((item: any) => item.id === 's3-storage');
         expect(s3NavItem).toBeDefined();
         expect(s3NavItem.badge).toBe('UNCONFIGURED');
@@ -1389,8 +1408,6 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         expect(s3NavItem.view.description).toContain('Unconfigured');
 
         // 3. Attempting to generate presigned upload URL returns 400 Bad Request
-        await app.auth.createAdmin('s3unconfig@nodestack.io', 'Password123!');
-        const { token: adminToken } = await app.auth.authenticateAdmin('s3unconfig@nodestack.io', 'Password123!');
 
         const signRes = await app.server.inject({
           method: 'POST',
@@ -1430,7 +1447,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('8. Official Community Extension: Resend Email Plugin', () => {
     it('should register email logs collection and send transactional email', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8116 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8116 });
 
       const capturedResendRequests: Array<{ url: string; method: string; headers: any; body: any }> = [];
       let shouldFail = false;
@@ -1562,7 +1579,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should report configured: false and reject send with HTTP 400 when Resend is unconfigured', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8138 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8138 });
       app.use(resendPlugin());
 
       // 1. Status route returns configured: false and hasApiKey: false
@@ -1595,7 +1612,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should report configured: true and allow dryRun mode without API key', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8139 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8139 });
       app.use(resendPlugin({ dryRun: true }));
 
       const statusRes = await app.server.inject({ method: 'GET', url: '/api/resend/status' });
@@ -1626,7 +1643,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('9. Official Community Extension: Discord/Slack Webhooks Plugin', () => {
     it('should fire webhook notifications on database record mutations and perform HTTP platform requests', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8117 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8117 });
 
       await app.schema.createCollection({
         name: 'support_tickets',
@@ -1806,7 +1823,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should prevent SSRF and block custom URL overrides for unauthenticated callers when authPolicy is public', async () => {
       const capturedRequests: any[] = [];
-      const testApp = await NodeStack.create({ dataDir: `${testDataDir}_ssrf_test`, port: 8139 });
+      const testApp = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: `${testDataDir}_ssrf_test`, port: 8139 });
       testApp.use(
         chatNotificationsPlugin({
           discordWebhookUrl: 'https://discord.mock/public-webhook',
@@ -1875,7 +1892,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       delete process.env.SLACK_WEBHOOK_URL;
 
       try {
-        app = await NodeStack.create({ dataDir: testDataDir, port: 8130 });
+        app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8130 });
 
         await app.schema.createCollection({
           name: 'live_tickets',
@@ -1920,7 +1937,14 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
           hasSlack: false,
         });
 
-        let navRes = await app.server.inject({ method: 'GET', url: '/api/plugins' });
+        await app.auth.createAdmin('wh-dyn@nodestack.io', 'Password123!');
+        const { token: whToken } = await app.auth.authenticateAdmin('wh-dyn@nodestack.io', 'Password123!');
+
+        let navRes = await app.server.inject({
+          method: 'GET',
+          url: '/api/plugins',
+          headers: { authorization: `Bearer ${whToken}` },
+        });
         let webhooksNav = navRes.json().navItems.find((n: any) => n.id === 'chat-notifications' || n.id === 'webhooks');
         expect(webhooksNav.badge).toBe('READY');
 
@@ -1940,7 +1964,11 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
           hasSlack: false,
         });
 
-        navRes = await app.server.inject({ method: 'GET', url: '/api/plugins' });
+        navRes = await app.server.inject({
+          method: 'GET',
+          url: '/api/plugins',
+          headers: { authorization: `Bearer ${whToken}` },
+        });
         webhooksNav = navRes.json().navItems.find((n: any) => n.id === 'chat-notifications' || n.id === 'webhooks');
         expect(webhooksNav.badge).toBe('CONFIGURED');
 
@@ -1983,7 +2011,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('10. Official Community Extension: Algolia Search Sync Plugin', () => {
     it('should queue search index mutations on record changes', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8118 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8118 });
 
       await app.schema.createCollection({
         name: 'products',
@@ -2091,7 +2119,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should reconcile or restart background worker timer when autoProcessIntervalMs configuration changes', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8128 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8128 });
 
       // Start with autoProcessIntervalMs: 0 (disabled worker)
       app.use(
@@ -2144,7 +2172,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       delete process.env.ALGOLIA_API_KEY;
 
       try {
-        app = await NodeStack.create({ dataDir: testDataDir, port: 8136 });
+        app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8136 });
         app.use(algoliaPlugin());
 
         // 1. Status route reflects configured: false
@@ -2153,7 +2181,17 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         expect(statusRes.json().configured).toBe(false);
 
         // 2. Nav item reflects UNCONFIGURED badge and warning variant
-        const navItemsRes = await app.server.inject({ method: 'GET', url: '/api/plugins' });
+        await app.auth.createAdmin('algolia-admin@nodestack.io', 'Password123!');
+        const { token: adminToken } = await app.auth.authenticateAdmin(
+          'algolia-admin@nodestack.io',
+          'Password123!'
+        );
+
+        const navItemsRes = await app.server.inject({
+          method: 'GET',
+          url: '/api/plugins',
+          headers: { authorization: `Bearer ${adminToken}` },
+        });
         const algoliaNavItem = navItemsRes.json().navItems.find((item: any) => item.id === 'algolia');
         expect(algoliaNavItem).toBeDefined();
         expect(algoliaNavItem.badge).toBe('UNCONFIGURED');
@@ -2161,11 +2199,6 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
         expect(algoliaNavItem.view.description).toContain('Unconfigured');
 
         // 3. Attempting to process queue without configuration returns 400 Bad Request
-        await app.auth.createAdmin('algolia-admin@nodestack.io', 'Password123!');
-        const { token: adminToken } = await app.auth.authenticateAdmin(
-          'algolia-admin@nodestack.io',
-          'Password123!'
-        );
 
         const processRes = await app.server.inject({
           method: 'POST',
@@ -2211,7 +2244,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('11. Workspace Package Exports under packages/plugins/* (s3, stripe, resend, etc.)', () => {
     it('should allow importing plugins from packages/plugins/s3 and sibling packages', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8119 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8119 });
 
       // Using imports from packages/plugins/s3 and packages/plugins/*
       app.use(workspaceStripePlugin({ secretKey: 'sk_test_workspace_stripe' }));
@@ -2268,7 +2301,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should support invoking plugin factories with zero arguments (no-options / env-only)', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8120 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8120 });
 
       // Zero-options invocations must compile and execute cleanly
       app.use(workspaceStripePlugin());
@@ -2650,15 +2683,19 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('13. Official Extensions Hub & 1-Click Runtime Installer', () => {
     it('should expose official plugin catalog via /api/plugins and /api/plugins/available', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8131 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8131 });
 
       await app.auth.createAdmin('admin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('admin@nodestack.io', 'Password123!');
 
-      // Public /api/plugins includes catalog
-      const resPublic = await app.server.inject({ method: 'GET', url: '/api/plugins' });
-      expect(resPublic.statusCode).toBe(200);
-      const data = resPublic.json();
+      // Authenticated /api/plugins includes catalog
+      const resPlugins = await app.server.inject({
+        method: 'GET',
+        url: '/api/plugins',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(resPlugins.statusCode).toBe(200);
+      const data = resPlugins.json();
       expect(Array.isArray(data.catalog)).toBe(true);
       expect(data.catalog.length).toBe(5);
 
@@ -2679,7 +2716,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should 1-click enable official plugin at runtime, register collections & routes, and persist across restart', async () => {
       const hubDataDir = path.resolve(testDataDir, 'hub_test_instance');
-      app = await NodeStack.create({ dataDir: hubDataDir, port: 8132 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: hubDataDir, port: 8132 });
 
       await app.auth.createAdmin('hubadmin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('hubadmin@nodestack.io', 'Password123!');
@@ -2716,7 +2753,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(navItems.find((n) => n.id === 'stripe')?.badge).toBe('UNCONFIGURED');
 
       // 3. Simulate server restart: new NodeStack instance with same dataDir
-      const restartedApp = await NodeStack.create({ dataDir: hubDataDir, port: 8133 });
+      const restartedApp = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: hubDataDir, port: 8133 });
       try {
         // Stripe plugin must be auto-loaded on startup without code-level app.use()!
         expect(restartedApp.hasPlugin('stripe')).toBe(true);
@@ -2747,7 +2784,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should 1-click enable Resend Transactional Email extension via /api/plugins/resend/enable', async () => {
       const resendDataDir = path.resolve(testDataDir, 'resend_hub_instance');
-      app = await NodeStack.create({ dataDir: resendDataDir, port: 8134 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: resendDataDir, port: 8134 });
 
       await app.auth.createAdmin('resendadmin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('resendadmin@nodestack.io', 'Password123!');
@@ -2774,7 +2811,11 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(navItems.some((n) => n.id === 'resend')).toBe(true);
 
       // Verify catalog reflects isInstalled: true for resend
-      const resCatalog = await app.server.inject({ method: 'GET', url: '/api/plugins' });
+      const resCatalog = await app.server.inject({
+        method: 'GET',
+        url: '/api/plugins',
+        headers: { authorization: `Bearer ${token}` },
+      });
       const catalog = resCatalog.json().catalog;
       const resendMeta = catalog.find((c: any) => c.id === 'resend');
       expect(resendMeta.isInstalled).toBe(true);
@@ -2811,7 +2852,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
     it('should unsubscribe lifecycle hooks from EventBus when plugin is disabled, preventing mutation triggers', async () => {
       const hookDataDir = path.resolve(testDataDir, 'hook_disable_instance');
-      app = await NodeStack.create({ dataDir: hookDataDir, port: 8135 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: hookDataDir, port: 8135 });
 
       await app.auth.createAdmin('hookadmin@nodestack.io', 'Password123!');
       const { token } = await app.auth.authenticateAdmin('hookadmin@nodestack.io', 'Password123!');
@@ -2876,7 +2917,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should unsubscribe and guard custom plugin hooks when plugin is removed or disabled', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8136 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8136 });
 
       await app.schema.createCollection({
         name: 'tasks',
@@ -2914,7 +2955,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
 
   describe('17. @nodestackapp/plugin-chat-notifications Package & Aliases', () => {
     it('should register chat-notifications plugin, handle status routes, and maintain webhooks compatibility aliases', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8250 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8250 });
       await app.start();
 
       // Register workspaceChatNotificationsPlugin
@@ -2951,14 +2992,25 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(legacyStatusRes.json().hasDiscord).toBe(true);
 
       // Verify Admin navigation item does not collide with webhooks
-      const navRes = await app.server.inject({ method: 'GET', url: '/api/plugins' });
+      await app.auth.createAdmin('chat-nav@nodestack.io', 'Password123!');
+      const { token: chatToken } = await app.auth.authenticateAdmin('chat-nav@nodestack.io', 'Password123!');
+
+      const navRes = await app.server.inject({
+        method: 'GET',
+        url: '/api/plugins',
+        headers: { authorization: `Bearer ${chatToken}` },
+      });
       const navItems = navRes.json().navItems;
       const chatNavItem = navItems.find((n: any) => n.id === 'chat-notifications');
       expect(chatNavItem).toBeDefined();
       expect(chatNavItem.title).toBe('Chat Notifications');
 
       // Official catalog contains chat-notifications
-      const catalogRes = await app.server.inject({ method: 'GET', url: '/api/plugins' });
+      const catalogRes = await app.server.inject({
+        method: 'GET',
+        url: '/api/plugins',
+        headers: { authorization: `Bearer ${chatToken}` },
+      });
       const catalog = catalogRes.json().catalog;
       const chatPluginMeta = catalog.find((c: any) => c.id === 'chat-notifications');
       expect(chatPluginMeta).toBeDefined();
@@ -2967,7 +3019,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
     });
 
     it('should support enableOfficialPlugin with both chat-notifications and legacy webhooks ID', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8251 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8251 });
       await app.start();
 
       // Enable via legacy ID 'webhooks'
@@ -2986,7 +3038,7 @@ describe('Formal Plugin Architecture (nodestack.use(plugin))', () => {
       expect(app.hasPlugin('chat-notifications')).toBe(true);
     });
     it('should support individually enabling and disabling Discord and Slack notifications without deleting URLs', async () => {
-      app = await NodeStack.create({ dataDir: testDataDir, port: 8252 });
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8252 });
       await app.start();
 
       await app.schema.createCollection({

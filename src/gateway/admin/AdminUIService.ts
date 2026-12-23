@@ -1,4 +1,5 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { RuntimeRole } from '@nodestackapp/contracts';
 import * as fs from 'fs';
 import * as path from 'path';
 import { AdminUIBundler } from './AdminUIBundler';
@@ -150,9 +151,20 @@ export class AdminUIService {
 
   public registerRoutes(
     server: FastifyInstance,
-    options?: { enableTransitionalLegacyRoutes?: boolean }
+    options?: {
+      enableTransitionalLegacyRoutes?: boolean;
+      role?: RuntimeRole;
+      requireSuperAdmin?: (req: FastifyRequest, reply: FastifyReply) => Promise<any> | void;
+    }
   ): void {
-    const includeLegacy = options?.enableTransitionalLegacyRoutes !== false;
+    const includeLegacy = options?.enableTransitionalLegacyRoutes === true;
+    const role: RuntimeRole = options?.role || 'all-in-one';
+    const mountControlPlane = role === 'all-in-one' || role === 'control-plane';
+
+    if (!mountControlPlane) {
+      return;
+    }
+
     const sendIcon = async (_req: FastifyRequest, reply: FastifyReply) => {
       reply.header('Content-Type', 'image/svg+xml');
       return reply.send(this.iconSvg);
@@ -166,7 +178,7 @@ export class AdminUIService {
     server.get('/_/favicon.svg', sendIcon);
     server.get('/_/favicon.ico', sendIcon);
 
-    // Redirect root to admin UI if accessed directly, or return health
+    // Redirect root to admin UI if accessed directly
     server.get('/', async (_req: FastifyRequest, reply: FastifyReply) => {
       reply.redirect('/_/');
     });
@@ -189,16 +201,24 @@ export class AdminUIService {
       reply.redirect('/_/');
     });
 
-    // Plugin & Admin UI Extensions API
+    // Control Plane Admin UI Extensions API (super-admin guarded, control-plane only)
+    const authOpts = options?.requireSuperAdmin ? { preHandler: options.requireSuperAdmin } : {};
+    const legacyOnSend = async (_req: FastifyRequest, reply: FastifyReply, payload: any) => {
+      reply.header('Deprecation', 'true');
+      reply.header('Link', '</api/v1/control/openapi.json>; rel="successor-version"');
+      return payload;
+    };
+    const legacyOpts = { ...authOpts, onSend: legacyOnSend };
+
     const sendNavItemsResponse = async (req: FastifyRequest, reply: FastifyReply) => {
       const targetDb = (req as any).appScope?.db;
       return reply.send({ items: this.getNavItems(targetDb) });
     };
 
-    server.get('/api/v1/tenants/:tenantId/extensions/nav-items', sendNavItemsResponse);
+    server.get('/api/v1/control/tenants/:tenantId/extensions/nav-items', authOpts, sendNavItemsResponse);
     if (includeLegacy) {
-      server.get('/api/admin/nav-items', sendNavItemsResponse);
-      server.get('/api/apps/:appId/admin/nav-items', sendNavItemsResponse);
+      server.get('/api/admin/nav-items', legacyOpts, sendNavItemsResponse);
+      server.get('/api/apps/:appId/admin/nav-items', legacyOpts, sendNavItemsResponse);
     }
 
     const sendPluginsResponse = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -210,10 +230,10 @@ export class AdminUIService {
       });
     };
 
-    server.get('/api/v1/tenants/:tenantId/extensions/plugins', sendPluginsResponse);
+    server.get('/api/v1/control/tenants/:tenantId/extensions/plugins', authOpts, sendPluginsResponse);
     if (includeLegacy) {
-      server.get('/api/plugins', sendPluginsResponse);
-      server.get('/api/apps/:appId/plugins', sendPluginsResponse);
+      server.get('/api/plugins', legacyOpts, sendPluginsResponse);
+      server.get('/api/apps/:appId/plugins', legacyOpts, sendPluginsResponse);
     }
   }
 

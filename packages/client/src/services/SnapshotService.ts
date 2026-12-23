@@ -34,10 +34,14 @@ export class SnapshotService extends BaseService {
    * Creates a new application state snapshot.
    * If snapshot limit (10) is reached, evictOldest: true can be passed to confirm eviction of the oldest.
    */
-  public async create(options?: SnapshotCreateOptions): Promise<SnapshotMetadata> {
+  public async create(
+    options?: SnapshotCreateOptions & { idempotencyKey?: string }
+  ): Promise<SnapshotMetadata> {
+    const { idempotencyKey, ...body } = options || {};
     return this.send<SnapshotMetadata>(this.snapshotsPrefix, {
       method: 'POST',
-      body: options || {},
+      body,
+      idempotencyKey,
     });
   }
 

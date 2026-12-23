@@ -46,7 +46,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       webhookServer.listen(webhookPort, () => resolve());
     });
 
-    server = await NodeStack.create({
+    server = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port,
       appName: 'Multi-App Test Instance',
@@ -535,8 +535,8 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(res.status).toBe(200);
       const html = await res.text();
 
-      // Scalar / Swagger should point to the app-scoped openapi.json
-      expect(html).toContain('data-url="/api/openapi.json?app=blog"');
+      // Scalar / Swagger should point to the tenant-scoped v1 openapi.json
+      expect(html).toContain('data-url="/api/v1/tenants/blog/openapi.json"');
       // Should render the App switcher control
       expect(html).toContain('id="docs-app-select"');
       expect(html).toContain('value="blog"');
@@ -754,7 +754,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(ecomS3Table?.name).toBe('_s3_uploads');
 
       // 5. Test restart auto-provisioning: fresh NodeStack instance using same testDir
-      const restartInstance = await NodeStack.create({
+      const restartInstance = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
         dataDir: testDir,
         port: port + 50,
       });
@@ -883,7 +883,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       const customDbFile = path.join(customTestDir, 'custom_default.db');
       const customDefaultDriver = new NodeSqliteDriver(customDbFile);
 
-      const stack = await NodeStack.create({
+      const stack = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
         dataDir: customTestDir,
         appName: 'Custom Driver Stack',
         customDriver: customDefaultDriver,
@@ -935,7 +935,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     it('should support driverFactory to provide distinct custom drivers per application', async () => {
       const factoryDrivers: Record<string, NodeSqliteDriver> = {};
 
-      const stack = await NodeStack.create({
+      const stack = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
         dataDir: customTestDir,
         appName: 'Driver Factory Stack',
         driverFactory: (app, defaultDbPath) => {

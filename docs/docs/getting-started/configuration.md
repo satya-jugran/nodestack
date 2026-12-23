@@ -71,8 +71,11 @@ npx @nodestackapp/server start --http 0.0.0.0:3000
 # Override data directory for a one-off command or Docker/CI
 npx @nodestackapp/server -d /var/data/nodestack start
 
-# Run a dedicated runtime role and serve /api/v1/* only (disable legacy /api/* aliases)
-npx @nodestackapp/server start --role api-gateway --disable-legacy-routes
+# Run a dedicated Data Plane gateway (mounts /api/v1/tenants/* and /api/v1/health only)
+npx @nodestackapp/server start --role api-gateway
+
+# Opt in to deprecated v2 unversioned /api/* compatibility routes (disabled by default in v3)
+npx @nodestackapp/server start --enable-legacy-routes
 ```
 
 ---
@@ -110,7 +113,7 @@ const app = await NodeStack.create({
   port: 8090,
   host: '0.0.0.0',
   role: 'all-in-one', // 'all-in-one' | 'control-plane' | 'api-gateway' | 'worker' | 'scheduler'
-  enableTransitionalLegacyRoutes: true, // set false to expose /api/v1/* exclusively
+  enableTransitionalLegacyRoutes: false, // default: false (set true to opt into deprecated /api/* aliases)
   jwtSecret: process.env.JWT_SECRET || 'super-secret-key-32-chars-min',
   appName: 'My Custom App',
   cors: {
@@ -123,7 +126,7 @@ const app = await NodeStack.create({
   // secretVault: myCustomSecretVault,
   // modules: [myCustomModule],
   // configureHost: (rootContainer) => { ... },
-  // configureTenant: (tenantContainer, ctx) => { ... },
+  // configureTenant: (tenantContainer, tenantApp) => { ... },
 });
 
 await app.start();

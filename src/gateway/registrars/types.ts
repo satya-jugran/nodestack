@@ -62,8 +62,8 @@ export interface GatewayControllerBundle {
 }
 
 /**
- * Extended internal registrar supporting optional transitional unversioned mounting
- * during Phases 4–6 before Admin UI and Client SDK migrate exclusively to `/api/v1/*`.
+ * Extended internal registrar supporting optional opt-in transitional unversioned mounting
+ * for v2 `/api/*` compatibility (disabled by default in v3; opt-in via `--enable-legacy-routes`).
  */
 export interface IBuiltInRouteRegistrar extends IRouteRegistrar {
   registerTransitionalRoutes?(app: FastifyInstance, ctx: RouteRegistrationContext): void;
@@ -89,6 +89,46 @@ export function withSafeReplyReturn(app: FastifyInstance): FastifyInstance {
               const res = await origHandler(req, reply);
               return res !== undefined ? res : reply;
             };
+          }
+          return (target as any)[prop](...args);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
+/**
+ * Wraps Fastify route registration methods for opt-in transitional `/api/*` routes so every
+ * response (including `preHandler` 401/403/429 rejections) carries RFC 8594 deprecation metadata
+ * pointing callers to `/api/v1/*`, while skipping responses delegated to dynamic plugin handlers.
+ */
+export function withLegacyDeprecationHeader(app: FastifyInstance): FastifyInstance {
+  const onSendDeprecation = async (req: FastifyRequest, reply: FastifyReply, payload: any) => {
+    if (!(req as any)._handledByDynamicPlugin) {
+      reply.header('Deprecation', 'true');
+      reply.header('Link', '</api/v1/control/openapi.json>; rel="successor-version"');
+    }
+    return payload;
+  };
+
+  return new Proxy(app, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && HTTP_ROUTE_METHODS.has(prop)) {
+        return (...args: any[]) => {
+          if (args.length === 2 && typeof args[1] === 'function') {
+            return (target as any)[prop](args[0], { onSend: onSendDeprecation }, args[1]);
+          }
+          if (args.length >= 3 && args[1] && typeof args[1] === 'object') {
+            const opts = { ...args[1] };
+            if (!opts.onSend) {
+              opts.onSend = onSendDeprecation;
+            } else if (Array.isArray(opts.onSend)) {
+              opts.onSend = [...opts.onSend, onSendDeprecation];
+            } else {
+              opts.onSend = [opts.onSend, onSendDeprecation];
+            }
+            return (target as any)[prop](args[0], opts, ...args.slice(2));
           }
           return (target as any)[prop](...args);
         };

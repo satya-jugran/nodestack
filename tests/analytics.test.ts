@@ -15,7 +15,7 @@ describe('Analytics & Metrics Subsystem', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8097,
     });
@@ -269,12 +269,12 @@ describe('Analytics & Metrics Subsystem', () => {
   });
 
   describe('OpenAPI & Bundling Integration', () => {
-    it('should include /api/metrics in generated OpenAPI document', async () => {
+    it('should include observability metrics in generated OpenAPI document', async () => {
       const spec = await app.generateOpenApi();
 
-      expect(spec.paths['/api/metrics']).toBeDefined();
-      expect(spec.paths['/api/metrics'].get).toBeDefined();
-      expect(spec.paths['/api/metrics'].get.tags).toContain('Observability');
+      expect(spec.paths['/api/v1/tenants/default/observability/metrics']).toBeDefined();
+      expect(spec.paths['/api/v1/tenants/default/observability/metrics'].get).toBeDefined();
+      expect(spec.paths['/api/v1/tenants/default/observability/metrics'].get.tags).toContain('Observability');
       expect(spec.components.schemas.AnalyticsMetricsResponse).toBeDefined();
       expect(
         spec.components.schemas.AnalyticsMetricsResponse.properties.database.properties.collectionsBreakdown.items.properties.count

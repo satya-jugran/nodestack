@@ -10,6 +10,8 @@ import type {
 } from '../../contracts/distributed';
 import type { ILifecycleParticipant } from './IServiceModule';
 
+const httpGatewayToken = createToken<any>('HttpGateway');
+
 /**
  * Core single-binding service tokens.
  * Note: Token values are phantom-typed `Token<T>` objects whose underlying `id` is a unique symbol.
@@ -36,7 +38,9 @@ export const TOKENS = {
   DatabaseConfigService: createToken<any>('DatabaseConfigService'),
   DatabaseController: createToken<any>('DatabaseController'),
   PluginRegistry: createToken<any>('PluginRegistry'),
-  HttpServer: createToken<any>('HttpServer'),
+  HttpGateway: httpGatewayToken,
+  /** @deprecated Prefer `TOKENS.HttpGateway`. Shares the same underlying token symbol. */
+  HttpServer: httpGatewayToken,
   AdminUIService: createToken<any>('AdminUIService'),
   DocsService: createToken<any>('DocsService'),
   ChaosMiddleware: createToken<any>('ChaosMiddleware'),

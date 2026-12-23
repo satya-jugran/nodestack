@@ -8,7 +8,7 @@ describe('CORS Security & Credentials Hardening', { timeout: 15000 }, () => {
   const activeApps: NodeStack[] = [];
 
   const trackApp = (options: ConstructorParameters<typeof NodeStack>[0] = {}): NodeStack => {
-    const app = new NodeStack(options);
+    const app = new NodeStack({ enableTransitionalLegacyRoutes: true, ...options });
     activeApps.push(app);
     return app;
   };

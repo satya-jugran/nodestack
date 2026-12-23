@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   NodeStack,
+  AppRegistry,
   PolicyEvaluator,
   PermissionCatalogRegistry,
   SwitchboardAdapter,
@@ -596,6 +597,8 @@ describe('Universal Declarative IAM Policy Engine (Phase 3)', () => {
       const sharedPubSub = new InMemoryPubSubBus();
 
       const cfg = new ConfigService({ dataDir: tmpDir });
+      const registry = new AppRegistry(cfg);
+      await registry.init();
       const db = new DatabaseService(cfg, undefined, cfg.getAppDbPath('default'));
       await db.init();
       const fts = new FtsService(db);
@@ -608,16 +611,16 @@ describe('Universal Declarative IAM Policy Engine (Phase 3)', () => {
       const idsA = new IdentityService(db, usersA, authzA);
       const idsB = new IdentityService(db, usersB, authzB);
 
-      const authA = new AuthService(db, cfg, usersA, idsA, undefined, undefined, undefined, undefined, {
+      const authA = new AuthService(db, cfg, usersA, idsA, registry, undefined, undefined, undefined, {
         appName: 'default',
-        isControlPlane: false,
+        isControlPlane: true,
         authzService: authzA,
         cache: sharedCache,
         pubSub: sharedPubSub,
       });
-      const authB = new AuthService(db, cfg, usersB, idsB, undefined, undefined, undefined, undefined, {
+      const authB = new AuthService(db, cfg, usersB, idsB, registry, undefined, undefined, undefined, {
         appName: 'default',
-        isControlPlane: false,
+        isControlPlane: true,
         authzService: authzB,
         cache: sharedCache,
         pubSub: sharedPubSub,
@@ -654,6 +657,7 @@ describe('Universal Declarative IAM Policy Engine (Phase 3)', () => {
         await authzA.dispose();
         await authzB.dispose();
         await db.close();
+        await registry.close();
       }
     });
 

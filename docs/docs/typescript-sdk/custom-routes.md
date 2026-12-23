@@ -18,10 +18,10 @@ Use the `router` property on your `NodeStack` instance:
 ```typescript
 import { NodeStack } from '@nodestackapp/server';
 
-const app = new NodeStack();
+const app = await NodeStack.create();
 
 // Standard GET endpoint
-app.router.get('/api/health', async (request, reply) => {
+app.router.get('/api/v1/custom/status', async (request, reply) => {
   return {
     status: 'ok',
     uptime: process.uptime(),
@@ -30,7 +30,7 @@ app.router.get('/api/health', async (request, reply) => {
 });
 
 // Authenticated POST endpoint with JSON body
-app.router.post('/api/checkout', async (request, reply) => {
+app.router.post('/api/v1/custom/checkout', async (request, reply) => {
   const body = request.body as { cartId: string };
   
   // Custom business logic
@@ -52,9 +52,9 @@ You can also register official Fastify plugins (e.g. rate limiting, compression)
 ```typescript
 import fastifyRateLimit from '@fastify/rate-limit';
 
-const server = app.server; // Direct FastifyInstance
+const fastify = app.router.raw; // Underlying FastifyInstance (app.server.app)
 
-await server.register(fastifyRateLimit, {
+await fastify.register(fastifyRateLimit, {
   max: 100,
   timeWindow: '1 minute',
 });

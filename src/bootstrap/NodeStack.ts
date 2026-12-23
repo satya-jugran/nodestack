@@ -106,7 +106,7 @@ export interface NodeStackOptions extends NodeStackConfigOptions {
   systemDriver?: IDatabaseDriver;
   driverFactory?: DatabaseDriverFactory;
   role?: RuntimeRole;
-  /** Disable transitional unversioned `/api/*` routes (defaults to `true`). */
+  /** Opt-in to deprecated transitional unversioned `/api/*` routes (defaults to `false`; v3 serves `/api/v1/*` exclusively). */
   enableTransitionalLegacyRoutes?: boolean;
   quotaLimits?: QuotaLimitsConfig;
   modules?: readonly IServiceModule[];
@@ -391,6 +391,7 @@ export class NodeStack {
       maintenanceGate: this.maintenanceGate,
       appManager: this.apps,
       appResolutionMiddleware: this.appResolution,
+      role: this.role,
       enableTransitionalLegacyRoutes: options.enableTransitionalLegacyRoutes,
       controllers: {
         authMiddleware: this.authMiddleware,
@@ -869,19 +870,34 @@ export class NodeStack {
   }
 
   private printStartupBanner(address: string): void {
+    const showControl = this.server.shouldMountPlane('control');
+    const showData = this.server.shouldMountPlane('data');
+    const lines = [
+      `  ${chalk.green('➜')}  ${chalk.bold('Role:')}       ${chalk.cyan(this.role)}`,
+      `  ${chalk.green('➜')}  ${chalk.bold('Server:')}     ${chalk.cyan(address)}`,
+      `  ${chalk.green('➜')}  ${chalk.bold('Health:')}     ${chalk.cyan(`${address}/api/v1/health`)}`,
+    ];
+    if (showControl) {
+      lines.push(`  ${chalk.green('➜')}  ${chalk.bold('Admin UI:')}   ${chalk.cyan(`${address}/_/`)}`);
+      lines.push(`  ${chalk.green('➜')}  ${chalk.bold('API Docs:')}   ${chalk.cyan(`${address}/_/docs`)}`);
+      lines.push(`  ${chalk.green('➜')}  ${chalk.bold('Control:')}    ${chalk.cyan(`${address}/api/v1/control/`)}`);
+    }
+    if (showData) {
+      lines.push(`  ${chalk.green('➜')}  ${chalk.bold('Data API:')}   ${chalk.cyan(`${address}/api/v1/tenants/:tenantId/`)}`);
+      lines.push(`  ${chalk.green('➜')}  ${chalk.bold('Realtime:')}   ${chalk.cyan(`${address}/api/v1/tenants/default/messaging/realtime`)}`);
+    }
+    if (this.server.isLegacyRoutesEnabled()) {
+      lines.push(`  ${chalk.yellow('➜')}  ${chalk.bold('Legacy API:')} ${chalk.yellow(`${address}/api/ (deprecated, opt-in)`)}`);
+    }
+    lines.push(`  ${chalk.green('➜')}  ${chalk.bold('Database:')}   ${chalk.gray(this.config.dbPath)}`);
+    lines.push(`  ${chalk.green('➜')}  ${chalk.bold('Storage:')}    ${chalk.gray(this.config.storageDir)}`);
+
     const banner = `
 ${chalk.bold.cyan('  ╔═════════════════════════════════════════════════════════════╗')}
 ${chalk.bold.cyan('  ║')}  ${chalk.bold.white('NodeStack')} ${chalk.dim('— The Self-Hosted Cloud Platform for TypeScript')}  ${chalk.bold.cyan('║')}
 ${chalk.bold.cyan('  ╚═════════════════════════════════════════════════════════════╝')}
 
-  ${chalk.green('➜')}  ${chalk.bold('Role:')}       ${chalk.cyan(this.role)}
-  ${chalk.green('➜')}  ${chalk.bold('Server:')}     ${chalk.cyan(address)}
-  ${chalk.green('➜')}  ${chalk.bold('Admin UI:')}   ${chalk.cyan(`${address}/_/`)}
-  ${chalk.green('➜')}  ${chalk.bold('API Docs:')}   ${chalk.cyan(`${address}/_/docs`)}
-  ${chalk.green('➜')}  ${chalk.bold('REST API:')}   ${chalk.cyan(`${address}/api/`)}
-  ${chalk.green('➜')}  ${chalk.bold('Realtime:')}   ${chalk.cyan(`${address}/api/realtime`)}
-  ${chalk.green('➜')}  ${chalk.bold('Database:')}   ${chalk.gray(this.config.dbPath)}
-  ${chalk.green('➜')}  ${chalk.bold('Storage:')}    ${chalk.gray(this.config.storageDir)}
+${lines.join('\n')}
 `;
     console.log(banner);
   }

@@ -7,7 +7,7 @@ export class IamOpenApiContributor implements IOpenApiContributor {
   public contribute(spec: Record<string, any>, options: OpenApiBuildContext = {}): void {
     const iamPrefix = `${options.tenantPrefix || '/api/v1/tenants/default'}/iam`;
     const legacyPrefix = options.legacyPrefix || '/api';
-    const includeLegacy = options.includeLegacyPaths ?? true;
+    const includeLegacy = options.includeLegacyPaths ?? false;
     const schemas = spec.components.schemas;
 
     ensureTag(spec, 'IAM & Auth', 'End-user authentication, OIDC, roles, policies, and API keys.');

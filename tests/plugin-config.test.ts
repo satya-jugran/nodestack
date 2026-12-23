@@ -47,7 +47,7 @@ TEST_PLUGIN_DISCORD_URL=https://discord.com/api/webhooks/test
   it('should lock fields configured via environment variables (source: env)', async () => {
     process.env.TEST_PLUGIN_LOCKED_KEY = 'live_env_key_12345';
 
-    app = await NodeStack.create({ dataDir: testDataDir, port: 8201 });
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8201 });
 
     const samplePlugin: INodeStackPlugin = {
       name: 'test-env-plugin',
@@ -93,7 +93,7 @@ TEST_PLUGIN_DISCORD_URL=https://discord.com/api/webhooks/test
   });
 
   it('should treat codeOptions as editable defaults rather than hard locks (source: code, isLocked: false)', async () => {
-    app = await NodeStack.create({ dataDir: testDataDir, port: 8202 });
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8202 });
 
     const samplePlugin: INodeStackPlugin = {
       name: 'test-code-plugin',
@@ -141,7 +141,7 @@ TEST_PLUGIN_DISCORD_URL=https://discord.com/api/webhooks/test
   it('should reject modifications to locked fields with 400 Bad Request', async () => {
     process.env.TEST_PLUGIN_LOCKED_KEY = 'strictly_locked_env';
 
-    app = await NodeStack.create({ dataDir: testDataDir, port: 8203 });
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8203 });
 
     const samplePlugin: INodeStackPlugin = {
       name: 'test-lock-enforcement',
@@ -168,7 +168,7 @@ TEST_PLUGIN_DISCORD_URL=https://discord.com/api/webhooks/test
   });
 
   it('should allow modifying unlocked fields, persist to SQLite, and fire onConfigUpdate', async () => {
-    app = await NodeStack.create({ dataDir: testDataDir, port: 8204 });
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8204 });
 
     let hotUpdatedConfig: any = null;
 
@@ -240,7 +240,7 @@ TEST_PLUGIN_DISCORD_URL=https://discord.com/api/webhooks/test
   });
 
   it('should omit raw password values from responses and support write-only/unchanged-secret updates', async () => {
-    app = await NodeStack.create({ dataDir: testDataDir, port: 8205 });
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8205 });
 
     let latestRuntimeConfig: any = null;
 
@@ -317,7 +317,7 @@ TEST_PLUGIN_DISCORD_URL=https://discord.com/api/webhooks/test
   });
 
   it('should enforce allowed choices for select fields, preserve typed values, and reject arbitrary text with 400', async () => {
-    app = await NodeStack.create({ dataDir: testDataDir, port: 8206 });
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8206 });
 
     let latestRuntimeConfig: any = null;
 
@@ -402,7 +402,7 @@ TEST_PLUGIN_DISCORD_URL=https://discord.com/api/webhooks/test
   });
 
   it('should support webhooks <-> chat-notifications alias normalization in getPluginConfig and HTTP endpoint', async () => {
-    app = await NodeStack.create({ dataDir: testDataDir, port: 8203 });
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: testDataDir, port: 8203 });
 
     const chatPlugin: INodeStackPlugin = {
       name: 'chat-notifications',

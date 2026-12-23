@@ -1,4 +1,5 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { RuntimeRole } from '@nodestackapp/contracts';
 import fastifyStatic from '@fastify/static';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -21,7 +22,15 @@ export class DocsService {
   /**
    * Registers documentation routes on the Fastify instance.
    */
-  public registerRoutes(server: FastifyInstance): void {
+  public registerRoutes(
+    server: FastifyInstance,
+    options?: { enableTransitionalLegacyRoutes?: boolean; role?: RuntimeRole }
+  ): void {
+    const includeLegacy = options?.enableTransitionalLegacyRoutes === true;
+    const role: RuntimeRole = options?.role || 'all-in-one';
+    const mountControlPlane = role === 'all-in-one' || role === 'control-plane';
+    const mountDataPlane = role === 'all-in-one' || role === 'api-gateway';
+
     // 1. OpenAPI 3.0 Specification in JSON format
     const sendOpenApiJson = async (req: FastifyRequest, reply: FastifyReply) => {
       const scope = (req as any).appScope;
@@ -34,18 +43,39 @@ export class DocsService {
         title: `${appTitle} API`,
         appName,
         appDisplayName: appTitle,
+        includeLegacyPaths: includeLegacy,
       });
       reply.header('Content-Type', 'application/json; charset=utf-8');
       return reply.send(spec);
     };
 
-    server.get('/api/openapi.json', sendOpenApiJson);
-    server.get('/api/openapi', sendOpenApiJson);
-    server.get('/_/openapi.json', sendOpenApiJson);
-    server.get('/api/apps/:appId/openapi.json', sendOpenApiJson);
-    server.get('/api/apps/:appId/openapi', sendOpenApiJson);
-    server.get('/api/v1/control/openapi.json', sendOpenApiJson);
-    server.get('/api/v1/tenants/:tenantId/openapi.json', sendOpenApiJson);
+    const sendLegacyOpenApiJson = async (req: FastifyRequest, reply: FastifyReply) => {
+      const appName = encodeURIComponent((req as any).appScope?.app?.name || 'default');
+      const successorUrl = mountControlPlane
+        ? '/api/v1/control/openapi.json'
+        : `/api/v1/tenants/${appName}/openapi.json`;
+      reply.header('Deprecation', 'true');
+      reply.header('Link', `<${successorUrl}>; rel="successor-version"`);
+      return sendOpenApiJson(req, reply);
+    };
+
+    if (mountControlPlane) {
+      server.get('/api/v1/control/openapi.json', sendOpenApiJson);
+      server.get('/_/openapi.json', sendOpenApiJson);
+    }
+    if (mountDataPlane) {
+      server.get('/api/v1/tenants/:tenantId/openapi.json', sendOpenApiJson);
+    }
+    if (includeLegacy && (mountControlPlane || mountDataPlane)) {
+      server.get('/api/openapi.json', sendLegacyOpenApiJson);
+      server.get('/api/openapi', sendLegacyOpenApiJson);
+      server.get('/api/apps/:appId/openapi.json', sendLegacyOpenApiJson);
+      server.get('/api/apps/:appId/openapi', sendLegacyOpenApiJson);
+    }
+
+    if (!mountControlPlane) {
+      return;
+    }
 
     // 2. Interactive Docs Viewer HTML (Scalar / Swagger UI)
     const sendDocsHtml = async (
@@ -70,31 +100,39 @@ export class DocsService {
         ? await this.appManager.list()
         : [currentApp];
 
-      const html = this.renderDocsHtml(uiMode, currentApp, allApps);
+      const html = this.renderDocsHtml(uiMode, currentApp, allApps, {
+        hasDataPlane: mountDataPlane,
+      });
       reply.header('Content-Type', 'text/html; charset=utf-8');
       return reply.send(html);
     };
 
     server.get('/_/docs', sendDocsHtml);
     server.get('/_/docs/', sendDocsHtml);
-    server.get('/api/docs', async (req: any, reply: FastifyReply) => {
-      const qs = req.url && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-      return reply.redirect(`/_/docs${qs}`);
-    });
-    server.get('/api/docs/', async (req: any, reply: FastifyReply) => {
-      const qs = req.url && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-      return reply.redirect(`/_/docs${qs}`);
-    });
-    server.get('/api/apps/:appId/docs', async (req: any, reply: FastifyReply) => {
-      const appId = req.params.appId;
-      const ui = req.query?.ui ? `&ui=${encodeURIComponent(req.query.ui)}` : '';
-      return reply.redirect(`/_/docs?app=${encodeURIComponent(appId)}${ui}`);
-    });
-    server.get('/api/apps/:appId/docs/', async (req: any, reply: FastifyReply) => {
-      const appId = req.params.appId;
-      const ui = req.query?.ui ? `&ui=${encodeURIComponent(req.query.ui)}` : '';
-      return reply.redirect(`/_/docs?app=${encodeURIComponent(appId)}${ui}`);
-    });
+    if (includeLegacy) {
+      server.get('/api/docs', async (req: any, reply: FastifyReply) => {
+        reply.header('Deprecation', 'true');
+        const qs = req.url && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+        return reply.redirect(`/_/docs${qs}`);
+      });
+      server.get('/api/docs/', async (req: any, reply: FastifyReply) => {
+        reply.header('Deprecation', 'true');
+        const qs = req.url && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+        return reply.redirect(`/_/docs${qs}`);
+      });
+      server.get('/api/apps/:appId/docs', async (req: any, reply: FastifyReply) => {
+        reply.header('Deprecation', 'true');
+        const appId = req.params.appId;
+        const ui = req.query?.ui ? `&ui=${encodeURIComponent(req.query.ui)}` : '';
+        return reply.redirect(`/_/docs?app=${encodeURIComponent(appId)}${ui}`);
+      });
+      server.get('/api/apps/:appId/docs/', async (req: any, reply: FastifyReply) => {
+        reply.header('Deprecation', 'true');
+        const appId = req.params.appId;
+        const ui = req.query?.ui ? `&ui=${encodeURIComponent(req.query.ui)}` : '';
+        return reply.redirect(`/_/docs?app=${encodeURIComponent(appId)}${ui}`);
+      });
+    }
 
     // 3. Compiled Docusaurus Documentation Portal
     const docsDir = this.resolveDocsDir();
@@ -247,16 +285,20 @@ export class DocsService {
   public renderDocsHtml(
     uiMode: 'scalar' | 'swagger' = 'scalar',
     currentApp?: Partial<AppModel>,
-    allApps: AppModel[] = []
+    allApps: AppModel[] = [],
+    options?: { hasDataPlane?: boolean }
   ): string {
     const rawAppDisplay = currentApp?.displayName || currentApp?.name || this.config?.appName || 'NodeStack';
     const rawAppName = currentApp?.name || 'default';
     const isDefault = rawAppName === 'default';
     const isSwagger = uiMode === 'swagger';
+    const hasDataPlane = options?.hasDataPlane !== false;
 
-    const specQuery = isDefault ? '' : `?app=${encodeURIComponent(rawAppName)}`;
-    const specUrl = `/api/openapi.json${specQuery}`;
-    const typesUrl = `/api/types.d.ts${specQuery}`;
+    const encodedApp = encodeURIComponent(rawAppName);
+    const specUrl = hasDataPlane
+      ? `/api/v1/tenants/${encodedApp}/openapi.json`
+      : `/_/openapi.json${isDefault ? '' : `?app=${encodedApp}`}`;
+    const typesUrl = hasDataPlane ? `/api/v1/tenants/${encodedApp}/datastore/types.d.ts` : null;
     const swaggerParam = isSwagger ? '&ui=swagger' : '';
 
     const appDisplayName = escapeHtml(rawAppDisplay);
@@ -461,20 +503,20 @@ export class DocsService {
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
         <span>OpenAPI JSON</span>
       </a>
-      <a href="${typesUrl}" target="_blank" class="nav-btn" title="Generated TypeScript definitions">
+      ${typesUrl ? `<a href="${typesUrl}" target="_blank" class="nav-btn" title="Generated TypeScript definitions">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
         <span>TypeScript Types</span>
-      </a>
+      </a>` : ''}
     </nav>
   </header>
 
   <div id="viewer-container">
     <div id="offline-notice">
       <h3>API Viewer CDN Notice</h3>
-      <p>The interactive documentation interface could not be reached via CDN. You can still access the raw OpenAPI 3.0 JSON specification or generated TypeScript types directly:</p>
+      <p>The interactive documentation interface could not be reached via CDN. You can still access the raw OpenAPI 3.0 JSON specification${typesUrl ? ' or generated TypeScript types' : ''} directly:</p>
       <div style="display: flex; gap: 1rem; justify-content: center;">
         <a href="${specUrl}" target="_blank" class="nav-btn active" style="padding: 0.5rem 1rem;">View OpenAPI JSON</a>
-        <a href="${typesUrl}" target="_blank" class="nav-btn" style="padding: 0.5rem 1rem;">View TypeScript Types</a>
+        ${typesUrl ? `<a href="${typesUrl}" target="_blank" class="nav-btn" style="padding: 0.5rem 1rem;">View TypeScript Types</a>` : ''}
       </div>
     </div>
 

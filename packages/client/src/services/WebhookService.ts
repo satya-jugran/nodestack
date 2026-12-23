@@ -108,10 +108,14 @@ export class WebhookService extends BaseService {
   /**
    * Creates a new outbound webhook configuration.
    */
-  public async create(data: WebhookCreateOptions): Promise<WebhookModel> {
+  public async create(
+    data: WebhookCreateOptions,
+    options?: { idempotencyKey?: string }
+  ): Promise<WebhookModel> {
     return this.send<WebhookModel>(this.webhooksPrefix, {
       method: 'POST',
       body: data,
+      idempotencyKey: options?.idempotencyKey,
     });
   }
 

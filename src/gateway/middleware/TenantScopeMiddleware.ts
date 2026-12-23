@@ -7,13 +7,16 @@ import { ExecutionContext } from '../../kernel/context/ExecutionContext';
 import { CloudErrorSerializer } from '../CloudErrorSerializer';
 
 const V1_TENANT_PREFIX_REGEX = /^\/api\/v1\/tenants\/([^/?#]+)(?:\/|$)/;
+const V1_CONTROL_TENANT_EXT_REGEX = /^\/api\/v1\/control\/tenants\/([^/?#]+)\/extensions(?:\/|$)/;
 
 /**
  * Resolves tenant runtime scope for HTTP requests.
  *
  * - On `/api/v1/tenants/:tenantId/*`: **strict fail-closed** resolution with zero `'default'` fallback.
  *   Returns `404 TENANT_NOT_FOUND` for unknown/deleting tenants and `403 TENANT_SUSPENDED` for suspended tenants.
- * - On `/api/v1/control/*`: binds the host control-plane scope (`default`).
+ * - On `/api/v1/control/tenants/:tenantId/extensions/*`: marks `req.isControlPlane = true` and resolves
+ *   `:tenantId` fail-closed so control-plane plugin/extension management targets the requested tenant.
+ * - On other `/api/v1/control/*`: binds the host control-plane scope (`default`).
  * - On transitional `/api/*` and `/_/*` routes: delegates to `AppResolutionMiddleware` and populates `req.tenant`.
  */
 export class TenantScopeMiddleware {
@@ -40,64 +43,16 @@ export class TenantScopeMiddleware {
           message: 'Tenant identifier is required in /api/v1/tenants/:tenantId/*',
         });
       }
-
-      let tenantId: string;
-      try {
-        tenantId = decodeURIComponent(match[1]).trim();
-      } catch {
-        return CloudErrorSerializer.send(reply, req, {
-          statusCode: 400,
-          code: ErrorCode.BAD_REQUEST,
-          message: 'Malformed URL-encoded tenant identifier',
-        });
-      }
-
-      if (!tenantId || tenantId === 'undefined' || tenantId === 'null') {
-        return CloudErrorSerializer.send(reply, req, {
-          statusCode: 404,
-          code: ErrorCode.TENANT_NOT_FOUND,
-          message: `Tenant '${tenantId}' not found`,
-        });
-      }
-
-      try {
-        const scope = await this.appManager.get(tenantId);
-        if (scope.app.status === 'deleting') {
-          return CloudErrorSerializer.send(reply, req, {
-            statusCode: 404,
-            code: ErrorCode.TENANT_NOT_FOUND,
-            message: `Tenant '${tenantId}' not found`,
-          });
-        }
-        if (scope.app.status === 'suspended') {
-          return CloudErrorSerializer.send(reply, req, {
-            statusCode: 403,
-            code: ErrorCode.TENANT_SUSPENDED,
-            message: `Tenant '${scope.app.name}' is suspended`,
-          });
-        }
-
-        this.attachScope(req, scope);
-        return;
-      } catch (err: any) {
-        if (err instanceof NotFoundError) {
-          return CloudErrorSerializer.send(reply, req, {
-            statusCode: 404,
-            code: ErrorCode.TENANT_NOT_FOUND,
-            message: `Tenant '${tenantId}' not found`,
-          });
-        }
-        return CloudErrorSerializer.send(reply, req, {
-          statusCode: 500,
-          code: ErrorCode.INTERNAL_ERROR,
-          message: err?.message || 'Failed to resolve tenant scope',
-        });
-      }
+      return this.resolveTenantFailClosed(req, reply, match[1]);
     }
 
     // 2. Versioned v3 Control Plane: /api/v1/control/*
     if (urlPath === '/api/v1/control' || urlPath.startsWith('/api/v1/control/')) {
       req.isControlPlane = true;
+      const extMatch = urlPath.match(V1_CONTROL_TENANT_EXT_REGEX);
+      if (extMatch && extMatch[1]) {
+        return this.resolveTenantFailClosed(req, reply, extMatch[1]);
+      }
       const scope = await this.appManager.get('default');
       this.attachScope(req, scope);
       return;
@@ -115,6 +70,65 @@ export class TenantScopeMiddleware {
         this.attachScope(req, req.appScope);
       }
       return res;
+    }
+  }
+
+  private async resolveTenantFailClosed(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    rawTenantId: string
+  ): Promise<FastifyReply | void> {
+    let tenantId: string;
+    try {
+      tenantId = decodeURIComponent(rawTenantId).trim();
+    } catch {
+      return CloudErrorSerializer.send(reply, req, {
+        statusCode: 400,
+        code: ErrorCode.BAD_REQUEST,
+        message: 'Malformed URL-encoded tenant identifier',
+      });
+    }
+
+    if (!tenantId || tenantId === 'undefined' || tenantId === 'null') {
+      return CloudErrorSerializer.send(reply, req, {
+        statusCode: 404,
+        code: ErrorCode.TENANT_NOT_FOUND,
+        message: `Tenant '${tenantId}' not found`,
+      });
+    }
+
+    try {
+      const scope = await this.appManager.get(tenantId);
+      if (scope.app.status === 'deleting') {
+        return CloudErrorSerializer.send(reply, req, {
+          statusCode: 404,
+          code: ErrorCode.TENANT_NOT_FOUND,
+          message: `Tenant '${tenantId}' not found`,
+        });
+      }
+      if (scope.app.status === 'suspended') {
+        return CloudErrorSerializer.send(reply, req, {
+          statusCode: 403,
+          code: ErrorCode.TENANT_SUSPENDED,
+          message: `Tenant '${scope.app.name}' is suspended`,
+        });
+      }
+
+      this.attachScope(req, scope);
+      return;
+    } catch (err: any) {
+      if (err instanceof NotFoundError) {
+        return CloudErrorSerializer.send(reply, req, {
+          statusCode: 404,
+          code: ErrorCode.TENANT_NOT_FOUND,
+          message: `Tenant '${tenantId}' not found`,
+        });
+      }
+      return CloudErrorSerializer.send(reply, req, {
+        statusCode: 500,
+        code: ErrorCode.INTERNAL_ERROR,
+        message: err?.message || 'Failed to resolve tenant scope',
+      });
     }
   }
 

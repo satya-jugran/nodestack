@@ -7,7 +7,7 @@ export class WorkflowsOpenApiContributor implements IOpenApiContributor {
   public contribute(spec: Record<string, any>, options: OpenApiBuildContext = {}): void {
     const wfPrefix = `${options.tenantPrefix || '/api/v1/tenants/default'}/workflows`;
     const legacyPrefix = options.legacyPrefix || '/api';
-    const includeLegacy = options.includeLegacyPaths ?? true;
+    const includeLegacy = options.includeLegacyPaths ?? false;
 
     ensureTag(spec, 'Workflows (Flows)', 'Durable state-machine workflows and execution tracking.');
 

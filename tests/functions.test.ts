@@ -19,7 +19,7 @@ describe('Embedded Serverless Functions ("NodeStack Functions")', () => {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 8199,
     });

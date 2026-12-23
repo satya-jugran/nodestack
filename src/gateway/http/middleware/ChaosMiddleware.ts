@@ -48,7 +48,8 @@ export class ChaosMiddleware {
     '/api/auth/login',
     '/api/snapshots',
     '/api/realtime',
-    // v3 Control Plane protected paths
+    // v3 Control Plane & role-neutral protected paths
+    '/api/v1/health',
     '/api/v1/control/health',
     '/api/v1/control/settings',
     '/api/v1/control/admins/auth-with-password',

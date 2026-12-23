@@ -246,7 +246,7 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
     let app: NodeStack;
 
     beforeEach(async () => {
-      app = await NodeStack.create({
+      app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
         dataDir: testDir,
         port: 0,
       });
@@ -321,7 +321,7 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
       fs.mkdirSync(cliTestDir, { recursive: true });
 
       // Set up a database in cliTestDir
-      const app = await NodeStack.create({ dataDir: cliTestDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: cliTestDir });
       await app.schema.createCollection({
         name: 'notes',
         schema: [{ id: 'f_text', name: 'text', type: 'text', required: true }],
@@ -344,7 +344,7 @@ describe('TypeScript Definitions Generator (nodestack typegen)', () => {
       const cliTestDir = path.join(testDir, 'cli_test_stdout');
       fs.mkdirSync(cliTestDir, { recursive: true });
 
-      const app = await NodeStack.create({ dataDir: cliTestDir });
+      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: cliTestDir });
       await app.schema.createCollection({
         name: 'snippets',
         schema: [{ id: 'f_code', name: 'code', type: 'text', required: true }],

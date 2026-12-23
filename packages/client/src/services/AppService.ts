@@ -35,10 +35,14 @@ export class AppService extends BaseService {
   /**
    * Creates a new application.
    */
-  public async create(data: AppCreateOptions): Promise<AppModel> {
+  public async create(
+    data: AppCreateOptions,
+    options?: { idempotencyKey?: string }
+  ): Promise<AppModel> {
     return this.send<AppModel>(this.controlPath('/tenants'), {
       method: 'POST',
       body: data,
+      idempotencyKey: options?.idempotencyKey,
     });
   }
 

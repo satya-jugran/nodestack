@@ -15,7 +15,7 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       } catch {}
     }
 
-    app = await NodeStack.create({
+    app = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
       dataDir: testDir,
       port: 0,
       host: '127.0.0.1',
@@ -224,7 +224,7 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
         } catch {}
       }
 
-      raceApp = await NodeStack.create({
+      raceApp = await NodeStack.create({ enableTransitionalLegacyRoutes: true,
         dataDir: raceTestDir,
         port: 0,
         host: '127.0.0.1',
