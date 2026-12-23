@@ -44,7 +44,7 @@ NodeStack unifies the entire cloud backend into a **single TypeScript runtime** 
 ### Core Capabilities
 
 * **Cloud Runtime**
-  * **7-Layer Modular Architecture**: Strict layered core (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, `cli`) with DAG-booted hierarchical DI containers and pure async persistence.
+  * **Modular Async Core**: Decoupled domain modules with hierarchical DI containers, pluggable adapters, and pure async persistence.
   * **Split Runtime Roles**: Start as a single `all-in-one` process, or deploy dedicated `control-plane`, `api-gateway`, `worker`, and `scheduler` nodes from the same binary.
   * **Plane-Separated HTTP Gateway**: Versioned Control Plane (`/api/v1/control/*`) and Data Plane (`/api/v1/tenants/:tenantId/*`) APIs with `Idempotency-Key` support and standardized `CloudErrorResponse` envelopes.
   * **Isolated Multi-App Tenancy**: Host multiple isolated tenant applications in one server with separate databases, schemas, object storage, IAM directories, and realtime buses.
@@ -215,7 +215,7 @@ Full documentation, guides, and API references are available on the [Official Do
 
 | Guide | Description |
 | :--- | :--- |
-| [**Overview & Architecture**](https://satya-jugran.github.io/nodestack/getting-started/overview) | 7-layer cloud architecture, runtime roles, and core design principles. |
+| [**Overview & Architecture**](https://satya-jugran.github.io/nodestack/getting-started/overview) | Modular cloud architecture, runtime roles, and core design principles. |
 | [**Quick Start**](https://satya-jugran.github.io/nodestack/getting-started/quick-start) | Step-by-step setup in under 60 seconds. |
 | [**Collections & Schema**](https://satya-jugran.github.io/nodestack/core-concepts/collections) | Field types, validation, SQL views, and automated schema inference. |
 | [**SQLite FTS5 Search**](https://satya-jugran.github.io/nodestack/core-concepts/fts5-search) | Embedded BM25 relevance scoring and snippet highlighting. |

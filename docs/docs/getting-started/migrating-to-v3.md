@@ -7,7 +7,7 @@ description: Breaking changes, upgrade checklist, and migration steps for NodeSt
 
 # Migrating from v2 to v3
 
-NodeStack **v3.0.0** is a major architectural release introducing a 7-layer modular runtime, pure async persistence, plane-separated `/api/v1/*` APIs, unified `_users` IAM, and pluggable cloud adapters.
+NodeStack **v3.0.0** is a major architectural release introducing a modular cloud runtime, pure async persistence, plane-separated `/api/v1/*` APIs, unified `_users` IAM, and pluggable cloud adapters.
 
 ---
 

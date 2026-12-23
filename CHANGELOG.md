@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.0] - 2026-12-23
 
-Release v3.0.0 is a major architectural milestone that consolidates NodeStack into a strict **7-layer modular architecture**, introduces a **plane-separated v3 HTTP Gateway (`/api/v1/*`)**, unifies **IAM Users (`_users`) and Central Principle-of-Least-Privilege (PoLP) Policy Evaluation**, adds **pluggable Storage, Messaging, and Secret Adapters**, transitions persistence and service lifecycles to **pure async**, and upgrades **`nodestack-client`** and the **Admin UI** to v3 APIs.
+Release v3.0.0 is a major architectural milestone that consolidates NodeStack into a **modular cloud runtime**, introduces a **plane-separated v3 HTTP Gateway (`/api/v1/*`)**, unifies **IAM Users (`_users`) and Central Principle-of-Least-Privilege (PoLP) Policy Evaluation**, adds **pluggable Storage, Messaging, and Secret Adapters**, transitions persistence and service lifecycles to **pure async**, and upgrades **`nodestack-client`** and the **Admin UI** to v3 APIs.
 
 ### Added
 
-#### 1. 7-Layer Architecture, Kernel, Hierarchical DI & Runtime Roles (`b761d50`, `a88d609`, `527edb8`, `6968997`)
+#### 1. Modular Core, Kernel, Hierarchical DI & Runtime Roles (`b761d50`, `a88d609`, `527edb8`, `6968997`)
 * **Shared Contracts Workspace (`packages/contracts` — `@nodestackapp/contracts`)**:
   * Added shared cross-package contracts for `ResourceName` (NRN), `IamPolicy`, `EventEnvelope`, `ErrorCodes`, and `RuntimeRole`.
 * **Kernel & Hierarchical Dependency Injection (`src/kernel/`, `src/bootstrap/`)**:
@@ -54,8 +54,8 @@ Release v3.0.0 is a major architectural milestone that consolidates NodeStack in
 
 ### Changed
 
-* **7-Layer `src/` Consolidation & Dual-Format Contracts (`527edb8`, `6968997`)**:
-  * Reorganized `src/` into 7 explicit layers (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, `cli`) enforced by `tests/architecture-fitness.test.ts`.
+* **Modular `src/` Consolidation & Dual-Format Contracts (`527edb8`, `6968997`)**:
+  * Reorganized `src/` into strictly decoupled modules (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, `cli`) enforced by `tests/architecture-fitness.test.ts`.
   * Shipped `@nodestackapp/contracts` as a clean dual ESM/CJS package (`dist/index.mjs`, `dist/index.cjs`, `dist/index.d.ts`), removed the legacy `HttpServer` export in favor of `HttpGateway` (and `TOKENS.HttpGateway`), updated `./plugins` export in `package.json` to `./dist/control-plane/plugins/official/index.js`, added `build:contracts` to the build pipeline, and removed the legacy `nodebase` CLI binary alias.
   * Defaulted `OpenApiAggregator` to `includeLegacyPaths: false` (v1-only specs by default) and updated `DocsService` interactive viewers to load `/api/v1/tenants/:tenantId/openapi.json` and `/api/v1/tenants/:tenantId/datastore/types.d.ts`.
 * **Pure Async Persistence & Decentralized Services (`1e03501`, `6f6867d`)**:

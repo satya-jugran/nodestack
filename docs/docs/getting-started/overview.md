@@ -17,7 +17,7 @@ NodeStack unifies a complete cloud backend into a single TypeScript runtime with
 ## Platform Capabilities
 
 * **Cloud Runtime**
-  * **7-Layer Modular Architecture**: Strict layered core (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, `cli`) with DAG-booted hierarchical DI containers and pure async persistence.
+  * **Modular Async Core**: Decoupled domain modules with hierarchical DI containers, pluggable adapters, and pure async persistence.
   * **Split Runtime Roles**: Start as a single `all-in-one` process or scale into specialized `control-plane`, `api-gateway`, `worker`, and `scheduler` nodes.
   * **Plane-Separated HTTP Gateway**: Versioned Control Plane (`/api/v1/control/*`) and Data Plane (`/api/v1/tenants/:tenantId/*`) routes with `Idempotency-Key` support and `CloudErrorResponse` envelopes.
   * **Multi-Application Tenancy**: Host isolated application tenants in one runtime with separate databases/schemas, storage prefixes, IAM user directories, and realtime buses.
@@ -57,7 +57,7 @@ NodeStack unifies a complete cloud backend into a single TypeScript runtime with
   <img width="850" alt="NodeStack Cloud Architecture & Solution Map" src="/img/nodestack-infographic.png" />
 </p>
 
-NodeStack is structured into **7 strict architectural layers** (`contracts`, `kernel`, `modules`, `control-plane`, `gateway`, `bootstrap`, and `cli`) enforced by automated architecture fitness tests:
+NodeStack is structured as a decoupled modular runtime separating the gateway, control plane, isolated domain modules, and kernel:
 
 ```mermaid
 graph TD
