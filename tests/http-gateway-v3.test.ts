@@ -1029,6 +1029,12 @@ describe('Phase 4: Versioned Control/Data Plane HttpGateway, Error Envelope, Ide
       expect(cpSpecRes.statusCode).toBe(200);
       expect(cpSpecRes.json().paths['/api/v1/health']?.get).toBeDefined();
 
+      // Admin UI /_/types.d.ts serves generated TypeScript definitions (not Admin UI HTML fallback)
+      const cpTypesRes = await cpApp.server.inject({ method: 'GET', url: '/_/types.d.ts' });
+      expect(cpTypesRes.statusCode).toBe(200);
+      expect(cpTypesRes.headers['content-type']).toContain('text/plain');
+      expect(cpTypesRes.payload).toContain('export interface');
+
       // Extensions endpoints on control-plane require super-admin auth & resolve tenant fail-closed
       const unauthExt = await cpApp.server.inject({
         method: 'GET',

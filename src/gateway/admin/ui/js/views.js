@@ -350,7 +350,7 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent-primary);"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
                   <span style="font-size: 13px; font-weight: 700; color: var(--text-heading);">Developer Tools</span>
                 </div>
-                <button class="btn btn-secondary btn-sm" onclick="window.open('/_/docs', '_blank')" style="font-size: 11px; padding: 2px 8px;" title="Open interactive OpenAPI docs">
+                <button class="btn btn-secondary btn-sm" onclick="openDocsWithApp(event)" style="font-size: 11px; padding: 2px 8px;" title="Open interactive OpenAPI docs">
                   OpenAPI ↗
                 </button>
               </div>
@@ -360,7 +360,7 @@
                 <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0.55rem 0.85rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
                   <span style="font-size: 12.5px; font-weight: 600; color: var(--text-heading);">TypeGen</span>
                   <div style="display: flex; align-items: center; gap: 6px;">
-                    <button class="btn btn-secondary btn-sm" style="padding: 3px 9px; font-size: 11.5px;" onclick="window.open('/_/types.d.ts', '_blank')" title="View generated types.d.ts">types.d.ts</button>
+                    <button class="btn btn-secondary btn-sm" style="padding: 3px 9px; font-size: 11.5px;" onclick="window.open('/_/types.d.ts' + (typeof state !== 'undefined' && state.activeApp && state.activeApp.name && state.activeApp.name !== 'default' ? '?app=' + encodeURIComponent(state.activeApp.name) : ''), '_blank')" title="View generated types.d.ts">types.d.ts</button>
                     <button class="btn btn-primary btn-sm" style="padding: 3px 9px; font-size: 11.5px;" onclick="copyToClipboard('npx nodestack typegen > nodestack-types.ts', this)" title="Copy CLI command">Copy CLI</button>
                   </div>
                 </div>

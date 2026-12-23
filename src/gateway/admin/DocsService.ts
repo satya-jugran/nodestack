@@ -62,6 +62,16 @@ export class DocsService {
     if (mountControlPlane) {
       server.get('/api/v1/control/openapi.json', sendOpenApiJson);
       server.get('/_/openapi.json', sendOpenApiJson);
+      server.get('/_/types.d.ts', async (req: FastifyRequest, reply: FastifyReply) => {
+        const scope = (req as any).appScope || (this.appManager ? await this.appManager.get('default') : undefined);
+        const typegen = scope?.typegen;
+        if (!typegen) {
+          return reply.status(500).send({ message: 'TypeGenerator is not configured' });
+        }
+        const ts = await typegen.generate();
+        reply.header('Content-Type', 'text/plain; charset=utf-8');
+        return reply.send(ts);
+      });
     }
     if (mountDataPlane) {
       server.get('/api/v1/tenants/:tenantId/openapi.json', sendOpenApiJson);

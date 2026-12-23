@@ -224,14 +224,5 @@ export class DatastoreRouteRegistrar implements IBuiltInRouteRegistrar {
   public registerTransitionalRoutes(app: FastifyInstance): void {
     this.mountOnPrefix(app, '/api');
     this.mountOnPrefix(app, '/api/apps/:appId');
-
-    const { typeGenerator } = this.controllers;
-    app.get('/_/types.d.ts', async (req: any, reply: FastifyReply) => {
-      const typegen = req.appScope?.typegen || typeGenerator;
-      if (!typegen) return reply.status(500).send({ message: 'TypeGenerator is not configured' });
-      const ts = await typegen.generate();
-      reply.header('Content-Type', 'text/plain; charset=utf-8');
-      return reply.send(ts);
-    });
   }
 }
