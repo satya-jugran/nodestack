@@ -46,7 +46,7 @@ async function main() {
   console.log('='.repeat(60));
 
   // 1. Ensure @nodestackapp/contracts and dist/gateway/admin/ui/index.html are prepared
-  const contractsDistPath = path.join(rootDir, 'packages', 'contracts', 'dist', 'index.js');
+  const contractsDistPath = path.join(rootDir, 'packages', 'contracts', 'dist', 'index.cjs');
   const adminHtmlPath = path.join(distDir, 'gateway', 'admin', 'ui', 'index.html');
   if (!fs.existsSync(contractsDistPath) || !fs.existsSync(adminHtmlPath)) {
     console.log('\n📦 [1/6] Building contracts, server, and admin assets...');
