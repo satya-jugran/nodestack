@@ -15,7 +15,7 @@ export async function runCli(argv = process.argv): Promise<Command | undefined> 
   program
     .name('nodestack')
     .description('NodeStack — The Self-Hosted Cloud Platform for TypeScript')
-    .version('3.0.0')
+    .version('3.0.1')
     .option('--config <path>', 'Path to .nodestack/config.json')
     .option('-d, --dir <path>', 'Override data directory path (bypasses .nodestack/config.json)');
 

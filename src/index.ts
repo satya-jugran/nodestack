@@ -85,6 +85,23 @@ export {
 export { DatabaseService } from './modules/datastore/database/DatabaseService';
 export { IDatabaseDriver, IPreparedStatement, RunResult } from './modules/datastore/database/drivers/IDatabaseDriver';
 export { NodeSqliteDriver } from './modules/datastore/database/drivers/NodeSqliteDriver';
+export {
+  PostgresDriver,
+  PostgresDriverOptions,
+  PostgresSslOptions,
+} from './modules/datastore/database/drivers/PostgresDriver';
+export { PostgresDialect } from './modules/datastore/database/dialects/PostgresDialect';
+export {
+  MssqlDriver,
+  MssqlDriverOptions,
+} from './modules/datastore/database/drivers/MssqlDriver';
+export { MssqlDialect } from './modules/datastore/database/dialects/MssqlDialect';
+export {
+  DriverRegistry,
+  DriverRegistryOptions,
+  DatabaseConfig,
+  DriverFactory,
+} from './modules/datastore/database/drivers/DriverRegistry';
 export { DatabaseMigrationService, Migration, MigrationSummary, MigrationProgress } from './modules/datastore/database/migration/DatabaseMigrationService';
 
 // Schema

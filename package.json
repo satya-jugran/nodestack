@@ -1,6 +1,6 @@
 {
   "name": "@nodestackapp/server",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "The Self-Hosted Cloud Platform for TypeScript. Database, IAM, storage, serverless compute, workflows, and queues — starting from one Node.js process.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

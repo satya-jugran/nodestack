@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import { IOAuthProvider, OAuthProviderConfig, AuthMethodProviderInfo, PkceSession } from './types';
 import { AppError, ConflictError } from '../../../../kernel/errors/AppError';
+import type { ICacheStore } from '../../../../contracts/distributed';
 import { BaseOAuthProvider, IOAuthRegistrySessionStore } from './BaseOAuthProvider';
 import { GoogleProvider } from './GoogleProvider';
 import { GitHubProvider } from './GitHubProvider';
@@ -20,14 +21,18 @@ export interface RegisterOAuthOptions {
   allowOverwrite?: boolean;
 }
 
+const PKCE_STATE_TTL_MS = 10 * 60 * 1000;
+
 export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
   private providers: Map<string, IOAuthProvider> = new Map();
   private sessions: Map<string, PkceSession> = new Map();
   public readonly appId?: string;
+  private cache?: ICacheStore;
   private unsubscribeStateConsumed?: () => void;
 
-  constructor(customConfigs?: OAuthProviderConfig[], appId?: string) {
+  constructor(customConfigs?: OAuthProviderConfig[], appId?: string, cache?: ICacheStore) {
     this.appId = appId;
+    this.cache = cache;
     BaseOAuthProvider.registerRegistry(this);
     this.unsubscribeStateConsumed = BaseOAuthProvider.onStateConsumed((state) => {
       this.sessions.delete(state);
@@ -35,12 +40,48 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
     this.initDefaultProviders(customConfigs);
   }
 
+  public setCacheStore(cache?: ICacheStore): void {
+    this.cache = cache;
+  }
+
+  public getCacheStore(): ICacheStore | undefined {
+    return this.cache;
+  }
+
+  private buildCacheKey(state: string, appId?: string): string {
+    return `oauth:pkce:${appId || this.appId || 'default'}:${state}`;
+  }
+
   public getSession(state: string): PkceSession | undefined {
     return this.sessions.get(state);
   }
 
+  public async getSessionAsync(state: string, appId?: string): Promise<PkceSession | undefined> {
+    const local = this.sessions.get(state);
+    if (local) return local;
+    if (!this.cache) return undefined;
+    try {
+      return await this.cache.get<PkceSession>(this.buildCacheKey(state, appId));
+    } catch {
+      return undefined;
+    }
+  }
+
   public deleteSession(state: string): boolean {
     return this.sessions.delete(state);
+  }
+
+  public async deleteSessionAsync(state: string, appId?: string): Promise<boolean> {
+    const localDeleted = this.sessions.delete(state);
+    let cacheDeleted = false;
+    if (this.cache) {
+      try {
+        cacheDeleted = await this.cache.delete(this.buildCacheKey(state, appId));
+      } catch {
+        cacheDeleted = false;
+      }
+    }
+    return localDeleted || cacheDeleted;
   }
 
   public setAppId(appId?: string): void {
@@ -180,8 +221,32 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
    * securely binding the state to a short-lived PKCE transaction session.
    */
   public listAuthMethods(redirectUri?: string): AuthMethodProviderInfo[] {
+    const { methods, sessions } = this.createAuthMethodsPayload(redirectUri);
+    for (const sessionData of sessions) {
+      this.persistSessionSync(sessionData);
+    }
+    return methods;
+  }
+
+  /**
+   * Async variant that awaits distributed `ICacheStore` persistence so PKCE sessions
+   * can be validated on any node in a multi-node cluster.
+   */
+  public async listAuthMethodsAsync(redirectUri?: string): Promise<AuthMethodProviderInfo[]> {
+    const { methods, sessions } = this.createAuthMethodsPayload(redirectUri);
+    for (const sessionData of sessions) {
+      await this.persistSessionAsync(sessionData);
+    }
+    return methods;
+  }
+
+  private createAuthMethodsPayload(redirectUri?: string): {
+    methods: AuthMethodProviderInfo[];
+    sessions: PkceSession[];
+  } {
     this.cleanExpiredSessions();
     const methods: AuthMethodProviderInfo[] = [];
+    const sessions: PkceSession[] = [];
 
     for (const provider of this.getEnabledProviders()) {
       const state = crypto.randomBytes(16).toString('hex');
@@ -201,22 +266,9 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
         codeChallenge,
         codeVerifier,
         redirectUri,
-        expiresAt: Date.now() + 10 * 60 * 1000,
+        expiresAt: Date.now() + PKCE_STATE_TTL_MS,
       };
-      this.sessions.set(state, sessionData);
-
-      // Synchronize session with provider and global store so handleCallback and authenticateOAuth2 share lifecycle
-      if (provider instanceof BaseOAuthProvider) {
-        provider.saveStateSession({
-          ...sessionData,
-          createdAt: Date.now(),
-        });
-      } else {
-        BaseOAuthProvider.saveGlobalStateSession({
-          ...sessionData,
-          createdAt: Date.now(),
-        });
-      }
+      sessions.push(sessionData);
 
       methods.push({
         name: provider.name,
@@ -229,7 +281,45 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
       });
     }
 
-    return methods;
+    return { methods, sessions };
+  }
+
+  private syncSessionToLocalStores(sessionData: PkceSession): void {
+    this.sessions.set(sessionData.state, sessionData);
+    const provider = this.getProvider(sessionData.provider);
+    if (provider instanceof BaseOAuthProvider) {
+      provider.saveStateSession({
+        ...sessionData,
+        createdAt: Date.now(),
+      });
+    } else {
+      BaseOAuthProvider.saveGlobalStateSession({
+        ...sessionData,
+        createdAt: Date.now(),
+      });
+    }
+  }
+
+  private persistSessionSync(sessionData: PkceSession): void {
+    this.syncSessionToLocalStores(sessionData);
+    if (this.cache) {
+      const ttlMs = Math.max(1000, sessionData.expiresAt - Date.now());
+      void this.cache
+        .set(this.buildCacheKey(sessionData.state, sessionData.appId), sessionData, ttlMs)
+        .catch(() => {});
+    }
+  }
+
+  private async persistSessionAsync(sessionData: PkceSession): Promise<void> {
+    this.syncSessionToLocalStores(sessionData);
+    if (this.cache) {
+      const ttlMs = Math.max(1000, sessionData.expiresAt - Date.now());
+      await this.cache.set(
+        this.buildCacheKey(sessionData.state, sessionData.appId),
+        sessionData,
+        ttlMs
+      );
+    }
   }
 
   /**
@@ -243,69 +333,54 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
       codeChallenge: session.codeChallenge || '',
       codeVerifier: session.codeVerifier,
       redirectUri: session.redirectUri,
-      expiresAt: session.expiresAt || Date.now() + 10 * 60 * 1000,
+      expiresAt: session.expiresAt || Date.now() + PKCE_STATE_TTL_MS,
     };
-    this.sessions.set(session.state, fullSession);
-
-    // Keep provider local store and global store synchronized
-    const provider = this.getProvider(fullSession.provider);
-    if (provider instanceof BaseOAuthProvider) {
-      provider.saveStateSession({
-        ...fullSession,
-        createdAt: Date.now(),
-      });
-    } else {
-      BaseOAuthProvider.saveGlobalStateSession({
-        ...fullSession,
-        createdAt: Date.now(),
-      });
-    }
+    this.persistSessionSync(fullSession);
   }
 
   /**
-   * Validates and immediately consumes the OAuth state parameter to prevent login-CSRF and replay attacks.
+   * Async variant of `registerSession` that awaits `ICacheStore` persistence.
    */
-  public validateAndConsumeState(
-    state: string,
-    providerName: string,
-    codeVerifier?: string,
-    redirectUri?: string,
-    appId?: string
-  ): PkceSession {
-    this.cleanExpiredSessions();
+  public async registerSessionAsync(
+    session: Partial<PkceSession> & { state: string; provider: string; appId?: string }
+  ): Promise<void> {
+    const fullSession: PkceSession = {
+      state: session.state,
+      provider: session.provider.toLowerCase(),
+      appId: session.appId || this.appId,
+      codeChallenge: session.codeChallenge || '',
+      codeVerifier: session.codeVerifier,
+      redirectUri: session.redirectUri,
+      expiresAt: session.expiresAt || Date.now() + PKCE_STATE_TTL_MS,
+    };
+    await this.persistSessionAsync(fullSession);
+  }
 
-    if (!state || typeof state !== 'string') {
-      throw new AppError('OAuth state parameter is required', 400);
-    }
+  private findLocalSession(state: string, effectiveAppId?: string): PkceSession | undefined {
+    const local = this.sessions.get(state);
+    if (local) return local;
 
-    const effectiveAppId = appId || this.appId;
-
-    let session = this.sessions.get(state);
-    if (!session) {
-      // Check global session
-      const globalSession = BaseOAuthProvider.getGlobalStateSession(state);
-      if (globalSession) {
-        const matchesApp = (!effectiveAppId && !globalSession.appId) ||
-          (effectiveAppId && globalSession.appId === effectiveAppId);
-        if (matchesApp) {
-          session = {
-            state: globalSession.state,
-            provider: globalSession.provider,
-            appId: globalSession.appId,
-            codeChallenge: globalSession.codeChallenge || '',
-            codeVerifier: globalSession.codeVerifier,
-            redirectUri: globalSession.redirectUri,
-            expiresAt: globalSession.expiresAt,
-          };
-        }
+    const globalSession = BaseOAuthProvider.getGlobalStateSession(state);
+    if (globalSession) {
+      const matchesApp =
+        (!effectiveAppId && !globalSession.appId) ||
+        (effectiveAppId && globalSession.appId === effectiveAppId);
+      if (matchesApp) {
+        return {
+          state: globalSession.state,
+          provider: globalSession.provider,
+          appId: globalSession.appId,
+          codeChallenge: globalSession.codeChallenge || '',
+          codeVerifier: globalSession.codeVerifier,
+          redirectUri: globalSession.redirectUri,
+          expiresAt: globalSession.expiresAt,
+        };
       }
     }
+    return undefined;
+  }
 
-    if (!session) {
-      throw new AppError('Invalid or expired OAuth state parameter', 400);
-    }
-
-    // Immediately consume across all stores (registry, global, and providers) to prevent replay attacks
+  private consumeLocalAndGlobal(state: string): void {
     this.sessions.delete(state);
     BaseOAuthProvider.consumeGlobalStateSession(state);
     BaseOAuthProvider.notifyStateConsumed(state);
@@ -314,7 +389,15 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
         p.consumeLocalState(state);
       }
     }
+  }
 
+  private verifySession(
+    session: PkceSession,
+    providerName: string,
+    codeVerifier?: string,
+    redirectUri?: string,
+    effectiveAppId?: string
+  ): PkceSession {
     if (Date.now() > session.expiresAt) {
       throw new AppError('OAuth authorization session has expired', 400);
     }
@@ -352,6 +435,86 @@ export class OAuthProviderRegistry implements IOAuthRegistrySessionStore {
     }
 
     return session;
+  }
+
+  /**
+   * Validates and immediately consumes the OAuth state parameter to prevent login-CSRF and replay attacks.
+   */
+  public validateAndConsumeState(
+    state: string,
+    providerName: string,
+    codeVerifier?: string,
+    redirectUri?: string,
+    appId?: string
+  ): PkceSession {
+    this.cleanExpiredSessions();
+
+    if (!state || typeof state !== 'string') {
+      throw new AppError('OAuth state parameter is required', 400);
+    }
+
+    const effectiveAppId = appId || this.appId;
+    const session = this.findLocalSession(state, effectiveAppId);
+
+    if (!session) {
+      throw new AppError('Invalid or expired OAuth state parameter', 400);
+    }
+
+    // Immediately consume across all stores (registry, global, providers, and cache) to prevent replay attacks
+    this.consumeLocalAndGlobal(state);
+    if (this.cache) {
+      void this.cache.delete(this.buildCacheKey(state, session.appId || effectiveAppId)).catch(() => {});
+    }
+
+    return this.verifySession(session, providerName, codeVerifier, redirectUri, effectiveAppId);
+  }
+
+  /**
+   * Async variant supporting distributed `ICacheStore` lookups and single-use consumption
+   * across multiple nodes behind a load balancer.
+   */
+  public async validateAndConsumeStateAsync(
+    state: string,
+    providerName: string,
+    codeVerifier?: string,
+    redirectUri?: string,
+    appId?: string
+  ): Promise<PkceSession> {
+    this.cleanExpiredSessions();
+
+    if (!state || typeof state !== 'string') {
+      throw new AppError('OAuth state parameter is required', 400);
+    }
+
+    const effectiveAppId = appId || this.appId;
+    const cacheKey = this.buildCacheKey(state, effectiveAppId);
+    let session: PkceSession | undefined;
+
+    if (this.cache) {
+      const cached = await this.cache.get<PkceSession>(cacheKey);
+      if (cached) {
+        // Delete immediately from distributed cache before returning to enforce single-use
+        const deleted = await this.cache.delete(cacheKey);
+        if (deleted) {
+          session = cached;
+        }
+      }
+    }
+
+    if (!session) {
+      session = this.findLocalSession(state, effectiveAppId);
+    }
+
+    if (!session) {
+      throw new AppError('Invalid or expired OAuth state parameter', 400);
+    }
+
+    this.consumeLocalAndGlobal(state);
+    if (this.cache) {
+      await this.cache.delete(this.buildCacheKey(state, session.appId || effectiveAppId));
+    }
+
+    return this.verifySession(session, providerName, codeVerifier, redirectUri, effectiveAppId);
   }
 
   private cleanExpiredSessions(): void {

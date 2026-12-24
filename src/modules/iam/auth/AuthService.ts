@@ -97,9 +97,13 @@ export class AuthService {
       options?.isControlPlane !== undefined
         ? Boolean(options.isControlPlane)
         : Boolean(this.registry && (!options?.appName || options.appName === 'default'));
-    this.oauthRegistry = oauthRegistry || new OAuthProviderRegistry(undefined, this.options?.appId);
+    this.oauthRegistry =
+      oauthRegistry || new OAuthProviderRegistry(undefined, this.options?.appId, this.options?.cache);
     if (this.options?.appId && !this.oauthRegistry.appId) {
       this.oauthRegistry.setAppId(this.options.appId);
+    }
+    if (this.options?.cache && !this.oauthRegistry.getCacheStore()) {
+      this.oauthRegistry.setCacheStore(this.options.cache);
     }
     this.eventBus = eventBus;
     this.realtimeService = realtimeService;
@@ -1407,7 +1411,7 @@ export class AuthService {
   // ==========================================
 
   public async listAuthMethods(redirectUri?: string): Promise<{ authProviders: AuthMethodProviderInfo[] }> {
-    const providers = this.oauthRegistry.listAuthMethods(redirectUri);
+    const providers = await this.oauthRegistry.listAuthMethodsAsync(redirectUri);
     return { authProviders: providers };
   }
 
@@ -1426,7 +1430,7 @@ export class AuthService {
       throw new AppError('OAuth state parameter is required', 400);
     }
 
-    const session = this.oauthRegistry.validateAndConsumeState(
+    const session = await this.oauthRegistry.validateAndConsumeStateAsync(
       input.state,
       cleanProviderName,
       input.codeVerifier,

@@ -53,7 +53,9 @@ export class AuthorizationUrlResult implements OAuthAuthorizationUrlResult {
 
 export interface IOAuthRegistrySessionStore {
   getSession(state: string): any;
+  getSessionAsync?(state: string, appId?: string): Promise<any>;
   deleteSession(state: string): boolean;
+  deleteSessionAsync?(state: string, appId?: string): Promise<boolean>;
   registerSession?(session: any): void;
   appId?: string;
 }
@@ -300,8 +302,26 @@ export abstract class BaseOAuthProvider implements IOAuthProvider {
       );
     }
 
-    // 2. Look up the server-side stored session
-    const session = this.getStateSession(callbackState);
+    // 2. Look up the server-side stored session (local first, then distributed registry cache)
+    let session = this.getStateSession(callbackState);
+    if (!session) {
+      for (const registry of this.boundRegistries) {
+        const cached = await registry.getSessionAsync?.(callbackState, expectedAppId);
+        if (cached) {
+          session = {
+            state: cached.state,
+            provider: cached.provider,
+            appId: cached.appId,
+            codeChallenge: cached.codeChallenge,
+            codeVerifier: cached.codeVerifier,
+            redirectUri: cached.redirectUri,
+            expiresAt: cached.expiresAt,
+            createdAt: cached.createdAt || Date.now(),
+          };
+          break;
+        }
+      }
+    }
     if (!session) {
       throw new AppError('Invalid or expired OAuth state parameter', 400);
     }
@@ -357,6 +377,13 @@ export abstract class BaseOAuthProvider implements IOAuthProvider {
 
     // 9. Immediately consume the state session to prevent replay attacks
     this.consumeStateSession(callbackState);
+    for (const registry of this.boundRegistries) {
+      try {
+        await registry.deleteSessionAsync?.(callbackState, session.appId || expectedAppId);
+      } catch {
+        // ignore
+      }
+    }
 
     // 10. Safely exchange the authorization code for tokens and user profile
     return this.exchangeCode(code, finalVerifier || '', effectiveRedirectUri || session.redirectUri, callbackExtraData);
