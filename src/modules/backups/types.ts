@@ -88,6 +88,8 @@ export interface TenantOrSystemSnapshotManifest {
   readonly id: string;
   readonly scope: 'tenant' | 'system';
   readonly tenant?: string;
+  /** Set when this snapshot was created internally as part of a Host Backup (`scope: 'host'`). */
+  readonly hostBackupId?: string;
   readonly dialect: DatabaseProvider;
   readonly timeline: number;
   readonly highSeq: number;
@@ -258,6 +260,7 @@ export interface BackupListItem {
   readonly id: string;
   readonly scope: 'tenant' | 'host' | 'system';
   readonly tenant?: string;
+  readonly hostBackupId?: string;
   readonly source: BackupTargetName;
   readonly timeline?: number;
   readonly highSeq?: number;

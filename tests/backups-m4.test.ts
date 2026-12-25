@@ -464,7 +464,9 @@ describe('Milestone 4: _system:backup Worker Queue, 3-Tier Config, Dual-Plane RE
       );
       expect(schedRoleScheduler.shouldRun()).toBe(true);
 
-      // Control Plane host backup (?wait=true) + guard against deleting a host-referenced tenant snapshot
+      // Control Plane host backup (?wait=true): child snapshots stay hidden from Tenant Backups list,
+      // direct deletion of host-referenced child is blocked (409), and deleting the Host Backup
+      // cascade-deletes its internal child snapshots while preserving newer standalone tenant backups.
       const hostCreate = await app.server.inject({
         method: 'POST',
         url: '/api/v1/control/backups?wait=true',
@@ -475,16 +477,26 @@ describe('Milestone 4: _system:backup Worker Queue, 3-Tier Config, Dual-Plane RE
       const hostId = hostCreate.json().result.id;
       expect(hostCreate.json().result.scope).toBe('host');
 
-      // Locate the tenant snapshot referenced by this host backup
-      const tenantSnapsAfterHost = await app.backups.listBackups({
+      // Default Tenant Backups list MUST NOT be cluttered by internal host child snapshots
+      const visibleTenantSnaps = await app.backups.listBackups({
         scope: 'tenant',
         tenant: 'default',
         source: 'local',
       });
-      const hostLinkedTenantSnap = tenantSnapsAfterHost.find((s) => s.id.startsWith(hostId));
-      expect(hostLinkedTenantSnap).toBeDefined();
+      expect(visibleTenantSnaps.some((s) => s.id.startsWith(hostId))).toBe(false);
 
-      // Deleting that tenant snapshot MUST be rejected with 409 Conflict (even with force=true)
+      // Internal host child snapshot still exists when includeHostChildren: true
+      const allTenantSnaps = await app.backups.listBackups({
+        scope: 'tenant',
+        tenant: 'default',
+        source: 'local',
+        includeHostChildren: true,
+      });
+      const hostLinkedTenantSnap = allTenantSnaps.find((s) => s.id.startsWith(hostId));
+      expect(hostLinkedTenantSnap).toBeDefined();
+      expect(hostLinkedTenantSnap?.hostBackupId).toBe(hostId);
+
+      // Direct deletion of host-referenced child snapshot is rejected with 409 Conflict (even with force=true)
       const denyHostRef = await app.server.inject({
         method: 'DELETE',
         url: `/api/v1/tenants/default/datastore/backups/${encodeURIComponent(hostLinkedTenantSnap!.id)}?force=true`,
@@ -494,7 +506,17 @@ describe('Milestone 4: _system:backup Worker Queue, 3-Tier Config, Dual-Plane RE
       const denyBody = denyHostRef.json();
       expect(String(denyBody.error?.message || denyBody.message || '')).toContain(hostId);
 
-      // Once the referencing host backup is deleted, deleting the tenant snapshot succeeds cleanly
+      // Create a standalone tenant backup AFTER the host backup (chaining onto the host child)
+      const postHostTenantRes = await app.server.inject({
+        method: 'POST',
+        url: '/api/v1/tenants/default/datastore/backups?wait=true',
+        headers: { authorization: `Bearer ${superToken}` },
+        payload: { label: 'post-host-standalone' },
+      });
+      expect(postHostTenantRes.statusCode).toBe(200);
+      const postHostTenantId = postHostTenantRes.json().result.id;
+
+      // Deleting the Host Backup cascade-deletes its internal child snapshots across system & tenants
       const delHostRes = await app.server.inject({
         method: 'DELETE',
         url: `/api/v1/control/backups/${encodeURIComponent(hostId)}`,
@@ -502,12 +524,21 @@ describe('Milestone 4: _system:backup Worker Queue, 3-Tier Config, Dual-Plane RE
       });
       expect(delHostRes.statusCode).toBe(200);
 
-      const allowAfterHostDel = await app.server.inject({
-        method: 'DELETE',
-        url: `/api/v1/tenants/default/datastore/backups/${encodeURIComponent(hostLinkedTenantSnap!.id)}`,
-        headers: { authorization: `Bearer ${superToken}` },
+      const allAfterHostDel = await app.backups.listBackups({
+        scope: 'tenant',
+        tenant: 'default',
+        source: 'local',
+        includeHostChildren: true,
       });
-      expect(allowAfterHostDel.statusCode).toBe(200);
+      expect(allAfterHostDel.some((s) => s.id === hostLinkedTenantSnap!.id)).toBe(false);
+      // Standalone tenant backup taken after the host backup MUST remain intact & visible!
+      expect(allAfterHostDel.some((s) => s.id === postHostTenantId)).toBe(true);
+      const sysAfterHostDel = await app.backups.listBackups({
+        scope: 'system',
+        source: 'local',
+        includeHostChildren: true,
+      });
+      expect(sysAfterHostDel.some((s) => s.id === `${hostId}_sys`)).toBe(false);
     } finally {
       await app.stop();
     }

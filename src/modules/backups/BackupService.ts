@@ -344,51 +344,85 @@ export class BackupService {
             );
           }
 
-          const prefix =
-            manifest.scope === 'tenant'
-              ? `tenants/${manifest.tenant || 'default'}/snapshots/`
-              : 'system/snapshots/';
-          const snapDirPrefix = located.key.slice(0, located.key.lastIndexOf('/') + 1);
-          const objs = await storage.list(prefix);
-          const others: Array<{ manifestRef: string; manifest: TenantOrSystemSnapshotManifest }> = [];
-          for (const obj of objs) {
-            if (!obj.key.endsWith('/manifest.json') || obj.key === located.key) continue;
-            try {
-              const buf = await storage.getBuffer(obj.key);
-              if (!buf) continue;
-              others.push({ manifestRef: obj.key, manifest: JSON.parse(buf.toString('utf8')) });
-            } catch {
-              // ignore
-            }
-          }
-          // Compact any surviving snapshot that depends on this snapshot's base or delta
-          const dependents = others
-            .filter(
-              (o) =>
-                (o.manifest.deltaRefs || []).length > 0 &&
-                (((manifest.deltaRefs || []).length === 0 && o.manifest.baseRef === manifest.baseRef) ||
-                  (o.manifest.deltaRefs || []).some((d) => d.ref.startsWith(snapDirPrefix)))
-            )
-            .sort((a, b) => a.manifest.createdAt.localeCompare(b.manifest.createdAt));
-
-          if (dependents.length > 0) {
-            await this.compactor.compactSnapshot({
-              storage,
-              manifestRef: dependents[0].manifestRef,
-              manifest: dependents[0].manifest,
-              scratchDir: this.scratchDir,
-              verifyLease,
-              siblingSnapshots: others.filter((o) => o.manifest.id !== dependents[0].manifest.id),
-            });
-          }
-          await verifyLease();
-          if (manifest.filesManifestRef) {
-            await storage.delete(manifest.filesManifestRef).catch(() => {});
-          }
+          await this.deleteScopedSnapshotOnStorage(storage, located.key, manifest, verifyLease);
+          deletedTargets.push(storage.name);
+          return;
         }
+
+        // Host backup deletion: remove the host manifest, then cascade-delete its internal child
+        // system & tenant snapshots (compacting any newer tenant deltas that depend on them first).
+        const hostManifest = located.manifest;
         await verifyLease();
         if (await storage.delete(located.key)) {
           deletedTargets.push(storage.name);
+        }
+
+        // 1. Cascade-delete internal system child snapshot
+        if (hostManifest.systemSnapshot?.manifestRef) {
+          await this.withRenewedLease('backup:lock:system', async (childVerifyLease) => {
+            const combinedVerify = async () => {
+              await verifyLease();
+              await childVerifyLease();
+            };
+            const buf = await storage.getBuffer(hostManifest.systemSnapshot.manifestRef);
+            if (!buf) return;
+            try {
+              const childManifest = JSON.parse(
+                buf.toString('utf8')
+              ) as TenantOrSystemSnapshotManifest;
+              const otherRefs = await this.findReferencingHostBackups(
+                storage,
+                childManifest,
+                hostManifest.systemSnapshot.manifestRef
+              );
+              if (otherRefs.length === 0) {
+                await this.deleteScopedSnapshotOnStorage(
+                  storage,
+                  hostManifest.systemSnapshot.manifestRef,
+                  childManifest,
+                  combinedVerify
+                );
+              }
+            } catch {
+              // Ignore corrupt child manifest
+            }
+          });
+        }
+
+        // 2. Cascade-delete internal tenant child snapshots in deterministic order
+        const tenantEntries = Object.entries(hostManifest.tenantSnapshots || {}).sort(([a], [b]) =>
+          a.localeCompare(b)
+        );
+        for (const [slug, ptr] of tenantEntries) {
+          if (ptr.purged || !ptr.manifestRef) continue;
+          await this.withRenewedLease(`backup:lock:tenant:${slug}`, async (childVerifyLease) => {
+            const combinedVerify = async () => {
+              await verifyLease();
+              await childVerifyLease();
+            };
+            const buf = await storage.getBuffer(ptr.manifestRef);
+            if (!buf) return;
+            try {
+              const childManifest = JSON.parse(
+                buf.toString('utf8')
+              ) as TenantOrSystemSnapshotManifest;
+              const otherRefs = await this.findReferencingHostBackups(
+                storage,
+                childManifest,
+                ptr.manifestRef
+              );
+              if (otherRefs.length === 0) {
+                await this.deleteScopedSnapshotOnStorage(
+                  storage,
+                  ptr.manifestRef,
+                  childManifest,
+                  combinedVerify
+                );
+              }
+            } catch {
+              // Ignore corrupt child manifest
+            }
+          });
         }
       });
     }
@@ -397,6 +431,65 @@ export class BackupService {
       throw new NotFoundError(`Backup '${backupId}' not found on requested targets`);
     }
     return { backupId, deletedTargets };
+  }
+
+  private async deleteScopedSnapshotOnStorage(
+    storage: IBackupStorage,
+    manifestKey: string,
+    manifest: TenantOrSystemSnapshotManifest,
+    verifyLease: () => Promise<void>
+  ): Promise<boolean> {
+    const prefix =
+      manifest.scope === 'tenant'
+        ? `tenants/${manifest.tenant || 'default'}/snapshots/`
+        : 'system/snapshots/';
+    const snapDirPrefix = manifestKey.slice(0, manifestKey.lastIndexOf('/') + 1);
+    const objs = await storage.list(prefix);
+    const others: Array<{ manifestRef: string; manifest: TenantOrSystemSnapshotManifest }> = [];
+    for (const obj of objs) {
+      if (!obj.key.endsWith('/manifest.json') || obj.key === manifestKey) continue;
+      try {
+        const buf = await storage.getBuffer(obj.key);
+        if (!buf) continue;
+        others.push({ manifestRef: obj.key, manifest: JSON.parse(buf.toString('utf8')) });
+      } catch {
+        // ignore
+      }
+    }
+    // Compact any surviving snapshot that depends on this snapshot's base or delta
+    const dependents = others
+      .filter(
+        (o) =>
+          (o.manifest.deltaRefs || []).length > 0 &&
+          (((manifest.deltaRefs || []).length === 0 && o.manifest.baseRef === manifest.baseRef) ||
+            (o.manifest.deltaRefs || []).some((d) => d.ref.startsWith(snapDirPrefix)))
+      )
+      .sort((a, b) => a.manifest.createdAt.localeCompare(b.manifest.createdAt));
+
+    if (dependents.length > 0) {
+      await this.compactor.compactSnapshot({
+        storage,
+        manifestRef: dependents[0].manifestRef,
+        manifest: dependents[0].manifest,
+        scratchDir: this.scratchDir,
+        verifyLease,
+        siblingSnapshots: others.filter((o) => o.manifest.id !== dependents[0].manifest.id),
+      });
+    }
+    await verifyLease();
+    if (manifest.filesManifestRef) {
+      await storage.delete(manifest.filesManifestRef).catch(() => {});
+    }
+    await verifyLease();
+    return await storage.delete(manifestKey);
+  }
+
+  private isHostOwnedSnapshot(manifest: TenantOrSystemSnapshotManifest): boolean {
+    if (manifest.hostBackupId) return true;
+    if (manifest.scope === 'tenant' && manifest.tenant && manifest.id.endsWith(`_${manifest.tenant}`)) {
+      return true;
+    }
+    return false;
   }
 
   private async findReferencingHostBackups(
@@ -468,15 +561,24 @@ export class BackupService {
 
     for (const storage of storages) {
       if (options.scope === 'host') {
-        // Compact system latest + all tenant latest snapshots
-        const sysList = await this.listBackups({ source: storage.name, scope: 'system' });
+        // Compact system latest + all tenant latest snapshots (including host-owned children)
+        const sysList = await this.listBackups({
+          source: storage.name,
+          scope: 'system',
+          includeHostChildren: true,
+        });
         if (sysList.length > 0) {
           const sysRes = await this.compactScopedTarget(storage, 'system', undefined, sysList[0].id);
           if (sysRes) results.push(sysRes);
         }
         const slugs = await this.discoverTenantSlugsOnStorage(storage);
         for (const slug of slugs) {
-          const tList = await this.listBackups({ source: storage.name, scope: 'tenant', tenant: slug });
+          const tList = await this.listBackups({
+            source: storage.name,
+            scope: 'tenant',
+            tenant: slug,
+            includeHostChildren: true,
+          });
           if (tList.length > 0) {
             const tRes = await this.compactScopedTarget(storage, 'tenant', slug, tList[0].id);
             if (tRes) results.push(tRes);
@@ -661,6 +763,7 @@ export class BackupService {
       const systemBackupId = `${backupId}_sys`;
       const sysRes = await this.createSystemBackupInternal({
         backupId: systemBackupId,
+        hostBackupId: backupId,
         driver: systemDriver,
         storages: resolvedTargets,
         pin: Boolean(options.pin),
@@ -687,6 +790,7 @@ export class BackupService {
         const tenantBackupId = `${backupId}_${slug}`;
         const tRes = await this.createTenantBackupInternal({
           backupId: tenantBackupId,
+          hostBackupId: backupId,
           tenantSlug: slug,
           storages: resolvedTargets,
           includeFiles: options.includeFiles !== false,
@@ -781,6 +885,8 @@ export class BackupService {
     readonly source?: BackupTargetName | 'all';
     readonly scope?: 'tenant' | 'host' | 'system';
     readonly tenant?: string;
+    /** Include internal child tenant snapshots created as part of a Host Backup (default: false). */
+    readonly includeHostChildren?: boolean;
   }): Promise<BackupListItem[]> {
     const sourceOpt = options?.source || 'all';
     const sources: IBackupStorage[] =
@@ -824,10 +930,18 @@ export class BackupService {
                 manifestRef: obj.key,
               });
             } else {
+              if (
+                parsed.scope === 'tenant' &&
+                !options?.includeHostChildren &&
+                this.isHostOwnedSnapshot(parsed)
+              ) {
+                continue;
+              }
               items.push({
                 id: parsed.id,
                 scope: parsed.scope,
                 tenant: parsed.tenant,
+                ...(parsed.hostBackupId ? { hostBackupId: parsed.hostBackupId } : {}),
                 source: storage.name,
                 timeline: parsed.timeline,
                 highSeq: parsed.highSeq,
@@ -1205,6 +1319,7 @@ export class BackupService {
 
   private async createTenantBackupInternal(params: {
     readonly backupId: string;
+    readonly hostBackupId?: string;
     readonly tenantSlug: string;
     readonly storages: readonly IBackupStorage[];
     readonly includeFiles: boolean;
@@ -1391,6 +1506,7 @@ export class BackupService {
         id: params.backupId,
         scope: 'tenant',
         tenant: params.tenantSlug,
+        ...(params.hostBackupId ? { hostBackupId: params.hostBackupId } : {}),
         dialect,
         timeline,
         highSeq,
@@ -1493,6 +1609,7 @@ export class BackupService {
 
   private async createSystemBackupInternal(params: {
     readonly backupId: string;
+    readonly hostBackupId?: string;
     readonly driver: IDatabaseDriver;
     readonly storages: readonly IBackupStorage[];
     readonly pin: boolean;
@@ -1595,6 +1712,7 @@ export class BackupService {
         serverVersion: NODESTACK_BACKUP_SERVER_VERSION,
         id: params.backupId,
         scope: 'system',
+        ...(params.hostBackupId ? { hostBackupId: params.hostBackupId } : {}),
         dialect,
         timeline,
         highSeq,
@@ -1918,6 +2036,7 @@ export class BackupService {
         source: primary.name,
         scope,
         tenant: scope === 'tenant' ? tenantSlug : undefined,
+        includeHostChildren: true,
       });
     } catch {
       return null;
@@ -1972,6 +2091,7 @@ export class BackupService {
           source: storage.name,
           scope: 'tenant',
           tenant: tenantSlug,
+          includeHostChildren: true,
         });
         if (existing.length === 0) continue;
         const latestManifestBuf = await storage.getBuffer(existing[0].manifestRef);
@@ -2020,7 +2140,12 @@ export class BackupService {
     }
 
     // Fallback scan if tenant slug was omitted
-    const all = await this.listBackups({ source: storage.name, scope, tenant: tenantSlug });
+    const all = await this.listBackups({
+      source: storage.name,
+      scope,
+      tenant: tenantSlug,
+      includeHostChildren: true,
+    });
     const match = all.find((item) => item.id === backupId);
     if (match) {
       const buf = await storage.getBuffer(match.manifestRef);
