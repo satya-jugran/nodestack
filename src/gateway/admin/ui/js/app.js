@@ -240,6 +240,16 @@ async function parseUrlAndNavigate(initial = false) {
     if (typeof switchLogsSubTab === 'function') switchLogsSubTab(subTab, false);
   } else if (root === 'admins') {
     await selectNav('admins', false);
+  } else if (root === 'config') {
+    if (typeof backupUiState !== 'undefined') {
+      backupUiState.hostSubTab =
+        parts[1] === 'schedules'
+          ? 'schedules'
+          : parts[1] === 'storage' || parts[1] === 's3'
+            ? 'config'
+            : 'host';
+    }
+    await selectNav('config', false);
   } else if (root === "database") {
     await selectNav("database", false);
   } else if (state.pluginNavItems && state.pluginNavItems.some(p => p.id === root)) {
@@ -279,7 +289,7 @@ function initRouter() {
 
 
 function showPageView(viewName) {
-  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'auth', 'backups', 'database', 'logs', 'admins'];
+  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'auth', 'backups', 'database', 'logs', 'admins', 'config'];
   for (const v of views) {
     const el = document.getElementById('page-view-' + v);
     if (el) {
@@ -580,6 +590,17 @@ async function selectNav(nav, pushState = true) {
     document.getElementById('view-actions').innerHTML = '';
     if (typeof renderSuperAdminsView === 'function') renderSuperAdminsView();
     if (typeof loadSuperAdmins === 'function') loadSuperAdmins();
+  } else if (nav === 'config') {
+    state.activeCollection = null;
+    if (typeof renderCollectionsList === 'function') renderCollectionsList();
+    showPageView('config');
+    document.getElementById('collection-tabs').style.display = 'none';
+    document.getElementById('view-badge').style.display = 'none';
+    document.getElementById('view-title').textContent = 'Global Config';
+    document.getElementById('view-title').style.display = 'none';
+    document.getElementById('view-actions').innerHTML = '';
+    if (typeof loadHostConfigTabData === 'function') loadHostConfigTabData();
+    else if (typeof renderHostConfigView === 'function') renderHostConfigView();
   } else if (nav === 'logs') {
     state.activeCollection = null;
     if (pushState && typeof auditState !== 'undefined') {
@@ -650,6 +671,8 @@ async function selectNav(nav, pushState = true) {
       updateUrl('/_/database');
     } else if (nav === 'admins') {
       updateUrl('/_/admins');
+    } else if (nav === 'config') {
+      updateUrl('/_/config');
     } else if (nav === 'logs') {
       const subTab = typeof auditState !== 'undefined' ? auditState.subTab : 'metrics';
       updateUrl(subTab === 'audit' ? '/_/logs/audit' : (subTab === 'traffic' ? '/_/logs' : '/_/logs/metrics'));
@@ -920,6 +943,15 @@ function handleHeaderManageAdmins() {
   selectNav('admins');
 }
 
+function handleHeaderConfig() {
+  closeUserMenu(false);
+  if (typeof openGlobalHostBackupsConfig === 'function') {
+    openGlobalHostBackupsConfig('host');
+  } else {
+    selectNav('config');
+  }
+}
+
 function handleHeaderMyAccount() {
   closeUserMenu(false);
   if (typeof openMyAccountModal === 'function') {
@@ -1069,6 +1101,7 @@ if (typeof window !== 'undefined') {
   window.toggleUserMenu = toggleUserMenu;
   window.closeUserMenu = closeUserMenu;
   window.handleHeaderManageAdmins = handleHeaderManageAdmins;
+  window.handleHeaderConfig = handleHeaderConfig;
   window.handleHeaderMyAccount = handleHeaderMyAccount;
   window.handleHeaderLogout = handleHeaderLogout;
   window.handleUserMenuTriggerKeyDown = handleUserMenuTriggerKeyDown;

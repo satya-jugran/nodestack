@@ -172,12 +172,23 @@ function getAllCommandPaletteItems() {
   items.push({
     id: 'nav-backups',
     title: 'Backups',
-    description: 'Manage incremental Zstd backups, S3 offload, host schedules & GDPR erasures',
+    description: 'Manage tenant backups, live point-in-time restore & GDPR erasures for the active app',
     category: 'Navigation',
     badge: 'PAGE',
     icon: CP_ICONS.snapshots,
-    keywords: ['backups', 'backup', 's3', 'restore', 'gdpr', 'erasure', 'disaster', 'recovery'],
+    keywords: ['backups', 'backup', 'restore', 'gdpr', 'erasure', 'tenant', 'disaster', 'recovery'],
     action: () => selectNav('backups')
+  });
+
+  items.push({
+    id: 'nav-config',
+    title: 'Global Config — Host Backups & Storage',
+    description: 'Manage server-wide host backups, schedules, S3 storage & global retention policy',
+    category: 'Navigation',
+    badge: 'GLOBAL',
+    icon: CP_ICONS.snapshots,
+    keywords: ['config', 'global', 'host', 'backups', 's3', 'storage', 'retention', 'schedules'],
+    action: () => (typeof openGlobalHostBackupsConfig === 'function' ? openGlobalHostBackupsConfig('host') : selectNav('config'))
   });
 
   items.push({

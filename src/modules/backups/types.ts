@@ -141,6 +141,13 @@ export interface HostBackupManifest {
       readonly purgedAt?: string;
     }
   >;
+  readonly stats?: {
+    readonly tenantCount: number;
+    readonly totalRecords: number;
+    readonly totalFiles: number;
+    readonly dbCompressedBytes: number;
+    readonly filesTotalBytes: number;
+  };
 }
 
 export interface BackupStorageObject {
@@ -259,6 +266,9 @@ export interface RestoreBackupResult {
 export interface BackupListItem {
   readonly id: string;
   readonly scope: 'tenant' | 'host' | 'system';
+  readonly kind?: 'base' | 'delta' | 'host';
+  readonly deltaCount?: number;
+  readonly tenantCount?: number;
   readonly tenant?: string;
   readonly hostBackupId?: string;
   readonly source: BackupTargetName;
@@ -270,6 +280,7 @@ export interface BackupListItem {
   readonly totalRecords?: number;
   readonly totalFiles?: number;
   readonly dbCompressedBytes?: number;
+  readonly filesTotalBytes?: number;
   readonly manifestRef: string;
 }
 

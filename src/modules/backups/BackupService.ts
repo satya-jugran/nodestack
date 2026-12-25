@@ -786,6 +786,11 @@ export class BackupService {
       };
       recordOutcomes(sysRes.outcomes);
 
+      let hostTotalRecords = sysRes.manifest.stats?.totalRecords ?? 0;
+      let hostTotalFiles = 0;
+      let hostDbCompressedBytes = sysRes.manifest.stats?.dbCompressedBytes ?? 0;
+      let hostFilesTotalBytes = 0;
+
       for (const slug of tenantSlugs) {
         const tenantBackupId = `${backupId}_${slug}`;
         const tRes = await this.createTenantBackupInternal({
@@ -801,6 +806,10 @@ export class BackupService {
           forceFull: Boolean(options.forceFull),
         });
         recordOutcomes(tRes.outcomes);
+        hostTotalRecords += tRes.manifest.stats?.totalRecords ?? 0;
+        hostTotalFiles += tRes.manifest.stats?.totalFiles ?? 0;
+        hostDbCompressedBytes += tRes.manifest.stats?.dbCompressedBytes ?? 0;
+        hostFilesTotalBytes += tRes.manifest.stats?.filesTotalBytes ?? 0;
         tenantSnapshots[slug] = {
           id: tenantBackupId,
           manifestRef: `tenants/${slug}/snapshots/${tenantBackupId}/manifest.json`,
@@ -839,6 +848,13 @@ export class BackupService {
           sha256: sysRes.manifestSha256,
         },
         tenantSnapshots,
+        stats: {
+          tenantCount: tenantSlugs.length,
+          totalRecords: hostTotalRecords,
+          totalFiles: hostTotalFiles,
+          dbCompressedBytes: hostDbCompressedBytes,
+          filesTotalBytes: hostFilesTotalBytes,
+        },
       };
 
       const hostManifestBuf = Buffer.from(JSON.stringify(hostManifest, null, 2), 'utf8');
@@ -920,13 +936,56 @@ export class BackupService {
               | HostBackupManifest
               | TenantOrSystemSnapshotManifest;
             if (parsed.scope === 'host') {
+              const activeTenants = Object.values(parsed.tenantSnapshots || {}).filter(
+                (p) => !p.purged
+              );
+              let dbCompressedBytes = parsed.stats?.dbCompressedBytes;
+              let filesTotalBytes = parsed.stats?.filesTotalBytes;
+              let totalRecords = parsed.stats?.totalRecords;
+              let totalFiles = parsed.stats?.totalFiles;
+
+              if (dbCompressedBytes === undefined) {
+                dbCompressedBytes = 0;
+                filesTotalBytes = 0;
+                totalRecords = 0;
+                totalFiles = 0;
+                const childRefs: string[] = [];
+                if (parsed.systemSnapshot?.manifestRef) {
+                  childRefs.push(parsed.systemSnapshot.manifestRef);
+                }
+                for (const ptr of activeTenants) {
+                  if (ptr.manifestRef) childRefs.push(ptr.manifestRef);
+                }
+                for (const ref of childRefs) {
+                  try {
+                    const cBuf = await storage.getBuffer(ref);
+                    if (!cBuf) continue;
+                    const cManifest = JSON.parse(
+                      cBuf.toString('utf8')
+                    ) as TenantOrSystemSnapshotManifest;
+                    dbCompressedBytes += cManifest.stats?.dbCompressedBytes ?? 0;
+                    filesTotalBytes += cManifest.stats?.filesTotalBytes ?? 0;
+                    totalRecords += cManifest.stats?.totalRecords ?? 0;
+                    totalFiles += cManifest.stats?.totalFiles ?? 0;
+                  } catch {
+                    // Ignore missing/unreadable child manifest while listing
+                  }
+                }
+              }
+
               items.push({
                 id: parsed.id,
                 scope: 'host',
+                kind: 'host',
+                tenantCount: parsed.stats?.tenantCount ?? activeTenants.length,
                 source: storage.name,
                 pinned: Boolean(parsed.pinned),
                 label: parsed.label,
                 createdAt: parsed.createdAt,
+                totalRecords,
+                totalFiles,
+                dbCompressedBytes,
+                filesTotalBytes,
                 manifestRef: obj.key,
               });
             } else {
@@ -937,9 +996,12 @@ export class BackupService {
               ) {
                 continue;
               }
+              const deltaCount = Array.isArray(parsed.deltaRefs) ? parsed.deltaRefs.length : 0;
               items.push({
                 id: parsed.id,
                 scope: parsed.scope,
+                kind: deltaCount > 0 ? 'delta' : 'base',
+                deltaCount,
                 tenant: parsed.tenant,
                 ...(parsed.hostBackupId ? { hostBackupId: parsed.hostBackupId } : {}),
                 source: storage.name,
@@ -951,6 +1013,7 @@ export class BackupService {
                 totalRecords: parsed.stats?.totalRecords,
                 totalFiles: parsed.stats?.totalFiles,
                 dbCompressedBytes: parsed.stats?.dbCompressedBytes,
+                filesTotalBytes: parsed.stats?.filesTotalBytes,
                 manifestRef: obj.key,
               });
             }

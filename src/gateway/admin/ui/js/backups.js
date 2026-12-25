@@ -3,8 +3,11 @@
 // =========================================================================
 
 const backupUiState = {
-  subTab: 'tenant', // 'tenant' | 'host' | 'config' | 'schedules' | 'erasures'
+  subTab: 'tenant', // App-scoped Backups view: 'tenant' | 'erasures'
+  configSection: 'host-backups', // Global Config top-level section
+  hostSubTab: 'host', // Global Config -> Host Backups & Storage: 'host' | 'schedules' | 'config'
   loading: false,
+  hostLoading: false,
   tenantBackups: [],
   hostBackups: [],
   config: null,
@@ -85,22 +88,21 @@ async function handleResetDemoApp() {
   }
 }
 
+function renderAllBackupViews() {
+  renderBackupsView();
+  renderHostConfigView();
+}
+
 async function loadBackupsTabData() {
   backupUiState.loading = true;
   renderBackupsView();
   const tenant = getBackupActiveTenant();
   try {
-    const [tenantRes, hostRes, configRes, schedRes, erasureRes] = await Promise.allSettled([
+    const [tenantRes, erasureRes] = await Promise.allSettled([
       api(`/api/v1/tenants/${encodeURIComponent(tenant)}/datastore/backups`),
-      api('/api/v1/control/backups'),
-      api('/api/v1/control/backups/config'),
-      api('/api/v1/control/backups/schedules'),
       api(`/api/v1/tenants/${encodeURIComponent(tenant)}/datastore/backups/erasures`),
     ]);
     backupUiState.tenantBackups = tenantRes.status === 'fulfilled' && Array.isArray(tenantRes.value?.items) ? tenantRes.value.items : [];
-    backupUiState.hostBackups = hostRes.status === 'fulfilled' && Array.isArray(hostRes.value?.items) ? hostRes.value.items : [];
-    backupUiState.config = configRes.status === 'fulfilled' ? configRes.value : null;
-    backupUiState.schedules = schedRes.status === 'fulfilled' && Array.isArray(schedRes.value?.items) ? schedRes.value.items : [];
     backupUiState.erasures = erasureRes.status === 'fulfilled' && Array.isArray(erasureRes.value?.items) ? erasureRes.value.items : [];
   } finally {
     backupUiState.loading = false;
@@ -108,9 +110,48 @@ async function loadBackupsTabData() {
   }
 }
 
+async function loadHostConfigTabData() {
+  backupUiState.hostLoading = true;
+  renderHostConfigView();
+  try {
+    const [hostRes, configRes, schedRes] = await Promise.allSettled([
+      api('/api/v1/control/backups'),
+      api('/api/v1/control/backups/config'),
+      api('/api/v1/control/backups/schedules'),
+    ]);
+    backupUiState.hostBackups = hostRes.status === 'fulfilled' && Array.isArray(hostRes.value?.items) ? hostRes.value.items : [];
+    backupUiState.config = configRes.status === 'fulfilled' ? configRes.value : null;
+    backupUiState.schedules = schedRes.status === 'fulfilled' && Array.isArray(schedRes.value?.items) ? schedRes.value.items : [];
+  } finally {
+    backupUiState.hostLoading = false;
+    renderHostConfigView();
+  }
+}
+
 function switchBackupsSubTab(tab) {
-  backupUiState.subTab = tab;
+  if (tab === 'host' || tab === 'config' || tab === 'schedules') {
+    openGlobalHostBackupsConfig(tab);
+    return;
+  }
+  backupUiState.subTab = tab === 'erasures' ? 'erasures' : 'tenant';
   renderBackupsView();
+}
+
+function switchHostConfigSubTab(tab) {
+  backupUiState.hostSubTab =
+    tab === 'schedules' ? 'schedules' : (tab === 'config' ? 'config' : 'host');
+  renderHostConfigView();
+}
+
+function openGlobalHostBackupsConfig(subTab = 'host') {
+  backupUiState.configSection = 'host-backups';
+  backupUiState.hostSubTab =
+    subTab === 'schedules' ? 'schedules' : (subTab === 'config' ? 'config' : 'host');
+  if (typeof selectNav === 'function') {
+    selectNav('config');
+  } else {
+    void loadHostConfigTabData();
+  }
 }
 
 async function pollBackupJob(scope, jobId) {
@@ -119,18 +160,22 @@ async function pollBackupJob(scope, jobId) {
     ? `/api/v1/control/backups/jobs/${encodeURIComponent(jobId)}`
     : `/api/v1/tenants/${encodeURIComponent(tenant)}/datastore/backups/jobs/${encodeURIComponent(jobId)}`;
   backupUiState.activeJob = { jobId, scope, status: 'queued' };
-  renderBackupsView();
+  renderAllBackupViews();
 
   for (let i = 0; i < 60; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     try {
       const status = await api(url);
       backupUiState.activeJob = { jobId, scope, status: status.status, error: status.error };
-      renderBackupsView();
+      renderAllBackupViews();
       if (status.status === 'completed') {
         toast(`Backup job ${jobId} completed!`, 'success');
         backupUiState.activeJob = null;
-        await loadBackupsTabData();
+        if (scope === 'host') {
+          await loadHostConfigTabData();
+        } else {
+          await loadBackupsTabData();
+        }
         return;
       }
       if (status.status === 'failed' || status.status === 'dead_letter') {
@@ -155,7 +200,8 @@ async function handleCreateBackupAction(scope) {
       void pollBackupJob(scope, res.jobId);
     } else {
       toast(`${scope} backup completed!`, 'success');
-      await loadBackupsTabData();
+      if (scope === 'host') await loadHostConfigTabData();
+      else await loadBackupsTabData();
     }
   } catch (err) {
     toast(`Failed to create backup: ${err.message || err}`, 'error');
@@ -261,7 +307,8 @@ async function handleDeleteBackupAction(scope, backupId, source = 'local', isPin
       : `/api/v1/tenants/${encodeURIComponent(tenant)}/datastore/backups/${encodeURIComponent(backupId)}?${qs.toString()}`;
     await api(endpoint, { method: 'DELETE' });
     toast(`Deleted backup '${backupId}' (${normalizedSource})`, 'info');
-    await loadBackupsTabData();
+    if (scope === 'host') await loadHostConfigTabData();
+    else await loadBackupsTabData();
   } catch (err) {
     toast(`Delete failed: ${err.message || err}`, 'error');
   }
@@ -308,7 +355,7 @@ async function handleSaveBackupConfig(event) {
       body: JSON.stringify(payload),
     });
     toast('Backup configuration saved!', 'success');
-    renderBackupsView();
+    renderHostConfigView();
   } catch (err) {
     toast(`Failed to save backup config: ${err.message || err}`, 'error');
   }
@@ -319,7 +366,7 @@ async function handleTestBackupS3() {
     const res = await api('/api/v1/control/backups/config/test', { method: 'POST', body: JSON.stringify({}) });
     backupUiState.testResult = res;
     toast(res.ok ? `S3 connection verified (${res.latencyMs}ms)` : `S3 test failed: ${res.error}`, res.ok ? 'success' : 'error');
-    renderBackupsView();
+    renderHostConfigView();
   } catch (err) {
     toast(`S3 connection test failed: ${err.message || err}`, 'error');
   }
@@ -335,7 +382,7 @@ async function handleCreateHostSchedule(event) {
       body: JSON.stringify({ name, cronExpression, enabled: true }),
     });
     toast(`Created host backup schedule '${name}'`, 'success');
-    await loadBackupsTabData();
+    await loadHostConfigTabData();
   } catch (err) {
     toast(`Failed to create schedule: ${err.message || err}`, 'error');
   }
@@ -362,7 +409,7 @@ async function handleDeleteHostSchedule(id) {
   try {
     await api(`/api/v1/control/backups/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
     toast('Host backup schedule deleted', 'info');
-    await loadBackupsTabData();
+    await loadHostConfigTabData();
   } catch (err) {
     toast(`Failed to delete schedule: ${err.message || err}`, 'error');
   }
@@ -409,18 +456,27 @@ function renderBackupTableRows(items, scope) {
   }
   return items.map((item) => {
     const id = escapeHtml(item.backupId || item.id || '');
-    const kind = escapeHtml(item.kind || 'base');
-    const timeline = item.timeline !== undefined ? `tl${item.timeline}` : 'tl1';
+    const rawKind = item.kind || (scope === 'host' ? 'host' : 'base');
+    const kindLabel =
+      rawKind === 'delta'
+        ? `DELTA${item.deltaCount ? ` #${item.deltaCount}` : ''}`
+        : rawKind.toUpperCase();
+    const metaTag =
+      scope === 'host'
+        ? (item.tenantCount !== undefined ? `${item.tenantCount} tenant${item.tenantCount === 1 ? '' : 's'}` : 'all tenants')
+        : (item.timeline !== undefined ? `tl${item.timeline}` : 'tl1');
     const rawSource = item.source === 's3' ? 's3' : 'local';
     const target = escapeHtml(rawSource);
     const created = item.createdAt ? new Date(item.createdAt).toLocaleString() : '—';
-    const sizeBytes = item.dbCompressedBytes ?? item.stats?.totalBytes ?? item.sizeBytes ?? 0;
+    const dbBytes = Number(item.dbCompressedBytes ?? item.stats?.totalBytes ?? item.sizeBytes ?? 0);
+    const fileBytes = Number(item.filesTotalBytes ?? 0);
+    const sizeBytes = dbBytes + fileBytes;
     const size = formatBackupBytes(sizeBytes);
     const pinnedFlag = Boolean(item.pinned);
     return `
       <tr>
         <td style="font-family: var(--font-mono); font-size: 12px;">${id}${pinnedFlag ? ' <span class="badge badge-primary">PINNED</span>' : ''}</td>
-        <td><span class="badge badge-secondary">${kind.toUpperCase()}</span> <span style="font-size: 11px; color: var(--text-muted);">${timeline}</span></td>
+        <td><span class="badge badge-secondary">${escapeHtml(kindLabel)}</span> <span style="font-size: 11px; color: var(--text-muted);">${escapeHtml(metaTag)}</span></td>
         <td>${target}</td>
         <td>${size}</td>
         <td style="font-size: 12px; color: var(--text-muted);">${created}</td>
@@ -438,41 +494,33 @@ function renderBackupsView() {
   if (!container) return;
 
   const tenant = getBackupActiveTenant();
-  const tab = backupUiState.subTab;
-  const cfg = backupUiState.config || {};
-  const s3Locked = Boolean(cfg.tier2?.s3LockedByEnv);
-  const targetsLocked = Boolean(cfg.tier2?.targetsLockedByEnv);
-  const s3Cfg = cfg.tier2?.s3 || {};
-  const retentionCfg = cfg.tier3?.retention || {};
+  const tab = backupUiState.subTab === 'erasures' ? 'erasures' : 'tenant';
 
   let bodyHtml = '';
-  if (tab === 'tenant' || tab === 'host') {
-    const list = tab === 'host' ? backupUiState.hostBackups : backupUiState.tenantBackups;
+  if (tab === 'tenant') {
     bodyHtml = `
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:1rem;">
         <div style="flex:1 1 320px; min-width:0;">
-          <h3 style="margin:0; font-size:15px;">${tab === 'host' ? 'Control-Plane Host Backups' : `Tenant Backups (${escapeHtml(tenant)})`}</h3>
+          <h3 style="margin:0; font-size:15px;">Tenant Backups (${escapeHtml(tenant)})</h3>
           <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
-            ${tab === 'host'
-              ? 'Captures the entire NodeStack instance — the control-plane system database (apps, admins, DB configs, backup settings &amp; schedules) plus an atomic snapshot of every tenant and their files (reusing tenant chains without duplicating data). Use for full disaster recovery or server migration; restore via CLI (<code>backups restore --scope host --yes</code>).'
-              : 'Captures only this tenant\'s database (collections, records, users, roles, API keys, functions, flows, cron) and uploaded files using incremental-forever Zstd snapshots. Use for rolling back a single app; restores live from this tab under MaintenanceGate while other tenants stay online.'}
+            Captures only this tenant's database (collections, records, users, roles, API keys, functions, flows, cron) and uploaded files using incremental-forever Zstd snapshots. Use for rolling back a single app; restores live from this tab under MaintenanceGate while other tenants stay online.
           </p>
         </div>
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap; flex-shrink:0; align-items:center;">
           <button
             class="btn btn-secondary btn-sm"
             title="Merge the latest Base snapshot and all subsequent incremental Deltas off-DB into a single standalone Base archive for faster restores and shorter chains."
-            onclick="handleCompactBackupsAction('${tab}')"
+            onclick="handleCompactBackupsAction('tenant')"
           >Compact Chain</button>
           <button
             class="btn btn-secondary btn-sm"
             title="Apply retention policy (keepLast / maxAgeDays) to prune expired unpinned backups and sweep unreferenced archives and file blobs safely."
-            onclick="handleGcBackupsAction('${tab}')"
+            onclick="handleGcBackupsAction('tenant')"
           >Run Retention GC</button>
           <button
             class="btn btn-primary btn-sm"
             title="Queue a new backup on the background _system:backup worker (creates a full Base on first run, then fast incremental Deltas thereafter)."
-            onclick="handleCreateBackupAction('${tab}')"
+            onclick="handleCreateBackupAction('tenant')"
           >+ Create Backup</button>
         </div>
       </div>
@@ -488,13 +536,189 @@ function renderBackupsView() {
               <th style="text-align:right;">Actions</th>
             </tr>
           </thead>
-          <tbody>${renderBackupTableRows(list, tab)}</tbody>
+          <tbody>${renderBackupTableRows(backupUiState.tenantBackups, 'tenant')}</tbody>
         </table>
       </div>
     `;
-  } else if (tab === 'config') {
-    const envTier1 = cfg.tier1 || {};
+  } else {
     bodyHtml = `
+      <div style="display:flex; flex-direction:column; gap:1rem; max-width:760px;">
+        <div>
+          <h3 style="margin:0; font-size:15px;">GDPR Compliance Erasures (${escapeHtml(tenant)})</h3>
+          <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
+            Permanently delete or anonymize a subject's PII in this tenant and record an append-only erasure certificate (replayed automatically on restore to prevent resurrection). Optionally queue Tier 2 deep archive scrubbing.
+          </p>
+        </div>
+        <form onsubmit="handleCreateErasureAction(event)" style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Subject Collection</label>
+            <input id="erasure-collection" class="form-input" value="_users">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Subject Record ID</label>
+            <input id="erasure-subject-id" class="form-input" placeholder="usr_01..." required>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Mode</label>
+            <select id="erasure-mode" class="form-select">
+              <option value="delete">Delete (cascade IAM + logs)</option>
+              <option value="anonymize">Anonymize (redact isPII fields)</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Compliance Reason</label>
+            <input id="erasure-reason" class="form-input" value="GDPR Art. 17 request">
+          </div>
+          <label style="grid-column:span 2; display:flex; align-items:center; gap:6px; font-size:12px;">
+            <input id="erasure-scrub-archives" type="checkbox"> Also queue Tier 2 deep archive scrub on _system:backup
+          </label>
+          <div style="grid-column:span 2;">
+            <button type="submit" class="btn btn-danger btn-sm">Execute Compliance Erasure</button>
+          </div>
+        </form>
+
+        <div style="border:1px solid var(--border-subtle); border-radius:8px; overflow:auto; background:var(--bg-card);">
+          <table class="data-table" style="width:100%; border-collapse:collapse;">
+            <thead><tr><th>Certificate ID</th><th>Subject</th><th>Reason</th><th>Erased At</th></tr></thead>
+            <tbody>
+              ${backupUiState.erasures.length === 0 ? '<tr><td colspan="4" style="padding:1.25rem; text-align:center; color:var(--text-muted);">No erasure certificates recorded for this tenant.</td></tr>' : backupUiState.erasures.map((e) => `
+                <tr>
+                  <td style="font-family:var(--font-mono); font-size:12px;">${escapeHtml(e.erasureId)}</td>
+                  <td>${escapeHtml(e.subjectCollection)} / <code>${escapeHtml(e.subjectId)}</code></td>
+                  <td>${escapeHtml(e.reason || '')}</td>
+                  <td style="font-size:12px; color:var(--text-muted);">${e.erasedAt ? new Date(e.erasedAt).toLocaleString() : '—'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  const tenantActiveJob = backupUiState.activeJob && backupUiState.activeJob.scope === 'tenant'
+    ? backupUiState.activeJob
+    : null;
+
+  container.innerHTML = `
+    <div style="display:flex; flex-direction:column; gap:1rem; padding:0.25rem 0;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; border-bottom:1px solid var(--border-subtle); padding-bottom:0.75rem; flex-wrap:wrap;">
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <button class="btn ${tab === 'tenant' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('tenant')">Tenant Backups</button>
+          <button class="btn ${tab === 'erasures' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('erasures')">GDPR Erasures</button>
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          style="display:inline-flex; align-items:center; gap:6px;"
+          title="Open Global Config -> Host Backups & Storage (applies across all apps)"
+          onclick="openGlobalHostBackupsConfig('host')"
+        >
+          <span>Host Backups &amp; Storage</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      ${tenantActiveJob ? `<div style="padding:0.65rem 0.9rem; border-radius:6px; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); font-size:12px;">Background backup job <code>${escapeHtml(tenantActiveJob.jobId)}</code>: <strong>${escapeHtml(tenantActiveJob.status)}</strong></div>` : ''}
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function renderHostConfigView() {
+  const container = document.getElementById('page-view-config');
+  if (!container) return;
+
+  const subTab = backupUiState.hostSubTab || 'host';
+  const cfg = backupUiState.config || {};
+  const s3Locked = Boolean(cfg.tier2?.s3LockedByEnv);
+  const targetsLocked = Boolean(cfg.tier2?.targetsLockedByEnv);
+  const s3Cfg = cfg.tier2?.s3 || {};
+  const retentionCfg = cfg.tier3?.retention || {};
+
+  let sectionBodyHtml = '';
+  if (subTab === 'host') {
+    sectionBodyHtml = `
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:1rem;">
+        <div style="flex:1 1 320px; min-width:0;">
+          <h3 style="margin:0; font-size:15px;">Control-Plane Host Backups</h3>
+          <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
+            Captures the entire NodeStack instance — the control-plane system database (apps, admins, DB configs, backup settings &amp; schedules) plus an atomic snapshot of every tenant and their files (reusing tenant chains without duplicating data). Use for full disaster recovery or server migration; restore via CLI (<code>backups restore --scope host --yes</code>).
+          </p>
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; flex-shrink:0; align-items:center;">
+          <button
+            class="btn btn-secondary btn-sm"
+            title="Merge the latest Base snapshot and all subsequent incremental Deltas off-DB into a single standalone Base archive for faster restores and shorter chains."
+            onclick="handleCompactBackupsAction('host')"
+          >Compact Chain</button>
+          <button
+            class="btn btn-secondary btn-sm"
+            title="Apply global Tier 3 retention policy (keepLast / maxAgeDays) to prune expired unpinned backups and sweep unreferenced archives and file blobs safely."
+            onclick="handleGcBackupsAction('host')"
+          >Run Retention GC</button>
+          <button
+            class="btn btn-primary btn-sm"
+            title="Queue a new global Host Backup on the background _system:backup:host worker."
+            onclick="handleCreateBackupAction('host')"
+          >+ Create Host Backup</button>
+        </div>
+      </div>
+      <div style="border:1px solid var(--border-subtle); border-radius:8px; overflow:auto; background:var(--bg-card);">
+        <table class="data-table" style="width:100%; border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th>Backup ID</th>
+              <th>Type / Timeline</th>
+              <th>Target</th>
+              <th>Size</th>
+              <th>Created</th>
+              <th style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>${renderBackupTableRows(backupUiState.hostBackups, 'host')}</tbody>
+        </table>
+      </div>
+    `;
+  } else if (subTab === 'schedules') {
+    sectionBodyHtml = `
+      <div style="display:flex; flex-direction:column; gap:1rem; max-width:760px;">
+        <div>
+          <h3 style="margin:0; font-size:15px;">Host Backup Schedules</h3>
+          <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
+            Automatically runs full <strong>Host Backups</strong> on a recurring UTC cron schedule — backing up both the control-plane <code>system</code> database (apps, admins, DB configs, settings) and <strong>every tenant</strong> (databases + deduplicated files), then automatically runs Retention GC using your global <strong>Tier 3 Retention Policy</strong> (configured under <strong>Storage &amp; S3 Config</strong>). Each run appears as a single entry under <strong>Host Backups</strong>. For single-app schedules, create a <code>backup</code> job in that tenant's <strong>Cron</strong> tab.
+          </p>
+        </div>
+        <form onsubmit="handleCreateHostSchedule(event)" style="display:flex; gap:0.5rem; align-items:flex-end; flex-wrap:wrap; border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">
+          <div class="form-group" style="margin:0; flex:1; min-width:180px;">
+            <label class="form-label">Schedule Name</label>
+            <input id="host-sched-name" class="form-input" placeholder="nightly-host-backup" required>
+          </div>
+          <div class="form-group" style="margin:0; width:180px;">
+            <label class="form-label">Cron Expression (UTC)</label>
+            <input id="host-sched-cron" class="form-input" value="0 2 * * *" required>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">+ Add Host Schedule</button>
+        </form>
+        <div style="border:1px solid var(--border-subtle); border-radius:8px; overflow:auto; background:var(--bg-card);">
+          <table class="data-table" style="width:100%; border-collapse:collapse;">
+            <thead><tr><th>Name</th><th>Cron</th><th>Last Run</th><th style="text-align:right;">Actions</th></tr></thead>
+            <tbody>
+              ${backupUiState.schedules.length === 0 ? '<tr><td colspan="4" style="padding:1.25rem; text-align:center; color:var(--text-muted);">No host backup schedules configured.</td></tr>' : backupUiState.schedules.map((s) => `
+                <tr>
+                  <td>${escapeHtml(s.name)}</td>
+                  <td><code>${escapeHtml(s.cronExpression)}</code></td>
+                  <td style="font-size:12px; color:var(--text-muted);">${s.lastRunAt ? new Date(s.lastRunAt).toLocaleString() : 'Never'}</td>
+                  <td style="text-align:right;"><button class="btn btn-danger btn-sm" onclick="handleDeleteHostSchedule('${escapeHtml(s.id)}')">Delete</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else {
+    const envTier1 = cfg.tier1 || {};
+    sectionBodyHtml = `
       <form onsubmit="handleSaveBackupConfig(event)" style="display:flex; flex-direction:column; gap:1.25rem; max-width:760px;">
         <div style="border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
@@ -555,7 +779,7 @@ function renderBackupsView() {
         </div>
 
         <div style="border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">
-          <h4 style="margin:0 0 0.75rem 0; font-size:14px;">Tier 3 — Retention &amp; Compaction Policy (DB)</h4>
+          <h4 style="margin:0 0 0.75rem 0; font-size:14px;">Tier 3 — Global Retention &amp; Compaction Policy (DB)</h4>
           <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:0.75rem;">
             <div class="form-group">
               <label class="form-label">Keep Last</label>
@@ -577,113 +801,51 @@ function renderBackupsView() {
         </div>
       </form>
     `;
-  } else if (tab === 'schedules') {
-    bodyHtml = `
-      <div style="display:flex; flex-direction:column; gap:1rem; max-width:760px;">
-        <div>
-          <h3 style="margin:0; font-size:15px;">Host Backup Schedules</h3>
-          <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
-            Automatically runs full <strong>Host Backups</strong> on a recurring UTC cron schedule — backing up both the control-plane <code>system</code> database (apps, admins, DB configs, settings) and <strong>every tenant</strong> (databases + deduplicated files), then automatically runs Retention GC using your global <strong>Tier 3 Retention Policy</strong> (configured under <strong>Storage &amp; S3 Config</strong>). Each run appears as a single entry under <strong>Host Backups</strong>. For single-app schedules, create a <code>backup</code> job in that tenant's <strong>Cron</strong> tab.
-          </p>
-        </div>
-        <form onsubmit="handleCreateHostSchedule(event)" style="display:flex; gap:0.5rem; align-items:flex-end; flex-wrap:wrap; border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">
-          <div class="form-group" style="margin:0; flex:1; min-width:180px;">
-            <label class="form-label">Schedule Name</label>
-            <input id="host-sched-name" class="form-input" placeholder="nightly-host-backup" required>
-          </div>
-          <div class="form-group" style="margin:0; width:180px;">
-            <label class="form-label">Cron Expression (UTC)</label>
-            <input id="host-sched-cron" class="form-input" value="0 2 * * *" required>
-          </div>
-          <button type="submit" class="btn btn-primary btn-sm">+ Add Host Schedule</button>
-        </form>
-        <div style="border:1px solid var(--border-subtle); border-radius:8px; overflow:auto; background:var(--bg-card);">
-          <table class="data-table" style="width:100%; border-collapse:collapse;">
-            <thead><tr><th>Name</th><th>Cron</th><th>Last Run</th><th style="text-align:right;">Actions</th></tr></thead>
-            <tbody>
-              ${backupUiState.schedules.length === 0 ? '<tr><td colspan="4" style="padding:1.25rem; text-align:center; color:var(--text-muted);">No host backup schedules configured.</td></tr>' : backupUiState.schedules.map((s) => `
-                <tr>
-                  <td>${escapeHtml(s.name)}</td>
-                  <td><code>${escapeHtml(s.cronExpression)}</code></td>
-                  <td style="font-size:12px; color:var(--text-muted);">${s.lastRunAt ? new Date(s.lastRunAt).toLocaleString() : 'Never'}</td>
-                  <td style="text-align:right;"><button class="btn btn-danger btn-sm" onclick="handleDeleteHostSchedule('${escapeHtml(s.id)}')">Delete</button></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  } else if (tab === 'erasures') {
-    bodyHtml = `
-      <div style="display:flex; flex-direction:column; gap:1rem; max-width:760px;">
-        <form onsubmit="handleCreateErasureAction(event)" style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">
-          <div class="form-group" style="margin:0;">
-            <label class="form-label">Subject Collection</label>
-            <input id="erasure-collection" class="form-input" value="_users">
-          </div>
-          <div class="form-group" style="margin:0;">
-            <label class="form-label">Subject Record ID</label>
-            <input id="erasure-subject-id" class="form-input" placeholder="usr_01..." required>
-          </div>
-          <div class="form-group" style="margin:0;">
-            <label class="form-label">Mode</label>
-            <select id="erasure-mode" class="form-select">
-              <option value="delete">Delete (cascade IAM + logs)</option>
-              <option value="anonymize">Anonymize (redact isPII fields)</option>
-            </select>
-          </div>
-          <div class="form-group" style="margin:0;">
-            <label class="form-label">Compliance Reason</label>
-            <input id="erasure-reason" class="form-input" value="GDPR Art. 17 request">
-          </div>
-          <label style="grid-column:span 2; display:flex; align-items:center; gap:6px; font-size:12px;">
-            <input id="erasure-scrub-archives" type="checkbox"> Also queue Tier 2 deep archive scrub on _system:backup
-          </label>
-          <div style="grid-column:span 2;">
-            <button type="submit" class="btn btn-danger btn-sm">Execute Compliance Erasure</button>
-          </div>
-        </form>
-
-        <div style="border:1px solid var(--border-subtle); border-radius:8px; overflow:auto; background:var(--bg-card);">
-          <table class="data-table" style="width:100%; border-collapse:collapse;">
-            <thead><tr><th>Certificate ID</th><th>Subject</th><th>Reason</th><th>Erased At</th></tr></thead>
-            <tbody>
-              ${backupUiState.erasures.length === 0 ? '<tr><td colspan="4" style="padding:1.25rem; text-align:center; color:var(--text-muted);">No erasure certificates recorded for this tenant.</td></tr>' : backupUiState.erasures.map((e) => `
-                <tr>
-                  <td style="font-family:var(--font-mono); font-size:12px;">${escapeHtml(e.erasureId)}</td>
-                  <td>${escapeHtml(e.subjectCollection)} / <code>${escapeHtml(e.subjectId)}</code></td>
-                  <td>${escapeHtml(e.reason || '')}</td>
-                  <td style="font-size:12px; color:var(--text-muted);">${e.erasedAt ? new Date(e.erasedAt).toLocaleString() : '—'}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
   }
+
+  const hostActiveJob = backupUiState.activeJob && backupUiState.activeJob.scope === 'host'
+    ? backupUiState.activeJob
+    : null;
 
   container.innerHTML = `
     <div style="display:flex; flex-direction:column; gap:1rem; padding:0.25rem 0;">
-      <div style="display:flex; gap:0.5rem; border-bottom:1px solid var(--border-subtle); padding-bottom:0.75rem; flex-wrap:wrap;">
-        <button class="btn ${tab === 'tenant' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('tenant')">Tenant Backups</button>
-        <button class="btn ${tab === 'host' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('host')">Host Backups</button>
-        <button class="btn ${tab === 'config' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('config')">Storage &amp; S3 Config</button>
-        <button class="btn ${tab === 'schedules' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('schedules')">Host Schedules</button>
-        <button class="btn ${tab === 'erasures' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('erasures')">GDPR Erasures</button>
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.75rem; flex-wrap:wrap;">
+        <div>
+          <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+            <h2 style="margin:0; font-size:18px;">Global Config</h2>
+            <span class="badge badge-primary" style="font-size:10px; letter-spacing:0.04em;">GLOBAL — ALL APPS</span>
+          </div>
+          <p style="margin:4px 0 0 0; font-size:12px; color:var(--text-muted);">
+            Server-wide control-plane configuration shared across every application on this NodeStack instance.
+          </p>
+        </div>
       </div>
-      ${backupUiState.activeJob ? `<div style="padding:0.65rem 0.9rem; border-radius:6px; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); font-size:12px;">Background backup job <code>${escapeHtml(backupUiState.activeJob.jobId)}</code>: <strong>${escapeHtml(backupUiState.activeJob.status)}</strong></div>` : ''}
-      ${bodyHtml}
+
+      <div style="display:flex; gap:0.5rem; border-bottom:1px solid var(--border-subtle); padding-bottom:0.75rem; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" type="button">Host Backups &amp; Storage</button>
+      </div>
+
+      <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+        <button class="btn ${subTab === 'host' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchHostConfigSubTab('host')">Host Backups</button>
+        <button class="btn ${subTab === 'schedules' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchHostConfigSubTab('schedules')">Host Schedules</button>
+        <button class="btn ${subTab === 'config' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchHostConfigSubTab('config')">Storage &amp; S3 Config</button>
+      </div>
+
+      ${hostActiveJob ? `<div style="padding:0.65rem 0.9rem; border-radius:6px; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); font-size:12px;">Background host backup job <code>${escapeHtml(hostActiveJob.jobId)}</code>: <strong>${escapeHtml(hostActiveJob.status)}</strong></div>` : ''}
+      ${sectionBodyHtml}
     </div>
   `;
 }
 
 if (typeof window !== 'undefined') {
   window.renderBackupsView = renderBackupsView;
+  window.renderHostConfigView = renderHostConfigView;
   window.loadBackupsTabData = loadBackupsTabData;
+  window.loadHostConfigTabData = loadHostConfigTabData;
   window.fetchBackupOverview = fetchBackupOverview;
   window.switchBackupsSubTab = switchBackupsSubTab;
+  window.switchHostConfigSubTab = switchHostConfigSubTab;
+  window.openGlobalHostBackupsConfig = openGlobalHostBackupsConfig;
   window.handleCreateBackupAction = handleCreateBackupAction;
   window.handleCompactBackupsAction = handleCompactBackupsAction;
   window.handleGcBackupsAction = handleGcBackupsAction;
