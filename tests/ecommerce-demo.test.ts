@@ -87,16 +87,15 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       expect(restoredApp).toBeDefined();
       expect(restoredApp?.displayName).toBe('E-Commerce Demo');
 
-      // Verify restored scope has collections, catalog products, and baseline snapshot
+      // Verify restored scope has collections and catalog products
       const restoredCollections = await restoredScope!.schema.getAllCollections();
       expect(restoredCollections.some((c) => c.name === 'products')).toBe(true);
       expect(restoredCollections.some((c) => c.name === 'orders')).toBe(true);
-      expect(restoredScope!.snapshots.hasSnapshot()).toBe(true);
     });
   });
 
   describe('2. Template Data & Seed Verification', () => {
-    it('should seed collections, catalog products, demo user, and baseline snapshot', async () => {
+    it('should seed collections, catalog products, and demo user', async () => {
       const scope = await server.apps.get('ecommerce-demo');
       expect(scope).toBeDefined();
 
@@ -145,18 +144,13 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       const authRes = await client.auth.login('alex.vance@nodestack.dev', 'DemoPassword123!');
       expect(authRes.token).toBeDefined();
       expect(authRes.user.email).toBe('alex.vance@nodestack.dev');
-
-      // Baseline snapshot
-      const snapshots = await scope.snapshots.listSnapshots();
-      const baseline = snapshots.find((s) => s.name === 'ecommerce-demo-baseline');
-      expect(baseline).toBeDefined();
     });
 
-    it('should repair missing flows, functions, and baseline snapshot on existing demo scope', async () => {
+    it('should repair missing flows and functions on existing demo scope and support resetDemoApp()', async () => {
       const scope = await server.apps.get('ecommerce-demo');
 
       // Simulate an older or partially initialized demo scope that already has products
-      // but where a flow, function, or baseline snapshot is missing
+      // but where a flow or function is missing
       const flow = await scope.flows.getFlowByName('order-fulfillment-flow');
       expect(flow).toBeDefined();
       await scope.flows.deleteFlow(flow!.id);
@@ -167,18 +161,24 @@ describe('Built-in E-Commerce Demo Application (ecommerce-demo)', () => {
       await scope.functions.deleteFunction(fn!.id);
       expect(await scope.functions.getFunctionByName('validate-order')).toBeNull();
 
-      await scope.snapshots.clearAllSnapshots();
-      expect(scope.snapshots.hasSnapshot()).toBe(false);
-
       // Re-invoke ensureDemoAppInitialized with force=true to trigger bootstrap repair
       await server.apps.ensureDemoAppInitialized(true);
 
-      // Verify that missing flow, function, and baseline snapshot were repaired
+      // Verify that missing flow and function were repaired
       expect(await scope.flows.getFlowByName('order-fulfillment-flow')).not.toBeNull();
       expect(await scope.functions.getFunctionByName('validate-order')).not.toBeNull();
-      expect(scope.snapshots.hasSnapshot()).toBe(true);
-      const repairedSnapshots = await scope.snapshots.listSnapshots();
-      expect(repairedSnapshots.some((s) => s.name === 'ecommerce-demo-baseline')).toBe(true);
+
+      // Verify DemoProvisioner.resetDemoApp() resets mutations cleanly without legacy snapshots
+      await scope.records.create(
+        'products',
+        { name: 'Temporary Product', slug: 'temp-prod', price: 9.99, stock: 5, image: 'temp.jpg' },
+        { isAdmin: true }
+      );
+      const beforeReset = await scope.records.getList('products', { perPage: 50 });
+      expect(beforeReset.items.length).toBe(21);
+      await server.apps.resetDemoApp();
+      const afterReset = await scope.records.getList('products', { perPage: 50 });
+      expect(afterReset.items.length).toBe(20);
     });
   });
 

@@ -118,9 +118,9 @@
               </div>
             </div>
 
-            <!-- Demo State Notification Bar (populated dynamically by snapshots.js) -->
-            <div id="demo-state-home-card" style="display: ${curDbProvider !== 'sqlite' ? 'none' : ''}; border-top: 1px solid var(--border-subtle); padding-top: 0.5rem;">
-              <!-- Populated dynamically by snapshots.js -->
+            <!-- Demo State Notification Bar (populated dynamically by backups.js) -->
+            <div id="demo-state-home-card" style="display: none; border-top: 1px solid var(--border-subtle); padding-top: 0.5rem;">
+              <!-- Populated dynamically by backups.js -->
             </div>
           </div>
 

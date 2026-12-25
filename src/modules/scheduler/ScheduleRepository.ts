@@ -21,7 +21,7 @@ import {
 import { generateId } from '../../kernel/id';
 import { formatResourceId, slugifyResourceName, validateResourceKey } from '../../kernel/resourceId';
 
-const VALID_TARGET_TYPES = new Set(['function', 'flow', 'snapshot', 'http']);
+const VALID_TARGET_TYPES = new Set(['function', 'flow', 'backup', 'http']);
 const VALID_MISSED_POLICIES = new Set(['skip', 'catch_up_once', 'catch_up_all']);
 
 export function getNextCronOccurrence(expr: string, tz: string, after: Date): Date | null {
@@ -67,8 +67,8 @@ function parseKeepLast(raw: unknown, targetType: string): number | null {
   if (Number.isNaN(val) || !Number.isInteger(val) || val < 1 || val > 1000) {
     throw new ValidationError('keepLast must be a positive integer between 1 and 1000');
   }
-  if (targetType !== 'snapshot') {
-    throw new ValidationError('keepLast retention is only applicable to snapshot schedules');
+  if (targetType !== 'backup') {
+    throw new ValidationError('keepLast retention is only applicable to backup schedules');
   }
   return val;
 }
@@ -148,7 +148,6 @@ export class ScheduleRepository {
 
   public async createSchedule(
     dto: CreateCronScheduleDto,
-    snapshotSupported = true,
     isTargetTypeSupported?: (targetType: string) => boolean
   ): Promise<CronSchedule> {
     const rawName = dto.name !== undefined && dto.name !== null ? String(dto.name).trim() : '';
@@ -161,13 +160,10 @@ export class ScheduleRepository {
       dto.targetType &&
       (VALID_TARGET_TYPES.has(dto.targetType) || Boolean(isTargetTypeSupported?.(dto.targetType)));
     if (!targetSupported) {
-      throw new ValidationError("Valid targetType ('function', 'flow', 'snapshot') is required");
+      throw new ValidationError("Valid targetType ('function', 'flow', 'backup', 'http') is required");
     }
     if (!dto.targetId || !dto.targetId.trim()) {
       throw new ValidationError('targetId is required');
-    }
-    if (dto.targetType === 'snapshot' && !snapshotSupported) {
-      throw new AppError('Scheduled snapshots are only supported on SQLite databases', 400);
     }
 
     const tz = dto.timezone?.trim() || 'UTC';
@@ -177,7 +173,7 @@ export class ScheduleRepository {
     }
 
     const missedPolicy: MissedRunPolicy =
-      dto.missedRunPolicy || (dto.targetType === 'snapshot' ? 'catch_up_once' : 'skip');
+      dto.missedRunPolicy || (dto.targetType === 'backup' ? 'catch_up_once' : 'skip');
     if (!VALID_MISSED_POLICIES.has(missedPolicy)) {
       throw new ValidationError(`Invalid missedRunPolicy '${missedPolicy}'`);
     }
@@ -235,7 +231,6 @@ export class ScheduleRepository {
   public async updateSchedule(
     id: string,
     dto: UpdateCronScheduleDto,
-    snapshotSupported = true,
     isTargetTypeSupported?: (targetType: string) => boolean
   ): Promise<{ existing: CronSchedule; updated: CronSchedule }> {
     const existing = await this.getSchedule(id);
@@ -254,7 +249,7 @@ export class ScheduleRepository {
       (!dto.targetType ||
         (!VALID_TARGET_TYPES.has(dto.targetType) && !isTargetTypeSupported?.(dto.targetType)))
     ) {
-      throw new ValidationError("Valid targetType ('function', 'flow', 'snapshot') is required");
+      throw new ValidationError("Valid targetType ('function', 'flow', 'backup', 'http') is required");
     }
     const targetType = dto.targetType || existing.targetType;
 
@@ -263,19 +258,6 @@ export class ScheduleRepository {
     }
     const targetId = dto.targetId !== undefined ? dto.targetId.trim() : existing.targetId;
     const enabled = dto.enabled !== undefined ? dto.enabled : existing.enabled;
-
-    if (targetType === 'snapshot' && !snapshotSupported && enabled) {
-      const providerName =
-        this.db.dialect.name === 'sqlite'
-          ? 'SQLite'
-          : this.db.dialect.name === 'postgres'
-            ? 'PostgreSQL'
-            : 'SQL Server';
-      throw new AppError(
-        `Scheduled snapshots are exclusive to embedded SQLite applications and cannot be enabled on ${providerName}`,
-        400
-      );
-    }
 
     const tz = dto.timezone !== undefined ? dto.timezone.trim() : existing.timezone;
     const cronExpr =
@@ -556,7 +538,7 @@ export class ScheduleRepository {
       this.db.get<any>("SELECT COUNT(*) as cnt FROM _cron_runs WHERE status = 'skipped'"),
       this.db.get<any>("SELECT COUNT(*) as cnt FROM _cron_schedules WHERE targetType = 'function'"),
       this.db.get<any>("SELECT COUNT(*) as cnt FROM _cron_schedules WHERE targetType = 'flow'"),
-      this.db.get<any>("SELECT COUNT(*) as cnt FROM _cron_schedules WHERE targetType = 'snapshot'"),
+      this.db.get<any>("SELECT COUNT(*) as cnt FROM _cron_schedules WHERE targetType = 'backup'"),
     ]);
 
     return {
@@ -569,7 +551,7 @@ export class ScheduleRepository {
       byTarget: {
         function: Number(fnRow?.cnt || 0),
         flow: Number(flowRow?.cnt || 0),
-        snapshot: Number(snapRow?.cnt || 0),
+        backup: Number(snapRow?.cnt || 0),
       },
     };
   }

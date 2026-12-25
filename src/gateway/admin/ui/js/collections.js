@@ -450,8 +450,8 @@ function updateBreadcrumbs() {
     crumbs.push({ label: authSubLabel, active: true });
   } else if (state.activeNav === 'home') {
     crumbs.push({ label: 'Overview', active: true });
-  } else if (state.activeNav === 'snapshots') {
-    crumbs.push({ label: 'Snapshots', active: true });
+  } else if (state.activeNav === 'backups') {
+    crumbs.push({ label: 'Backups', active: true });
   } else if (state.activeNav === 'database') {
     crumbs.push({ label: 'Database Engine', active: true });
   } else if (state.activeNav === 'logs') {

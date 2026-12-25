@@ -34,7 +34,7 @@ export interface DatabaseStatus {
   availableProviders: string[];
   config: Partial<DatabaseConfig>;
   activeSince?: string;
-  snapshotsSupported?: boolean;
+  backupsSupported?: boolean;
   error?: string;
 }
 
@@ -427,7 +427,7 @@ export class DatabaseConfigService {
       latencyMs,
       availableProviders: this.driverRegistry.listAvailableProviders(),
       config: this.redactConfig(activeConfig),
-      snapshotsSupported: provider === 'sqlite',
+      backupsSupported: true,
     };
   }
 }

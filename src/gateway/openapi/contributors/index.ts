@@ -7,6 +7,7 @@ import { ObservabilityOpenApiContributor } from './ObservabilityOpenApiContribut
 import { ComputeOpenApiContributor } from './ComputeOpenApiContributor';
 import { WorkflowsOpenApiContributor } from './WorkflowsOpenApiContributor';
 import { SchedulerOpenApiContributor } from './SchedulerOpenApiContributor';
+import { BackupOpenApiContributor } from './BackupOpenApiContributor';
 
 export {
   ControlPlaneOpenApiContributor,
@@ -17,6 +18,7 @@ export {
   ComputeOpenApiContributor,
   WorkflowsOpenApiContributor,
   SchedulerOpenApiContributor,
+  BackupOpenApiContributor,
 };
 
 export function createBuiltInOpenApiContributors(): IOpenApiContributor[] {
@@ -29,5 +31,6 @@ export function createBuiltInOpenApiContributors(): IOpenApiContributor[] {
     new ComputeOpenApiContributor(),
     new WorkflowsOpenApiContributor(),
     new SchedulerOpenApiContributor(),
+    new BackupOpenApiContributor(),
   ];
 }

@@ -39,6 +39,37 @@ export class DemoProvisioner {
     return this.demoInitPromise;
   }
 
+  /**
+   * Resets the built-in `ecommerce-demo` showcase tenant back to its clean seeded baseline
+   * without relying on legacy SQLite snapshots.
+   */
+  public async resetDemoApp(scopeResolver: DemoScopeResolver): Promise<AppScope | undefined> {
+    this.demoInitPromise = undefined;
+    const demoApp = await this.registry.getApp('ecommerce-demo');
+    if (demoApp) {
+      const scope = await scopeResolver.get('ecommerce-demo');
+      const allCols = await scope.schema.getAllCollections();
+      // Drop view collections first so base collections can be deleted cleanly
+      const views = allCols.filter((c) => !c.system && c.type === 'view');
+      const bases = allCols.filter((c) => !c.system && c.type !== 'view');
+      for (const col of [...views, ...bases]) {
+        try {
+          await scope.schema.deleteCollection(col.id, { force: true, cascade: true });
+        } catch {
+          // best-effort cleanup before fresh template overwrite
+        }
+      }
+    }
+    const scope = await this.ensureDemoAppInitialized(scopeResolver, true, { overwrite: true });
+    if (scope) {
+      await scope.eventBus.emit('backup:restore', {
+        tenant: 'ecommerce-demo',
+        reason: 'demo-reset',
+      });
+    }
+    return scope;
+  }
+
   private async doEnsureDemoAppInitialized(
     scopeResolver: DemoScopeResolver,
     options?: { overwrite?: boolean }
@@ -59,35 +90,6 @@ export class DemoProvisioner {
       // Idempotently apply ecommerce template: bootstraps or repairs missing collections,
       // serverless functions, and orchestration flows even on partially initialized scopes.
       await scope.templates.apply('ecommerce', { overwrite: Boolean(options?.overwrite) });
-
-      // Ensure baseline snapshot exists and includes current views for Reset to Demo State
-      const requiredDemoViews = [
-        'product_social_proof',
-        'manager_order_insights',
-        'manager_catalog_insights',
-      ];
-      const existingSnapshots = scope.snapshots.listSnapshots();
-      const baselineSnapshot = existingSnapshots.find((s) => s.name === 'ecommerce-demo-baseline');
-      const baselineMissingViews = Boolean(
-        baselineSnapshot &&
-          requiredDemoViews.some(
-            (viewName) => !baselineSnapshot.collections?.some((c) => c.name === viewName)
-          )
-      );
-
-      if (existingSnapshots.length === 0 || baselineMissingViews) {
-        try {
-          if (baselineSnapshot && baselineMissingViews) {
-            await scope.snapshots.deleteSnapshot(baselineSnapshot.id);
-          }
-          await scope.snapshots.createSnapshot({
-            name: 'ecommerce-demo-baseline',
-            description: 'Baseline state for ecommerce-demo storefront and lambdas',
-          });
-        } catch (snapErr: any) {
-          console.warn(`[DemoProvisioner] Creating baseline snapshot note: ${snapErr.message}`);
-        }
-      }
 
       // Pre-seed or synchronize IAM roles, demo customer & store manager accounts in unified _users IAM directory
       try {

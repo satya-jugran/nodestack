@@ -1,6 +1,6 @@
 {
   "name": "nodestack-client",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "First-party lightweight, type-safe client SDK for NodeStack",
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
@@ -43,7 +43,7 @@
   "author": "NodeStack Contributors",
   "license": "MIT",
   "dependencies": {
-    "@nodestackapp/contracts": "^3.0.0"
+    "@nodestackapp/contracts": "^3.1.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -267,21 +267,6 @@ export class DatabaseController extends BaseController {
         migrationSummary = await executeSwitch();
       }
 
-      // 5. Post-migration snapshot reset & baseline creation for this application (after exclusive gate released)
-      if (scope?.snapshots) {
-        try {
-          await scope.snapshots.clearAllSnapshots();
-          if (config.provider === 'sqlite') {
-            await scope.snapshots.createSnapshot({
-              name: 'Post-Migration Baseline',
-              description: `Automatic baseline snapshot created after migrating '${appName}' to SQLite.`,
-            });
-          }
-        } catch (snapErr: any) {
-          console.warn(`[DatabaseController] Post-migration snapshot note for '${appName}': ${snapErr.message}`);
-        }
-      }
-
       this.ok(reply, {
         success: true,
         message: `Database switched successfully to ${config.provider} for application '${appName}'`,

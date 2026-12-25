@@ -1792,7 +1792,7 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
       expect((app.queue.getDriver() as any).initialized).toBe(true);
     });
 
-    it('should reconcile in-flight jobs and wake workers through app.snapshots.restoreSnapshot', async () => {
+    it('should reconcile in-flight jobs and wake workers through app.backups.restoreBackup', async () => {
       const snapQName = 'snapshot-restore-e2e-queue';
       await app.queue.upsertQueue({ name: snapQName, concurrency: 1 });
 
@@ -1804,9 +1804,12 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
       expect(claimed.length).toBe(1);
       expect(claimed[0].status).toBe('processing');
 
-      // Create snapshot while job is in 'processing' status
-      const snapshot = await app.snapshots.createSnapshot({
-        name: 'InFlight Queue Checkpoint',
+      // Create backup with includeEphemeralTables: true while job is in 'processing' status
+      const snapshot = await app.backups.createBackup({
+        scope: 'tenant',
+        tenant: 'default',
+        includeEphemeralTables: true,
+        label: 'InFlight Queue Checkpoint',
       });
       expect(snapshot.id).toBeDefined();
 
@@ -1823,9 +1826,13 @@ describe('Generic Queue Processor & Pluggable Queue Drivers ("app.queue & Sqlite
         }
       });
 
-      // Restore the snapshot: AppScope will receive snapshot:restore & demo:reset events
-      // and invoke queue.resetAfterRestore(), reclaiming the job and waking the worker!
-      await app.snapshots.restoreSnapshot(snapshot.id);
+      // Restore the backup: BaseEngine resets stale processing leases & AppScope reconciles queue workers
+      await app.backups.restoreBackup({
+        scope: 'tenant',
+        tenant: 'default',
+        backupId: snapshot.id,
+        source: 'local',
+      });
 
       // Verify job was reclaimed and processed by the worker
       const start = Date.now();

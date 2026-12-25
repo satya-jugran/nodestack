@@ -30,8 +30,6 @@ import { RecordValidator } from '../src/modules/datastore/records/RecordValidato
 import { QueryFilterParser } from '../src/modules/datastore/records/QueryFilterParser';
 import { SchemaField } from '../src/modules/datastore/schema/models/Field';
 import { SchemaService } from '../src/modules/datastore/schema/SchemaService';
-import { LogicalSnapshotDriver } from '../src/modules/datastore/snapshots/drivers/LogicalSnapshotDriver';
-import { SqliteToRemoteSnapshotDriver } from '../src/modules/datastore/snapshots/drivers/SqliteToRemoteSnapshotDriver';
 import { AnalyticsService } from '../src/modules/observability/analytics/AnalyticsService';
 import { LogService } from '../src/modules/observability/logger/LogService';
 import { SqliteQueueDriver } from '../src/modules/messaging/queue/drivers/SqliteQueueDriver';
@@ -1205,70 +1203,11 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(db.getRootDriver()).toBe(newPgDriver);
       expect(db.dialect.name).toBe('postgres');
 
-      // 4. Test SnapshotService restoreSnapshot keeps remote driver intact
       const freshPgDriver = new PostgresDriver({ pool: mockPool, schemaName: 'public' });
       const registry = new AppRegistry(config);
       await registry.init();
       const appManager = new AppManager(registry, config, freshPgDriver);
       const defaultScope = await appManager.get('default');
-      expect(defaultScope.db.getRootDriver() instanceof PostgresDriver).toBe(true);
-
-      // Setup a minimal snapshot directory with snapshot.json and metadata.json
-      const snapshotsDir = defaultScope.snapshots.snapshotsDir;
-      const snapDir = path.join(snapshotsDir, 'snap-test');
-      fs.mkdirSync(snapDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(snapDir, 'snapshot.json'),
-        JSON.stringify({ _collections: [] }),
-        'utf-8'
-      );
-      fs.writeFileSync(
-        path.join(snapDir, 'metadata.json'),
-        JSON.stringify({
-          id: 'snap-test',
-          name: 'Test Snapshot',
-          description: '',
-          tags: [],
-          isProtected: false,
-          createdAt: new Date().toISOString(),
-          dbSizeBytes: 100,
-          storageSizeBytes: 0,
-        }),
-        'utf-8'
-      );
-      fs.writeFileSync(
-        path.join(snapshotsDir, 'manifest.json'),
-        JSON.stringify({
-          activeSnapshotId: null,
-          snapshots: [
-            {
-              id: 'snap-test',
-              name: 'Test Snapshot',
-              description: '',
-              tags: [],
-              isProtected: false,
-              createdAt: new Date().toISOString(),
-              dbSizeBytes: 100,
-              storageSizeBytes: 0,
-            },
-          ],
-        }),
-        'utf-8'
-      );
-
-      // Snapshots should NOT be supported on PostgresDriver
-      expect(defaultScope.snapshots.isSupported()).toBe(false);
-      const snapStatus = await defaultScope.snapshots.getStatus();
-      expect(snapStatus.supported).toBe(false);
-
-      // Attempting to create or restore a snapshot on PostgresDriver must throw AppError
-      await expect(defaultScope.snapshots.createSnapshot({ name: 'Blocked Snapshot' }))
-        .rejects.toThrow('Snapshots are only supported for applications running on SQLite');
-
-      await expect(defaultScope.snapshots.restoreSnapshot('snap-test'))
-        .rejects.toThrow('Snapshots are only supported for applications running on SQLite');
-
-      // Verify db driver on defaultScope is STILL PostgresDriver, NOT NodeSqliteDriver!
       expect(defaultScope.db.getRootDriver() instanceof PostgresDriver).toBe(true);
       expect(defaultScope.db.dialect.name).toBe('postgres');
 
@@ -1971,84 +1910,6 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(deletedCheck).toBeUndefined();
     });
 
-    // 16. LogicalSnapshotDriver includes _flow_executions in system-table list
-    it('Review finding: LogicalSnapshotDriver includes _flow_executions in system-table list for capture and restore', async () => {
-      const snapTargetDir = path.join(testDir, 'logical_snap_test');
-      fs.mkdirSync(snapTargetDir, { recursive: true });
-
-      const mockFlowExecutions = [
-        {
-          id: 'exec_123',
-          flowId: 'flow_signup',
-          status: 'completed',
-          currentStepIndex: 2,
-          stepResults: '{}',
-          context: '{}',
-          error: null,
-          startedAt: new Date().toISOString(),
-          completedAt: new Date().toISOString(),
-        },
-      ];
-
-      const queriesExecuted: string[] = [];
-      const mockDriver: any = {
-        dialect: new PostgresDialect(),
-        transaction: async (cb: any) => cb(mockDriver),
-        exec: async (sql: string) => { queriesExecuted.push(sql); },
-        prepare: (sql: string) => ({
-          run: async (...params: any[]) => {
-            queriesExecuted.push(sql);
-            return { changes: 1 };
-          },
-        }),
-      };
-
-      const mockDb: any = {
-        dialect: new PostgresDialect(),
-        getRootDriver: () => mockDriver,
-        all: async (sql: string) => {
-          if (sql.includes('FROM _collections')) {
-            return [];
-          }
-          if (sql.includes('FROM "_flow_executions"')) {
-            return mockFlowExecutions;
-          }
-          return [];
-        },
-      };
-
-      const driver = new LogicalSnapshotDriver(mockDb);
-
-      // 1. Capture snapshot writes _flow_executions to snapshot.json
-      await driver.captureSnapshot(snapTargetDir);
-      const snapJsonPath = path.join(snapTargetDir, 'snapshot.json');
-      expect(fs.existsSync(snapJsonPath)).toBe(true);
-
-      const parsed = JSON.parse(fs.readFileSync(snapJsonPath, 'utf-8'));
-      expect(parsed._flow_executions).toBeDefined();
-      expect(Array.isArray(parsed._flow_executions)).toBe(true);
-      expect(parsed._flow_executions.length).toBe(1);
-      expect(parsed._flow_executions[0].id).toBe('exec_123');
-
-      // 2. Restore snapshot reads _flow_executions and restores them
-      await driver.restoreSnapshot(snapTargetDir);
-      expect(queriesExecuted.some((q) => q.includes('DELETE FROM "_flow_executions"'))).toBe(true);
-      expect(queriesExecuted.some((q) => q.includes('INSERT INTO "_flow_executions"'))).toBe(true);
-
-      // 3. Restoring an empty snapshot table executes DELETE to clear rows added after capture
-      const emptySnapDir = path.join(testDir, 'empty_snap_test');
-      fs.mkdirSync(emptySnapDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(emptySnapDir, 'snapshot.json'),
-        JSON.stringify({ _webhooks: [] }),
-        'utf-8'
-      );
-      queriesExecuted.length = 0;
-      await driver.restoreSnapshot(emptySnapDir);
-      expect(queriesExecuted.some((q) => q.includes('DELETE FROM "_webhooks"'))).toBe(true);
-      expect(queriesExecuted.some((q) => q.includes('INSERT INTO "_webhooks"'))).toBe(false);
-    });
-
     it('Round 2 Item 6: should return async branch for getDatabaseMetrics and avoid duplicated breakdown on async databases', async () => {
       const fakeDb: any = {
         dialect: new PostgresDialect(),
@@ -2544,134 +2405,8 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       expect(html).toContain('const selected = (databaseState.selectedProvider || activeProvider).toLowerCase()');
     });
 
-    it('should capture pure native data.db on SQLite snapshots without JSON overhead', async () => {
-      const snapTestDir = path.join(testDir, 'universal_snap_test');
-      fs.mkdirSync(snapTestDir, { recursive: true });
-
-      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: snapTestDir });
-      await app.auth.createAdmin('snap_admin@nodestack.dev', 'password123');
-
-      await app.schema.createCollection({
-        name: 'posts',
-        type: 'base',
-        createRule: '',
-        listRule: '',
-        schema: [{ name: 'title', type: 'text' }],
-      });
-      await app.records.create('posts', { title: 'Cross DB Test' }, { isAdmin: true });
-
-      const snapshot = await app.snapshots.createSnapshot({ name: 'Dual Engine Snapshot' });
-      const snapDir = path.join(app.snapshots.snapshotsDir, snapshot.id);
-
-      expect(fs.existsSync(path.join(snapDir, 'data.db'))).toBe(true);
-      expect(fs.existsSync(path.join(snapDir, 'metadata.json'))).toBe(true);
-      expect(fs.existsSync(path.join(snapDir, 'snapshot.json'))).toBe(false);
-
-      const metadata = JSON.parse(fs.readFileSync(path.join(snapDir, 'metadata.json'), 'utf-8'));
-      expect(metadata.name).toBe('Dual Engine Snapshot');
-      expect(metadata.collections.some((c: any) => c.name === 'posts')).toBe(true);
-
-      await app.close();
-    });
-
-    it('should restore logical snapshot.json into SQLite when restoring a PostgreSQL-originated snapshot', async () => {
-      const snapTestDir = path.join(testDir, 'logical_into_sqlite');
-      fs.mkdirSync(snapTestDir, { recursive: true });
-
-      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: snapTestDir });
-      await app.auth.createAdmin('snap_admin2@nodestack.dev', 'password123');
-
-      const snapId = 'snap_pg_originated';
-      const snapDir = path.join(app.snapshots.snapshotsDir, snapId);
-      fs.mkdirSync(snapDir, { recursive: true });
-
-      const mockCol = {
-        id: 'col_mock_articles',
-        name: 'articles',
-        type: 'base',
-        system: false,
-        schema: JSON.stringify([{ name: 'headline', type: 'text' }]),
-        indexes: JSON.stringify([]),
-        created: new Date().toISOString(),
-        updated: new Date().toISOString(),
-      };
-
-      const mockJson = {
-        _collections: [mockCol],
-        articles: [
-          { id: 'art_1', headline: 'Article from Postgres Snapshot', created: new Date().toISOString(), updated: new Date().toISOString() }
-        ]
-      };
-
-      fs.writeFileSync(path.join(snapDir, 'snapshot.json'), JSON.stringify(mockJson, null, 2), 'utf-8');
-      fs.writeFileSync(path.join(snapDir, 'metadata.json'), JSON.stringify({
-        id: snapId,
-        name: 'PostgreSQL Snapshot',
-        description: 'Captured on PostgreSQL',
-        createdAt: new Date().toISOString(),
-        collections: ['articles'],
-        totalCollections: 1,
-        totalRecords: 1,
-        totalFiles: 0,
-        storageSizeBytes: 0,
-        dbSizeBytes: 500,
-        isActive: false
-      }, null, 2), 'utf-8');
-
-      const res = await app.snapshots.restoreSnapshot(snapId);
-      expect(res.success).toBe(true);
-
-      const articles = await app.db.all('SELECT * FROM articles');
-      expect(articles.length).toBe(1);
-      expect(articles[0].headline).toBe('Article from Postgres Snapshot');
-
-      await app.close();
-    });
-
-    it('should restore SQLite data.db snapshot into a remote database target via SqliteToRemoteSnapshotDriver', async () => {
-      const sqliteSnapDir = path.join(testDir, 'sqlite_snap_source');
-      fs.mkdirSync(sqliteSnapDir, { recursive: true });
-
-      const sourceDbFile = path.join(sqliteSnapDir, 'data.db');
-      const sourceDriver = new NodeSqliteDriver(sourceDbFile);
-      await SystemMigrations.run(sourceDriver);
-
-      await sourceDriver.prepare(`
-        INSERT INTO _collections (id, name, type, system, schema, indexes, created, updated)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run('col_notes', 'notes', 'base', 0, JSON.stringify([{ name: 'body', type: 'text' }]), '[]', new Date().toISOString(), new Date().toISOString());
-
-      await sourceDriver.exec(`
-        CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT, created TEXT, updated TEXT);
-        INSERT INTO notes (id, body, created, updated) VALUES ('n1', 'Note from SQLite Snapshot', '2026-01-01', '2026-01-01');
-      `);
-      await sourceDriver.close();
-
-      const targetDriver = new NodeSqliteDriver(':memory:');
-      await SystemMigrations.run(targetDriver);
-
-      const mockDbService = {
-        dialect: { name: 'postgres' },
-        getRootDriver: () => targetDriver,
-        all: (sql) => targetDriver.prepare(sql).all(),
-      };
-
-      const driver = new SqliteToRemoteSnapshotDriver(mockDbService);
-      await driver.restoreSnapshot(sqliteSnapDir);
-
-      const targetNotes = await targetDriver.prepare('SELECT * FROM notes').all();
-      expect(targetNotes.length).toBe(1);
-      expect(targetNotes[0].body).toBe('Note from SQLite Snapshot');
-
-      expect(fs.existsSync(path.join(sqliteSnapDir, 'snapshot.json'))).toBe(true);
-
-      await targetDriver.close();
-    });
   });
 
-  // ============================================================
-  // Per-Application Database Isolation, Migration Consent & Snapshot Reset Tests
-  // ============================================================
   describe('Per-Application Database Isolation & Consent Lifecycle', () => {
     it('should require confirmText="migrate" when migrateData=true, otherwise return 400 Bad Request', async () => {
       const testAppDir = path.join(testDir, 'consent_gate_test');
@@ -2803,39 +2538,7 @@ describe('Multi-Database Architecture & Configuration Tests', () => {
       await app.close();
     });
 
-    it('should reset snapshots post-migration and automatically capture a baseline when target is SQLite', async () => {
-      const snapResetDir = path.join(testDir, 'snap_reset_test');
-      fs.mkdirSync(snapResetDir, { recursive: true });
 
-      const app = await NodeStack.create({ enableTransitionalLegacyRoutes: true, dataDir: snapResetDir });
-      await app.auth.createAdmin('snap_reset_admin@nodestack.dev', 'password123');
-      const { token: adminToken } = await app.auth.authenticateAdmin('snap_reset_admin@nodestack.dev', 'password123');
-
-      // Take a pre-migration snapshot
-      const preSnap = await app.snapshots.createSnapshot({ name: 'Pre-Migration Snapshot' });
-      const preStatus = await app.snapshots.getStatus();
-      expect(preStatus.snapshots.some(s => s.id === preSnap.id)).toBe(true);
-
-      // Perform migration to SQLite in-memory with consent
-      const res = await app.server.inject({
-        method: 'POST',
-        url: '/api/system/database/switch',
-        headers: { Authorization: `Bearer ${adminToken}` },
-        payload: {
-          config: { provider: 'sqlite', dbPath: ':memory:' },
-          migrateData: true,
-          confirmText: 'migrate',
-        },
-      });
-      expect(res.statusCode).toBe(200);
-
-      // Post-migration: verify pre-migration snapshot is wiped and fresh 'Post-Migration Baseline' is created
-      const postStatus = await app.snapshots.getStatus();
-      expect(postStatus.snapshots.some(s => s.id === preSnap.id)).toBe(false);
-      expect(postStatus.snapshots.some(s => s.name === 'Post-Migration Baseline')).toBe(true);
-
-      await app.close();
-    });
   });
 
   // ============================================================

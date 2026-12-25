@@ -89,6 +89,9 @@ export class ControlPlaneRouteRegistrar implements IBuiltInRouteRegistrar {
         bindTenantParam(req);
         return appController.delete(req, reply);
       });
+      app.post(`${prefix}/tenants/ecommerce-demo/reset`, { preHandler: requireSuperAdmin }, (req, reply) =>
+        appController.resetDemo(req, reply)
+      );
     }
 
     // Host Database Management (Super-Admin only)

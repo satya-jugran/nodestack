@@ -1,7 +1,7 @@
 import { BaseService } from './BaseService';
 import type { SendOptions } from '../types';
 
-export type CronTargetType = 'function' | 'flow' | 'snapshot';
+export type CronTargetType = 'function' | 'flow' | 'backup' | 'http';
 export type MissedRunPolicy = 'skip' | 'catch_up_once' | 'catch_up_all';
 export type CronRunStatus = 'running' | 'succeeded' | 'failed' | 'skipped';
 
@@ -98,7 +98,7 @@ export interface CronStats {
   byTarget: {
     function: number;
     flow: number;
-    snapshot: number;
+    backup: number;
   };
 }
 

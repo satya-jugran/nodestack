@@ -18,7 +18,6 @@ import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantCon
 import type { ConfigService } from '../../kernel/config/ConfigService';
 import type { DatabaseService } from '../../modules/datastore/database/DatabaseService';
 import type { EventBus } from '../../kernel/events/EventBus';
-import type { MaintenanceGate } from '../../kernel/maintenance/MaintenanceGate';
 import type { AuthorizationService } from '../../modules/iam/authz/AuthorizationService';
 import type { RealtimeService } from '../../modules/messaging/realtime/RealtimeService';
 import { FtsService } from '../../modules/datastore/records/FtsService';
@@ -29,7 +28,6 @@ import { RuleEngine } from '../../modules/datastore/rules/RuleEngine';
 import { FileStorageService } from '../../modules/storage/files/FileStorageService';
 import { RecordService } from '../../modules/datastore/records/RecordService';
 import { MockDataService } from '../../modules/datastore/records/MockDataService';
-import { SnapshotService } from '../../modules/datastore/snapshots/SnapshotService';
 
 const DATASTORE_PERMISSIONS: IPermissionContributor = {
   service: 'datastore',
@@ -185,24 +183,6 @@ export class DatastoreModule implements IServiceModule {
         c.get<EventBus>(TOKENS.EventBus),
         c.get<RealtimeService>(TOKENS.RealtimeService),
         { isProduction: ctx.isProduction }
-      );
-    });
-
-    tenant.bindFactory(TOKENS.SnapshotService, (c) => {
-      const ctx = c.get<TenantRuntimeContext>(TOKENS.TenantContext);
-      return new SnapshotService(
-        c.get<ConfigService>(TOKENS.ConfigService),
-        c.get<DatabaseService>(TOKENS.DatabaseService),
-        c.get<SchemaService>(TOKENS.SchemaService),
-        c.get<FileStorageService>(TOKENS.FileStorageService),
-        c.get<EventBus>(TOKENS.EventBus),
-        c.get<RealtimeService>(TOKENS.RealtimeService),
-        c.get<MaintenanceGate>(TOKENS.MaintenanceGate),
-        {
-          dbPath: ctx.appDbPath,
-          storageDir: ctx.appStorageDir,
-          snapshotsDir: ctx.appSnapshotDir,
-        }
       );
     });
   }

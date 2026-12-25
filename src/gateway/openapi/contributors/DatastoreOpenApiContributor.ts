@@ -12,7 +12,7 @@ export class DatastoreOpenApiContributor implements IOpenApiContributor {
     const includeLegacy = options.includeLegacyPaths ?? false;
     const schemas = spec.components.schemas;
 
-    ensureTag(spec, 'Datastore & Storage', 'Collections, dynamic records CRUD, files, snapshots, and codegen.');
+    ensureTag(spec, 'Datastore & Storage', 'Collections, dynamic records CRUD, files, backups, and codegen.');
 
     schemas.CollectionField = {
       type: 'object',
@@ -22,6 +22,7 @@ export class DatastoreOpenApiContributor implements IOpenApiContributor {
         type: { type: 'string' },
         required: { type: 'boolean' },
         unique: { type: 'boolean' },
+        isPII: { type: 'boolean' },
         options: { type: 'object', additionalProperties: true },
       },
     };

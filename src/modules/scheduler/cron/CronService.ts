@@ -22,11 +22,11 @@ import { SchedulerMigrationContributor } from '../../datastore/database/migratio
 import { ScheduleRepository } from '../ScheduleRepository';
 import { CronSchedulerLoop } from '../CronSchedulerLoop';
 import {
+  BackupCronTargetExecutor,
   CronTargetExecutorRegistry,
   FlowCronTargetExecutor,
   FunctionCronTargetExecutor,
   HttpCronTargetExecutor,
-  SnapshotCronTargetExecutor,
 } from '../executors/CronTargetExecutors';
 
 export interface CronServiceOptions {
@@ -34,7 +34,9 @@ export interface CronServiceOptions {
   eventBus?: any;
   functionService?: any;
   flowService?: any;
-  snapshotService?: any;
+  backupService?: any;
+  backupQueueWorker?: any;
+  queueService?: any;
   authorizationService?: AuthorizationService;
   logService?: any;
   leaseManager?: ILeaseManager;
@@ -51,9 +53,12 @@ export class CronService {
   private db: DatabaseService;
   private functionService?: any;
   private flowService?: any;
-  private snapshotService?: any;
+  private backupService?: any;
+  private backupQueueWorker?: any;
+  private queueService?: any;
   private logService?: any;
   private authzService?: AuthorizationService;
+  private readonly appName: string;
 
   private readonly repo: ScheduleRepository;
   private readonly executors: CronTargetExecutorRegistry;
@@ -69,18 +74,24 @@ export class CronService {
     this.db = db;
     this.functionService = options.functionService;
     this.flowService = options.flowService;
-    this.snapshotService = options.snapshotService;
+    this.backupService = options.backupService;
+    this.backupQueueWorker = options.backupQueueWorker;
+    this.queueService = options.queueService;
     this.authzService = options.authorizationService;
     this.logService = options.logService;
 
     const appName = options.appName || 'default';
+    this.appName = appName;
     this.repo = new ScheduleRepository(db, appName, options.isProduction);
 
     const executorDeps = {
       getDb: () => this.db,
       getFunctionService: () => this.functionService,
       getFlowService: () => this.flowService,
-      getSnapshotService: () => this.snapshotService,
+      getBackupService: () => this.backupService,
+      getBackupQueueWorker: () => this.backupQueueWorker,
+      getQueueService: () => this.queueService,
+      getAppName: () => this.appName,
     };
     const staticCustom = Array.isArray(options.customExecutors) ? options.customExecutors : [];
     const dynamicCustom =
@@ -89,7 +100,7 @@ export class CronService {
       [
         new FunctionCronTargetExecutor(executorDeps),
         new FlowCronTargetExecutor(executorDeps),
-        new SnapshotCronTargetExecutor(executorDeps),
+        new BackupCronTargetExecutor(executorDeps),
         new HttpCronTargetExecutor(),
         ...staticCustom,
       ],
@@ -115,8 +126,16 @@ export class CronService {
     this.flowService = svc;
   }
 
-  public setSnapshotService(svc: any): void {
-    this.snapshotService = svc;
+  public setBackupService(svc: any): void {
+    this.backupService = svc;
+  }
+
+  public setBackupQueueWorker(worker: any): void {
+    this.backupQueueWorker = worker;
+  }
+
+  public setQueueService(svc: any): void {
+    this.queueService = svc;
   }
 
   public setAuthorizationService(authzService: AuthorizationService): void {
@@ -249,8 +268,7 @@ export class CronService {
         await executor.validateTarget(dto.targetId, dto.payload as any);
       }
     }
-    const snapshotSupported = !this.snapshotService || this.snapshotService.isSupported();
-    const created = await this.repo.createSchedule(dto, snapshotSupported, (t) => this.executors.has(t));
+    const created = await this.repo.createSchedule(dto, (t) => this.executors.has(t));
     this.loop.scheduleNextWake();
     return created;
   }
@@ -286,8 +304,7 @@ export class CronService {
         await executor.validateTarget(effectiveTargetId, (dto.payload ?? existingPre?.payload) as any);
       }
     }
-    const snapshotSupported = !this.snapshotService || this.snapshotService.isSupported();
-    const { existing, updated } = await this.repo.updateSchedule(id, dto, snapshotSupported, (t) =>
+    const { existing, updated } = await this.repo.updateSchedule(id, dto, (t) =>
       this.executors.has(t)
     );
     if (updated.name !== existing.name && this.authzService) {

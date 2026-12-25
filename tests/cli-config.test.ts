@@ -180,10 +180,10 @@ describe('CLI Project Configuration (.nodestack/config.json)', () => {
     });
     expect(colOut).toContain('posts');
 
-    const { out: snapOut } = await captureOutput(async () => {
-      await runCli(['node', 'nodestack', 'snapshots', 'create', '-n', 'Initial']);
+    const { out: bakOut } = await captureOutput(async () => {
+      await runCli(['node', 'nodestack', 'backups', 'create', '--scope', 'tenant', '--tenant', 'default', '--label', 'Initial']);
     });
-    expect(snapOut).toContain("Snapshot 'Initial'");
+    expect(bakOut).toMatch(/Created tenant backup|bak_/);
   });
 
   it('should support config show, get, set, unset, and path', async () => {

@@ -229,8 +229,8 @@ async function parseUrlAndNavigate(initial = false) {
     }
     await selectNav('auth', false);
     updateUrl('/_/auth/api-keys', true);
-  } else if (root === 'snapshots') {
-    await selectNav('snapshots', false);
+  } else if (root === 'backups') {
+    await selectNav('backups', false);
   } else if (root === 'logs') {
     const subTab = (parts[1] === 'audit') ? 'audit' : (parts[1] === 'metrics' ? 'metrics' : 'traffic');
     if (typeof auditState !== 'undefined') {
@@ -279,7 +279,7 @@ function initRouter() {
 
 
 function showPageView(viewName) {
-  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'auth', 'snapshots', 'database', 'logs', 'admins'];
+  const views = ['home', 'collections', 'view-designer', 'plugins', 'webhooks', 'functions', 'flows', 'queues', 'schedules', 'auth', 'backups', 'database', 'logs', 'admins'];
   for (const v of views) {
     const el = document.getElementById('page-view-' + v);
     if (el) {
@@ -293,7 +293,7 @@ function showPageView(viewName) {
 }
 
 function clearSidebarNavActive() {
-  const navIds = ['nav-home', 'nav-collections', 'nav-plugins', 'nav-webhooks', 'nav-functions', 'nav-flows', 'nav-queues', 'nav-schedules', 'nav-auth', 'nav-snapshots', 'nav-database', 'nav-logs'];
+  const navIds = ['nav-home', 'nav-collections', 'nav-plugins', 'nav-webhooks', 'nav-functions', 'nav-flows', 'nav-queues', 'nav-schedules', 'nav-auth', 'nav-backups', 'nav-database', 'nav-logs'];
   for (const id of navIds) {
     document.getElementById(id)?.classList.remove('active');
   }
@@ -534,16 +534,17 @@ async function selectNav(nav, pushState = true) {
     if (typeof refreshAuthTabCounts === 'function') {
       refreshAuthTabCounts({ skipSubTab: currentAuthSubTab });
     }
-  } else if (nav === 'snapshots') {
+  } else if (nav === 'backups') {
     state.activeCollection = null;
     if (typeof renderCollectionsList === 'function') renderCollectionsList();
-    showPageView('snapshots');
+    showPageView('backups');
     document.getElementById('collection-tabs').style.display = 'none';
     document.getElementById('view-badge').style.display = 'none';
-    document.getElementById('nav-snapshots')?.classList.add('active');
-    document.getElementById('view-title').textContent = 'Snapshots';
+    document.getElementById('nav-backups')?.classList.add('active');
+    document.getElementById('view-title').textContent = 'Backups';
     document.getElementById('view-actions').innerHTML = '';
-    if (typeof renderSnapshotsView === 'function') renderSnapshotsView();
+    if (typeof loadBackupsTabData === 'function') loadBackupsTabData();
+    else if (typeof renderBackupsView === 'function') renderBackupsView();
   } else if (nav === 'database') {
     state.activeCollection = null;
     if (typeof renderCollectionsList === 'function') renderCollectionsList();
@@ -643,8 +644,8 @@ async function selectNav(nav, pushState = true) {
                 ? '/_/auth/roles'
                 : '/_/auth'
       );
-    } else if (nav === 'snapshots') {
-      updateUrl('/_/snapshots');
+    } else if (nav === 'backups') {
+      updateUrl('/_/backups');
     } else if (nav === 'database') {
       updateUrl('/_/database');
     } else if (nav === 'admins') {

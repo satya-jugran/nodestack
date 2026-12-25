@@ -1,6 +1,6 @@
 {
   "name": "@nodestackapp/contracts",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Shared domain contracts, ResourceName (NRN), CloudEvents envelopes, IAM policy models, and error codes for NodeStack v3.",
   "publishConfig": {
     "access": "public"

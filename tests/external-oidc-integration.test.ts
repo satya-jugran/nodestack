@@ -936,9 +936,9 @@ describe('External OIDC / JWKS End-to-End Integration', () => {
     // 7. Cache eviction via invalidateByUserId
     scopeA.identities.invalidateByUserId(recoveredUser.id);
 
-    // 8. snapshot:restore clears identity/user caches and re-ensures _users metadata if missing from restored DB
+    // 8. backup:restore clears identity/user caches and re-ensures _users metadata if missing from restored DB
     await scopeA.db.run('DELETE FROM _collections WHERE name = ?', '_users');
-    await scopeA.eventBus.emit('snapshot:restore', {});
+    await scopeA.eventBus.emit('backup:restore', {});
 
     const restoredCol = await scopeA.schema.getCollection('_users');
     expect(restoredCol).toBeDefined();

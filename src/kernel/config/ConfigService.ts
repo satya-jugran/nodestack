@@ -54,6 +54,7 @@ export interface NodeStackConfigOptions {
   oidcAllowedInternalHosts?: string[];
   s3AllowedInternalHosts?: string[];
   backupsDir?: string;
+  backupPreferReplica?: boolean;
   trustProxy?: boolean;
   secretVault?: ISecretVault;
 }
@@ -90,6 +91,7 @@ export class ConfigService {
   public readonly oidcAllowedInternalHosts: string[];
   public readonly s3AllowedInternalHosts: string[];
   public readonly backupsDir: string;
+  public readonly backupPreferReplica: boolean;
   public readonly trustProxy: boolean;
   private readonly secretVault: ISecretVault;
 
@@ -298,6 +300,11 @@ export class ConfigService {
       ? path.resolve(rawBackupsDir)
       : path.join(this.dataDir, 'backups');
 
+    this.backupPreferReplica =
+      options.backupPreferReplica !== undefined
+        ? Boolean(options.backupPreferReplica)
+        : getBoolEnv('NODESTACK_BACKUP_PREFER_REPLICA', false);
+
     this.trustProxy =
       options.trustProxy !== undefined
         ? Boolean(options.trustProxy)
@@ -306,10 +313,6 @@ export class ConfigService {
 
   public getSecretVault(): ISecretVault {
     return this.secretVault;
-  }
-
-  public get snapshotsDir(): string {
-    return path.join(this.dataDir, '.snapshots');
   }
 
   public getAppDir(slug: string): string {
@@ -322,10 +325,6 @@ export class ConfigService {
 
   public getAppStorageDir(slug: string): string {
     return path.join(this.appsDir, slug, 'storage');
-  }
-
-  public getAppSnapshotDir(slug: string): string {
-    return path.join(this.appsDir, slug, '.snapshots');
   }
 
   public getAppLogsArchiveDir(slug: string): string {

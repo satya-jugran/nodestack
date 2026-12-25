@@ -75,7 +75,6 @@ export class TenantContainerBuilder {
       appDir: config.getAppDir(tenantName),
       appStorageDir: config.getAppStorageDir(tenantName),
       appDbPath: config.getAppDbPath(tenantName),
-      appSnapshotDir: config.getAppSnapshotDir(tenantName),
       isControlPlane: Boolean(app.isDefault || app.name === 'default'),
       getExternalAuth: () => externalAuth,
       setExternalAuth: (verifier) => {

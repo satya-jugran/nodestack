@@ -22,7 +22,7 @@ export { IamUsersService } from './services/IamUsersService';
 export { ApiKeyService } from './services/ApiKeyService';
 export { AccessService } from './services/AccessService';
 export { CollectionService } from './services/CollectionService';
-export { SnapshotService } from './services/SnapshotService';
+export { BackupService } from './services/BackupService';
 export {
   WebhookService,
   computeWebhookSignature,

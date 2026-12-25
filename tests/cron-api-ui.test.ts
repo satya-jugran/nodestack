@@ -325,8 +325,8 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
     it('client.cron.createSchedule, listSchedules, and triggerSchedule', async () => {
       const schedule = await client.cron.createSchedule({
         displayName: 'SDK Hourly Job',
-        targetType: 'snapshot',
-        targetId: 'snapshot_auto',
+        targetType: 'backup',
+        targetId: 'default',
         cronExpression: '0 * * * *',
         timezone: 'UTC',
         missedRunPolicy: 'catch_up_once',
@@ -337,7 +337,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       expect(schedule.name).toBe('sdk-hourly-job');
       expect(schedule.displayName).toBe('SDK Hourly Job');
 
-      const list = await client.cron.listSchedules({ targetType: 'snapshot' });
+      const list = await client.cron.listSchedules({ targetType: 'backup' });
       expect(list.some((s) => s.id === schedule.id)).toBe(true);
 
       const run = await client.cron.triggerSchedule(schedule.id);
@@ -369,8 +369,8 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       // Verify cron.js script is bundled into inlined JS
       expect(bundledHtml).toContain('renderSchedulesView');
       expect(bundledHtml).toContain('openCreateScheduleModal');
-      expect(bundledHtml).toContain('renderScheduledBackupsCardHtml');
-      expect(bundledHtml).toContain('openSnapshotScheduleModal');
+      expect(bundledHtml).toContain('renderBackupsView');
+      expect(bundledHtml).toContain('handleCreateBackupAction');
 
       // Verify Functions workbench cron inputs
       expect(bundledHtml).toContain('id="fn-editor-cron"');
@@ -722,7 +722,7 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       expect(panel.innerHTML).toContain('0 0 L * *');
 
       // 2. Check snapshot retention input visibility toggle
-      win.handleModalTargetTypeChange('snapshot');
+      win.handleModalTargetTypeChange('backup');
       const retentionContainer = win.document.getElementById('sched-retention-container');
       expect(retentionContainer.style.display).toBe('block');
 
@@ -756,8 +756,8 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       const snapSchedule = {
         id: 'sched-snap-power',
         name: 'DB Backup',
-        targetType: 'snapshot',
-        targetId: 'data.db',
+        targetType: 'backup',
+        targetId: 'default',
         cronExpression: '0 0 * * *',
         timezone: 'UTC',
         enabled: true,
@@ -792,128 +792,25 @@ describe('Cron HTTP REST API, Client SDK, & Admin UI Bundle', () => {
       win.closeScheduleDrawer();
     });
 
-    it('fetchDemoStatus should parse array responses from GET /api/cron/schedules and populate state.snapshotSchedule', async () => {
+    it('AdminUIBundler should render Backups panel and isPII toggle in Schema Designer', async () => {
       const { JSDOM } = await import('jsdom');
       const uiDir = path.resolve(__dirname, '../src/gateway/admin/ui');
       const bundledHtml = AdminUIBundler.bundle(uiDir);
+      expect(bundledHtml).toContain('id="nav-backups"');
+      expect(bundledHtml).toContain('id="page-view-backups"');
+      expect(bundledHtml).toContain('field-pii-cb');
 
       const dom = new JSDOM(bundledHtml, {
         runScripts: 'dangerously',
         url: 'http://localhost:8297/_/',
       });
-
       const win = dom.window as any;
-
-      const snapScheduleItem = {
-        id: 'sched-snap-1',
-        name: 'Automated Snapshot Backup',
-        targetType: 'snapshot',
-        targetId: 'snapshot_auto',
-        cronExpression: '0 2 * * *',
-        timezone: 'UTC',
-        missedRunPolicy: 'catch_up_once',
-        enabled: true,
-        nextRunAt: '2026-11-22T02:00:00.000Z',
-      };
-
-      // Mock api() to return snapshot info and array response from cron schedules endpoint
-      win.api = async (url: string) => {
-        if (url === '/api/snapshots') {
-          return { hasSnapshot: true, supported: true, snapshots: [], total: 0 };
-        }
-        if (url.includes('/cron/schedules')) {
-          // Returns array directly per CronController.getSchedules
-          return [snapScheduleItem];
-        }
-        return {};
-      };
-
-      await win.fetchDemoStatus();
-
-      expect(win.state.snapshotSchedule).not.toBeNull();
-      expect(win.state.snapshotSchedule?.id).toBe('sched-snap-1');
-      expect(win.state.snapshotSchedule?.cronExpression).toBe('0 2 * * *');
-
-      // Verify rendering of automated scheduled backup card
-      const cardHtml = win.renderScheduledBackupsCardHtml();
-      expect(cardHtml).toContain('Automated Scheduled Backups');
-      expect(cardHtml).toContain('Active');
-      expect(cardHtml).toContain('0 2 * * *');
-
-      // Verify openSnapshotScheduleModal selects missedRunPolicy
-      snapScheduleItem.missedRunPolicy = 'skip';
-      win.openSnapshotScheduleModal();
-      const policySelect = win.document.getElementById('snap-sched-policy') as HTMLSelectElement;
-      expect(policySelect).not.toBeNull();
-      expect(policySelect.value).toBe('skip');
-
-      // Verify saveSnapshotScheduleModal passes missedRunPolicy in PATCH payload
-      let savedBody: any = null;
-      win.api = async (url: string, opts: any) => {
-        if (opts?.method === 'PATCH') {
-          savedBody = JSON.parse(opts.body);
-          return { ...snapScheduleItem, ...savedBody };
-        }
-        return {};
-      };
-      await win.saveSnapshotScheduleModal({ preventDefault: () => {} });
-      expect(savedBody).not.toBeNull();
-      expect(savedBody.missedRunPolicy).toBe('skip');
-
-      // Verify saveSnapshotScheduleModal POST creation path sends valid canonical name + displayName and succeeds against live Cron API (B2)
-      win.state.snapshotSchedule = null;
-      win.openSnapshotScheduleModal();
-      let postBody: any = null;
-      let createdSnapSchedule: any = null;
-      win.api = async (url: string, opts: any) => {
-        if (opts?.method === 'POST' && url.includes('/cron/schedules')) {
-          postBody = JSON.parse(opts.body);
-          const liveRes = await fetch(`${baseUrl}${url}`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${adminToken}`,
-            },
-            body: opts.body,
-          });
-          expect(liveRes.status).toBe(201);
-          createdSnapSchedule = await liveRes.json();
-          return createdSnapSchedule;
-        }
-        return {};
-      };
-      await win.saveSnapshotScheduleModal({ preventDefault: () => {} });
-      expect(postBody).not.toBeNull();
-      expect(postBody.name).toBe('automated-snapshot-backup');
-      expect(postBody.displayName).toBe('Automated Snapshot Backup');
-      expect(createdSnapSchedule?.name).toBe('automated-snapshot-backup');
-      expect(createdSnapSchedule?.displayName).toBe('Automated Snapshot Backup');
-      if (createdSnapSchedule?.id) {
-        await client.cron.deleteSchedule(createdSnapSchedule.id);
-      }
-
-      // Verify updateSnapshotScheduleModalPreview correctly renders zonedFormatted and isoUtc
-      win.openSnapshotScheduleModal();
-      win.api = async (url: string) => {
-        if (url.includes('/cron/preview')) {
-          return {
-            valid: true,
-            cronExpression: '0 2 * * *',
-            timezone: 'UTC',
-            nextRuns: [
-              { zonedFormatted: '2026-11-22 02:00:00 UTC', isoUtc: '2026-11-22T02:00:00.000Z' },
-            ],
-          };
-        }
-        return {};
-      };
-
-      win.updateSnapshotScheduleModalPreview();
-      await new Promise((r) => setTimeout(r, 400));
-      const previewEl = win.document.getElementById('snap-sched-preview');
-      expect(previewEl.innerHTML).toContain('2026-11-22 02:00:00 UTC');
-      expect(previewEl.innerHTML).toContain('2026-11-22T02:00:00.000Z');
-      expect(previewEl.innerHTML).not.toContain('undefined');
+      win.api = async () => ({ items: [], totalItems: 0, tier1: {}, tier2: { targets: ['local'], s3: {} }, tier3: { retention: {} } });
+      await win.selectNav('backups');
+      const backupsPage = win.document.getElementById('page-view-backups');
+      expect(backupsPage?.style.display).toBe('block');
+      expect(backupsPage?.innerHTML).toContain('Tenant Backups');
+      expect(backupsPage?.innerHTML).toContain('GDPR Erasures');
     });
   });
 });

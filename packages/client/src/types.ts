@@ -478,67 +478,113 @@ export interface ImportResult {
   errors: Array<{ row: number; error: string }>;
 }
 
-export interface SnapshotCollectionSummary {
-  name: string;
-  type: string;
-  recordsCount: number;
-  schemaFieldsCount: number;
+export interface BackupRetentionPolicy {
+  keepLast?: number;
+  maxAgeDays?: number;
+  keepDaily?: number;
+  keepWeekly?: number;
+  keepMonthly?: number;
+  compactEveryDeltas?: number;
 }
 
-export interface SnapshotMetadata {
+export interface BackupCreateOptions {
+  label?: string;
+  targets?: Array<'local' | 's3'>;
+  includeFiles?: boolean;
+  includeEphemeralTables?: boolean;
+  forceFull?: boolean;
+  pin?: boolean;
+}
+
+export interface BackupJobResponse {
+  jobId: string;
+  queue?: string;
+  status: string;
+  attempts?: number;
+  maxAttempts?: number;
+  result?: any;
+  error?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  completedAt?: string | null;
+}
+
+export interface BackupListResponse {
+  items: any[];
+  totalItems: number;
+}
+
+export interface BackupRestoreResult {
+  backupId: string;
+  scope: 'tenant' | 'host' | 'system';
+  tenant?: string;
+  restoredAt: string;
+  durationMs: number;
+  warnings?: string[];
+  [key: string]: any;
+}
+
+export interface BackupErasureRequest {
+  subjectCollection: string;
+  subjectId: string;
+  mode?: 'delete' | 'anonymize';
+  reason?: string;
+  relatedRules?: Array<{ collection: string; matchField: string; mode: 'delete' | 'anonymize' }>;
+  scrubArchives?: boolean;
+  targets?: Array<'local' | 's3'>;
+}
+
+export interface BackupConfigView {
+  tier1: {
+    source: 'env';
+    readOnly: true;
+    backupDir: string;
+    preferReplica: boolean;
+    allowedInternalHosts: string[];
+  };
+  tier2: {
+    source: 'env' | 'database';
+    targetsLockedByEnv: boolean;
+    s3LockedByEnv: boolean;
+    targets: Array<'local' | 's3'>;
+    s3: {
+      configured: boolean;
+      bucket?: string;
+      region?: string;
+      endpoint?: string;
+      accessKeyId?: string;
+      secretAccessKey?: '[REDACTED]';
+      sessionToken?: '[REDACTED]';
+      forcePathStyle?: boolean;
+      prefix?: string;
+    };
+  };
+  tier3: {
+    source: 'database';
+    includeFiles: boolean;
+    includeEphemeralTables: boolean;
+    retention: BackupRetentionPolicy;
+  };
+}
+
+export interface BackupHostSchedule {
   id: string;
   name: string;
-  description?: string;
-  createdAt: string;
-  collections: SnapshotCollectionSummary[];
-  totalCollections: number;
-  totalRecords: number;
-  totalFiles: number;
-  storageSizeBytes: number;
-  dbSizeBytes: number;
-  contentHash?: string;
-  isActive?: boolean;
-}
-
-export interface SnapshotRestoreResult {
-  success: boolean;
-  message: string;
-  durationMs: number;
-  snapshot: SnapshotMetadata;
-  restoredAt: string;
+  cronExpression: string;
+  timezone?: string;
+  enabled: boolean;
+  targets?: Array<'local' | 's3'>;
+  includeFiles?: boolean;
+  includeEphemeralTables?: boolean;
+  lastRunAt?: string | null;
+  lastStatus?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 // ==========================================
 // Webhook Types & Models
 // ==========================================
-
-export interface SnapshotStatus {
-  hasSnapshot: boolean;
-  total: number;
-  maxLimit: number;
-  snapshots: SnapshotMetadata[];
-  activeSnapshot: SnapshotMetadata | null;
-  snapshot: SnapshotMetadata | null;
-  liveStats?: {
-    totalCollections: number;
-    totalRecords: number;
-    totalFiles: number;
-    contentHash?: string;
-    drift: {
-      collectionsDelta: number;
-      recordsDelta: number;
-      filesDelta: number;
-      contentChanged?: boolean;
-      isModified: boolean;
-    };
-  };
-}
-
-export interface SnapshotCreateOptions {
-  name?: string;
-  description?: string;
-  evictOldest?: boolean;
-}
 
 export type WebhookMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'GET' | 'HEAD';
 

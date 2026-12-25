@@ -86,5 +86,13 @@ export class SchedulerMigrationContributor implements IMigrationContributor {
     await addColumnIfMissing(driver, '_cron_runs', 'attempt', `${num} NOT NULL DEFAULT 1`);
     await normalizeCanonicalResourceNames(driver, '_cron_schedules', 'cron');
     await createIndexSafe(driver, 'idx_cron_name', '_cron_schedules', 'name', true);
+
+    // v3.1.0 hard cutover: migrate any legacy 'snapshot' cron schedules & run logs to 'backup'
+    try {
+      await driver.exec("UPDATE _cron_schedules SET targetType = 'backup' WHERE targetType = 'snapshot'");
+      await driver.exec("UPDATE _cron_runs SET targetType = 'backup' WHERE targetType = 'snapshot'");
+    } catch {
+      // ignore on minimal mock drivers
+    }
   }
 }

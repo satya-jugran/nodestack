@@ -80,7 +80,7 @@ export function registerDbCommand(program: Command): void {
           console.log(`  • Active Provider:      ${chalk.bold.white(status.provider.toUpperCase())}`);
           console.log(`  • Connected:            ${status.connected ? chalk.green('✓ Yes') : chalk.red('✗ No')}`);
           console.log(`  • Latency:              ${chalk.yellow(`${status.latencyMs}ms`)}`);
-          console.log(`  • Snapshots Supported:  ${status.snapshotsSupported ? chalk.green('✓ Yes (SQLite)') : chalk.dim('No (remote database)')}`);
+          console.log(`  • Backups Supported:    ${chalk.green('✓ Yes (Incremental-Forever Zstd / S3)')}`);
           console.log(`  • Available Providers:  ${chalk.dim(status.availableProviders.join(', '))}`);
           console.log(`  • Configuration:        ${chalk.gray(JSON.stringify(status.config, null, 2))}\n`);
         } else if (action === 'test') {
@@ -132,12 +132,7 @@ export function registerDbCommand(program: Command): void {
 
           if (options.migrate) {
             console.log(chalk.bold.yellow(`\n⚠️  MIGRATION CONSEQUENCE NOTICE (Application: '${targetAppSlug}')`));
-            console.log(chalk.yellow(`  • All existing snapshots for '${targetAppSlug}' will be deleted post-migration.`));
-            if (targetConfig.provider === 'sqlite') {
-              console.log(chalk.yellow(`  • A fresh 'Post-Migration Baseline' snapshot will be taken immediately after cutover.\n`));
-            } else {
-              console.log(chalk.yellow(`  • In-app snapshots are disabled on ${targetConfig.provider.toUpperCase()} (cloud backups recommended for production).\n`));
-            }
+            console.log(chalk.yellow(`  • Untrimmed backup journal rows and sequence watermark will be handed off to ${targetConfig.provider.toUpperCase()} so incremental backup chains continue seamlessly.\n`));
 
             let confirmed = false;
             if (options.confirm && options.confirm.trim().toLowerCase() === 'migrate') {
@@ -191,19 +186,6 @@ export function registerDbCommand(program: Command): void {
           await app.databaseConfig.saveConfig(targetConfig, true, targetAppSlug);
           const newDriver = await app.driverRegistry.createDriver(targetConfig);
           await app.apps.switchAppDriver(targetAppSlug, newDriver);
-
-          try {
-            await targetScope.snapshots.clearAllSnapshots();
-            if (targetConfig.provider === 'sqlite') {
-              await targetScope.snapshots.createSnapshot({
-                name: 'Post-Migration Baseline',
-                description: `Automatic baseline snapshot taken after migrating '${targetAppSlug}' to SQLite`,
-              });
-              console.log(chalk.cyan(`  • Created fresh 'Post-Migration Baseline' snapshot for '${targetAppSlug}'`));
-            }
-          } catch (snapErr: any) {
-            console.warn(chalk.dim(`  • Post-migration snapshot note: ${snapErr.message}`));
-          }
 
           console.log(chalk.green(`\n✓ Application '${targetAppSlug}' database switched successfully to ${targetConfig.provider.toUpperCase()}!\n`));
         } else {

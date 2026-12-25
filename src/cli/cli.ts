@@ -6,7 +6,6 @@ import { registerApiKeysCommands } from './commands/apiKeys';
 import { registerCodegenCommands } from './commands/codegen';
 import { registerDataCommands } from './commands/data';
 import { registerCollectionCommand } from './commands/collection';
-import { registerSnapshotsCommand } from './commands/snapshots';
 import { BackupsCliCommand } from './commands/backups';
 import { registerDbCommand } from './commands/db';
 
@@ -16,7 +15,7 @@ export async function runCli(argv = process.argv): Promise<Command | undefined> 
   program
     .name('nodestack')
     .description('NodeStack — The Self-Hosted Cloud Platform for TypeScript')
-    .version('3.0.1')
+    .version('3.1.0')
     .option('--config <path>', 'Path to .nodestack/config.json')
     .option('-d, --dir <path>', 'Override data directory path (bypasses .nodestack/config.json)');
 
@@ -27,7 +26,6 @@ export async function runCli(argv = process.argv): Promise<Command | undefined> 
   registerCodegenCommands(program);
   registerDataCommands(program);
   registerCollectionCommand(program);
-  registerSnapshotsCommand(program);
   BackupsCliCommand.register(program);
   registerDbCommand(program);
 

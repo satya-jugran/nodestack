@@ -30,7 +30,7 @@ let cronState = {
     successfulRuns: 0,
     failedRuns: 0,
     skippedRuns: 0,
-    byTarget: { function: 0, flow: 0, snapshot: 0 },
+    byTarget: { function: 0, flow: 0, backup: 0 },
   },
   runs: [],
   runFilter: {
@@ -42,7 +42,7 @@ let cronState = {
     total: 0,
     totalPages: 1,
   },
-  targetFilter: 'all', // 'all' | 'function' | 'flow' | 'snapshot'
+  targetFilter: 'all', // 'all' | 'function' | 'flow' | 'backup'
   activeScheduleForEdit: null,
   activeRunForDetail: null,
 };
@@ -181,7 +181,7 @@ function renderSchedulesView() {
                 <option value="all" ${cronState.targetFilter === 'all' ? 'selected' : ''}>All Targets</option>
                 <option value="function" ${cronState.targetFilter === 'function' ? 'selected' : ''}>Functions</option>
                 <option value="flow" ${cronState.targetFilter === 'flow' ? 'selected' : ''}>Flows</option>
-                ${isSqliteDatabase() ? `<option value="snapshot" ${cronState.targetFilter === 'snapshot' ? 'selected' : ''}>Snapshots</option>` : ''}
+                <option value="backup" ${cronState.targetFilter === 'backup' ? 'selected' : ''}>Backups</option>
               </select>
               <select class="input input-sm" id="cron-status-filter" onchange="handleCronStatusFilter(this.value)" style="font-size: 11px; padding: 3px 6px;">
                 <option value="all" ${cronState.statusFilter === 'all' ? 'selected' : ''}>All States</option>
@@ -281,9 +281,9 @@ function navigateToCronTarget(targetType, targetId) {
         setTimeout(() => openFlowInDesigner(targetId), 120);
       }
     }
-  } else if (targetType === 'snapshot') {
+  } else if (targetType === 'backup') {
     if (typeof selectNav === 'function') {
-      selectNav('snapshots');
+      selectNav('backups');
     }
   }
 }
@@ -328,8 +328,8 @@ function getTargetDisplayName(targetType, targetId) {
     const fl = (cronState.flowsList || []).find(f => f.id === targetId || f.name === targetId);
     return fl ? fl.name : targetId;
   }
-  if (targetType === 'snapshot') {
-    return targetId === 'data.db' ? 'data.db (SQLite)' : targetId;
+  if (targetType === 'backup') {
+    return targetId || 'tenant';
   }
   return targetId;
 }
@@ -512,7 +512,7 @@ function handleResetScheduleFilters() {
 
 function renderScheduleCardHtml(s) {
   const isEnabled = Boolean(s.enabled);
-  const isUnsupportedSnapshot = s.targetType === 'snapshot' && !isSqliteDatabase();
+  const isUnsupportedSnapshot = false;
   const dbProviderName = (typeof databaseState !== 'undefined' && databaseState.status?.provider ? databaseState.status.provider : 'remote').toUpperCase();
   const targetBadgeColor = s.targetType === 'function' ? 'var(--accent-primary)' : (s.targetType === 'flow' ? '#8b5cf6' : '#10b981');
   const lastStatusColor = s.lastStatus === 'succeeded' ? 'var(--accent-success)' : (s.lastStatus === 'failed' ? 'var(--accent-danger)' : (s.lastStatus === 'skipped' ? 'var(--accent-warning)' : 'var(--text-muted)'));
@@ -574,7 +574,7 @@ function renderScheduleCardHtml(s) {
           </span>
         </div>
 
-        ${(s.maxRetries > 0 || s.autoPauseAfterFailures > 0 || s.consecutiveFailures > 0 || s.expiresAt || (s.targetType === 'snapshot' && s.keepLast)) ? `
+        ${(s.maxRetries > 0 || s.autoPauseAfterFailures > 0 || s.consecutiveFailures > 0 || s.expiresAt || (s.targetType === 'backup' && s.keepLast)) ? `
           <div style="display: flex; align-items: center; gap: 6px; margin: 0 0 10px 0; font-size: 10px; flex-wrap: wrap;">
             ${s.maxRetries > 0 ? `<span class="badge" style="background: rgba(99,102,241,0.12); color: #6366f1; display: inline-flex; align-items: center; gap: 3px;" title="Retries up to ${s.maxRetries} times with exponential backoff on failure">${cronIcons.refresh(10, 10)} ${s.maxRetries}x Retries</span>` : ''}
             ${s.autoPauseAfterFailures > 0 ? `<span class="badge" style="background: rgba(234,88,12,0.12); color: #ea580c; display: inline-flex; align-items: center; gap: 3px;" title="Circuit breaker: auto-pauses after ${s.autoPauseAfterFailures} consecutive failures">${cronIcons.zap(10, 10)} Auto-pause (${s.autoPauseAfterFailures}x)</span>` : ''}
@@ -583,7 +583,7 @@ function renderScheduleCardHtml(s) {
               const isPast = new Date(s.expiresAt).getTime() <= Date.now();
               return `<span class="badge" style="background: ${isPast ? 'rgba(239,68,68,0.15)' : 'rgba(107,114,128,0.15)'}; color: ${isPast ? 'var(--accent-danger)' : 'var(--text-muted)'}; display: inline-flex; align-items: center; gap: 3px;" title="Auto-expires at ${escapeHtml(s.expiresAt)}">${cronIcons.hourglass(10, 10)} ${isPast ? `Expired (${formatRelativeTime(s.expiresAt)})` : `Expires: ${formatRelativeTime(s.expiresAt)}`}</span>`;
             })() : ''}
-            ${s.targetType === 'snapshot' && s.keepLast ? `<span class="badge" style="background: rgba(16,185,129,0.12); color: #10b981; display: inline-flex; align-items: center; gap: 3px;" title="Retains last ${s.keepLast} snapshots created by this schedule">${cronIcons.database(10, 10)} Retain ${s.keepLast}</span>` : ''}
+            ${s.targetType === 'backup' && s.keepLast ? `<span class="badge" style="background: rgba(16,185,129,0.12); color: #10b981; display: inline-flex; align-items: center; gap: 3px;" title="Retains last ${s.keepLast} backups">${cronIcons.database(10, 10)} Retain ${s.keepLast}</span>` : ''}
           </div>
         ` : ''}
 
@@ -1169,12 +1169,7 @@ function renderScheduleDrawer() {
   }
 
   const isEdit = Boolean(cronState.activeScheduleForEdit);
-  const isSqlite = isSqliteDatabase();
-  const dbProviderName = (typeof databaseState !== 'undefined' && databaseState.status?.provider ? databaseState.status.provider : 'remote').toUpperCase();
   let defaultTargetType = cronState.createTargetType || 'function';
-  if (!isSqlite && defaultTargetType === 'snapshot') {
-    defaultTargetType = 'function';
-  }
 
   const s = cronState.activeScheduleForEdit || {
     name: '',
@@ -1182,13 +1177,10 @@ function renderScheduleDrawer() {
     targetId: cronState.createTargetId || '',
     cronExpression: '0 9 * * 1-5',
     timezone: 'UTC',
-    missedRunPolicy: defaultTargetType === 'snapshot' ? 'catch_up_once' : 'skip',
+    missedRunPolicy: defaultTargetType === 'backup' ? 'catch_up_once' : 'skip',
     payload: null,
     enabled: true,
   };
-  if (!isEdit && !isSqlite && s.targetType === 'snapshot') {
-    s.targetType = 'function';
-  }
 
   const payloadStr = s.payload !== undefined && s.payload !== null
     ? (typeof s.payload === 'string' ? s.payload : JSON.stringify(s.payload, null, 2))
@@ -1205,7 +1197,7 @@ function renderScheduleDrawer() {
           </div>
           <div>
             <h3 id="schedule-drawer-title" class="drawer-title" style="margin: 0; font-size: 15px;">${isEdit ? 'Edit Schedule' : 'Create New Schedule'}</h3>
-            <span style="font-size: 11px; color: var(--text-muted);">${isEdit ? 'Modify scheduled trigger parameters and policies' : (isSqlite ? 'Configure an automated cron schedule for Functions, Flows, or Snapshots' : 'Configure an automated cron schedule for Functions or Flows')}</span>
+            <span style="font-size: 11px; color: var(--text-muted);">${isEdit ? 'Modify scheduled trigger parameters and policies' : 'Configure an automated cron schedule for Functions, Flows, or Backups'}</span>
           </div>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" onclick="closeScheduleDrawer()" style="border: none; font-size: 18px; line-height: 1; cursor: pointer;" title="Close Drawer (Esc)">✕</button>
@@ -1249,7 +1241,7 @@ function renderScheduleDrawer() {
                 <select id="sched-input-target-type" class="input" onchange="handleModalTargetTypeChange(this.value)" style="width: 100%;">
                   <option value="function" ${s.targetType === 'function' ? 'selected' : ''}>Function</option>
                   <option value="flow" ${s.targetType === 'flow' ? 'selected' : ''}>Flow</option>
-                  ${isSqlite ? `<option value="snapshot" ${s.targetType === 'snapshot' ? 'selected' : ''}>Snapshot</option>` : (s.targetType === 'snapshot' ? `<option value="snapshot" selected>Snapshot (Unsupported on ${dbProviderName})</option>` : '')}
+                  <option value="backup" ${s.targetType === 'backup' ? 'selected' : ''}>Backup</option>
                 </select>
               </div>
               <div>
@@ -1362,16 +1354,16 @@ function renderScheduleDrawer() {
                 <span style="font-size: 10px; color: var(--text-muted); display: block; margin-top: 2px;">Schedule pauses after this timestamp</span>
               </div>
 
-              <div id="sched-retention-container" style="${s.targetType === 'snapshot' ? '' : 'display: none;'}">
-                <label for="sched-input-keeplast" style="display: block; font-size: 11px; font-weight: 600; margin-bottom: 3px;">Snapshot Retention (keepLast)</label>
-                <input type="number" id="sched-input-keeplast" class="input" min="1" max="1000" placeholder="e.g. 7" value="${s.keepLast ? s.keepLast : ''}" style="width: 100%; font-size: 12px;">
-                <span style="font-size: 10px; color: var(--text-muted); display: block; margin-top: 2px;">Retain last N snapshots created by this schedule</span>
+              <div id="sched-retention-container" style="${s.targetType === 'backup' ? '' : 'display: none;'}">
+                <label for="sched-input-keeplast" style="display: block; font-size: 11px; font-weight: 600; margin-bottom: 3px;">Backup Retention (keepLast)</label>
+                <input type="number" id="sched-input-keeplast" class="input" min="1" max="1000" placeholder="e.g. 14" value="${s.keepLast ? s.keepLast : ''}" style="width: 100%; font-size: 12px;">
+                <span style="font-size: 10px; color: var(--text-muted); display: block; margin-top: 2px;">Retain last N backups for this schedule</span>
               </div>
             </div>
           </div>
 
           <!-- Input Payload (JSON) -->
-          <div id="sched-payload-container" class="drawer-card" style="${s.targetType === 'snapshot' ? 'display: none;' : ''}">
+          <div id="sched-payload-container" class="drawer-card">
             <label for="sched-input-payload" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Payload / Context Data (JSON)</label>
             <textarea id="sched-input-payload" class="input" rows="3" placeholder='{"dryRun": false}' style="width: 100%; font-family: monospace; font-size: 12px;">${escapeHtml(payloadStr)}</textarea>
             <span style="font-size: 11px; color: var(--text-muted); margin-top: 3px; display: block;">
@@ -1460,19 +1452,12 @@ function renderModalTargetPickerHtml(targetType, selectedId) {
     `;
   }
 
-  if (targetType === 'snapshot') {
-    if (!isSqliteDatabase()) {
-      return `
-        <input type="hidden" id="sched-input-target-id" value="${escapeHtml(selectedId || 'data.db')}">
-        <div class="alert alert-warning" style="font-size: 11px; padding: 8px 10px; margin: 0; border-radius: 4px; background: rgba(245,158,11,0.12); color: var(--accent-warning); border: 1px solid rgba(245,158,11,0.25);">
-          Automated snapshots are exclusive to embedded SQLite databases and are paused.
-        </div>
-      `;
-    }
+  if (targetType === 'backup') {
+    const activeSlug = typeof getActiveTenantSlug === 'function' ? getActiveTenantSlug() : 'default';
     return `
-      <input type="text" id="sched-input-target-id" class="input" value="${escapeHtml(selectedId || 'data.db')}" readonly style="width: 100%; background: var(--bg-card-hover);" title="Automated snapshot targets local SQLite database">
+      <input type="text" id="sched-input-target-id" class="input" readonly value="${escapeHtml(activeSlug)}" style="width: 100%; opacity: 0.85; cursor: not-allowed;" title="Pinned to the active tenant slug">
       <span style="font-size: 10px; color: var(--text-muted); margin-top: 2px; display: block;">
-        Creates rolling baseline snapshots with oldest-unprotected eviction.
+        Pinned to active tenant <code>${escapeHtml(activeSlug)}</code>; enqueues an incremental-forever backup onto the hidden _system:backup worker queue.
       </span>
     `;
   }
@@ -1481,11 +1466,6 @@ function renderModalTargetPickerHtml(targetType, selectedId) {
 }
 
 function handleModalTargetTypeChange(type) {
-  if (!isSqliteDatabase() && type === 'snapshot') {
-    type = 'function';
-    const typeEl = document.getElementById('sched-input-target-type');
-    if (typeEl) typeEl.value = 'function';
-  }
   const pickerArea = document.getElementById('sched-target-picker-area');
   const payloadContainer = document.getElementById('sched-payload-container');
   const retentionContainer = document.getElementById('sched-retention-container');
@@ -1493,15 +1473,15 @@ function handleModalTargetTypeChange(type) {
     pickerArea.innerHTML = renderModalTargetPickerHtml(type, '');
   }
   if (payloadContainer) {
-    payloadContainer.style.display = type === 'snapshot' ? 'none' : 'block';
+    payloadContainer.style.display = 'block';
   }
   if (retentionContainer) {
-    retentionContainer.style.display = type === 'snapshot' ? 'block' : 'none';
+    retentionContainer.style.display = type === 'backup' ? 'block' : 'none';
   }
 
   // When creating a new schedule, update the selected default policy for the target type
   if (!cronState.activeScheduleForEdit) {
-    const defaultPolicy = type === 'snapshot' ? 'catch_up_once' : 'skip';
+    const defaultPolicy = type === 'backup' ? 'catch_up_once' : 'skip';
     const radio = document.querySelector(`input[name="missedRunPolicy"][value="${defaultPolicy}"]`);
     if (radio) {
       radio.checked = true;
@@ -1584,7 +1564,7 @@ async function handleSaveSchedule(e) {
   const maxRetries = retriesEl ? parseInt(retriesEl.value, 10) : 0;
   const autoPauseAfterFailures = autoPauseEl ? parseInt(autoPauseEl.value, 10) : 0;
   const expiresAt = expiresEl && expiresEl.value ? new Date(expiresEl.value).toISOString() : null;
-  const keepLast = (targetTypeEl.value === 'snapshot' && keepLastEl && keepLastEl.value) ? parseInt(keepLastEl.value, 10) : null;
+  const keepLast = (targetTypeEl.value === 'backup' && keepLastEl && keepLastEl.value) ? parseInt(keepLastEl.value, 10) : null;
 
   let parsedPayload = undefined;
   if (payloadEl && payloadEl.value.trim()) {
@@ -1594,11 +1574,6 @@ async function handleSaveSchedule(e) {
       toast('Invalid JSON payload: ' + err.message, 'error');
       return;
     }
-  }
-
-  if (targetTypeEl.value === 'snapshot' && !isSqliteDatabase() && enabledEl && enabledEl.checked) {
-    toast('Snapshots cannot be enabled on non-SQLite databases and will remain paused.', 'warning');
-    enabledEl.checked = false;
   }
 
   const isEdit = Boolean(cronState.activeScheduleForEdit);
@@ -1623,7 +1598,7 @@ async function handleSaveSchedule(e) {
     timezone: tzEl ? tzEl.value.trim() : 'UTC',
     missedRunPolicy: policyEl ? policyEl.value : 'skip',
     payload: parsedPayload,
-    enabled: (!isSqliteDatabase() && targetTypeEl.value === 'snapshot') ? false : (enabledEl ? enabledEl.checked : true),
+    enabled: enabledEl ? enabledEl.checked : true,
     maxRetries,
     autoPauseAfterFailures,
     expiresAt,

@@ -250,13 +250,15 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
     });
   });
 
-  describe('3. Application-Scoped Snapshot & Demo Mode Isolation', () => {
-    it('should freeze and reset only the targeted application without affecting other apps', async () => {
+  describe('3. Application-Scoped Backup & Restore Isolation', () => {
+    it('should backup and restore only the targeted application without affecting other apps', async () => {
       const shopClient = client.app('ecommerce');
       const blogClient = client.app('blog');
 
-      // Create snapshot on shop app
-      const snap = await shopClient.snapshots.create({ name: 'shop-baseline' });
+      // Create backup on shop app (?wait=true)
+      const bakJob = await shopClient.backups.create({ label: 'shop-baseline', wait: true });
+      const backupId = bakJob.result?.id || bakJob.jobId;
+      expect(backupId).toBeDefined();
 
       // Mutate shop app: add another product
       await shopClient.collection('products').create({
@@ -286,7 +288,7 @@ describe('Multi-Application & MVP Support Integration Tests', () => {
       expect(blogArticlesBefore.length).toBe(1);
 
       // Restore ONLY shop app
-      await shopClient.snapshots.restore(snap.id);
+      await shopClient.backups.restore(backupId, { confirm: true });
 
       // After reset:
       // Shop should be restored to 1 product

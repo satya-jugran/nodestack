@@ -162,21 +162,21 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(userHeaderExpanded.getAttribute('aria-expanded')).toBe('true');
     });
 
-    it('should fix active state bug: clicking a collection removes .active from Observability and Snapshots tabs', async () => {
+    it('should fix active state bug: clicking a collection removes .active from Observability and Backups tabs', async () => {
       const { win, doc } = createTestDOM();
 
       // Selecting legacy 'analytics' or 'logs' activates Observability (nav-logs)
       await win.selectNav('analytics');
       expect(doc.getElementById('nav-analytics')).toBeNull();
       expect(doc.getElementById('nav-logs')?.classList.contains('active')).toBe(true);
-      expect(doc.getElementById('nav-snapshots')?.classList.contains('active')).toBe(false);
+      expect(doc.getElementById('nav-backups')?.classList.contains('active')).toBe(false);
 
       // Now click/select "products" collection
       await win.selectCollection('products');
 
       // Observability must NOT have .active anymore!
       expect(doc.getElementById('nav-logs')?.classList.contains('active')).toBe(false);
-      expect(doc.getElementById('nav-snapshots')?.classList.contains('active')).toBe(false);
+      expect(doc.getElementById('nav-backups')?.classList.contains('active')).toBe(false);
       expect(doc.getElementById('nav-home')?.classList.contains('active')).toBe(false);
       expect(doc.getElementById('nav-settings')).toBeNull();
 
@@ -185,20 +185,20 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(activeColItem).not.toBeNull();
       expect(activeColItem?.textContent).toContain('products');
 
-      // Now switch to Snapshots tab
-      await win.selectNav('snapshots');
-      expect(doc.getElementById('nav-snapshots')?.classList.contains('active')).toBe(true);
+      // Now switch to Backups tab
+      await win.selectNav('backups');
+      expect(doc.getElementById('nav-backups')?.classList.contains('active')).toBe(true);
       expect(doc.querySelector('.collection-item.active')).toBeNull();
 
       // Select "_admins" collection
       await win.selectCollection('_admins');
-      expect(doc.getElementById('nav-snapshots')?.classList.contains('active')).toBe(false);
+      expect(doc.getElementById('nav-backups')?.classList.contains('active')).toBe(false);
       expect(doc.getElementById('nav-logs')?.classList.contains('active')).toBe(false);
       const adminColItem = doc.querySelector('.collection-item.active');
       expect(adminColItem?.textContent).toContain('_admins');
     });
 
-    it('should have primary sidebar navigation items in order: Overview, Collections, IAM, Webhooks, Functions, Flows, Queues, Schedules, Plugins, Snapshots, Database, Observability', () => {
+    it('should have primary sidebar navigation items in order: Overview, Collections, IAM, Webhooks, Functions, Flows, Queues, Schedules, Plugins, Backups, Database, Observability', () => {
       const { doc } = createTestDOM();
 
       const topNav = doc.querySelector('.sidebar > div[style*="flex-direction: column"]') as HTMLElement;
@@ -217,7 +217,7 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
         { id: 'nav-queues', label: 'Queues' },
         { id: 'nav-schedules', label: 'Schedules' },
         { id: 'nav-plugins', label: 'Plugins' },
-        { id: 'nav-snapshots', label: 'Snapshots' },
+        { id: 'nav-backups', label: 'Backups' },
         { id: 'sidebar-database-link', label: 'Database' },
         { id: 'nav-logs', label: 'Observability' },
       ]);
@@ -930,10 +930,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
 
       const rolePill2 = doc.getElementById('home-status-role-pill') as HTMLElement;
       const roleLabel2 = doc.getElementById('home-status-role-label') as HTMLElement;
-      const snapshotsRow2 = doc.getElementById('demo-state-home-card') as HTMLElement;
       expect(rolePill2.style.display).toBe('inline-flex');
       expect(roleLabel2.textContent).toBe('api-gateway');
-      expect(snapshotsRow2.style.display).not.toBe('none');
     });
 
     it('should open Import JSON modal when clicking Import JSON button in collections hub', () => {
@@ -968,8 +966,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       await win.selectNav('analytics');
       expect(win.location.pathname).toBe('/_/logs/metrics');
 
-      await win.selectNav('snapshots');
-      expect(win.location.pathname).toBe('/_/snapshots');
+      await win.selectNav('backups');
+      expect(win.location.pathname).toBe('/_/backups');
 
       await win.selectNav('logs');
       expect(win.location.pathname).toBe('/_/logs/metrics');
@@ -1162,8 +1160,8 @@ describe('Navigation, Spatial Awareness & Wayfinding', () => {
       expect(win.location.pathname).toBe('/_/logs/metrics');
 
       // Navigate to snapshots
-      await win.selectNav('snapshots');
-      expect(win.location.pathname).toBe('/_/snapshots');
+      await win.selectNav('backups');
+      expect(win.location.pathname).toBe('/_/backups');
 
       // Simulate browser Back button (async in JSDOM)
       win.history.back();

@@ -13,7 +13,7 @@ export class HealthController extends BaseController {
   public async getHealth(_req: FastifyRequest, reply: FastifyReply): Promise<void> {
     this.ok(reply, {
       status: 'ok',
-      version: '3.0.0',
+      version: '3.1.0',
       role: this.role,
       appName: this.config.appName,
       uptime: process.uptime(),
@@ -24,7 +24,7 @@ export class HealthController extends BaseController {
   public async getSettings(_req: FastifyRequest, reply: FastifyReply): Promise<void> {
     this.ok(reply, {
       appName: this.config.appName,
-      version: '3.0.0',
+      version: '3.1.0',
       role: this.role,
     });
   }

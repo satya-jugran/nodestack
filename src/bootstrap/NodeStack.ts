@@ -42,8 +42,6 @@ import { AnalyticsController } from '../gateway/http/controllers/AnalyticsContro
 import { AnalyticsService } from '../modules/observability/analytics/AnalyticsService';
 import { TemplateService } from '../control-plane/templates/TemplateService';
 import { TemplateController } from '../gateway/http/controllers/TemplateController';
-import { SnapshotService } from '../modules/datastore/snapshots/SnapshotService';
-import { SnapshotController } from '../gateway/http/controllers/SnapshotController';
 import { AuditLogService } from '../modules/observability/audit/AuditLogService';
 import { AuditLogController } from '../gateway/http/controllers/AuditLogController';
 import { WebhookService } from '../modules/messaging/webhooks/WebhookService';
@@ -59,6 +57,9 @@ import { CronController } from '../gateway/http/controllers/CronController';
 import { DatabaseConfigService } from '../modules/datastore/database/config/DatabaseConfigService';
 import { DatabaseController } from '../gateway/http/controllers/DatabaseController';
 import { BackupService } from '../modules/backups/BackupService';
+import { BackupConfigService } from '../modules/backups/BackupConfigService';
+import { BackupQueueWorker } from '../modules/backups/BackupQueueWorker';
+import { BackupScheduler } from '../modules/backups/BackupScheduler';
 import { DriverRegistry } from '../modules/datastore/database/drivers/DriverRegistry';
 import { AppRegistry } from '../control-plane/tenants/AppRegistry';
 import { AppManager, DatabaseDriverFactory } from '../control-plane/tenants/AppManager';
@@ -135,7 +136,6 @@ export class NodeStack {
   public readonly iamUserController: IamUserController;
   public readonly apiKeys: ApiKeyService;
   public readonly apiKeyController: ApiKeyController;
-  public readonly snapshots: SnapshotService;
   public readonly files: FileStorageService;
   public readonly realtime: RealtimeService;
   public readonly logs: LogService;
@@ -172,6 +172,9 @@ export class NodeStack {
   public readonly databaseConfig: DatabaseConfigService;
   public readonly databaseController: DatabaseController;
   public readonly backups: BackupService;
+  public readonly backupConfig: BackupConfigService;
+  public readonly backupQueueWorker: BackupQueueWorker;
+  public readonly backupScheduler: BackupScheduler;
   private readonly tenantConfigurators: TenantConfigurator[] = [];
   private initStarted = false;
   private initPromise?: Promise<void>;
@@ -237,6 +240,9 @@ export class NodeStack {
     );
     this.container.bindInstance(TOKENS.AppManager, this.apps);
     this.backups = this.container.get<BackupService>(TOKENS.BackupService);
+    this.backupConfig = this.container.get<BackupConfigService>(TOKENS.BackupConfigService);
+    this.backupQueueWorker = this.container.get<BackupQueueWorker>(TOKENS.BackupQueueWorker);
+    this.backupScheduler = this.container.get<BackupScheduler>(TOKENS.BackupScheduler);
 
     // 1.3 Prepare Default App Scope in memory via TenantContainerBuilder (zero DB I/O until init()/start())
     this.defaultApp = this.apps.prepareDefaultScope();
@@ -297,9 +303,6 @@ export class NodeStack {
     this.templates = this.defaultApp.templates;
     this.container.bindInstance(TOKENS.TemplateService, this.templates);
 
-    this.snapshots = this.defaultApp.snapshots;
-    this.container.bindInstance(TOKENS.SnapshotService, this.snapshots);
-
     this.analytics = this.defaultApp.analytics;
     this.container.bindInstance(TOKENS.AnalyticsService, this.analytics);
 
@@ -332,8 +335,6 @@ export class NodeStack {
     const analyticsCtrl = new AnalyticsController(this.analytics);
     const templateCtrl = new TemplateController(this.templates);
     this.container.bindInstance(TOKENS.TemplateController, templateCtrl);
-    const snapshotCtrl = new SnapshotController(this.snapshots);
-    this.container.bindInstance(TOKENS.SnapshotController, snapshotCtrl);
 
     this.auditLogs = this.defaultApp.auditLogs;
     this.container.bindInstance(TOKENS.AuditLogService, this.auditLogs);
@@ -410,7 +411,6 @@ export class NodeStack {
         healthController: healthCtrl,
         analyticsController: analyticsCtrl,
         templateController: templateCtrl,
-        snapshotController: snapshotCtrl,
         auditLogController: auditLogCtrl,
         webhookController: webhookCtrl,
         functionController: this.functionController,
@@ -655,18 +655,8 @@ export class NodeStack {
     return this;
   }
 
-  public onSnapshotCreate(handler: (metadata: any) => void | Promise<void>): this {
-    this.eventBus.on('snapshot:create', handler);
-    return this;
-  }
-
-  public onSnapshotRestore(handler: (result: any) => void | Promise<void>): this {
-    this.eventBus.on('snapshot:restore', handler);
-    return this;
-  }
-
-  public onSnapshotDelete(handler: (info: any) => void | Promise<void>): this {
-    this.eventBus.on('snapshot:delete', handler);
+  public onBackupRestore(handler: (result: any) => void | Promise<void>): this {
+    this.eventBus.on('backup:restore', handler);
     return this;
   }
 

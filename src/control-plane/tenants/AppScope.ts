@@ -9,7 +9,7 @@ import { AppModel, type TenantModel } from './models/App';
 import { AppError } from '../../kernel/errors/AppError';
 import { generateId } from '../../kernel/id';
 import { ExecutionContext } from '../../kernel/context/ExecutionContext';
-import type { IEventRouter, IPipelineInterceptorChain } from '../../contracts/distributed';
+import type { IEventRouter, IPipelineInterceptorChain, IPubSubBus } from '../../contracts/distributed';
 import { ConfigService } from '../../kernel/config/ConfigService';
 import { DatabaseService } from '../../modules/datastore/database/DatabaseService';
 import { MaintenanceGate } from '../../kernel/maintenance/MaintenanceGate';
@@ -31,7 +31,6 @@ import { LogService } from '../../modules/observability/logger/LogService';
 import { RecordService } from '../../modules/datastore/records/RecordService';
 import { MockDataService } from '../../modules/datastore/records/MockDataService';
 import { TemplateService } from '../templates/TemplateService';
-import { SnapshotService } from '../../modules/datastore/snapshots/SnapshotService';
 import { AnalyticsService } from '../../modules/observability/analytics/AnalyticsService';
 import { AuditLogService } from '../../modules/observability/audit/AuditLogService';
 import { WebhookService } from '../../modules/messaging/webhooks/WebhookService';
@@ -91,7 +90,6 @@ export class AppScope {
   public readonly records: RecordService;
   public readonly mockData: MockDataService;
   public readonly templates: TemplateService;
-  public readonly snapshots: SnapshotService;
   public readonly analytics: AnalyticsService;
   public readonly auditLogs: AuditLogService;
   public readonly webhooks: WebhookService;
@@ -102,6 +100,8 @@ export class AppScope {
   private initPromise?: Promise<void>;
   private ownsRootContainer = false;
   private standaloneRoot?: Container;
+  private readonly restorePubSubOrigin = generateId('evt');
+  private backupRestoreUnsubscribe?: () => Promise<void> | void;
 
   public get policyEvaluator(): IPolicyEvaluator {
     return this.container.get<IPolicyEvaluator>(TOKENS.PolicyEvaluator);
@@ -170,7 +170,6 @@ export class AppScope {
     this.openapi = this.container.get<OpenApiGenerator>(TOKENS.OpenApiGenerator);
     this.records = this.container.get<RecordService>(TOKENS.RecordService);
     this.mockData = this.container.get<MockDataService>(TOKENS.MockDataService);
-    this.snapshots = this.container.get<SnapshotService>(TOKENS.SnapshotService);
     this.analytics = this.container.get<AnalyticsService>(TOKENS.AnalyticsService);
     this.auditLogs = this.container.get<AuditLogService>(TOKENS.AuditLogService);
     this.webhooks = this.container.get<WebhookService>(TOKENS.WebhookService);
@@ -183,21 +182,10 @@ export class AppScope {
     this.externalAuth = this.createExternalAuthVerifier(app);
     this.tenantContext.setExternalAuth(this.externalAuth);
 
-    // Resync queues, cron, flow queues, policies, and IAM caches after a snapshot restore / demo reset
-    this.eventBus.on('snapshot:restore', async (payload) => {
-      try {
-        this.authz.clearCache();
-        this.users.invalidateCache();
-        this.identities.clearCache();
-        await this.users.ensureSystemCollection();
-        await this.flows.initTables();
-        await this.queue.resetAfterRestore();
-        await this.flows.syncAllFlowQueues();
-        await this.cron.resetAfterRestore();
-      } catch (err: any) {
-        console.warn(`[AppScope] Failed to reconcile after snapshot:restore: ${err.message}`);
-      }
-      await this.publishDomainEvent(DomainEventTypes.SNAPSHOT_RESTORED, 'snapshot/restore', payload);
+    // Resync queues, cron, flow queues, policies, and IAM caches after a backup restore / demo reset
+    this.eventBus.on('backup:restore', async (payload) => {
+      await this.reconcileAfterRestore(true);
+      await this.publishDomainEvent(DomainEventTypes.BACKUP_RESTORED, 'backup/restore', payload);
     });
 
     // Bridge synchronous pre-mutation pipeline interceptors (can mutate payload or cancel writes)
@@ -431,6 +419,62 @@ export class AppScope {
         await participant.init();
       }
     }
+
+    // Subscribe to cross-node backup restore cache invalidations over PubSubBus
+    if (!this.backupRestoreUnsubscribe) {
+      const pubSub = this.container.tryGet<IPubSubBus>(TOKENS.PubSubBus);
+      if (pubSub) {
+        try {
+          this.backupRestoreUnsubscribe = await pubSub.subscribe<{
+            tenant?: string;
+            origin?: string;
+          }>('nodestack:backup:restore', async (msg) => {
+            if (!msg || msg.origin === this.restorePubSubOrigin) return;
+            if (msg.tenant && msg.tenant !== this.app.name) return;
+            await this.reconcileAfterRestore(false);
+          });
+        } catch {
+          // non-fatal if pubsub is unavailable during standalone init
+        }
+      }
+    }
+  }
+
+  /**
+   * Flushes in-memory IAM/authz/user/identity caches and resyncs queue/flow/cron state
+   * after a local backup restore (`broadcast = true`) or a remote node restore notification.
+   */
+  public async reconcileAfterRestore(broadcast = false): Promise<void> {
+    try {
+      this.authz.clearCache();
+      this.users.invalidateCache();
+      this.identities.clearCache();
+      this.apiKeys.clearCache();
+      if (broadcast) {
+        await this.users.ensureSystemCollection();
+        await this.flows.initTables();
+        await this.queue.resetAfterRestore();
+        await this.flows.syncAllFlowQueues();
+        await this.cron.resetAfterRestore();
+      }
+    } catch (err: any) {
+      console.warn(`[AppScope] Failed to reconcile after backup:restore: ${err.message}`);
+    }
+
+    if (broadcast) {
+      const pubSub = this.container.tryGet<IPubSubBus>(TOKENS.PubSubBus);
+      if (pubSub) {
+        try {
+          await pubSub.publish('nodestack:backup:restore', {
+            tenant: this.app.name,
+            origin: this.restorePubSubOrigin,
+            timestamp: new Date().toISOString(),
+          });
+        } catch {
+          // non-fatal
+        }
+      }
+    }
   }
 
   public static create(
@@ -529,6 +573,16 @@ export class AppScope {
       }
     }
     this.onCloseHandlers = [];
+
+    // 0.1 Unsubscribe cross-node backup restore listener
+    if (this.backupRestoreUnsubscribe) {
+      try {
+        await this.backupRestoreUnsubscribe();
+      } catch {
+        // ignore
+      }
+      this.backupRestoreUnsubscribe = undefined;
+    }
 
     // 0.2 Stop tenant-scoped lifecycle participants in reverse registration order
     try {

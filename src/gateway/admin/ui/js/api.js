@@ -71,8 +71,8 @@
       if (
         subPath === '/collections' ||
         subPath.startsWith('/collections/') ||
-        subPath === '/snapshots' ||
-        subPath.startsWith('/snapshots/') ||
+        subPath === '/backups' ||
+        subPath.startsWith('/backups/') ||
         subPath === '/templates' ||
         subPath.startsWith('/templates/') ||
         subPath === '/types' ||
@@ -292,10 +292,10 @@
 
       es.addEventListener('NS_CONNECT', handleConnect);
 
-      es.addEventListener('SNAPSHOT_RESTORE', () => {
-        toast('✨ Application snapshot restored!', 'success');
-        if (typeof fetchDemoStatus === 'function') {
-          fetchDemoStatus();
+      es.addEventListener('BACKUP_RESTORE', () => {
+        toast('Application backup restored!', 'success');
+        if (typeof fetchBackupOverview === 'function') {
+          fetchBackupOverview();
         }
         if (typeof loadWebhookStats === 'function') {
           loadWebhookStats();
@@ -317,12 +317,6 @@
             renderHomeView();
           }
         });
-      });
-      es.addEventListener('SNAPSHOT_CREATE', () => {
-        if (typeof fetchDemoStatus === 'function') fetchDemoStatus();
-      });
-      es.addEventListener('SNAPSHOT_DELETE', () => {
-        if (typeof fetchDemoStatus === 'function') fetchDemoStatus();
       });
 
       // Listen for updates on any collection

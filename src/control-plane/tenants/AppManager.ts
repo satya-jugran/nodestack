@@ -181,6 +181,10 @@ export class AppManager {
     return this.demoProvisioner.ensureDemoAppInitialized(this, force, options);
   }
 
+  public async resetDemoApp(): Promise<AppScope | undefined> {
+    return this.demoProvisioner.resetDemoApp(this);
+  }
+
   public async list(): Promise<AppModel[]> {
     const apps = await this.registry.getAllApps();
     const result: AppModel[] = [];

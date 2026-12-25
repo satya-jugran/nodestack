@@ -6,7 +6,7 @@ import type {
 
 export type { MissedRunPolicy, CronNextRunItem, CronPreviewResult };
 
-export type CronTargetType = 'function' | 'flow' | 'snapshot';
+export type CronTargetType = 'function' | 'flow' | 'backup' | 'http';
 export type CronRunStatus = 'running' | 'succeeded' | 'failed' | 'skipped';
 
 export interface CronSchedule {
@@ -89,7 +89,7 @@ export interface CronStats {
   byTarget: {
     function: number;
     flow: number;
-    snapshot: number;
+    backup: number;
   };
 }
 

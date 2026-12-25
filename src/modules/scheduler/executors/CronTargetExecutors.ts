@@ -8,7 +8,10 @@ export interface BuiltInCronExecutorDeps {
   readonly getDb: () => DatabaseService;
   readonly getFunctionService: () => any;
   readonly getFlowService: () => any;
-  readonly getSnapshotService: () => any;
+  readonly getBackupService?: () => any;
+  readonly getBackupQueueWorker?: () => any;
+  readonly getQueueService?: () => any;
+  readonly getAppName?: () => string;
 }
 
 export interface ExtendedCronTargetContext extends CronTargetContext {
@@ -86,85 +89,87 @@ export class FlowCronTargetExecutor implements ICronTargetExecutor {
   }
 }
 
-export class SnapshotCronTargetExecutor implements ICronTargetExecutor {
-  public readonly targetType = 'snapshot';
+export class BackupCronTargetExecutor implements ICronTargetExecutor {
+  public readonly targetType = 'backup';
 
   constructor(private readonly deps: BuiltInCronExecutorDeps) {}
 
   public async execute(ctx: ExtendedCronTargetContext): Promise<ExtendedCronExecutionResult> {
-    const snapshotService = this.deps.getSnapshotService();
-    if (!snapshotService) {
-      throw new Error('SnapshotService not available');
-    }
+    const payload = (ctx.payload || {}) as Record<string, any>;
+    // Security & migration invariant: Data-Plane cron schedules are strictly pinned to
+    // their owning tenant. Never trust caller-supplied `payload.tenant` or legacy `ctx.targetRef`
+    // (which may contain migrated legacy snapshot filenames like 'data.db').
+    const tenantSlug = String(this.deps.getAppName?.() || 'default').trim() || 'default';
+    const label = payload.label || `cron:${ctx.scheduleName}`;
+    const targets = Array.isArray(payload.targets) ? payload.targets : undefined;
+    const includeFiles = payload.includeFiles !== false;
+    const includeEphemeralTables = Boolean(payload.includeEphemeralTables);
+    const pin = Boolean(payload.pin);
 
-    const db = this.deps.getDb();
-    if (!snapshotService.isSupported()) {
-      const providerName =
-        db.dialect.name === 'sqlite'
-          ? 'SQLite'
-          : db.dialect.name === 'postgres'
-            ? 'PostgreSQL'
-            : 'SQL Server';
-      const errorMsg = `Scheduled snapshots are exclusive to embedded SQLite applications and are paused on ${providerName}.`;
-      await db.run(
-        'UPDATE _cron_schedules SET enabled = 0, lastStatus = ?, lastError = ? WHERE id = ?',
-        'failed',
-        errorMsg,
-        ctx.scheduleId
-      );
-      throw new AppError(errorMsg, 400);
-    }
+    const backupWorker = this.deps.getBackupQueueWorker?.();
+    const queueService = this.deps.getQueueService?.();
 
-    const cleanSchedId = ctx.scheduleId.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-    const cleanNameSlug = ctx.scheduleName.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-    const cleanName = `cron-${cleanSchedId}-${cleanNameSlug}-${Date.now()}`;
-    const snap = await snapshotService.createSnapshot({
-      name: cleanName,
-      description: `Automated scheduled snapshot for '${ctx.scheduleName}' (${ctx.scheduleId})`,
-      evictOldest: true,
-    });
-
-    if (ctx.keepLast && ctx.keepLast > 0) {
-      await this.pruneOldSnapshots(snapshotService, cleanSchedId, ctx.keepLast, ctx.scheduleId);
-    }
-
-    return {
-      success: true,
-      status: 'succeeded',
-      executionRefId: snap.id,
-      output: JSON.stringify({ snapshotId: snap.id, name: snap.name, size: snap.size }),
-    };
-  }
-
-  private async pruneOldSnapshots(
-    snapshotService: any,
-    cleanSchedId: string,
-    keepLast: number,
-    scheduleId: string
-  ): Promise<void> {
-    try {
-      const prefix = `cron-${cleanSchedId}-`;
-      const allSnaps = await snapshotService.listSnapshots();
-      const matchingSnaps = (allSnaps || [])
-        .filter((s: any) => s.name && s.name.startsWith(prefix))
-        .sort(
-          (a: any, b: any) =>
-            new Date(b.created || b.createdAt || 0).getTime() -
-            new Date(a.created || a.createdAt || 0).getTime()
-        );
-      for (const oldSnap of matchingSnaps.slice(keepLast)) {
-        try {
-          await snapshotService.deleteSnapshot(oldSnap.id);
-        } catch {
-          // ignore
-        }
+    // Preferred v3.1 execution path: enqueue onto `_system:backup` worker queue
+    if (backupWorker && queueService) {
+      const job = await backupWorker.enqueueTenantJob(queueService, {
+        action: 'create',
+        options: {
+          scope: 'tenant',
+          tenant: tenantSlug,
+          targets,
+          includeFiles,
+          includeEphemeralTables,
+          pin,
+          label,
+        },
+      });
+      if (ctx.keepLast && ctx.keepLast > 0) {
+        await backupWorker.enqueueTenantJob(queueService, {
+          action: 'gc',
+          scope: 'tenant',
+          tenant: tenantSlug,
+          targets,
+          policy: { keepLast: ctx.keepLast },
+        });
       }
-    } catch (pruneErr) {
-      console.warn(
-        `[SnapshotCronTargetExecutor] Failed to prune snapshot retention for '${scheduleId}':`,
-        pruneErr
-      );
+      return {
+        success: true,
+        status: 'succeeded',
+        executionRefId: job.jobId,
+        output: JSON.stringify({ jobId: job.jobId, queue: job.queue, tenant: tenantSlug }),
+      };
     }
+
+    // Fallback when running CronService standalone without queue worker bound
+    const backupService = this.deps.getBackupService?.();
+    if (!backupService) {
+      throw new AppError('BackupService is not available for scheduled backups', 500);
+    }
+    const created = await backupService.createBackup({
+      scope: 'tenant',
+      tenant: tenantSlug,
+      targets,
+      includeFiles,
+      includeEphemeralTables,
+      pin,
+      label,
+    });
+    if (ctx.keepLast && ctx.keepLast > 0) {
+      await backupService
+        .runRetentionGc({
+          scope: 'tenant',
+          tenant: tenantSlug,
+          targets,
+          policy: { keepLast: ctx.keepLast },
+        })
+        .catch(() => {});
+    }
+    return {
+      success: created.status !== 'failed',
+      status: created.status === 'failed' ? 'failed' : 'succeeded',
+      executionRefId: created.id,
+      output: JSON.stringify({ backupId: created.id, status: created.status, tenant: tenantSlug }),
+    };
   }
 }
 

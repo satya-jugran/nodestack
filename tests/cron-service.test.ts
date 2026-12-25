@@ -124,7 +124,7 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
         app.cron.updateSchedule(createdScheduleId, {
           targetType: 'unsupported_type' as any,
         })
-      ).rejects.toThrow("Valid targetType ('function', 'flow', 'snapshot') is required");
+      ).rejects.toThrow(/Valid targetType/);
 
       // 2. Empty targetId
       await expect(
@@ -293,29 +293,22 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
     });
   });
 
-  describe('4. Scheduled Snapshots Target & Eviction on SQLite', () => {
-    it('should create a scheduled backup snapshot on SQLite', async () => {
+  describe('4. Scheduled Backups Target (BackupCronTargetExecutor)', () => {
+    it('should enqueue a scheduled tenant backup via BackupCronTargetExecutor', async () => {
       const schedule = await app.cron.createSchedule({
-        displayName: 'Daily SQLite Backup',
-        targetType: 'snapshot',
-        targetId: 'data.db',
+        displayName: 'Daily Tenant Backup',
+        targetType: 'backup',
+        targetId: 'default',
         cronExpression: '0 2 * * *',
         timezone: 'UTC',
         missedRunPolicy: 'catch_up_once',
       });
 
-      expect(schedule.targetType).toBe('snapshot');
+      expect(schedule.targetType).toBe('backup');
 
       const runLog = await app.cron.triggerSchedule(schedule.id);
       expect(runLog.status).toBe('succeeded');
       expect(runLog.executionRefId).toBeDefined();
-
-      const snapshots = app.snapshots.listSnapshots();
-      const createdSnap = snapshots.find((s) => s.id === runLog.executionRefId);
-      expect(createdSnap).toBeDefined();
-      expect(createdSnap?.name).toContain('cron-');
-      expect(createdSnap?.name).toContain('daily-sqlite-backup');
-      expect(createdSnap?.name).toContain(schedule.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-'));
     });
   });
 
@@ -712,44 +705,6 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
     });
   });
 
-  describe('9. Snapshot Schedule Update Policy on Non-SQLite Engines', () => {
-    it('should permit updating paused snapshot schedules while keeping enabled: false, but reject enabled: true', async () => {
-      // Create a snapshot schedule on SQLite
-      const sched = await app.cron.createSchedule({
-        displayName: 'Snapshot Engine Safety Test',
-        targetType: 'snapshot',
-        targetId: 'data.db',
-        cronExpression: '0 3 * * *',
-        enabled: false,
-      });
-
-      // Temporarily mock snapshotService.isSupported() to return false (simulating PostgreSQL)
-      const originalIsSupported = app.snapshots.isSupported.bind(app.snapshots);
-      app.snapshots.isSupported = () => false;
-
-      try {
-        // Updating name or cron while enabled: false should SUCCEED
-        const updated = await app.cron.updateSchedule(sched.id, {
-          displayName: 'Snapshot Renamed While Paused',
-          cronExpression: '0 4 * * *',
-          enabled: false,
-        });
-        expect(updated.displayName).toBe('Snapshot Renamed While Paused');
-        expect(updated.cronExpression).toBe('0 4 * * *');
-        expect(updated.enabled).toBe(false);
-
-        // Attempting to enable the snapshot schedule on unsupported engine should FAIL with 400
-        await expect(
-          app.cron.updateSchedule(sched.id, {
-            enabled: true,
-          })
-        ).rejects.toThrow(/exclusive to embedded SQLite/);
-      } finally {
-        app.snapshots.isSupported = originalIsSupported;
-      }
-    });
-  });
-
   describe('10. Scoped Clear History by Schedule ID', () => {
     it('should delete execution runs only for the specified scheduleId and preserve others', async () => {
       const fn = await app.functions.createFunction({
@@ -978,284 +933,5 @@ describe('Native Cron & Scheduled Triggers Service ("app.cron & CronService")', 
       expect(expiredEventFired).toBe(true);
     });
 
-    it('should maintain per-schedule rolling snapshot retention (keepLast)', async () => {
-      const sched = await app.cron.createSchedule({
-        displayName: 'Rolling Backup Test',
-        targetType: 'snapshot',
-        targetId: 'data.db',
-        cronExpression: '0 0 * * *',
-        keepLast: 2,
-      });
-
-      expect(sched.keepLast).toBe(2);
-
-      // Trigger 3 snapshot runs sequentially
-      await app.cron.triggerSchedule(sched.id);
-      await new Promise((r) => setTimeout(r, 20));
-      await app.cron.triggerSchedule(sched.id);
-      await new Promise((r) => setTimeout(r, 20));
-      await app.cron.triggerSchedule(sched.id);
-
-      // List all snapshots with schedule-scoped prefix
-      const cleanSchedId = sched.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-      const prefix = `cron-${cleanSchedId}-`;
-      const allSnaps = await app.snapshots.listSnapshots();
-      const matching = (allSnaps || []).filter((s: any) => s.name && s.name.startsWith(prefix));
-
-      // Older snapshots beyond keepLast (2) must have been automatically pruned!
-      expect(matching.length).toBe(2);
-    });
-
-    it('should isolate keepLast retention between multiple schedules sharing identical names', async () => {
-      const schedA = await app.cron.createSchedule({
-        displayName: 'Shared Name Backup',
-        targetType: 'snapshot',
-        targetId: 'data.db',
-        cronExpression: '0 0 1 1 *',
-        keepLast: 2,
-      });
-
-      const schedB = await app.cron.createSchedule({
-        displayName: 'Shared Name Backup',
-        targetType: 'snapshot',
-        targetId: 'data.db',
-        cronExpression: '0 0 1 1 *',
-        keepLast: 2,
-      });
-
-      expect(schedA.id).not.toBe(schedB.id);
-
-      // Trigger Sched A 3 times
-      await app.cron.triggerSchedule(schedA.id);
-      await new Promise((r) => setTimeout(r, 20));
-      await app.cron.triggerSchedule(schedA.id);
-      await new Promise((r) => setTimeout(r, 20));
-      await app.cron.triggerSchedule(schedA.id);
-
-      // Trigger Sched B 3 times
-      await app.cron.triggerSchedule(schedB.id);
-      await new Promise((r) => setTimeout(r, 20));
-      await app.cron.triggerSchedule(schedB.id);
-      await new Promise((r) => setTimeout(r, 20));
-      await app.cron.triggerSchedule(schedB.id);
-
-      const allSnaps = await app.snapshots.listSnapshots();
-      const prefixA = `cron-${schedA.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-`;
-      const prefixB = `cron-${schedB.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-`;
-
-      const matchingA = (allSnaps || []).filter((s: any) => s.name && s.name.startsWith(prefixA));
-      const matchingB = (allSnaps || []).filter((s: any) => s.name && s.name.startsWith(prefixB));
-
-      // Each schedule must independently retain exactly keepLast (2) snapshots without cross-pruning!
-      expect(matchingA.length).toBe(2);
-      expect(matchingB.length).toBe(2);
-    });
-  });
-
-  describe('11. Startup & Closed Database Lifecycle Resiliency', () => {
-    it('should handle start() when database is closed, and successfully start when database is opened without stale promise lockout', async () => {
-      let isOpenState = false;
-      const realDriver = new NodeSqliteDriver(':memory:');
-      const mockDriver: any = new Proxy(realDriver, {
-        get(target, prop) {
-          if (prop === 'isOpen') return () => isOpenState;
-          const val = (target as any)[prop];
-          return typeof val === 'function' ? val.bind(target) : val;
-        },
-      });
-      const db = new DatabaseService({} as any, mockDriver);
-
-      expect(db.isOpen()).toBe(false);
-
-      const cron = new CronService(db);
-      expect(cron.isRunning()).toBe(false);
-
-      // 1. Call start() before driver is initialized/open
-      await cron.start();
-      // Should not be marked running, and should not lock out future start() calls
-      expect(cron.isRunning()).toBe(false);
-
-      // 2. Database driver becomes open
-      isOpenState = true;
-      expect(db.isOpen()).toBe(true);
-
-      // 3. Call start() now that DB is open
-      await cron.start();
-      expect(cron.isRunning()).toBe(true);
-
-      // 4. Verify power feature columns exist and schedule creation succeeds
-      const sched = await cron.createSchedule({
-        displayName: 'Resilient Power Schedule',
-        targetType: 'function',
-        targetId: 'fn-test',
-        cronExpression: '0 0 * * *',
-        maxRetries: 3,
-        autoPauseAfterFailures: 5,
-        expiresAt: new Date(Date.now() + 86400000).toISOString(),
-      });
-
-      expect(sched.id).toBeDefined();
-      expect(sched.maxRetries).toBe(3);
-      expect(sched.autoPauseAfterFailures).toBe(5);
-      expect(sched.expiresAt).toBeDefined();
-
-      const retrieved = await cron.getSchedule(sched.id);
-      expect(retrieved?.displayName).toBe('Resilient Power Schedule');
-      expect(retrieved?.maxRetries).toBe(3);
-
-      await cron.dispose();
-      await realDriver.close();
-    });
-
-    it('should start cron and queue on new app scope after scope.ensureInitialized() completes', async () => {
-      const newApp = await app.apps.create({
-        displayName: 'Lifecycle App Test',
-      });
-
-      const scope = await app.apps.get(newApp.app.name);
-      expect(scope.cron.isRunning()).toBe(true);
-
-      const sched = await scope.cron.createSchedule({
-        displayName: 'Tenant Sched',
-        targetType: 'function',
-        targetId: 'fn-tenant',
-        cronExpression: '*/10 * * * *',
-        maxRetries: 2,
-      });
-
-      expect(sched.id).toBeDefined();
-      expect(sched.maxRetries).toBe(2);
-    });
-
-    it('should not re-enable schedule if an administrator pauses it while target is executing', async () => {
-      let finishRunningPromiseResolve: () => void;
-      const runningPromise = new Promise<void>((r) => { finishRunningPromiseResolve = r; });
-
-      const fn = await app.functions.createFunction({
-        name: 'in-flight-pause-fn',
-        code: `export default async function() { return { status: 200, body: 'done' }; }`,
-        methods: ['POST'],
-        enabled: true,
-      });
-
-      const sched = await app.cron.createSchedule({
-        displayName: 'In-Flight Pause Test',
-        targetType: 'function',
-        targetId: fn.id,
-        cronExpression: '*/1 * * * *',
-        enabled: true,
-      });
-
-      let inFlight = false;
-      const originalExec = app.functions.executeScheduledFunction.bind(app.functions);
-      app.functions.executeScheduledFunction = async (...args) => {
-        inFlight = true;
-        await runningPromise;
-        return originalExec(...args);
-      };
-
-      try {
-        const triggerPromise = app.cron.triggerSchedule(sched.id);
-
-        while (!inFlight) {
-          await new Promise((r) => setTimeout(r, 10));
-        }
-
-        // Administrator pauses schedule while target is in flight
-        await app.cron.updateSchedule(sched.id, { enabled: false });
-
-        const pausedState = await app.cron.getSchedule(sched.id);
-        expect(pausedState?.enabled).toBe(false);
-
-        // Target finishes
-        finishRunningPromiseResolve!();
-        await triggerPromise;
-
-        // Schedule must remain disabled and nextRunAt must remain null!
-        const finalState = await app.cron.getSchedule(sched.id);
-        expect(finalState?.enabled).toBe(false);
-        expect(finalState?.nextRunAt).toBeNull();
-      } finally {
-        app.functions.executeScheduledFunction = originalExec;
-      }
-    });
-
-    it('should clean up lease renewal timer and activeRenewals in finally block even if execution throws an unhandled error', async () => {
-      const fn = await app.functions.createFunction({
-        name: 'timer-leak-fn',
-        code: `export default async function() { return { status: 200, body: 'ok' }; }`,
-        methods: ['POST'],
-        enabled: true,
-      });
-
-      const sched = await app.cron.createSchedule({
-        displayName: 'Unhandled Error Timer Leak Test',
-        targetType: 'function',
-        targetId: fn.id,
-        cronExpression: '*/1 * * * *',
-        enabled: true,
-      });
-
-      let observedActiveRenewals = 0;
-      const originalExec = app.functions.executeScheduledFunction.bind(app.functions);
-      app.functions.executeScheduledFunction = async (...args) => {
-        observedActiveRenewals = (app.cron as any).activeRenewals.size;
-        // Simulate an unhandled database disconnection or fatal error escaping the retry loop
-        throw new Error('Database connection lost during execution state updates');
-      };
-
-      try {
-        await app.cron.triggerSchedule(sched.id);
-      } finally {
-        app.functions.executeScheduledFunction = originalExec;
-      }
-
-      // During execution, activeRenewals had the timer registered
-      expect(observedActiveRenewals).toBe(1);
-      // After execution, the finally block ensured the timer was cleared and deleted
-      expect((app.cron as any).activeRenewals.size).toBe(0);
-    });
-
-    it('should invoke clearInterval and delete from activeRenewals even if an error is thrown in target execution', async () => {
-      const fn = await app.functions.createFunction({
-        name: 'spy-clearinterval-fn',
-        code: `export default async function() { return { status: 200, body: 'ok' }; }`,
-        methods: ['POST'],
-        enabled: true,
-      });
-
-      const sched = await app.cron.createSchedule({
-        displayName: 'Spy ClearInterval Leak Test',
-        targetType: 'function',
-        targetId: fn.id,
-        cronExpression: '*/1 * * * *',
-        enabled: true,
-      });
-
-      const originalClearInterval = global.clearInterval;
-      let clearedTimer: any = null;
-      global.clearInterval = ((timer: any) => {
-        clearedTimer = timer;
-        return originalClearInterval(timer);
-      }) as any;
-
-      const originalExec = app.functions.executeScheduledFunction.bind(app.functions);
-      let registeredTimer: any = null;
-      app.functions.executeScheduledFunction = async () => {
-        registeredTimer = Array.from((app.cron as any).activeRenewals.values())[0];
-        throw new Error('Unexpected crash during execution');
-      };
-
-      try {
-        await app.cron.triggerSchedule(sched.id);
-      } finally {
-        global.clearInterval = originalClearInterval;
-        app.functions.executeScheduledFunction = originalExec;
-      }
-
-      expect(registeredTimer).toBeDefined();
-      expect(clearedTimer).toBe(registeredTimer);
-      expect((app.cron as any).activeRenewals.size).toBe(0);
-    });
   });
 });

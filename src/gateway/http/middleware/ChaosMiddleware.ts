@@ -46,12 +46,13 @@ export class ChaosMiddleware {
     '/api/admins/has-admins',
     '/api/admins/me',
     '/api/auth/login',
-    '/api/snapshots',
+    '/api/backups',
     '/api/realtime',
     // v3 Control Plane & role-neutral protected paths
     '/api/v1/health',
     '/api/v1/control/health',
     '/api/v1/control/settings',
+    '/api/v1/control/backups',
     '/api/v1/control/admins/auth-with-password',
     '/api/v1/control/admins/create-initial',
     '/api/v1/control/admins/has-admins',
@@ -125,12 +126,11 @@ export class ChaosMiddleware {
       return true;
     }
 
-    // 2. Snapshot management, login & realtime routes (legacy + v3 Data Plane)
+    // 2. Backup management, login & realtime routes (v3 Control & Data Plane)
     if (
-      pathname.startsWith('/api/snapshots/') ||
-      /^\/api\/apps\/[^/]+\/snapshots(\/|$)/.test(pathname) ||
+      pathname.startsWith('/api/v1/control/backups/') ||
       /^\/api\/v1\/tenants\/[^/]+\/iam\/auth\/login(\/)?$/.test(pathname) ||
-      /^\/api\/v1\/tenants\/[^/]+\/datastore\/snapshots(\/|$)/.test(pathname) ||
+      /^\/api\/v1\/tenants\/[^/]+\/datastore\/backups(\/|$)/.test(pathname) ||
       /^\/api\/v1\/tenants\/[^/]+\/messaging\/realtime(\/|$)/.test(pathname)
     ) {
       return true;

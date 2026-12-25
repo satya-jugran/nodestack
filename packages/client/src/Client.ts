@@ -6,7 +6,7 @@ import { FileService } from './services/FileService';
 import { RealtimeService } from './services/RealtimeService';
 import { AdminService } from './services/AdminService';
 import { CollectionService } from './services/CollectionService';
-import { SnapshotService } from './services/SnapshotService';
+import { BackupService } from './services/BackupService';
 import { WebhookService } from './services/WebhookService';
 import { AppService } from './services/AppService';
 import { FunctionService } from './services/FunctionService';
@@ -48,7 +48,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   public readonly apiKeys: ApiKeyService;
   public readonly access: AccessService;
   public readonly collections: CollectionService;
-  public readonly snapshots: SnapshotService;
+  public readonly backups: BackupService;
   public readonly webhooks: WebhookService;
   public readonly apps: AppService;
   public readonly functions: FunctionService;
@@ -60,6 +60,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   public readonly controlPlane: {
     readonly admins: AdminService;
     readonly tenants: AppService;
+    readonly backups: BackupService;
     health: () => Promise<{ status: string; [key: string]: any }>;
     settings: () => Promise<any>;
   };
@@ -71,7 +72,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
   };
   public readonly datastore: {
     readonly collections: CollectionService;
-    readonly snapshots: SnapshotService;
+    readonly backups: BackupService;
     collection: NodeStackClient<TCollections>['collection'];
   };
   public readonly storage: FileService;
@@ -121,7 +122,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.apiKeys = new ApiKeyService(this);
     this.access = new AccessService(this);
     this.collections = new CollectionService(this);
-    this.snapshots = new SnapshotService(this);
+    this.backups = new BackupService(this);
     this.webhooks = new WebhookService(this);
     this.apps = new AppService(this);
     this.functions = new FunctionService(this);
@@ -136,6 +137,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     this.controlPlane = {
       admins: this.admins,
       tenants: this.apps,
+      backups: this.backups,
       health: () => this.health(),
       settings: () => this.settings(),
     };
@@ -147,7 +149,7 @@ export class NodeStackClient<TCollections extends Record<string, any> = Record<s
     };
     this.datastore = {
       collections: this.collections,
-      snapshots: this.snapshots,
+      backups: this.backups,
       collection: this.collection.bind(this) as NodeStackClient<TCollections>['collection'],
     };
     this.storage = this.files;

@@ -47,4 +47,13 @@ export class AppController extends BaseController {
     await this.appManager.delete(req.params.appId);
     this.noContent(reply);
   }
+
+  public async resetDemo(_req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const scope = await this.appManager.resetDemoApp();
+    this.ok(reply, {
+      success: true,
+      tenant: 'ecommerce-demo',
+      app: scope ? redactAppModel(scope.app) : null,
+    });
+  }
 }

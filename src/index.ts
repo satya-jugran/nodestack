@@ -309,10 +309,13 @@ export { TemplateImageGenerator } from './control-plane/templates/TemplateImageG
 export { STARTER_TEMPLATES, ecommerceTemplate, blogTemplate, crmTemplate, getStoreManagerEmail, getStoreManagerRule } from './control-plane/templates/definitions';
 export * from './control-plane/templates/types';
 
-// Application Snapshots Management
-export { SnapshotService } from './modules/datastore/snapshots/SnapshotService';
-export { SnapshotController } from './gateway/http/controllers/SnapshotController';
-export * from './modules/datastore/snapshots/types';
+// Backup Gateway Controllers, Route Registrars & OpenAPI
+export { BackupController } from './gateway/http/controllers/BackupController';
+export {
+  ControlPlaneBackupRouteRegistrar,
+  DataPlaneBackupRouteRegistrar,
+} from './gateway/registrars/BackupRouteRegistrar';
+export { BackupOpenApiContributor } from './gateway/openapi/contributors/BackupOpenApiContributor';
 
 
 // Formal Plugin Architecture (nodestack.use(plugin))
@@ -402,7 +405,7 @@ export {
   CronTargetExecutorRegistry,
   FunctionCronTargetExecutor,
   FlowCronTargetExecutor,
-  SnapshotCronTargetExecutor,
+  BackupCronTargetExecutor,
   HttpCronTargetExecutor,
 } from './modules/scheduler/executors/CronTargetExecutors';
 export { DynamicRouteTable } from './control-plane/plugins/DynamicRouteTable';

@@ -20,7 +20,7 @@ export class MaintenanceMiddleware {
     const isExclusiveMutation =
       (req.method === 'POST' || req.method === 'DELETE' || req.method === 'PATCH') &&
       (req.url.includes('/restore') ||
-        req.url.includes('/snapshots') ||
+        req.url.includes('/backups') ||
         req.url.includes('/database/switch') ||
         req.url.includes('/cron/schedules'));
 

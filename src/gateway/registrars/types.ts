@@ -13,7 +13,6 @@ import type { LogController } from '../http/controllers/LogController';
 import type { HealthController } from '../http/controllers/HealthController';
 import type { AnalyticsController } from '../http/controllers/AnalyticsController';
 import type { TemplateController } from '../http/controllers/TemplateController';
-import type { SnapshotController } from '../http/controllers/SnapshotController';
 import type { AuditLogController } from '../http/controllers/AuditLogController';
 import type { WebhookController } from '../http/controllers/WebhookController';
 import type { FunctionController } from '../http/controllers/FunctionController';
@@ -49,7 +48,6 @@ export interface GatewayControllerBundle {
   healthController: HealthController;
   analyticsController?: AnalyticsController;
   templateController?: TemplateController;
-  snapshotController?: SnapshotController;
   auditLogController?: AuditLogController;
   webhookController?: WebhookController;
   functionController?: FunctionController;

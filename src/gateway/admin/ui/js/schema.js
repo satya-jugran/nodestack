@@ -291,6 +291,9 @@
             <label style="display:flex; align-items:center; gap:4px; font-size:12px; cursor:${isReadOnly ? 'default' : 'pointer'}; user-select:none; opacity:${isReadOnly ? 0.8 : 1};" title="Protected (Admin-Only Write): readable in responses, but non-admin users receive 403 when trying to set or change this field">
               <input type="checkbox" class="field-admin-only-cb" ${f.adminOnly ? 'checked' : ''} ${disabledAttr} onchange="updateField(${idx}, 'adminOnly', this.checked)"> 🔒 Protected
             </label>
+            <label style="display:flex; align-items:center; gap:4px; font-size:12px; cursor:${isReadOnly ? 'default' : 'pointer'}; user-select:none; opacity:${isReadOnly ? 0.8 : 1};" title="Personally Identifiable Information (PII): redacted automatically during GDPR anonymization and backup scrubbing">
+              <input type="checkbox" class="field-pii-cb" ${(f.isPII === true || (f.isPII === undefined && f.type === 'email')) ? 'checked' : ''} ${disabledAttr} onchange="updateField(${idx}, 'isPII', this.checked)"> 🛡️ PII
+            </label>
             ${!isReadOnly ? `<button type="button" class="btn btn-danger btn-sm" onclick="removeField(${idx})" title="Remove field">✕</button>` : ''}
           </div>
         `;
@@ -306,6 +309,7 @@
         required: false,
         unique: false,
         adminOnly: false,
+        isPII: false,
         options: {},
       });
       renderFieldRows(state.activeCollection.schema);

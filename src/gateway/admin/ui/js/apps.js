@@ -239,7 +239,7 @@ async function selectApp(nameOrId) {
     cronState.runs = [];
     cronState.functionsList = [];
     cronState.flowsList = [];
-    cronState.stats = { totalSchedules: 0, activeSchedules: 0, successfulRuns: 0, failedRuns: 0, skippedRuns: 0, byTarget: { function: 0, flow: 0, snapshot: 0 } };
+    cronState.stats = { totalSchedules: 0, activeSchedules: 0, successfulRuns: 0, failedRuns: 0, skippedRuns: 0, byTarget: { function: 0, flow: 0, backup: 0 } };
   }
   if (typeof closeScheduleDrawer === 'function') {
     closeScheduleDrawer();
@@ -275,8 +275,8 @@ async function selectApp(nameOrId) {
     if (typeof loadCollections === 'function') {
       await loadCollections();
     }
-    if (typeof fetchDemoStatus === 'function') {
-      await fetchDemoStatus();
+    if (typeof fetchBackupOverview === 'function') {
+      await fetchBackupOverview();
     }
     if (typeof fetchDatabaseStatus === 'function') {
       await fetchDatabaseStatus(true);
@@ -334,8 +334,8 @@ async function selectApp(nameOrId) {
       renderHomeView();
     } else if (state.activeNav === 'schedules' && typeof renderSchedulesView === 'function') {
       renderSchedulesView();
-    } else if (state.activeNav === 'snapshots' && typeof renderSnapshotsView === 'function') {
-      renderSnapshotsView();
+    } else if (state.activeNav === 'backups' && typeof loadBackupsTabData === 'function') {
+      loadBackupsTabData();
     } else if (state.activeNav === 'database' && typeof renderDatabaseView === 'function') {
       renderDatabaseView();
     } else if (state.activeNav === 'webhooks' && typeof renderWebhooksView === 'function') {

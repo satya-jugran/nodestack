@@ -44,28 +44,28 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       expect(data.hasAdmins).toBe(false);
     });
 
-    it('should REJECT unauthenticated POST /api/snapshots/:id/restore with 403 Forbidden', async () => {
-      const res = await fetch(`${baseUrl}/api/snapshots/fake-id/restore`, {
+    it('should REJECT unauthenticated POST /api/v1/tenants/default/datastore/backups/:id/restore with 403 Forbidden', async () => {
+      const res = await fetch(`${baseUrl}/api/v1/tenants/default/datastore/backups/fake-id/restore`, {
         method: 'POST',
       });
       expect(res.status).toBe(403);
       const data = await res.json();
-      expect(data.message).toContain('super-admin');
+      expect(JSON.stringify(data)).toContain('super-admin');
     });
 
-    it('should REJECT unauthenticated POST /api/snapshots with 403 Forbidden', async () => {
-      const res = await fetch(`${baseUrl}/api/snapshots`, {
+    it('should REJECT unauthenticated POST /api/v1/tenants/default/datastore/backups with 403 Forbidden', async () => {
+      const res = await fetch(`${baseUrl}/api/v1/tenants/default/datastore/backups`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'evil-snapshot' }),
+        body: JSON.stringify({ label: 'evil-backup' }),
       });
       expect(res.status).toBe(403);
       const data = await res.json();
-      expect(data.message).toContain('admins are authorized');
+      expect(JSON.stringify(data)).toContain('admins are authorized');
     });
 
-    it('should REJECT unauthenticated GET /api/snapshots with 403 Forbidden', async () => {
-      const res = await fetch(`${baseUrl}/api/snapshots`);
+    it('should REJECT unauthenticated GET /api/v1/tenants/default/datastore/backups with 403 Forbidden', async () => {
+      const res = await fetch(`${baseUrl}/api/v1/tenants/default/datastore/backups`);
       expect(res.status).toBe(403);
     });
 
@@ -165,7 +165,7 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       expect(res.status).toBe(403);
     });
 
-    it('should ALLOW authenticated super-admin to create queues and snapshots', async () => {
+    it('should ALLOW authenticated super-admin to create queues and backups', async () => {
       const loginRes = await fetch(`${baseUrl}/api/admins/auth-with-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -189,25 +189,32 @@ describe('Initial Setup Security & Unauthenticated Bypass Prevention Tests', () 
       });
       expect(qRes.status).toBe(201);
 
-      // Create snapshot with super-admin
-      const snapRes = await fetch(`${baseUrl}/api/snapshots`, {
+      // Create backup with super-admin (?wait=true)
+      const bakRes = await fetch(`${baseUrl}/api/v1/tenants/default/datastore/backups?wait=true`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ name: 'valid-snapshot' }),
+        body: JSON.stringify({ label: 'valid-backup' }),
       });
-      expect(snapRes.status).toBe(201);
-      const snapData = await snapRes.json();
+      expect([200, 202]).toContain(bakRes.status);
+      const bakData = await bakRes.json();
+      const backupId = bakData.result?.id || bakData.id;
+      expect(backupId).toBeDefined();
 
-      // Restore snapshot with super-admin
-      const restoreRes = await fetch(`${baseUrl}/api/snapshots/${snapData.id}/restore`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      // Restore backup with super-admin
+      const restoreRes = await fetch(
+        `${baseUrl}/api/v1/tenants/default/datastore/backups/${encodeURIComponent(backupId)}/restore`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ confirm: true }),
+        }
+      );
       expect(restoreRes.status).toBe(200);
     });
   });

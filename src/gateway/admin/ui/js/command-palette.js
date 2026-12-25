@@ -170,14 +170,14 @@ function getAllCommandPaletteItems() {
   });
 
   items.push({
-    id: 'nav-snapshots',
-    title: 'Snapshots',
-    description: 'Capture or restore application state snapshots',
+    id: 'nav-backups',
+    title: 'Backups',
+    description: 'Manage incremental Zstd backups, S3 offload, host schedules & GDPR erasures',
     category: 'Navigation',
     badge: 'PAGE',
     icon: CP_ICONS.snapshots,
-    keywords: ['snapshots', 'snapshot', 'backup', 'restore', 'demo'],
-    action: () => selectNav('snapshots')
+    keywords: ['backups', 'backup', 's3', 'restore', 'gdpr', 'erasure', 'disaster', 'recovery'],
+    action: () => selectNav('backups')
   });
 
   items.push({

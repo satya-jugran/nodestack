@@ -7,7 +7,7 @@ import type { GatewayControllerBundle, IBuiltInRouteRegistrar } from './types';
 
 /**
  * Datastore Data Plane route registrar (`/api/v1/tenants/:tenantId/datastore/*`).
- * Exposes collections, records, import/export, mock generation, snapshots, templates, and TypeGen.
+ * Exposes collections, records, import/export, mock generation, templates, and TypeGen.
  */
 export class DatastoreRouteRegistrar implements IBuiltInRouteRegistrar {
   public readonly plane = 'data' as const;
@@ -20,13 +20,11 @@ export class DatastoreRouteRegistrar implements IBuiltInRouteRegistrar {
       authMiddleware,
       collectionController,
       recordController,
-      snapshotController,
       templateController,
       typeGenerator,
     } = this.controllers;
 
     const requireAdmin = authMiddleware.requireAdmin();
-    const requireSuperAdmin = authMiddleware.requireSuperAdmin();
     const requireAdminOrInitial = authMiddleware.requireAdminOrInitialSetup();
 
     // Collections
@@ -161,28 +159,6 @@ export class DatastoreRouteRegistrar implements IBuiltInRouteRegistrar {
     app.post(`${prefix}/collections/:collection/generate-mock`, { preHandler: requireAdmin }, (req: any, reply) =>
       recordController.generateMock(req, reply)
     );
-
-    // Snapshots
-    if (snapshotController) {
-      app.get(`${prefix}/snapshots`, { preHandler: requireAdmin }, (req: any, reply) =>
-        snapshotController.listSnapshots(req, reply)
-      );
-      app.post(`${prefix}/snapshots`, { preHandler: requireAdmin }, (req: any, reply) =>
-        snapshotController.createSnapshot(req, reply)
-      );
-      app.get(`${prefix}/snapshots/:id`, { preHandler: requireAdmin }, (req: any, reply) =>
-        snapshotController.getSnapshot(req, reply)
-      );
-      app.post(`${prefix}/snapshots/:id/restore`, { preHandler: requireSuperAdmin }, (req: any, reply) =>
-        snapshotController.restoreSnapshot(req, reply)
-      );
-      app.delete(`${prefix}/snapshots/:id`, { preHandler: requireAdmin }, (req: any, reply) =>
-        snapshotController.deleteSnapshot(req, reply)
-      );
-      app.delete(`${prefix}/snapshots`, { preHandler: requireAdmin }, (req: any, reply) =>
-        snapshotController.clearAllSnapshots(req, reply)
-      );
-    }
 
     // Templates
     if (templateController) {

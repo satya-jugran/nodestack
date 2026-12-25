@@ -191,9 +191,9 @@ export class BackupService {
   private readonly retentionEngine = new RetentionEngine(this.compactor);
   private readonly complianceErasure = new ComplianceErasureService(this.retentionEngine);
   private readonly storages = new Map<BackupTargetName, IBackupStorage>();
-  private readonly defaultTargets: readonly BackupTargetName[];
+  private defaultTargets: readonly BackupTargetName[];
   private readonly scratchDir: string;
-  private readonly compactEveryDeltas: number;
+  private compactEveryDeltas: number;
   private readonly resolveTenantAdapterOverride?: (slug: string) => Promise<BackupTenantRuntimeAdapter>;
   private readonly listTenantSlugsOverride?: () => Promise<string[]>;
 
@@ -241,8 +241,122 @@ export class BackupService {
     return s3;
   }
 
+  public clearS3(): void {
+    this.storages.delete('s3');
+  }
+
+  public setDefaultTargets(targets: readonly BackupTargetName[]): void {
+    if (targets.length > 0) {
+      this.defaultTargets = [...targets];
+    }
+  }
+
+  public setCompactEveryDeltas(count: number): void {
+    this.compactEveryDeltas = Math.max(0, Math.floor(count));
+  }
+
   public getStorage(target: BackupTargetName): IBackupStorage | undefined {
     return this.storages.get(target);
+  }
+
+  /**
+   * Deletes a single backup manifest by ID (compact-before-prune safe when other kept snapshots
+   * depend on its base or deltas).
+   */
+  public async deleteBackup(
+    backupId: string,
+    options?: {
+      readonly scope?: 'tenant' | 'host' | 'system';
+      readonly tenant?: string;
+      readonly targets?: readonly BackupTargetName[];
+      readonly force?: boolean;
+    }
+  ): Promise<{ backupId: string; deletedTargets: BackupTargetName[] }> {
+    const targetNames =
+      options?.targets && options.targets.length > 0 ? options.targets : this.defaultTargets;
+    const storages = this.resolveTargetStorages(targetNames);
+    const deletedTargets: BackupTargetName[] = [];
+
+    for (const storage of storages) {
+      let located: { key: string; manifest: HostBackupManifest | TenantOrSystemSnapshotManifest };
+      try {
+        located = await this.locateManifest(storage, backupId, options?.scope, options?.tenant);
+      } catch {
+        continue;
+      }
+
+      if (located.manifest.pinned && !options?.force) {
+        throw new AppError(
+          `Backup '${backupId}' is pinned. Unpin or pass force=true to delete.`,
+          409,
+          undefined,
+          ErrorCode.CONFLICT
+        );
+      }
+
+      const leaseKey =
+        located.manifest.scope === 'host'
+          ? 'backup:lock:host'
+          : located.manifest.scope === 'system'
+            ? 'backup:lock:system'
+            : `backup:lock:tenant:${located.manifest.tenant || options?.tenant || 'default'}`;
+
+      await this.withRenewedLease(leaseKey, async (verifyLease) => {
+        if (located.manifest.scope !== 'host') {
+          const manifest = located.manifest;
+          const prefix =
+            manifest.scope === 'tenant'
+              ? `tenants/${manifest.tenant || 'default'}/snapshots/`
+              : 'system/snapshots/';
+          const snapDirPrefix = located.key.slice(0, located.key.lastIndexOf('/') + 1);
+          const objs = await storage.list(prefix);
+          const others: Array<{ manifestRef: string; manifest: TenantOrSystemSnapshotManifest }> = [];
+          for (const obj of objs) {
+            if (!obj.key.endsWith('/manifest.json') || obj.key === located.key) continue;
+            try {
+              const buf = await storage.getBuffer(obj.key);
+              if (!buf) continue;
+              others.push({ manifestRef: obj.key, manifest: JSON.parse(buf.toString('utf8')) });
+            } catch {
+              // ignore
+            }
+          }
+          // Compact any surviving snapshot that depends on this snapshot's base or delta
+          const dependents = others
+            .filter(
+              (o) =>
+                (o.manifest.deltaRefs || []).length > 0 &&
+                (((manifest.deltaRefs || []).length === 0 && o.manifest.baseRef === manifest.baseRef) ||
+                  (o.manifest.deltaRefs || []).some((d) => d.ref.startsWith(snapDirPrefix)))
+            )
+            .sort((a, b) => a.manifest.createdAt.localeCompare(b.manifest.createdAt));
+
+          if (dependents.length > 0) {
+            await this.compactor.compactSnapshot({
+              storage,
+              manifestRef: dependents[0].manifestRef,
+              manifest: dependents[0].manifest,
+              scratchDir: this.scratchDir,
+              verifyLease,
+              siblingSnapshots: others.filter((o) => o.manifest.id !== dependents[0].manifest.id),
+            });
+          }
+          await verifyLease();
+          if (manifest.filesManifestRef) {
+            await storage.delete(manifest.filesManifestRef).catch(() => {});
+          }
+        }
+        await verifyLease();
+        if (await storage.delete(located.key)) {
+          deletedTargets.push(storage.name);
+        }
+      });
+    }
+
+    if (deletedTargets.length === 0) {
+      throw new NotFoundError(`Backup '${backupId}' not found on requested targets`);
+    }
+    return { backupId, deletedTargets };
   }
 
   public async testStorage(target: BackupTargetName): Promise<BackupStorageTestResult> {
@@ -1907,14 +2021,7 @@ export class BackupService {
       ftsService: scope.fts,
       runExclusive: <T>(fn: () => Promise<T>) => scope.maintenanceGate.executeExclusive(fn),
       onPostRestore: async () => {
-        scope.authz.clearCache();
-        scope.users.invalidateCache();
-        scope.identities.clearCache();
-        scope.apiKeys.clearCache();
-        await scope.users.ensureSystemCollection();
-        await scope.queue.resetAfterRestore();
-        await scope.flows.syncAllFlowQueues();
-        await scope.cron.resetAfterRestore();
+        await scope.eventBus.emit('backup:restore', { tenant: slug });
       },
     };
   }

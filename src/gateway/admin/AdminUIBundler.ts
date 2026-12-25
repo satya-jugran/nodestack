@@ -47,7 +47,7 @@ export class AdminUIBundler {
         'records.js',
         'view-designer.js',
         'modals.js',
-        'snapshots.js',
+        'backups.js',
         'analytics.js',
         'logs.js',
         'views.js',

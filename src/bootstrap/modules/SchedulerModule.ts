@@ -13,7 +13,7 @@ import type { DatabaseService } from '../../modules/datastore/database/DatabaseS
 import type { EventBus } from '../../kernel/events/EventBus';
 import type { FunctionService } from '../../modules/compute/functions/FunctionService';
 import type { FlowService } from '../../modules/workflows/flows/FlowService';
-import type { SnapshotService } from '../../modules/datastore/snapshots/SnapshotService';
+import type { QueueService } from '../../modules/messaging/queue/QueueService';
 import type { AuthorizationService } from '../../modules/iam/authz/AuthorizationService';
 import type { LogService } from '../../modules/observability/logger/LogService';
 import { CronService } from '../../modules/scheduler/cron/CronService';
@@ -48,7 +48,9 @@ export class SchedulerModule implements IServiceModule {
         eventBus: c.get<EventBus>(TOKENS.EventBus),
         functionService: c.get<FunctionService>(TOKENS.FunctionService),
         flowService: c.get<FlowService>(TOKENS.FlowService),
-        snapshotService: c.get<SnapshotService>(TOKENS.SnapshotService),
+        queueService: c.tryGet<QueueService>(TOKENS.QueueService),
+        backupService: c.tryGet(TOKENS.BackupService),
+        backupQueueWorker: c.tryGet(TOKENS.BackupQueueWorker),
         authorizationService: c.get<AuthorizationService>(TOKENS.AuthorizationService),
         logService: c.get<LogService>(TOKENS.LogService),
         leaseManager: c.tryGet<ILeaseManager>(TOKENS.LeaseManager),

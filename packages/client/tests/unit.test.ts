@@ -897,7 +897,8 @@ describe('Multi-Application & MVP SDK Support', () => {
       expect(client.iam.users).toBe(client.users);
       expect(client.iam.apiKeys).toBe(client.apiKeys);
       expect(client.datastore.collections).toBe(client.collections);
-      expect(client.datastore.snapshots).toBe(client.snapshots);
+      expect(client.datastore.backups).toBe(client.backups);
+      expect(client.controlPlane.backups).toBe(client.backups);
       expect(client.storage).toBe(client.files);
       expect(client.compute.functions).toBe(client.functions);
       expect(client.workflows.flows).toBe(client.flows);
@@ -936,8 +937,8 @@ describe('Multi-Application & MVP SDK Support', () => {
       await client.webhooks.create({ name: 'wh', url: 'https://example.com', events: ['*'] }, { idempotencyKey: 'idem-wh-1' });
       expect(captured[6].headers['Idempotency-Key']).toBe('idem-wh-1');
 
-      await client.snapshots.create({ label: 'v1', idempotencyKey: 'idem-snap-1' });
-      expect(captured[7].headers['Idempotency-Key']).toBe('idem-snap-1');
+      await client.backups.create({ label: 'v1', idempotencyKey: 'idem-bak-1' });
+      expect(captured[7].headers['Idempotency-Key']).toBe('idem-bak-1');
 
       await client.apiKeys.create({ name: 'ci', role: 'admin' }, { idempotencyKey: 'idem-key-1' });
       expect(captured[8].headers['Idempotency-Key']).toBe('idem-key-1');

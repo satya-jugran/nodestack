@@ -18,7 +18,6 @@ import { MssqlDialect } from '../src/modules/datastore/database/dialects/MssqlDi
 import { MssqlDriver } from '../src/modules/datastore/database/drivers/MssqlDriver';
 import { NodeSqliteDriver } from '../src/modules/datastore/database/drivers/NodeSqliteDriver';
 import { DatabaseMigrationService } from '../src/modules/datastore/database/migration/DatabaseMigrationService';
-import { LogicalSnapshotDriver } from '../src/modules/datastore/snapshots/drivers/LogicalSnapshotDriver';
 import { AnalyticsService } from '../src/modules/observability/analytics/AnalyticsService';
 import { RealtimeService } from '../src/modules/messaging/realtime/RealtimeService';
 import { MockDataService } from '../src/modules/datastore/records/MockDataService';
@@ -1942,43 +1941,11 @@ describe('True SQL View Collections (Read-Only Joins & Aggregations)', () => {
         count: null,
       });
 
-      const snapDir = path.join(testDir, 'snap1');
-      fs.mkdirSync(snapDir, { recursive: true });
-      const snapDriver = new LogicalSnapshotDriver(db);
-      await snapDriver.captureSnapshot(snapDir);
-
-      const targetDriver = new NodeSqliteDriver(':memory:');
-      const targetDb = new DatabaseService(new ConfigService({ dataDir: testDir }), targetDriver);
-      await targetDb.init();
-      const targetSnap = new LogicalSnapshotDriver(targetDb);
-      await targetSnap.restoreSnapshot(snapDir);
-
-      const restoredKpi = await targetDriver.prepare('SELECT cnt, sum_price FROM item_totals').get<{ cnt: number; sum_price: number }>();
-      expect(restoredKpi).toEqual({ cnt: 2, sum_price: 30 });
-
       const migTargetDriver = new NodeSqliteDriver(':memory:');
       await DatabaseMigrationService.migrateAppScope(db.getRootDriver(), migTargetDriver);
       const migKpi = await migTargetDriver.prepare('SELECT cnt, sum_price FROM item_totals').get<{ cnt: number; sum_price: number }>();
       expect(migKpi).toEqual({ cnt: 2, sum_price: 30 });
 
-      // Corrupt view SQL in snapshot and verify restore throws and rolls back _collections
-      const badSnapDir = path.join(testDir, 'snap_bad_view');
-      fs.mkdirSync(badSnapDir, { recursive: true });
-      const snapPayload = JSON.parse(fs.readFileSync(path.join(snapDir, 'snapshot.json'), 'utf-8'));
-      const viewMeta = snapPayload._collections.find((c: any) => c.name === 'item_totals');
-      viewMeta.options = JSON.stringify({ viewQueries: { sqlite: 'SELECT missing_col FROM items' } });
-      fs.writeFileSync(path.join(badSnapDir, 'snapshot.json'), JSON.stringify(snapPayload), 'utf-8');
-
-      const rollbackDriver = new NodeSqliteDriver(':memory:');
-      const rollbackDb = new DatabaseService(new ConfigService({ dataDir: testDir }), rollbackDriver);
-      await rollbackDb.init();
-      const rollbackSnap = new LogicalSnapshotDriver(rollbackDb);
-      await expect(rollbackSnap.restoreSnapshot(badSnapDir)).rejects.toThrow(/no such column/i);
-      const leftoverCols = await rollbackDriver.prepare("SELECT name FROM _collections WHERE name = 'item_totals'").all();
-      expect(leftoverCols).toHaveLength(0);
-
-      await rollbackDb.close();
-      await targetDb.close();
       await migTargetDriver.close();
     });
 

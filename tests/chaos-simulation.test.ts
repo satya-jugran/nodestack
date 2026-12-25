@@ -539,27 +539,28 @@ describe('Latency & Chaos Simulation (For Testing Frontend States)', () => {
       expect(clamped).toBeLessThanOrEqual(15000);
     });
 
-    it('should protect root and tenant snapshot routes from chaos injection', async () => {
+    it('should protect control and tenant backup routes from chaos injection', async () => {
       // 1. Direct path check
-      expect(app.chaos.isProtectedPath('/api/snapshots')).toBe(true);
-      expect(app.chaos.isProtectedPath('/api/snapshots/')).toBe(true);
-      expect(app.chaos.isProtectedPath('/api/snapshots/snap_123')).toBe(true);
-      expect(app.chaos.isProtectedPath('/api/snapshots/snap_123/restore')).toBe(true);
-      expect(app.chaos.isProtectedPath('/api/snapshots/snap_123/restore?mock_error=500')).toBe(true);
-      expect(app.chaos.isProtectedPath('/api/apps/shop/snapshots')).toBe(true);
-      expect(app.chaos.isProtectedPath('/api/apps/shop/snapshots/')).toBe(true);
-      expect(app.chaos.isProtectedPath('/api/apps/shop/snapshots/snap_456')).toBe(true);
-      expect(app.chaos.isProtectedPath('/api/apps/shop/snapshots/snap_456/restore')).toBe(true);
+      expect(app.chaos.isProtectedPath('/api/v1/control/backups')).toBe(true);
+      expect(app.chaos.isProtectedPath('/api/v1/control/backups/config')).toBe(true);
+      expect(app.chaos.isProtectedPath('/api/v1/tenants/default/datastore/backups')).toBe(true);
+      expect(app.chaos.isProtectedPath('/api/v1/tenants/shop/datastore/backups/bak_456')).toBe(true);
+      expect(app.chaos.isProtectedPath('/api/v1/tenants/shop/datastore/backups/bak_456/restore?mock_error=500')).toBe(true);
       expect(app.chaos.isProtectedPath('/api/collections/posts/records')).toBe(false);
 
-      // 2. HTTP restore injection check: mock_error=500 and mock_delay must not disrupt snapshot restore
+      // 2. HTTP restore injection check: mock_error=500 and mock_delay must not disrupt backup restore
       await app.auth.createInitialAdmin('admin@chaos.test', 'AdminPassword123!');
       const auth = await app.auth.authenticateAdmin('admin@chaos.test', 'AdminPassword123!');
-      const snap = await app.snapshots.createSnapshot({ name: 'Chaos Protected Snapshot' });
+      const bak = await app.backups.createBackup({
+        scope: 'tenant',
+        tenant: 'default',
+        label: 'Chaos Protected Backup',
+      });
       const res = await app.server.inject({
         method: 'POST',
-        url: `/api/snapshots/${snap.id}/restore?mock_error=500&mock_delay=2000`,
+        url: `/api/v1/tenants/default/datastore/backups/${bak.id}/restore?mock_error=500&mock_delay=2000`,
         headers: { authorization: `Bearer ${auth.token}` },
+        payload: { confirm: true },
       });
 
       expect(res.statusCode).toBe(200);

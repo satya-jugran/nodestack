@@ -12,7 +12,6 @@ export interface TenantRuntimeContext {
   readonly appDir: string;
   readonly appStorageDir: string;
   readonly appDbPath: string;
-  readonly appSnapshotDir: string;
   readonly isControlPlane: boolean;
   getExternalAuth(): ExternalOidcVerifier | undefined;
   setExternalAuth(verifier: ExternalOidcVerifier | undefined): void;
