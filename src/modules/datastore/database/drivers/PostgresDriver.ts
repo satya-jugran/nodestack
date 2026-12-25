@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { IDatabaseDriver, IPreparedStatement, RunResult } from './IDatabaseDriver';
+import { IDatabaseDriver, IPreparedStatement, RunResult, TransactionOptions } from './IDatabaseDriver';
 import { ISqlDialect } from '../dialects/ISqlDialect';
 import { PostgresDialect, rewritePlaceholdersToNumbered } from '../dialects/PostgresDialect';
 import { loadDriverPackage } from './DriverPackageLoader';
@@ -511,7 +511,71 @@ export class PostgresDriver implements IDatabaseDriver {
     };
   }
 
-  public async transaction<T>(fn: (txDriver: IDatabaseDriver) => Promise<T> | T): Promise<T> {
+  private buildBeginSql(options?: TransactionOptions): string {
+    if (!options?.isolationLevel && !options?.readOnly) {
+      return 'BEGIN;';
+    }
+    const parts: string[] = ['BEGIN TRANSACTION'];
+    if (options.isolationLevel) {
+      const levelMap: Record<NonNullable<TransactionOptions['isolationLevel']>, string> = {
+        read_committed: 'READ COMMITTED',
+        repeatable_read: 'REPEATABLE READ',
+        serializable: 'SERIALIZABLE',
+        snapshot: 'REPEATABLE READ',
+      };
+      parts.push(`ISOLATION LEVEL ${levelMap[options.isolationLevel]}`);
+    }
+    if (options.readOnly) {
+      parts.push('READ ONLY');
+    }
+    return `${parts.join(' ')};`;
+  }
+
+  private isReplicaRecoveryConflict(err: any): boolean {
+    if (!err) return false;
+    const code = String(err.code || '');
+    const msg = String(err.message || '').toLowerCase();
+    return (
+      code === '40001' ||
+      msg.includes('conflict with recovery') ||
+      msg.includes('canceling statement due to conflict')
+    );
+  }
+
+  private async runTransactionOnPool<T>(
+    targetPool: any,
+    fn: (txDriver: IDatabaseDriver) => Promise<T> | T,
+    options?: TransactionOptions
+  ): Promise<T> {
+    const client = await targetPool.connect();
+    const txDriver = new PostgresDriver({
+      client,
+      pool: targetPool,
+      schemaName: this.schemaName,
+      ssl: this.sslConfig,
+    });
+
+    try {
+      await client.query(this.buildBeginSql(options));
+      const targetSchema = this.schemaName ? `"${this.schemaName}", public` : 'public';
+      await client.query(`SET LOCAL search_path TO ${targetSchema};`);
+      const result = await fn(txDriver);
+      await client.query('COMMIT;');
+      return result;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK;');
+      } catch {}
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  public async transaction<T>(
+    fn: (txDriver: IDatabaseDriver) => Promise<T> | T,
+    options?: TransactionOptions
+  ): Promise<T> {
     this.checkOpen();
 
     if (this.client) {
@@ -533,29 +597,32 @@ export class PostgresDriver implements IDatabaseDriver {
       }
     }
 
-    const client = await this.pool.connect();
-    const txDriver = new PostgresDriver({
-      client,
-      pool: this.pool,
-      schemaName: this.schemaName,
-      ssl: this.sslConfig,
-    });
+    const useReplica =
+      Boolean(options?.preferReplica) &&
+      this.replicaPools.length > 0 &&
+      !this.primaryStorage.getStore();
 
-    try {
-      await client.query('BEGIN;');
-      const targetSchema = this.schemaName ? `"${this.schemaName}", public` : 'public';
-      await client.query(`SET LOCAL search_path TO ${targetSchema};`);
-      const result = await fn(txDriver);
-      await client.query('COMMIT;');
-      return result;
-    } catch (err) {
-      try {
-        await client.query('ROLLBACK;');
-      } catch {}
-      throw err;
-    } finally {
-      client.release();
+    if (useReplica) {
+      const replicaPool = this.getReadPool();
+      if (replicaPool && replicaPool !== this.pool) {
+        try {
+          return await this.runTransactionOnPool(replicaPool, fn, {
+            ...options,
+            readOnly: true,
+          });
+        } catch (err) {
+          if (this.isConnectionError(err) || this.isReplicaRecoveryConflict(err)) {
+            if (this.isConnectionError(err)) {
+              this.replicaHealth.set(replicaPool, Date.now());
+            }
+            return await this.runTransactionOnPool(this.pool, fn, options);
+          }
+          throw err;
+        }
+      }
     }
+
+    return await this.runTransactionOnPool(this.pool, fn, options);
   }
 
   public async withSchema(schemaOrSlug: string): Promise<IDatabaseDriver> {

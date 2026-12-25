@@ -1,6 +1,7 @@
 import type { IServiceModule } from '../../kernel/di/IServiceModule';
 import { KernelModule, type KernelModuleOptions } from './KernelModule';
 import { ControlPlaneModule, type ControlPlaneModuleOptions } from './ControlPlaneModule';
+import { BackupModule } from './BackupModule';
 import { DatastoreModule } from './DatastoreModule';
 import { IamModule } from './IamModule';
 import { ObservabilityModule } from './ObservabilityModule';
@@ -14,6 +15,7 @@ import { createBuiltInTenantModules } from './tenantModules';
 export {
   KernelModule,
   ControlPlaneModule,
+  BackupModule,
   DatastoreModule,
   IamModule,
   ObservabilityModule,
@@ -36,6 +38,7 @@ export function createBuiltInModules(options: BuiltInModulesOptions = {}): IServ
   return [
     new KernelModule(options.kernel),
     new ControlPlaneModule(options.controlPlane),
+    new BackupModule(),
     ...createBuiltInTenantModules(),
   ];
 }

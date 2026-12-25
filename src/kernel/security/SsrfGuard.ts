@@ -2,9 +2,37 @@ import * as dns from 'dns';
 import * as http from 'http';
 import * as https from 'https';
 import * as net from 'net';
+import { Readable } from 'node:stream';
 import { promisify } from 'util';
 
 const dnsLookup = promisify(dns.lookup);
+
+export interface GuardedStreamRequestOptions {
+  readonly method?: string;
+  readonly headers?: Record<string, string>;
+  readonly body?: Buffer | string | NodeJS.ReadableStream;
+  readonly allowedDomains?: string[];
+  /** Private/LAN/loopback hostnames permitted without restricting public domains */
+  readonly allowedInternalHosts?: string[];
+  readonly allowLoopback?: boolean;
+  readonly allowPrivateForAllowedDomains?: boolean;
+  /** Socket idle timeout in ms (default: 60000) */
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+  readonly maxRedirects?: number;
+  readonly redirect?: 'follow' | 'manual';
+}
+
+export interface GuardedStreamResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: Record<string, string>;
+  readonly stream: Readable;
+  text(): Promise<string>;
+  buffer(): Promise<Buffer>;
+  drain(): Promise<void>;
+}
 
 export class SsrfGuardError extends Error {
   constructor(message: string) {
@@ -290,7 +318,12 @@ export class SsrfGuard {
   public static async validateUrl(
     rawUrl: string,
     allowedDomains?: string[],
-    options?: { isCustomFetch?: boolean; allowLoopback?: boolean; allowPrivateForAllowedDomains?: boolean }
+    options?: {
+      isCustomFetch?: boolean;
+      allowLoopback?: boolean;
+      allowPrivateForAllowedDomains?: boolean;
+      allowedInternalHosts?: string[];
+    }
   ): Promise<URL> {
     let parsed: URL;
     try {
@@ -308,12 +341,21 @@ export class SsrfGuard {
       ? rawHostname.slice(1, -1)
       : rawHostname;
 
-    const allowLoopback = Boolean(options?.allowLoopback || process.env.ALLOW_LOCAL_WEBHOOKS === 'true');
+    const internalHosts = options?.allowedInternalHosts?.filter(Boolean) || [];
+    const matchesAllowedInternalHost =
+      internalHosts.length > 0 && SsrfGuard.isAllowedDomain(hostname, internalHosts);
+
+    const allowLoopback = Boolean(
+      options?.allowLoopback ||
+      process.env.ALLOW_LOCAL_WEBHOOKS === 'true' ||
+      matchesAllowedInternalHost
+    );
     const allowExplicitPrivateHost = Boolean(
-      options?.allowPrivateForAllowedDomains &&
-      Array.isArray(allowedDomains) &&
-      allowedDomains.length > 0 &&
-      SsrfGuard.isAllowedDomain(hostname, allowedDomains)
+      matchesAllowedInternalHost ||
+      (options?.allowPrivateForAllowedDomains &&
+        Array.isArray(allowedDomains) &&
+        allowedDomains.length > 0 &&
+        SsrfGuard.isAllowedDomain(hostname, allowedDomains))
     );
 
     if (SsrfGuard.isCloudMetadata(hostname) || SsrfGuard.isLinkLocalIp(hostname)) {
@@ -658,6 +700,220 @@ export class SsrfGuard {
       }
 
       req.end();
+    });
+  }
+
+  /**
+   * Opens a streaming HTTP(S) request with SSRF validation, DNS pinning,
+   * binary-safe Readable response streaming (zero full-body RAM buffering),
+   * and Readable request body piping.
+   */
+  public static async openPinnedStream(
+    rawUrl: string,
+    options: GuardedStreamRequestOptions = {}
+  ): Promise<GuardedStreamResponse> {
+    let currentUrl = rawUrl;
+    let currentMethod = (options.method || 'GET').toUpperCase();
+    let currentHeaders: Record<string, string> = { ...(options.headers || {}) };
+    let currentBody = options.body;
+    const maxRedirects = options.maxRedirects ?? 5;
+    const timeoutMs = options.timeoutMs ?? 60_000;
+    let redirectsCount = 0;
+    let originalOrigin: string | null = null;
+
+    while (true) {
+      const validated = await SsrfGuard.validateUrl(currentUrl, options.allowedDomains, {
+        allowLoopback: options.allowLoopback,
+        allowPrivateForAllowedDomains: options.allowPrivateForAllowedDomains,
+        allowedInternalHosts: options.allowedInternalHosts,
+      });
+
+      if (originalOrigin === null) {
+        originalOrigin = validated.origin;
+      }
+
+      const pinnedAddress = (validated as any).pinnedAddress as string;
+      const pinnedFamily = (validated as any).pinnedFamily as number;
+      const cleanHostname = ((validated as any).cleanHostname || validated.hostname) as string;
+
+      const streamRes = await SsrfGuard.executePinnedStreamRequest({
+        url: validated,
+        cleanHostname,
+        pinnedAddress,
+        pinnedFamily,
+        method: currentMethod,
+        headers: currentHeaders,
+        body: currentBody,
+        timeoutMs,
+        signal: options.signal,
+      });
+
+      if (
+        streamRes.status >= 300 &&
+        streamRes.status < 400 &&
+        streamRes.headers['location'] &&
+        options.redirect !== 'manual'
+      ) {
+        await streamRes.drain();
+        redirectsCount++;
+        if (redirectsCount > maxRedirects) {
+          throw new SsrfGuardError(`Too many redirects (limit: ${maxRedirects})`);
+        }
+        const nextParsed = new URL(streamRes.headers['location'], validated);
+        const isCrossOrigin = nextParsed.origin !== originalOrigin;
+        if (
+          streamRes.status === 303 ||
+          ((streamRes.status === 301 || streamRes.status === 302) && currentMethod === 'POST')
+        ) {
+          currentMethod = 'GET';
+          currentBody = undefined;
+        }
+        if (isCrossOrigin) {
+          currentHeaders = SsrfGuard.stripSensitiveHeaders(currentHeaders);
+        }
+        currentUrl = nextParsed.toString();
+        continue;
+      }
+
+      return streamRes;
+    }
+  }
+
+  private static executePinnedStreamRequest(options: {
+    url: URL;
+    cleanHostname: string;
+    pinnedAddress: string;
+    pinnedFamily: number;
+    method: string;
+    headers: Record<string, string>;
+    body?: Buffer | string | NodeJS.ReadableStream;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  }): Promise<GuardedStreamResponse> {
+    return new Promise((resolve, reject) => {
+      const isHttps = options.url.protocol === 'https:';
+      const transport = isHttps ? https : http;
+      const port = options.url.port || (isHttps ? 443 : 80);
+
+      const headers: Record<string, string> = { ...options.headers };
+      const hasHostHeader = Object.keys(headers).some((k) => k.toLowerCase() === 'host');
+      if (!hasHostHeader) {
+        headers['Host'] = options.url.host;
+      }
+
+      const rawPinned = options.pinnedAddress || options.cleanHostname;
+      const cleanPinnedAddress =
+        rawPinned.startsWith('[') && rawPinned.endsWith(']')
+          ? rawPinned.slice(1, -1)
+          : rawPinned;
+
+      const reqOptions: any = {
+        protocol: options.url.protocol,
+        hostname: cleanPinnedAddress,
+        port,
+        path: options.url.pathname + options.url.search,
+        method: options.method,
+        headers,
+        lookup: (_hostname: string, opts: any, callback: any) => {
+          if (typeof opts === 'function') {
+            callback = opts;
+            opts = {};
+          }
+          if (opts && opts.all) {
+            callback(null, [{ address: cleanPinnedAddress, family: options.pinnedFamily }]);
+          } else {
+            callback(null, cleanPinnedAddress, options.pinnedFamily);
+          }
+        },
+      };
+
+      if (isHttps && !net.isIP(options.cleanHostname)) {
+        reqOptions.servername = options.cleanHostname;
+      }
+
+      let settled = false;
+      const failOnce = (err: Error) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
+
+      const req = transport.request(reqOptions, (res) => {
+        const resHeaders: Record<string, string> = {};
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (typeof v === 'string') resHeaders[k.toLowerCase()] = v;
+          else if (Array.isArray(v)) resHeaders[k.toLowerCase()] = v.join(', ');
+        }
+
+        const collectBuffer = (): Promise<Buffer> =>
+          new Promise((resBuf, rejBuf) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk) =>
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+            );
+            res.on('end', () => resBuf(Buffer.concat(chunks)));
+            res.on('error', rejBuf);
+          });
+
+        settled = true;
+        resolve({
+          ok: (res.statusCode ?? 500) >= 200 && (res.statusCode ?? 500) < 300,
+          status: res.statusCode ?? 500,
+          statusText: res.statusMessage || '',
+          headers: resHeaders,
+          stream: res,
+          buffer: collectBuffer,
+          text: async () => (await collectBuffer()).toString('utf8'),
+          drain: async () => {
+            res.resume();
+            await new Promise<void>((done) => {
+              if (res.readableEnded || res.destroyed) return done();
+              res.once('end', done);
+              res.once('close', done);
+              res.once('error', () => done());
+            });
+          },
+        });
+      });
+
+      if (options.timeoutMs > 0) {
+        req.setTimeout(options.timeoutMs, () => {
+          req.destroy(new Error(`Streaming request timed out after ${options.timeoutMs}ms idle`));
+        });
+      }
+
+      if (options.signal) {
+        if (options.signal.aborted) {
+          req.destroy(new Error('This operation was aborted'));
+          return failOnce(new Error('This operation was aborted'));
+        }
+        options.signal.addEventListener(
+          'abort',
+          () => {
+            req.destroy(new Error('This operation was aborted'));
+          },
+          { once: true }
+        );
+      }
+
+      req.on('error', failOnce);
+
+      if (options.body !== undefined) {
+        if (Buffer.isBuffer(options.body) || typeof options.body === 'string') {
+          req.end(options.body);
+        } else if (typeof (options.body as any).pipe === 'function') {
+          options.body.on('error', (err) => {
+            req.destroy(err);
+            failOnce(err);
+          });
+          options.body.pipe(req);
+        } else {
+          req.end(JSON.stringify(options.body));
+        }
+      } else {
+        req.end();
+      }
     });
   }
 }

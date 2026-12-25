@@ -7,6 +7,7 @@ import { registerCodegenCommands } from './commands/codegen';
 import { registerDataCommands } from './commands/data';
 import { registerCollectionCommand } from './commands/collection';
 import { registerSnapshotsCommand } from './commands/snapshots';
+import { BackupsCliCommand } from './commands/backups';
 import { registerDbCommand } from './commands/db';
 
 export async function runCli(argv = process.argv): Promise<Command | undefined> {
@@ -27,6 +28,7 @@ export async function runCli(argv = process.argv): Promise<Command | undefined> 
   registerDataCommands(program);
   registerCollectionCommand(program);
   registerSnapshotsCommand(program);
+  BackupsCliCommand.register(program);
   registerDbCommand(program);
 
   return await program.parseAsync(argv);

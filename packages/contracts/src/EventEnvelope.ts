@@ -30,6 +30,10 @@ export const DomainEventTypes = {
   SNAPSHOT_CREATED: 'nodestack.datastore.snapshot.created',
   SNAPSHOT_RESTORED: 'nodestack.datastore.snapshot.restored',
   SNAPSHOT_DELETED: 'nodestack.datastore.snapshot.deleted',
+  BACKUP_CREATED: 'nodestack.datastore.backup.created',
+  BACKUP_RESTORED: 'nodestack.datastore.backup.restored',
+  BACKUP_DELETED: 'nodestack.datastore.backup.deleted',
+  COMPLIANCE_ERASURE_RECORDED: 'nodestack.compliance.erasure.recorded',
 
   // IAM
   POLICY_CHANGED: 'nodestack.iam.policy.changed',

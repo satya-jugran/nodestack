@@ -37,6 +37,7 @@ export const TOKENS = {
   DriverRegistry: createToken<any>('DriverRegistry'),
   DatabaseConfigService: createToken<any>('DatabaseConfigService'),
   DatabaseController: createToken<any>('DatabaseController'),
+  BackupService: createToken<any>('BackupService'),
   PluginRegistry: createToken<any>('PluginRegistry'),
   HttpGateway: httpGatewayToken,
   /** @deprecated Prefer `TOKENS.HttpGateway`. Shares the same underlying token symbol. */

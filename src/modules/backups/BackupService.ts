@@ -1,0 +1,1406 @@
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { ErrorCode } from '@nodestackapp/contracts';
+import type { ILeaseManager } from '../../contracts/distributed';
+import type { IObjectStorageDriver } from '../../contracts/storage';
+import type { AppManager } from '../../control-plane/tenants/AppManager';
+import { AppRegistry } from '../../control-plane/tenants/AppRegistry';
+import type { ConfigService } from '../../kernel/config/ConfigService';
+import type { ISecretVault } from '../../kernel/crypto/AesGcmCryptoService';
+import { AppError, NotFoundError } from '../../kernel/errors/AppError';
+import { generateUlid } from '../../kernel/id';
+import { DatabaseConfigService } from '../datastore/database/config/DatabaseConfigService';
+import type { IDatabaseDriver } from '../datastore/database/drivers/IDatabaseDriver';
+import { MigrationRunner } from '../datastore/database/migrations/MigrationRunner';
+import type { FtsService } from '../datastore/records/FtsService';
+import { BaseEngine } from './BaseEngine';
+import { BlobPoolManager } from './BlobPoolManager';
+import { LocalBackupStorage } from './storage/LocalBackupStorage';
+import { S3BackupStorage, type S3BackupStorageOptions } from './storage/S3BackupStorage';
+import { TupleZstdCodec } from './TupleZstdCodec';
+import {
+  BACKUP_FORMAT_VERSION,
+  NODESTACK_BACKUP_SERVER_VERSION,
+  type BackupInspectResult,
+  type BackupListItem,
+  type BackupS3Config,
+  type BackupStorageTestResult,
+  type BackupTargetName,
+  type BackupTargetOutcome,
+  type BackupWireFrame,
+  type CreateBackupOptions,
+  type CreateBackupResult,
+  type FilesManifest,
+  type HostBackupManifest,
+  type IBackupStorage,
+  type RestoreBackupOptions,
+  type RestoreBackupResult,
+  type TenantOrSystemSnapshotManifest,
+} from './types';
+
+const BACKUP_TIMELINE_PARAM_KEY = '_backup_timeline';
+const BACKUP_VAULT_CANARY_PLAINTEXT = 'nodestack-backup-vault-canary-v1';
+const BACKUP_VAULT_CANARY_CONTEXT = 'nodestack-backup-canary-v1';
+
+export interface BackupTenantRuntimeAdapter {
+  readonly slug: string;
+  readonly driver: IDatabaseDriver;
+  readonly objectStorage: IObjectStorageDriver;
+  readonly ftsService?: FtsService;
+  readonly migrationRunner?: MigrationRunner;
+  readonly runExclusive?: <T>(fn: () => Promise<T>) => Promise<T>;
+  readonly onPostRestore?: () => Promise<void>;
+}
+
+export interface BackupServiceOptions {
+  readonly config: ConfigService;
+  readonly registry?: AppRegistry;
+  readonly appManager?: AppManager;
+  readonly systemDriver?: IDatabaseDriver;
+  readonly leaseManager?: ILeaseManager;
+  readonly secretVault?: ISecretVault;
+  readonly localStorage?: IBackupStorage;
+  readonly s3Storage?: IBackupStorage;
+  readonly defaultTargets?: readonly BackupTargetName[];
+  readonly scratchDir?: string;
+  /** Optional direct tenant resolver for Cold DR CLI or custom drivers */
+  readonly resolveTenantAdapter?: (slug: string) => Promise<BackupTenantRuntimeAdapter>;
+  /** Optional list of tenant slugs for Cold DR CLI */
+  readonly listTenantSlugs?: () => Promise<string[]>;
+}
+
+/**
+ * Unified NodeStack Backup & Restore Orchestrator supporting:
+ * - Tenant-isolated (`tenants/<slug>/`) & Host pointer (`host/<id>/manifest.json`) backups
+ * - LocalFS & S3-compatible dual-target uploads (with `'partial'` fault handling)
+ * - Streaming Base capture/restore across SQLite, PostgreSQL, and MSSQL
+ * - Stateless `BlobPoolManager` incremental file sync
+ * - Timeline fork safety, forward schema upgrades, and Cold Host DR secret verification
+ */
+export class BackupService {
+  /** Computes a non-sensitive 8-byte (16 hex char) secret fingerprint for Cold DR verification. */
+  public static computeSecretFingerprint(secret: string, context: string): string {
+    return crypto.createHmac('sha256', context).update(secret, 'utf8').digest('hex').slice(0, 16);
+  }
+
+  /** Formats canonical timestamped backup IDs: `nsbak_<YYYYMMDDTHHMMSSZ>_<shortUlid>`. */
+  public static generateSnapshotId(now: Date = new Date()): string {
+    const stamp = now
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d{3}Z$/, 'Z');
+    const shortId = generateUlid(now.getTime()).slice(-8);
+    return `nsbak_${stamp}_${shortId}`;
+  }
+
+  /**
+   * Resolves Backup S3 config from Tier 2 environment variables with automatic fallback
+   * to `NODESTACK_S3_*` under `NODESTACK_BACKUP_S3_PREFIX` (default: `backups`).
+   */
+  public static resolveS3ConfigFromEnv(
+    config?: ConfigService,
+    env: NodeJS.ProcessEnv = process.env
+  ): S3BackupStorageOptions | null {
+    const bucket = (env.NODESTACK_BACKUP_S3_BUCKET || env.NODESTACK_S3_BUCKET || '').trim();
+    const accessKeyId = (
+      env.NODESTACK_BACKUP_S3_ACCESS_KEY_ID ||
+      env.NODESTACK_S3_ACCESS_KEY_ID ||
+      ''
+    ).trim();
+    const secretAccessKey = (
+      env.NODESTACK_BACKUP_S3_SECRET_ACCESS_KEY ||
+      env.NODESTACK_S3_SECRET_ACCESS_KEY ||
+      ''
+    ).trim();
+
+    if (!bucket || !accessKeyId || !secretAccessKey) {
+      return null;
+    }
+
+    const endpoint =
+      (env.NODESTACK_BACKUP_S3_ENDPOINT || env.NODESTACK_S3_ENDPOINT || '').trim() || undefined;
+    const region = (
+      env.NODESTACK_BACKUP_S3_REGION ||
+      env.NODESTACK_S3_REGION ||
+      'us-east-1'
+    ).trim();
+    const rawForcePath =
+      env.NODESTACK_BACKUP_S3_FORCE_PATH_STYLE ?? env.NODESTACK_S3_FORCE_PATH_STYLE;
+    const forcePathStyle =
+      rawForcePath !== undefined && rawForcePath.trim() !== ''
+        ? ['true', '1', 'yes'].includes(rawForcePath.trim().toLowerCase())
+        : Boolean(endpoint);
+    const prefix = (env.NODESTACK_BACKUP_S3_PREFIX || 'backups').trim() || 'backups';
+
+    const allowedInternalHosts =
+      config?.s3AllowedInternalHosts ??
+      (env.NODESTACK_S3_ALLOWED_INTERNAL_HOSTS
+        ? env.NODESTACK_S3_ALLOWED_INTERNAL_HOSTS.split(',')
+            .map((h) => h.trim().toLowerCase())
+            .filter(Boolean)
+        : []);
+
+    return {
+      bucket,
+      region,
+      endpoint,
+      accessKeyId,
+      secretAccessKey,
+      forcePathStyle,
+      prefix,
+      allowedInternalHosts,
+    };
+  }
+
+  /** Resolves default backup targets from `NODESTACK_BACKUP_TARGETS` (default: `['local']`). */
+  public static resolveTargetsFromEnv(env: NodeJS.ProcessEnv = process.env): BackupTargetName[] {
+    const raw = (env.NODESTACK_BACKUP_TARGETS || 'local').trim().toLowerCase();
+    const parsed = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s): s is BackupTargetName => s === 'local' || s === 's3');
+    return parsed.length > 0 ? Array.from(new Set(parsed)) : ['local'];
+  }
+
+  private readonly config: ConfigService;
+  private readonly registry?: AppRegistry;
+  private readonly appManager?: AppManager;
+  private readonly systemDriverOverride?: IDatabaseDriver;
+  private readonly leaseManager?: ILeaseManager;
+  private readonly secretVault: ISecretVault;
+  private readonly baseEngine = new BaseEngine();
+  private readonly blobPool = new BlobPoolManager();
+  private readonly storages = new Map<BackupTargetName, IBackupStorage>();
+  private readonly defaultTargets: readonly BackupTargetName[];
+  private readonly scratchDir: string;
+  private readonly resolveTenantAdapterOverride?: (slug: string) => Promise<BackupTenantRuntimeAdapter>;
+  private readonly listTenantSlugsOverride?: () => Promise<string[]>;
+
+  constructor(options: BackupServiceOptions) {
+    this.config = options.config;
+    this.registry = options.registry;
+    this.appManager = options.appManager;
+    this.systemDriverOverride = options.systemDriver;
+    this.leaseManager = options.leaseManager;
+    this.secretVault = options.secretVault || options.config.getSecretVault();
+    this.scratchDir = options.scratchDir || path.join(options.config.backupsDir, '.tmp');
+    this.resolveTenantAdapterOverride = options.resolveTenantAdapter;
+    this.listTenantSlugsOverride = options.listTenantSlugs;
+
+    const localStorage = options.localStorage ?? new LocalBackupStorage(options.config.backupsDir);
+    this.storages.set('local', localStorage);
+
+    if (options.s3Storage) {
+      this.storages.set('s3', options.s3Storage);
+    } else {
+      const envS3 = BackupService.resolveS3ConfigFromEnv(options.config);
+      if (envS3) {
+        this.storages.set('s3', new S3BackupStorage(envS3));
+      }
+    }
+
+    this.defaultTargets = options.defaultTargets ?? BackupService.resolveTargetsFromEnv();
+  }
+
+  public setStorage(target: BackupTargetName, storage: IBackupStorage): void {
+    this.storages.set(target, storage);
+  }
+
+  public configureS3(s3Config: BackupS3Config): S3BackupStorage {
+    const s3 = new S3BackupStorage({
+      ...s3Config,
+      allowedInternalHosts:
+        s3Config.allowedInternalHosts ?? this.config.s3AllowedInternalHosts,
+    });
+    this.storages.set('s3', s3);
+    return s3;
+  }
+
+  public getStorage(target: BackupTargetName): IBackupStorage | undefined {
+    return this.storages.get(target);
+  }
+
+  public async testStorage(target: BackupTargetName): Promise<BackupStorageTestResult> {
+    const storage = this.storages.get(target);
+    if (!storage) {
+      return {
+        ok: false,
+        target,
+        latencyMs: 0,
+        error: `Backup storage target '${target}' is not configured`,
+      };
+    }
+    return await storage.testConnection();
+  }
+
+  public async createBackup(options: CreateBackupOptions): Promise<CreateBackupResult> {
+    const start = Date.now();
+    const targetNames =
+      options.targets && options.targets.length > 0 ? options.targets : this.defaultTargets;
+    const resolvedTargets = this.resolveTargetStorages(targetNames);
+
+    const backupId = BackupService.generateSnapshotId();
+    const leaseKey =
+      options.scope === 'host'
+        ? 'backup:lock:host'
+        : `backup:lock:tenant:${options.tenant || 'default'}`;
+
+    return await this.withRenewedLease(leaseKey, async () => {
+      if (options.scope === 'tenant') {
+        const tenantSlug = (options.tenant || 'default').trim();
+        const { manifest, outcomes } = await this.createTenantBackupInternal({
+          backupId,
+          tenantSlug,
+          storages: resolvedTargets,
+          includeFiles: options.includeFiles !== false,
+          includeEphemeralTables: Boolean(options.includeEphemeralTables),
+          preferReplica: Boolean(options.preferReplica),
+          pin: Boolean(options.pin),
+          label: options.label,
+          timelineOverride: options.timeline,
+        });
+        return {
+          id: backupId,
+          scope: 'tenant',
+          tenant: tenantSlug,
+          status: this.computeOverallStatus(outcomes),
+          createdAt: manifest.createdAt,
+          durationMs: Date.now() - start,
+          targets: outcomes,
+          manifest,
+        };
+      }
+
+      // Host scope: system DB + all tenants + lightweight pointer host manifest
+      const systemDriver = this.getSystemDriver();
+      const systemBackupId = `${backupId}_sys`;
+      const sysRes = await this.createSystemBackupInternal({
+        backupId: systemBackupId,
+        driver: systemDriver,
+        storages: resolvedTargets,
+        pin: Boolean(options.pin),
+        label: options.label,
+      });
+
+      const tenantSlugs = await this.listAllTenantSlugs();
+      const tenantSnapshots: HostBackupManifest['tenantSnapshots'] = {};
+      const targetFailureMap = new Map<BackupTargetName, string[]>();
+
+      const recordOutcomes = (outcomes: BackupTargetOutcome[]) => {
+        for (const o of outcomes) {
+          if (!o.ok) {
+            const list = targetFailureMap.get(o.target) || [];
+            list.push(o.error || 'Unknown error');
+            targetFailureMap.set(o.target, list);
+          }
+        }
+      };
+      recordOutcomes(sysRes.outcomes);
+
+      for (const slug of tenantSlugs) {
+        const tenantBackupId = `${backupId}_${slug}`;
+        const tRes = await this.createTenantBackupInternal({
+          backupId: tenantBackupId,
+          tenantSlug: slug,
+          storages: resolvedTargets,
+          includeFiles: options.includeFiles !== false,
+          includeEphemeralTables: Boolean(options.includeEphemeralTables),
+          preferReplica: Boolean(options.preferReplica),
+          pin: Boolean(options.pin),
+          label: options.label,
+        });
+        recordOutcomes(tRes.outcomes);
+        tenantSnapshots[slug] = {
+          id: tenantBackupId,
+          manifestRef: `tenants/${slug}/snapshots/${tenantBackupId}/manifest.json`,
+          sha256: tRes.manifestSha256,
+        };
+      }
+
+      const hostManifest: HostBackupManifest = {
+        formatVersion: BACKUP_FORMAT_VERSION,
+        serverVersion: NODESTACK_BACKUP_SERVER_VERSION,
+        id: backupId,
+        scope: 'host',
+        createdAt: new Date().toISOString(),
+        pinned: Boolean(options.pin),
+        ...(options.label ? { label: options.label } : {}),
+        encryption: { mode: 'none' },
+        jwtSecretFingerprint: BackupService.computeSecretFingerprint(
+          this.config.jwtSecret,
+          'nodestack-jwt-fingerprint-v1'
+        ),
+        ...(this.config.apiKeySecret
+          ? {
+              apiKeySecretFingerprint: BackupService.computeSecretFingerprint(
+                this.config.apiKeySecret,
+                'nodestack-apikey-fingerprint-v1'
+              ),
+            }
+          : {}),
+        vaultCanary: this.secretVault.encryptSecret(
+          BACKUP_VAULT_CANARY_PLAINTEXT,
+          BACKUP_VAULT_CANARY_CONTEXT
+        ),
+        systemSnapshot: {
+          id: systemBackupId,
+          manifestRef: `system/snapshots/${systemBackupId}/manifest.json`,
+          sha256: sysRes.manifestSha256,
+        },
+        tenantSnapshots,
+      };
+
+      const hostManifestBuf = Buffer.from(JSON.stringify(hostManifest, null, 2), 'utf8');
+      const hostManifestKey = `host/${backupId}/manifest.json`;
+
+      const finalOutcomes: BackupTargetOutcome[] = [];
+      for (const storage of resolvedTargets) {
+        const priorErrors = targetFailureMap.get(storage.name);
+        if (priorErrors && priorErrors.length > 0) {
+          finalOutcomes.push({
+            target: storage.name,
+            ok: false,
+            error: priorErrors.join('; '),
+          });
+          continue;
+        }
+        try {
+          await storage.putBuffer(hostManifestKey, hostManifestBuf, {
+            contentType: 'application/json',
+          });
+          finalOutcomes.push({ target: storage.name, ok: true });
+        } catch (err: any) {
+          finalOutcomes.push({
+            target: storage.name,
+            ok: false,
+            error: err?.message || String(err),
+          });
+        }
+      }
+
+      return {
+        id: backupId,
+        scope: 'host',
+        status: this.computeOverallStatus(finalOutcomes),
+        createdAt: hostManifest.createdAt,
+        durationMs: Date.now() - start,
+        targets: finalOutcomes,
+        manifest: hostManifest,
+      };
+    });
+  }
+
+  public async listBackups(options?: {
+    readonly source?: BackupTargetName | 'all';
+    readonly scope?: 'tenant' | 'host' | 'system';
+    readonly tenant?: string;
+  }): Promise<BackupListItem[]> {
+    const sourceOpt = options?.source || 'all';
+    const sources: IBackupStorage[] =
+      sourceOpt === 'all'
+        ? Array.from(this.storages.values())
+        : this.storages.has(sourceOpt)
+          ? [this.storages.get(sourceOpt)!]
+          : [];
+
+    const items: BackupListItem[] = [];
+    for (const storage of sources) {
+      const prefixes: string[] = [];
+      if (!options?.scope || options.scope === 'host') {
+        prefixes.push('host/');
+      }
+      if (!options?.scope || options.scope === 'tenant') {
+        prefixes.push(options?.tenant ? `tenants/${options.tenant}/snapshots/` : 'tenants/');
+      }
+      if (options?.scope === 'system') {
+        prefixes.push('system/snapshots/');
+      }
+
+      for (const prefix of prefixes) {
+        const objects = await storage.list(prefix);
+        for (const obj of objects) {
+          if (!obj.key.endsWith('/manifest.json')) continue;
+          const buf = await storage.getBuffer(obj.key);
+          if (!buf) continue;
+          try {
+            const parsed = JSON.parse(buf.toString('utf8')) as
+              | HostBackupManifest
+              | TenantOrSystemSnapshotManifest;
+            if (parsed.scope === 'host') {
+              items.push({
+                id: parsed.id,
+                scope: 'host',
+                source: storage.name,
+                pinned: Boolean(parsed.pinned),
+                label: parsed.label,
+                createdAt: parsed.createdAt,
+                manifestRef: obj.key,
+              });
+            } else {
+              items.push({
+                id: parsed.id,
+                scope: parsed.scope,
+                tenant: parsed.tenant,
+                source: storage.name,
+                timeline: parsed.timeline,
+                highSeq: parsed.highSeq,
+                pinned: Boolean(parsed.pinned),
+                label: parsed.label,
+                createdAt: parsed.createdAt,
+                totalRecords: parsed.stats?.totalRecords,
+                totalFiles: parsed.stats?.totalFiles,
+                dbCompressedBytes: parsed.stats?.dbCompressedBytes,
+                manifestRef: obj.key,
+              });
+            }
+          } catch {
+            // Skip unreadable/partial manifests
+          }
+        }
+      }
+    }
+
+    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  public async inspectBackup(
+    backupId: string,
+    options?: {
+      readonly source?: BackupTargetName;
+      readonly scope?: 'tenant' | 'host' | 'system';
+      readonly tenant?: string;
+      readonly limit?: number;
+    }
+  ): Promise<BackupInspectResult> {
+    const sourceName = options?.source || 'local';
+    const storage = this.requireStorage(sourceName);
+    const located = await this.locateManifest(storage, backupId, options?.scope, options?.tenant);
+
+    if (located.manifest.scope === 'host') {
+      return {
+        backupId: located.manifest.id,
+        scope: 'host',
+        source: sourceName,
+        manifest: located.manifest,
+      };
+    }
+
+    const baseStream = await storage.getStream(located.manifest.baseRef);
+    if (!baseStream) {
+      throw new NotFoundError(`Backup archive '${located.manifest.baseRef}' not found`);
+    }
+
+    const limit = Math.max(1, options?.limit ?? 50);
+    const frames: BackupWireFrame[] = [];
+    for await (const frame of TupleZstdCodec.readFrames(baseStream.stream, { limit })) {
+      frames.push(frame);
+    }
+
+    return {
+      backupId: located.manifest.id,
+      scope: located.manifest.scope,
+      tenant: located.manifest.tenant,
+      source: sourceName,
+      manifest: located.manifest,
+      frames,
+      totalFramesInspected: frames.length,
+      truncated: frames.length >= limit,
+    };
+  }
+
+  public async restoreBackup(options: RestoreBackupOptions): Promise<RestoreBackupResult> {
+    const start = Date.now();
+    const storage = this.requireStorage(options.source);
+    const warnings: string[] = [];
+
+    const resolvedId = options.backupId
+      ? options.backupId
+      : options.latest
+        ? await this.resolveLatestBackupId(storage, options.scope, options.tenant)
+        : undefined;
+
+    if (!resolvedId) {
+      throw new AppError(
+        'Backup restore requires either a backupId or --latest',
+        400,
+        undefined,
+        ErrorCode.BAD_REQUEST
+      );
+    }
+
+    if (options.scope === 'tenant') {
+      const tenantSlug = (options.tenant || 'default').trim();
+      return await this.withRenewedLease(`backup:lock:tenant:${tenantSlug}`, async () => {
+        const located = await this.locateManifest(storage, resolvedId, 'tenant', tenantSlug);
+        if (located.manifest.scope !== 'tenant') {
+          throw new AppError(`Backup '${resolvedId}' is not a tenant backup`, 400);
+        }
+
+        const res = await this.restoreTenantFromManifest({
+          manifest: located.manifest,
+          tenantSlug,
+          storage,
+          includeFiles: options.includeFiles !== false,
+        });
+
+        return {
+          backupId: located.manifest.id,
+          scope: 'tenant',
+          tenant: tenantSlug,
+          source: options.source,
+          nextTimeline: res.nextTimeline,
+          restoredTenants: [tenantSlug],
+          totalCollections: res.totalCollections,
+          totalRecords: res.totalRecords,
+          restoredFiles: res.restoredFiles,
+          durationMs: Date.now() - start,
+          warnings: [...warnings, ...res.warnings],
+        };
+      });
+    }
+
+    // Host scope Cold DR restore (fenced with distributed host lease)
+    return await this.withRenewedLease('backup:lock:host', async () => {
+      const locatedHost = await this.locateManifest(storage, resolvedId, 'host');
+      if (locatedHost.manifest.scope !== 'host') {
+        throw new AppError(`Backup '${resolvedId}' is not a host backup`, 400);
+      }
+      const hostManifest = locatedHost.manifest;
+
+      if (hostManifest.formatVersion > BACKUP_FORMAT_VERSION) {
+        throw new AppError(
+          `Unsupported host backup formatVersion ${hostManifest.formatVersion}`,
+          400,
+          undefined,
+          ErrorCode.BACKUP_FORMAT_UNSUPPORTED
+        );
+      }
+
+      // Verify JWT Secret, API Key Secret & SecretVault canary BEFORE touching disk/DB
+      const secretIssues = this.verifyHostSecretFingerprints(hostManifest);
+      if (secretIssues.length > 0) {
+        if (!options.allowSecretMismatch) {
+          throw new AppError(
+            `Secret verification failed before host restore: ${secretIssues.join('; ')}. ` +
+              'Restore the matching secrets or pass --allow-secret-mismatch to override.',
+            400,
+            undefined,
+            ErrorCode.BACKUP_SECRET_MISMATCH
+          );
+        }
+        warnings.push(...secretIssues.map((issue) => `[allow-secret-mismatch] ${issue}`));
+      }
+
+      // Preflight: verify system & all non-purged tenant manifests (SHA-256) and base archives BEFORE mutating system DB
+      const sysManifestBuf = await storage.getBuffer(hostManifest.systemSnapshot.manifestRef);
+      if (!sysManifestBuf) {
+        throw new AppError(
+          `Missing system manifest '${hostManifest.systemSnapshot.manifestRef}'`,
+          404,
+          undefined,
+          ErrorCode.BACKUP_CHAIN_BROKEN
+        );
+      }
+      if (hostManifest.systemSnapshot.sha256) {
+        const actualSysSha = crypto.createHash('sha256').update(sysManifestBuf).digest('hex');
+        if (actualSysSha !== hostManifest.systemSnapshot.sha256) {
+          throw new AppError(
+            `System manifest checksum mismatch for '${hostManifest.systemSnapshot.manifestRef}': expected ${hostManifest.systemSnapshot.sha256}, got ${actualSysSha}`,
+            400,
+            undefined,
+            ErrorCode.BACKUP_CHAIN_BROKEN
+          );
+        }
+      }
+      const sysManifest = JSON.parse(
+        sysManifestBuf.toString('utf8')
+      ) as TenantOrSystemSnapshotManifest;
+      if (sysManifest.formatVersion > BACKUP_FORMAT_VERSION) {
+        throw new AppError(
+          `Unsupported system backup formatVersion ${sysManifest.formatVersion}`,
+          400,
+          undefined,
+          ErrorCode.BACKUP_FORMAT_UNSUPPORTED
+        );
+      }
+      if (!(await storage.head(sysManifest.baseRef))) {
+        throw new AppError(
+          `Missing system base archive '${sysManifest.baseRef}'`,
+          404,
+          undefined,
+          ErrorCode.BACKUP_CHAIN_BROKEN
+        );
+      }
+
+      const preflightTenants: Array<{ slug: string; manifest: TenantOrSystemSnapshotManifest }> = [];
+      for (const [slug, ptr] of Object.entries(hostManifest.tenantSnapshots)) {
+        if (ptr.purged) {
+          warnings.push(`Tenant '${slug}' was purged via compliance erasure; skipped.`);
+          continue;
+        }
+        const tManifestBuf = await storage.getBuffer(ptr.manifestRef);
+        if (!tManifestBuf) {
+          throw new AppError(
+            `Missing tenant manifest '${ptr.manifestRef}' for tenant '${slug}'`,
+            404,
+            undefined,
+            ErrorCode.BACKUP_CHAIN_BROKEN
+          );
+        }
+        if (ptr.sha256) {
+          const actualTenantSha = crypto.createHash('sha256').update(tManifestBuf).digest('hex');
+          if (actualTenantSha !== ptr.sha256) {
+            throw new AppError(
+              `Tenant manifest checksum mismatch for '${slug}' ('${ptr.manifestRef}'): expected ${ptr.sha256}, got ${actualTenantSha}`,
+              400,
+              undefined,
+              ErrorCode.BACKUP_CHAIN_BROKEN
+            );
+          }
+        }
+        const tManifest = JSON.parse(
+          tManifestBuf.toString('utf8')
+        ) as TenantOrSystemSnapshotManifest;
+        if (tManifest.formatVersion > BACKUP_FORMAT_VERSION) {
+          throw new AppError(
+            `Unsupported tenant backup formatVersion ${tManifest.formatVersion} for '${slug}'`,
+            400,
+            undefined,
+            ErrorCode.BACKUP_FORMAT_UNSUPPORTED
+          );
+        }
+        if (!(await storage.head(tManifest.baseRef))) {
+          throw new AppError(
+            `Missing base archive '${tManifest.baseRef}' for tenant '${slug}'`,
+            404,
+            undefined,
+            ErrorCode.BACKUP_CHAIN_BROKEN
+          );
+        }
+        if (
+          options.includeFiles !== false &&
+          tManifest.includeFiles &&
+          tManifest.filesManifestRef &&
+          !(await storage.head(tManifest.filesManifestRef))
+        ) {
+          throw new AppError(
+            `Missing files manifest '${tManifest.filesManifestRef}' for tenant '${slug}'`,
+            404,
+            undefined,
+            ErrorCode.BACKUP_CHAIN_BROKEN
+          );
+        }
+        preflightTenants.push({ slug, manifest: tManifest });
+      }
+
+      // 1. Restore system control-plane DB
+      const sysArchive = await storage.getStream(sysManifest.baseRef);
+      if (!sysArchive) {
+        throw new AppError(
+          `Missing system base archive '${sysManifest.baseRef}'`,
+          404,
+          undefined,
+          ErrorCode.BACKUP_CHAIN_BROKEN
+        );
+      }
+
+      const systemDriver = this.getSystemDriver();
+      const sysRestore = await this.baseEngine.restoreBase({
+        driver: systemDriver,
+        scope: 'system',
+        archiveStream: sysArchive.stream,
+        expectedSha256: sysManifest.baseSha256,
+        preserveDbConfigs: options.preserveDbConfigs,
+        targetDataDir: this.config.dataDir,
+        scratchDir: this.scratchDir,
+        onPreSystemRestore: async (drv) => {
+          const reg = this.registry || new AppRegistry(this.config, drv);
+          await reg.init(true);
+          const dbCfg = new DatabaseConfigService(this.config, drv);
+          await dbCfg.init();
+        },
+        onPostSystemRestore: async (drv) => {
+          const reg = this.registry || new AppRegistry(this.config, drv);
+          await reg.init(true);
+          const dbCfg = new DatabaseConfigService(this.config, drv);
+          await dbCfg.init();
+        },
+      });
+      warnings.push(...sysRestore.warnings);
+
+      // Advance system timeline in _params
+      const nextSystemTimeline = (sysManifest.timeline || 1) + 1;
+      await this.writeTimelineParam(systemDriver, nextSystemTimeline);
+
+      // 2. Restore every verified non-purged tenant snapshot
+      let totalCollections = 0;
+      let totalRecords = sysRestore.totalRecords;
+      let restoredFiles = 0;
+      let maxNextTimeline = nextSystemTimeline;
+      const restoredTenants: string[] = [];
+
+      for (const { slug, manifest: tManifest } of preflightTenants) {
+        const tRes = await this.restoreTenantFromManifest({
+          manifest: tManifest,
+          tenantSlug: slug,
+          storage,
+          includeFiles: options.includeFiles !== false,
+        });
+        totalCollections += tRes.totalCollections;
+        totalRecords += tRes.totalRecords;
+        restoredFiles += tRes.restoredFiles;
+        maxNextTimeline = Math.max(maxNextTimeline, tRes.nextTimeline);
+        restoredTenants.push(slug);
+        warnings.push(...tRes.warnings);
+      }
+
+      return {
+        backupId: hostManifest.id,
+        scope: 'host',
+        source: options.source,
+        nextTimeline: maxNextTimeline,
+        restoredTenants,
+        totalCollections,
+        totalRecords,
+        restoredFiles,
+        durationMs: Date.now() - start,
+        warnings,
+      };
+    });
+  }
+
+  private async createTenantBackupInternal(params: {
+    readonly backupId: string;
+    readonly tenantSlug: string;
+    readonly storages: readonly IBackupStorage[];
+    readonly includeFiles: boolean;
+    readonly includeEphemeralTables: boolean;
+    readonly preferReplica: boolean;
+    readonly pin: boolean;
+    readonly label?: string;
+    readonly timelineOverride?: number;
+  }): Promise<{
+    manifest: TenantOrSystemSnapshotManifest;
+    manifestSha256: string;
+    outcomes: BackupTargetOutcome[];
+  }> {
+    const adapter = await this.resolveTenantAdapter(params.tenantSlug);
+    const timeline =
+      params.timelineOverride ?? (await this.readTimelineParam(adapter.driver));
+
+    await fs.promises.mkdir(this.scratchDir, { recursive: true });
+    const tmpBasePath = path.join(
+      this.scratchDir,
+      `nsbak_base_${params.tenantSlug}_${crypto.randomBytes(6).toString('hex')}.nsb.zst`
+    );
+
+    try {
+      const captured = await this.baseEngine.captureBase({
+        driver: adapter.driver,
+        scope: 'tenant',
+        tenantSlug: params.tenantSlug,
+        outputFilePath: tmpBasePath,
+        timeline,
+        includeEphemeralTables: params.includeEphemeralTables,
+        preferReplica: params.preferReplica,
+      });
+
+      // Hydrate stateless blob hash cache from latest snapshot's files.manifest.json
+      const prevFilesManifest = await this.loadLatestFilesManifest(
+        params.storages,
+        params.tenantSlug
+      );
+
+      const baseRef = `tenants/${params.tenantSlug}/bases/base_tl${timeline}_${captured.highSeq}_${captured.sha256.slice(0, 8)}.nsb.zst`;
+      const snapshotPrefix = `tenants/${params.tenantSlug}/snapshots/${params.backupId}`;
+      const filesManifestRef = `${snapshotPrefix}/files.manifest.json`;
+      const manifestRef = `${snapshotPrefix}/manifest.json`;
+
+      // Upload DB base + tenant blobs per target so partial failures are isolated cleanly
+      const outcomes: BackupTargetOutcome[] = [];
+      let filesManifest: FilesManifest = {};
+      let totalFiles = 0;
+      let uploadedBlobs = 0;
+      let skippedBlobs = 0;
+      let filesTotalBytes = 0;
+      let filesManifestSha256: string | undefined;
+
+      // First run BlobPoolManager against healthy targets
+      const blobHealthyStorages: IBackupStorage[] = [];
+      const failedTargets = new Map<BackupTargetName, string>();
+
+      for (const storage of params.storages) {
+        try {
+          await storage.putStream(
+            baseRef,
+            fs.createReadStream(tmpBasePath),
+            captured.compressedBytes,
+            {
+              contentType: 'application/zstd',
+              sha256: captured.sha256,
+            }
+          );
+          blobHealthyStorages.push(storage);
+        } catch (err: any) {
+          failedTargets.set(storage.name, err?.message || String(err));
+        }
+      }
+
+      if (blobHealthyStorages.length > 0 && params.includeFiles) {
+        const blobSync = await this.blobPool.syncTenantFiles({
+          tenantSlug: params.tenantSlug,
+          objectStorage: adapter.objectStorage,
+          backupStorages: blobHealthyStorages,
+          previousFilesManifest: prevFilesManifest,
+          includeFiles: true,
+          scratchDir: this.scratchDir,
+        });
+        filesManifest = blobSync.filesManifest;
+        totalFiles = blobSync.totalFiles;
+        uploadedBlobs = blobSync.uploadedBlobs;
+        skippedBlobs = blobSync.skippedBlobs;
+        filesTotalBytes = blobSync.totalBytes;
+        for (const [targetName, errMsg] of blobSync.failedTargets.entries()) {
+          failedTargets.set(targetName, errMsg);
+        }
+      }
+
+      const filesManifestBuf = Buffer.from(JSON.stringify(filesManifest, null, 2), 'utf8');
+      filesManifestSha256 = crypto.createHash('sha256').update(filesManifestBuf).digest('hex');
+
+      const manifest: TenantOrSystemSnapshotManifest = {
+        formatVersion: BACKUP_FORMAT_VERSION,
+        serverVersion: NODESTACK_BACKUP_SERVER_VERSION,
+        id: params.backupId,
+        scope: 'tenant',
+        tenant: params.tenantSlug,
+        dialect: captured.header.dialect,
+        timeline,
+        highSeq: captured.highSeq,
+        pendingGapSeqs: captured.pendingGapSeqs,
+        baseRef,
+        baseSha256: captured.sha256,
+        deltaRefs: [],
+        filesManifestRef: params.includeFiles ? filesManifestRef : undefined,
+        filesManifestSha256: params.includeFiles ? filesManifestSha256 : undefined,
+        includeFiles: params.includeFiles,
+        includeEphemeralTables: params.includeEphemeralTables,
+        pinned: params.pin,
+        encryption: { mode: 'none' },
+        ...(params.label ? { label: params.label } : {}),
+        createdAt: captured.header.createdAt,
+        stats: {
+          totalCollections: captured.totalCollections,
+          totalRecords: captured.totalRecords,
+          totalFiles,
+          uploadedBlobs,
+          skippedBlobs,
+          dbCompressedBytes: captured.compressedBytes,
+          filesTotalBytes,
+          tableCounts: captured.tableCounts,
+        },
+      };
+
+      const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2), 'utf8');
+      const manifestSha256 = crypto.createHash('sha256').update(manifestBuf).digest('hex');
+
+      for (const storage of params.storages) {
+        if (failedTargets.has(storage.name)) {
+          outcomes.push({
+            target: storage.name,
+            ok: false,
+            error: failedTargets.get(storage.name),
+          });
+          continue;
+        }
+        try {
+          if (params.includeFiles) {
+            await storage.putBuffer(filesManifestRef, filesManifestBuf, {
+              contentType: 'application/json',
+            });
+          }
+          await storage.putBuffer(manifestRef, manifestBuf, {
+            contentType: 'application/json',
+          });
+          outcomes.push({ target: storage.name, ok: true });
+        } catch (err: any) {
+          outcomes.push({
+            target: storage.name,
+            ok: false,
+            error: err?.message || String(err),
+          });
+        }
+      }
+
+      return { manifest, manifestSha256, outcomes };
+    } finally {
+      await fs.promises.unlink(tmpBasePath).catch(() => {});
+    }
+  }
+
+  private async createSystemBackupInternal(params: {
+    readonly backupId: string;
+    readonly driver: IDatabaseDriver;
+    readonly storages: readonly IBackupStorage[];
+    readonly pin: boolean;
+    readonly label?: string;
+  }): Promise<{
+    manifest: TenantOrSystemSnapshotManifest;
+    manifestSha256: string;
+    outcomes: BackupTargetOutcome[];
+  }> {
+    const timeline = await this.readTimelineParam(params.driver);
+    await fs.promises.mkdir(this.scratchDir, { recursive: true });
+    const tmpBasePath = path.join(
+      this.scratchDir,
+      `nsbak_base_system_${crypto.randomBytes(6).toString('hex')}.nsb.zst`
+    );
+
+    try {
+      const captured = await this.baseEngine.captureBase({
+        driver: params.driver,
+        scope: 'system',
+        outputFilePath: tmpBasePath,
+        timeline,
+      });
+
+      const baseRef = `system/bases/base_tl${timeline}_${captured.highSeq}_${captured.sha256.slice(0, 8)}.nsb.zst`;
+      const manifestRef = `system/snapshots/${params.backupId}/manifest.json`;
+
+      const manifest: TenantOrSystemSnapshotManifest = {
+        formatVersion: BACKUP_FORMAT_VERSION,
+        serverVersion: NODESTACK_BACKUP_SERVER_VERSION,
+        id: params.backupId,
+        scope: 'system',
+        dialect: captured.header.dialect,
+        timeline,
+        highSeq: captured.highSeq,
+        pendingGapSeqs: captured.pendingGapSeqs,
+        baseRef,
+        baseSha256: captured.sha256,
+        deltaRefs: [],
+        includeFiles: false,
+        includeEphemeralTables: false,
+        pinned: params.pin,
+        encryption: { mode: 'none' },
+        ...(params.label ? { label: params.label } : {}),
+        createdAt: captured.header.createdAt,
+        stats: {
+          totalCollections: 0,
+          totalRecords: captured.totalRecords,
+          totalFiles: 0,
+          uploadedBlobs: 0,
+          skippedBlobs: 0,
+          dbCompressedBytes: captured.compressedBytes,
+          filesTotalBytes: 0,
+          tableCounts: captured.tableCounts,
+        },
+      };
+
+      const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2), 'utf8');
+      const manifestSha256 = crypto.createHash('sha256').update(manifestBuf).digest('hex');
+
+      const outcomes: BackupTargetOutcome[] = [];
+      for (const storage of params.storages) {
+        try {
+          await storage.putStream(
+            baseRef,
+            fs.createReadStream(tmpBasePath),
+            captured.compressedBytes,
+            {
+              contentType: 'application/zstd',
+              sha256: captured.sha256,
+            }
+          );
+          await storage.putBuffer(manifestRef, manifestBuf, {
+            contentType: 'application/json',
+          });
+          outcomes.push({ target: storage.name, ok: true });
+        } catch (err: any) {
+          outcomes.push({
+            target: storage.name,
+            ok: false,
+            error: err?.message || String(err),
+          });
+        }
+      }
+
+      return { manifest, manifestSha256, outcomes };
+    } finally {
+      await fs.promises.unlink(tmpBasePath).catch(() => {});
+    }
+  }
+
+  private async restoreTenantFromManifest(params: {
+    readonly manifest: TenantOrSystemSnapshotManifest;
+    readonly tenantSlug: string;
+    readonly storage: IBackupStorage;
+    readonly includeFiles: boolean;
+  }): Promise<{
+    nextTimeline: number;
+    totalCollections: number;
+    totalRecords: number;
+    restoredFiles: number;
+    warnings: string[];
+  }> {
+    if (params.manifest.formatVersion > BACKUP_FORMAT_VERSION) {
+      throw new AppError(
+        `Unsupported tenant backup formatVersion ${params.manifest.formatVersion}`,
+        400,
+        undefined,
+        ErrorCode.BACKUP_FORMAT_UNSUPPORTED
+      );
+    }
+
+    const adapter = await this.resolveTenantAdapter(params.tenantSlug);
+    const executeRestore = async () => {
+      const baseStream = await params.storage.getStream(params.manifest.baseRef);
+      if (!baseStream) {
+        throw new AppError(
+          `Missing base archive '${params.manifest.baseRef}'`,
+          404,
+          undefined,
+          ErrorCode.BACKUP_CHAIN_BROKEN
+        );
+      }
+
+      const dbRes = await this.baseEngine.restoreBase({
+        driver: adapter.driver,
+        scope: 'tenant',
+        tenantSlug: params.tenantSlug,
+        archiveStream: baseStream.stream,
+        expectedSha256: params.manifest.baseSha256,
+        migrationRunner: adapter.migrationRunner,
+        ftsService: adapter.ftsService,
+        scratchDir: this.scratchDir,
+      });
+
+      // Advance timeline so post-restore backups never collide with pre-restore history
+      const nextTimeline = (params.manifest.timeline || 1) + 1;
+      await this.writeTimelineParam(adapter.driver, nextTimeline);
+
+      let restoredFiles = 0;
+      if (params.includeFiles && params.manifest.includeFiles && params.manifest.filesManifestRef) {
+        const fmBuf = await params.storage.getBuffer(params.manifest.filesManifestRef);
+        if (!fmBuf) {
+          throw new AppError(
+            `Missing files manifest '${params.manifest.filesManifestRef}'`,
+            404,
+            undefined,
+            ErrorCode.BACKUP_CHAIN_BROKEN
+          );
+        }
+        if (params.manifest.filesManifestSha256) {
+          const actualSha = crypto.createHash('sha256').update(fmBuf).digest('hex');
+          if (actualSha !== params.manifest.filesManifestSha256) {
+            throw new AppError(
+              `Corrupted files manifest '${params.manifest.filesManifestRef}': SHA-256 mismatch`,
+              400,
+              undefined,
+              ErrorCode.BACKUP_CHAIN_BROKEN
+            );
+          }
+        }
+        const filesManifest = JSON.parse(fmBuf.toString('utf8')) as FilesManifest;
+        const blobRes = await this.blobPool.restoreTenantFiles({
+          tenantSlug: params.tenantSlug,
+          filesManifest,
+          objectStorage: adapter.objectStorage,
+          sourceStorage: params.storage,
+          scratchDir: this.scratchDir,
+        });
+        restoredFiles = blobRes.restoredFiles;
+      }
+
+      if (adapter.onPostRestore) {
+        await adapter.onPostRestore();
+      }
+
+      return {
+        nextTimeline,
+        totalCollections: dbRes.totalCollections,
+        totalRecords: dbRes.totalRecords,
+        restoredFiles,
+        warnings: dbRes.warnings,
+      };
+    };
+
+    return adapter.runExclusive
+      ? await adapter.runExclusive(executeRestore)
+      : await executeRestore();
+  }
+
+  private verifyHostSecretFingerprints(manifest: HostBackupManifest): string[] {
+    const issues: string[] = [];
+
+    const expectedJwtFp = BackupService.computeSecretFingerprint(
+      this.config.jwtSecret,
+      'nodestack-jwt-fingerprint-v1'
+    );
+    if (manifest.jwtSecretFingerprint && manifest.jwtSecretFingerprint !== expectedJwtFp) {
+      issues.push(
+        `NODESTACK_JWT_SECRET fingerprint mismatch (backup: ${manifest.jwtSecretFingerprint}, current: ${expectedJwtFp})`
+      );
+    }
+
+    if (manifest.apiKeySecretFingerprint) {
+      const currentApiKeyFp = this.config.apiKeySecret
+        ? BackupService.computeSecretFingerprint(
+            this.config.apiKeySecret,
+            'nodestack-apikey-fingerprint-v1'
+          )
+        : 'unset';
+      if (currentApiKeyFp !== manifest.apiKeySecretFingerprint) {
+        issues.push(
+          `NODESTACK_API_KEY_SECRET fingerprint mismatch (backup: ${manifest.apiKeySecretFingerprint}, current: ${currentApiKeyFp})`
+        );
+      }
+    }
+
+    if (manifest.vaultCanary) {
+      try {
+        const decrypted = this.secretVault.decryptSecret(
+          manifest.vaultCanary,
+          BACKUP_VAULT_CANARY_CONTEXT
+        );
+        if (decrypted !== BACKUP_VAULT_CANARY_PLAINTEXT) {
+          issues.push('SecretVault canary plaintext mismatch');
+        }
+      } catch {
+        issues.push('SecretVault failed to decrypt backup vaultCanary');
+      }
+    }
+
+    return issues;
+  }
+
+  private async loadLatestFilesManifest(
+    storages: readonly IBackupStorage[],
+    tenantSlug: string
+  ): Promise<FilesManifest | undefined> {
+    for (const storage of storages) {
+      try {
+        const existing = await this.listBackups({
+          source: storage.name,
+          scope: 'tenant',
+          tenant: tenantSlug,
+        });
+        if (existing.length === 0) continue;
+        const latestManifestBuf = await storage.getBuffer(existing[0].manifestRef);
+        if (!latestManifestBuf) continue;
+        const parsed = JSON.parse(
+          latestManifestBuf.toString('utf8')
+        ) as TenantOrSystemSnapshotManifest;
+        if (!parsed.filesManifestRef) continue;
+        const fmBuf = await storage.getBuffer(parsed.filesManifestRef);
+        if (!fmBuf) continue;
+        return JSON.parse(fmBuf.toString('utf8')) as FilesManifest;
+      } catch {
+        // Fallback to full hash computation
+      }
+    }
+    return undefined;
+  }
+
+  private async locateManifest(
+    storage: IBackupStorage,
+    backupId: string,
+    scope?: 'tenant' | 'host' | 'system',
+    tenantSlug?: string
+  ): Promise<{ key: string; manifest: HostBackupManifest | TenantOrSystemSnapshotManifest }> {
+    const candidates: string[] = [];
+    if (!scope || scope === 'host') {
+      candidates.push(`host/${backupId}/manifest.json`);
+    }
+    if (!scope || scope === 'tenant') {
+      if (tenantSlug) {
+        candidates.push(`tenants/${tenantSlug}/snapshots/${backupId}/manifest.json`);
+      }
+    }
+    if (!scope || scope === 'system') {
+      candidates.push(`system/snapshots/${backupId}/manifest.json`);
+    }
+
+    for (const key of candidates) {
+      const buf = await storage.getBuffer(key);
+      if (buf) {
+        return {
+          key,
+          manifest: JSON.parse(buf.toString('utf8')),
+        };
+      }
+    }
+
+    // Fallback scan if tenant slug was omitted
+    const all = await this.listBackups({ source: storage.name, scope, tenant: tenantSlug });
+    const match = all.find((item) => item.id === backupId);
+    if (match) {
+      const buf = await storage.getBuffer(match.manifestRef);
+      if (buf) {
+        return {
+          key: match.manifestRef,
+          manifest: JSON.parse(buf.toString('utf8')),
+        };
+      }
+    }
+
+    throw new NotFoundError(`Backup '${backupId}' not found on target '${storage.name}'`);
+  }
+
+  private async resolveLatestBackupId(
+    storage: IBackupStorage,
+    scope: 'tenant' | 'host',
+    tenantSlug?: string
+  ): Promise<string> {
+    const list = await this.listBackups({
+      source: storage.name,
+      scope,
+      tenant: scope === 'tenant' ? tenantSlug || 'default' : undefined,
+    });
+    if (list.length === 0) {
+      throw new NotFoundError(
+        `No ${scope} backups found on target '${storage.name}'${tenantSlug ? ` for tenant '${tenantSlug}'` : ''}`
+      );
+    }
+    return list[0].id;
+  }
+
+  private async readTimelineParam(driver: IDatabaseDriver): Promise<number> {
+    try {
+      const row = await driver
+        .prepare('SELECT value FROM _params WHERE key = ?')
+        .get<{ value: string }>(BACKUP_TIMELINE_PARAM_KEY);
+      const parsed = Number.parseInt(String(row?.value ?? '1'), 10);
+      return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+    } catch {
+      return 1;
+    }
+  }
+
+  private async writeTimelineParam(driver: IDatabaseDriver, timeline: number): Promise<void> {
+    try {
+      const dialect = driver.dialect;
+      const pk = dialect.mapFieldType('text', { isPrimaryKey: true });
+      const txt = dialect.mapFieldType('text');
+      await driver.exec(
+        dialect.createTableIfNotExists('_params', `key ${pk} PRIMARY KEY, value ${txt} NOT NULL`)
+      );
+      const sql = dialect.upsertSql('_params', ['key', 'value'], 'key', ['value']);
+      await driver.prepare(sql).run(BACKUP_TIMELINE_PARAM_KEY, String(timeline));
+    } catch {
+      // Non-fatal if system DB has no _params yet
+    }
+  }
+
+  private getSystemDriver(): IDatabaseDriver {
+    if (this.systemDriverOverride) return this.systemDriverOverride;
+    if (this.registry) return this.registry.getDriver();
+    throw new AppError('BackupService requires systemDriver or AppRegistry for host backups', 500);
+  }
+
+  private async listAllTenantSlugs(): Promise<string[]> {
+    if (this.listTenantSlugsOverride) {
+      return await this.listTenantSlugsOverride();
+    }
+    if (this.registry) {
+      const apps = await this.registry.getAllApps();
+      return apps.map((a) => a.name);
+    }
+    return ['default'];
+  }
+
+  private async resolveTenantAdapter(slug: string): Promise<BackupTenantRuntimeAdapter> {
+    if (this.resolveTenantAdapterOverride) {
+      return await this.resolveTenantAdapterOverride(slug);
+    }
+    if (!this.appManager) {
+      throw new AppError(
+        `BackupService requires AppManager or resolveTenantAdapter to access tenant '${slug}'`,
+        500
+      );
+    }
+    const scope = await this.appManager.get(slug);
+    return {
+      slug,
+      driver: scope.db.getRootDriver(),
+      objectStorage: scope.files.getDriver(),
+      ftsService: scope.fts,
+      runExclusive: <T>(fn: () => Promise<T>) => scope.maintenanceGate.executeExclusive(fn),
+      onPostRestore: async () => {
+        scope.authz.clearCache();
+        scope.users.invalidateCache();
+        scope.identities.clearCache();
+        scope.apiKeys.clearCache();
+        await scope.users.ensureSystemCollection();
+        await scope.queue.resetAfterRestore();
+        await scope.flows.syncAllFlowQueues();
+        await scope.cron.resetAfterRestore();
+      },
+    };
+  }
+
+  private resolveTargetStorages(targetNames: readonly BackupTargetName[]): IBackupStorage[] {
+    const resolved: IBackupStorage[] = [];
+    for (const name of targetNames) {
+      resolved.push(this.requireStorage(name));
+    }
+    if (resolved.length === 0) {
+      throw new AppError('At least one backup storage target must be configured', 400);
+    }
+    return resolved;
+  }
+
+  private requireStorage(target: BackupTargetName): IBackupStorage {
+    const storage = this.storages.get(target);
+    if (!storage) {
+      throw new AppError(
+        `Backup storage target '${target}' is not configured. Configure NODESTACK_BACKUP_S3_* (or NODESTACK_S3_*) to enable S3 backups.`,
+        400
+      );
+    }
+    return storage;
+  }
+
+  private computeOverallStatus(outcomes: readonly BackupTargetOutcome[]): 'completed' | 'partial' | 'failed' {
+    const okCount = outcomes.filter((o) => o.ok).length;
+    if (okCount === outcomes.length) return 'completed';
+    if (okCount > 0) return 'partial';
+    return 'failed';
+  }
+
+  private async withRenewedLease<T>(leaseKey: string, fn: () => Promise<T>): Promise<T> {
+    if (!this.leaseManager) {
+      return await fn();
+    }
+    const ttlMs = 60_000;
+    const lease = await this.leaseManager.acquire(leaseKey, ttlMs);
+    if (!lease) {
+      throw new AppError(
+        `Another backup operation already holds lease '${leaseKey}'`,
+        409,
+        undefined,
+        ErrorCode.BACKUP_LEASE_CONFLICT
+      );
+    }
+
+    let currentLease = lease;
+    const timer = setInterval(() => {
+      void this.leaseManager
+        ?.renew(currentLease, ttlMs)
+        .then((renewed) => {
+          if (renewed) currentLease = renewed;
+        })
+        .catch(() => {});
+    }, Math.floor(ttlMs / 3));
+    timer.unref?.();
+
+    try {
+      return await fn();
+    } finally {
+      clearInterval(timer);
+      await this.leaseManager.release(currentLease).catch(() => {});
+    }
+  }
+}

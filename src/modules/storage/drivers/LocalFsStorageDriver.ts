@@ -1,6 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type {
   IObjectStorageDriver,
   ObjectMetadata,
@@ -95,6 +97,72 @@ export class LocalFsStorageDriver implements IObjectStorageDriver {
       size: stat.size,
       mimeType: inferMimeTypeFromKey(normalized),
       lastModified: stat.mtime.toISOString(),
+    };
+  }
+
+  public async getObjectStream(
+    key: string
+  ): Promise<{ stream: Readable; metadata: ObjectMetadata } | null> {
+    const normalized = normalizeStorageKey(key);
+    const filePath = this.resolveContainedPath(normalized);
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile()) {
+      return null;
+    }
+    return {
+      stream: fs.createReadStream(filePath),
+      metadata: {
+        key: normalized,
+        size: stat.size,
+        mimeType: inferMimeTypeFromKey(normalized),
+        lastModified: stat.mtime.toISOString(),
+      },
+    };
+  }
+
+  public async putObjectStream(
+    key: string,
+    stream: Readable,
+    _size: number,
+    options?: ObjectPutOptions
+  ): Promise<ObjectMetadata> {
+    const normalized = normalizeStorageKey(key);
+    const filePath = this.resolveContainedPath(normalized);
+    const dir = path.dirname(filePath);
+    await fs.promises.mkdir(dir, { recursive: true });
+
+    const tmpPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    const hash = crypto.createHash('sha256');
+    let bytesWritten = 0;
+
+    const hashPass = new Transform({
+      transform(chunk, _enc, cb) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        bytesWritten += buf.byteLength;
+        hash.update(buf);
+        cb(null, buf);
+      },
+    });
+
+    try {
+      await pipeline(stream, hashPass, fs.createWriteStream(tmpPath));
+      await fs.promises.rename(tmpPath, filePath);
+    } catch (err) {
+      await fs.promises.unlink(tmpPath).catch(() => {});
+      throw err;
+    }
+
+    const stat = await fs.promises.stat(filePath);
+    return {
+      key: normalized,
+      size: bytesWritten,
+      mimeType: options?.mimeType || inferMimeTypeFromKey(normalized),
+      etag: hash.digest('hex'),
+      lastModified: stat.mtime.toISOString(),
+      metadata: options?.metadata ? { ...options.metadata } : undefined,
     };
   }
 

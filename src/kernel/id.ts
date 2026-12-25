@@ -35,6 +35,8 @@ export type IdPrefix =
   | 'trc' // Trace / Request ID
   | 'cli' // Realtime Client
   | 'dbc' // Database Config
+  | 'bak' // Backup Snapshot
+  | 'ers' // Compliance Erasure Certificate
   | 'evt'; // Domain Event Envelope
 
 export const ID_PREFIXES: readonly IdPrefix[] = [
@@ -67,6 +69,8 @@ export const ID_PREFIXES: readonly IdPrefix[] = [
   'trc',
   'cli',
   'dbc',
+  'bak',
+  'ers',
   'evt',
 ] as const;
 

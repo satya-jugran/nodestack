@@ -52,6 +52,8 @@ export interface NodeStackConfigOptions {
   cors?: boolean | CorsConfigOptions;
   corsOrigin?: string | string[];
   oidcAllowedInternalHosts?: string[];
+  s3AllowedInternalHosts?: string[];
+  backupsDir?: string;
   trustProxy?: boolean;
   secretVault?: ISecretVault;
 }
@@ -86,6 +88,8 @@ export class ConfigService {
   public readonly logAllowPublicIngest: boolean;
   public readonly cors?: boolean | CorsConfigOptions;
   public readonly oidcAllowedInternalHosts: string[];
+  public readonly s3AllowedInternalHosts: string[];
+  public readonly backupsDir: string;
   public readonly trustProxy: boolean;
   private readonly secretVault: ISecretVault;
 
@@ -280,6 +284,19 @@ export class ConfigService {
     this.oidcAllowedInternalHosts = Array.isArray(rawOidcHosts)
       ? rawOidcHosts.map((h) => String(h || '').trim().toLowerCase()).filter(Boolean)
       : [];
+
+    const rawS3Hosts = options.s3AllowedInternalHosts ??
+      (process.env.NODESTACK_S3_ALLOWED_INTERNAL_HOSTS
+        ? process.env.NODESTACK_S3_ALLOWED_INTERNAL_HOSTS.split(',')
+        : []);
+    this.s3AllowedInternalHosts = Array.isArray(rawS3Hosts)
+      ? rawS3Hosts.map((h) => String(h || '').trim().toLowerCase()).filter(Boolean)
+      : [];
+
+    const rawBackupsDir = (options.backupsDir || process.env.NODESTACK_BACKUP_DIR || '').trim();
+    this.backupsDir = rawBackupsDir
+      ? path.resolve(rawBackupsDir)
+      : path.join(this.dataDir, 'backups');
 
     this.trustProxy =
       options.trustProxy !== undefined

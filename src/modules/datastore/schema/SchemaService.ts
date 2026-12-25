@@ -508,6 +508,7 @@ export class SchemaService {
         required: Boolean(f?.required),
         unique: Boolean(f?.unique),
         adminOnly: Boolean(f?.adminOnly),
+        isPII: typeof f?.isPII === 'boolean' ? f.isPII : undefined,
         defaultValue: f?.defaultValue === undefined ? null : f.defaultValue,
         options: f?.options && typeof f.options === 'object' ? f.options : {},
       }))

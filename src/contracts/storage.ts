@@ -1,3 +1,5 @@
+import type { Readable } from 'node:stream';
+
 export interface ObjectPutOptions {
   readonly mimeType?: string;
   readonly metadata?: Record<string, string>;
@@ -31,6 +33,15 @@ export interface IObjectStorageDriver {
   deleteObject(key: string): Promise<boolean>;
   deletePrefix(prefix: string): Promise<number>;
   listObjects(prefix?: string): Promise<ObjectMetadata[]>;
+  /** Optional streaming read for large objects without full-file RAM buffering */
+  getObjectStream?(key: string): Promise<{ stream: Readable; metadata: ObjectMetadata } | null>;
+  /** Optional streaming write for large objects without full-file RAM buffering */
+  putObjectStream?(
+    key: string,
+    stream: Readable,
+    size: number,
+    options?: ObjectPutOptions
+  ): Promise<ObjectMetadata>;
   getPresignedUrl?(key: string, options?: PresignedUrlOptions): Promise<string>;
   /** Optional local filesystem path resolver for zero-copy streaming on LocalFS drivers */
   resolveLocalFilePath?(key: string): string | null;

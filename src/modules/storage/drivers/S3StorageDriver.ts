@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import type {
   IObjectStorageDriver,
   ObjectMetadata,
@@ -5,6 +6,7 @@ import type {
   PresignedUrlOptions,
 } from '../../../contracts/storage';
 import { AppError } from '../../../kernel/errors/AppError';
+import { SsrfGuard } from '../../../kernel/security/SsrfGuard';
 import { SigV4Signer } from '../SigV4Signer';
 import { inferMimeTypeFromKey, normalizeStorageKey } from '../storageKey';
 
@@ -18,6 +20,8 @@ export interface S3StorageDriverOptions {
   readonly forcePathStyle?: boolean;
   /** Optional tenant/namespace key prefix (e.g. `tenants/acme`) */
   readonly keyPrefix?: string;
+  /** Private/LAN/loopback hostnames explicitly permitted for self-hosted S3 (e.g. MinIO) */
+  readonly allowedInternalHosts?: readonly string[];
   /** Optional custom fetch implementation (useful for testing or custom HTTP transport) */
   readonly fetchImpl?: typeof fetch;
 }
@@ -36,7 +40,9 @@ export class S3StorageDriver implements IObjectStorageDriver {
   private readonly sessionToken?: string;
   private readonly forcePathStyle?: boolean;
   private readonly keyPrefix: string;
+  private readonly allowedInternalHosts: string[];
   private readonly fetchImpl: typeof fetch;
+  private readonly hasCustomFetch: boolean;
 
   constructor(options: S3StorageDriverOptions) {
     if (!options.bucket?.trim()) {
@@ -53,6 +59,14 @@ export class S3StorageDriver implements IObjectStorageDriver {
     this.sessionToken = options.sessionToken;
     this.forcePathStyle = options.forcePathStyle;
     this.keyPrefix = options.keyPrefix ? normalizeStorageKey(options.keyPrefix, true) : '';
+    const rawAllowedHosts =
+      options.allowedInternalHosts !== undefined
+        ? options.allowedInternalHosts
+        : (process.env.NODESTACK_S3_ALLOWED_INTERNAL_HOSTS || '').split(',');
+    this.allowedInternalHosts = rawAllowedHosts
+      .map((h) => String(h || '').trim().toLowerCase())
+      .filter(Boolean);
+    this.hasCustomFetch = Boolean(options.fetchImpl);
     this.fetchImpl = options.fetchImpl || globalThis.fetch.bind(globalThis);
   }
 
@@ -117,6 +131,112 @@ export class S3StorageDriver implements IObjectStorageDriver {
         etag: res.headers.get('etag')?.replace(/"/g, '') || undefined,
         lastModified: res.headers.get('last-modified') || undefined,
       },
+    };
+  }
+
+  public async getObjectStream(
+    key: string
+  ): Promise<{ stream: Readable; metadata: ObjectMetadata } | null> {
+    const normalized = normalizeStorageKey(key);
+    const signed = this.sign('GET', this.toFullKey(normalized));
+
+    if (!this.hasCustomFetch) {
+      const res = await SsrfGuard.openPinnedStream(signed.url, {
+        method: 'GET',
+        headers: signed.headers,
+        allowedInternalHosts: this.allowedInternalHosts,
+        redirect: 'manual',
+      });
+      if (res.status === 404) {
+        await res.drain();
+        return null;
+      }
+      if (!res.ok) {
+        await res.drain();
+        throw new AppError(`S3 getObjectStream failed for '${normalized}' (HTTP ${res.status})`, 502);
+      }
+      return {
+        stream: res.stream,
+        metadata: {
+          key: normalized,
+          size: Number(res.headers['content-length'] || 0),
+          mimeType: res.headers['content-type'] || inferMimeTypeFromKey(normalized),
+          etag: res.headers['etag']?.replace(/"/g, '') || undefined,
+          lastModified: res.headers['last-modified'] || undefined,
+        },
+      };
+    }
+
+    const res = await this.fetchImpl(signed.url, { method: 'GET', headers: signed.headers });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new AppError(`S3 getObjectStream failed for '${normalized}' (HTTP ${res.status})`, 502);
+    }
+    const stream = res.body
+      ? Readable.fromWeb(res.body as any)
+      : Readable.from([Buffer.from(await res.arrayBuffer())]);
+    return {
+      stream,
+      metadata: {
+        key: normalized,
+        size: Number(res.headers.get('content-length') || 0),
+        mimeType: res.headers.get('content-type') || inferMimeTypeFromKey(normalized),
+        etag: res.headers.get('etag')?.replace(/"/g, '') || undefined,
+        lastModified: res.headers.get('last-modified') || undefined,
+      },
+    };
+  }
+
+  public async putObjectStream(
+    key: string,
+    stream: Readable,
+    size: number,
+    options?: ObjectPutOptions
+  ): Promise<ObjectMetadata> {
+    const normalized = normalizeStorageKey(key);
+    const fullKey = this.toFullKey(normalized);
+    const mimeType = options?.mimeType || inferMimeTypeFromKey(normalized);
+
+    if (this.hasCustomFetch) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      return await this.putObject(normalized, Buffer.concat(chunks), options);
+    }
+
+    const headers: Record<string, string> = {
+      'content-type': mimeType,
+      'content-length': String(size),
+    };
+    if (options?.metadata) {
+      for (const [k, v] of Object.entries(options.metadata)) {
+        const cleanKey = k.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        if (cleanKey) {
+          headers[`x-amz-meta-${cleanKey}`] = SigV4Signer.rfc3986Encode(String(v));
+        }
+      }
+    }
+
+    const signed = this.sign('PUT', fullKey, undefined, headers, undefined, 'UNSIGNED-PAYLOAD');
+    const res = await SsrfGuard.openPinnedStream(signed.url, {
+      method: 'PUT',
+      headers: signed.headers,
+      body: stream,
+      allowedInternalHosts: this.allowedInternalHosts,
+      redirect: 'manual',
+    });
+    await res.drain();
+    if (!res.ok) {
+      throw new AppError(`S3 putObjectStream failed for '${normalized}' (HTTP ${res.status})`, 502);
+    }
+    return {
+      key: normalized,
+      size,
+      mimeType,
+      etag: res.headers['etag']?.replace(/"/g, '') || undefined,
+      lastModified: new Date().toISOString(),
+      metadata: options?.metadata ? { ...options.metadata } : undefined,
     };
   }
 
@@ -236,11 +356,12 @@ export class S3StorageDriver implements IObjectStorageDriver {
   }
 
   private sign(
-    method: 'GET' | 'PUT' | 'HEAD' | 'DELETE',
+    method: 'GET' | 'PUT' | 'POST' | 'HEAD' | 'DELETE',
     fullKey?: string,
     queryParams?: Record<string, string>,
     headers?: Record<string, string>,
-    payload?: Buffer
+    payload?: Buffer,
+    payloadHash?: string
   ) {
     const target = SigV4Signer.resolveEndpointTarget({
       bucket: this.bucket,
@@ -255,6 +376,7 @@ export class S3StorageDriver implements IObjectStorageDriver {
       queryParams,
       headers,
       payload,
+      payloadHash,
       credentials: {
         accessKeyId: this.accessKeyId,
         secretAccessKey: this.secretAccessKey,

@@ -1,6 +1,6 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import { IDatabaseDriver, IPreparedStatement, RunResult } from './IDatabaseDriver';
+import { IDatabaseDriver, IPreparedStatement, RunResult, TransactionOptions } from './IDatabaseDriver';
 import { ISqlDialect } from '../dialects/ISqlDialect';
 import { SqliteDialect } from '../dialects/SqliteDialect';
 
@@ -167,7 +167,10 @@ export class NodeSqliteDriver implements IDatabaseDriver {
     return releaseLock!;
   }
 
-  public async transaction<T>(fn: (txDriver: IDatabaseDriver) => Promise<T> | T): Promise<T> {
+  public async transaction<T>(
+    fn: (txDriver: IDatabaseDriver) => Promise<T> | T,
+    options?: TransactionOptions
+  ): Promise<T> {
     this.checkOpen();
 
     // Only genuinely nested calls invoked on the active txDriver (propagated via AsyncLocalStorage
@@ -201,7 +204,7 @@ export class NodeSqliteDriver implements IDatabaseDriver {
     const releaseLock = await this.acquireTxLock();
     try {
       this.checkOpen();
-      this.db.exec('BEGIN IMMEDIATE;');
+      this.db.exec(options?.readOnly ? 'BEGIN DEFERRED;' : 'BEGIN IMMEDIATE;');
       this.transactionDepth++;
       const txDriver = new NodeSqliteDriver(this.filePath, {
         baseDir: this.baseDir,

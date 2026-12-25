@@ -83,7 +83,7 @@ export {
 
 // Database
 export { DatabaseService } from './modules/datastore/database/DatabaseService';
-export { IDatabaseDriver, IPreparedStatement, RunResult } from './modules/datastore/database/drivers/IDatabaseDriver';
+export { IDatabaseDriver, IPreparedStatement, RunResult, TransactionOptions } from './modules/datastore/database/drivers/IDatabaseDriver';
 export { NodeSqliteDriver } from './modules/datastore/database/drivers/NodeSqliteDriver';
 export {
   PostgresDriver,
@@ -252,7 +252,7 @@ export { FunctionService, FunctionServiceOptions } from './modules/compute/funct
 export { SandboxedRunner } from './modules/compute/functions/runtime/SandboxedRunner';
 export { IFunctionRuntime, RuntimeExecutionOptions } from './modules/compute/functions/runtime/IFunctionRuntime';
 export { QuickJsWasmRuntime } from './modules/compute/functions/runtime/QuickJsWasmRuntime';
-export { SsrfGuard, SsrfGuardError } from './kernel/security/SsrfGuard';
+export { SsrfGuard, SsrfGuardError, GuardedStreamRequestOptions, GuardedStreamResponse } from './kernel/security/SsrfGuard';
 export { FunctionController } from './gateway/http/controllers/FunctionController';
 export * from './modules/compute/functions/types';
 
@@ -325,6 +325,7 @@ export { ModuleRegistry } from './bootstrap/ModuleRegistry';
 export {
   KernelModule,
   ControlPlaneModule,
+  BackupModule,
   DatastoreModule,
   IamModule,
   ObservabilityModule,
@@ -419,3 +420,6 @@ export { S3StorageDriver, S3StorageDriverOptions } from './modules/storage/drive
 export { ObjectStorageService, ObjectStorageServiceOptions } from './modules/storage/ObjectStorageService';
 export { SqliteQueueDriverFactory } from './modules/messaging/SqliteQueueDriverFactory';
 export { PubSubRealtimeBroker } from './modules/messaging/PubSubRealtimeBroker';
+
+// Incremental-Forever Backup & Restore Engine (CRD-NODESTACK-BACKUP-001)
+export * from './modules/backups';

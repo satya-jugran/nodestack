@@ -23,11 +23,13 @@ export interface SigV4PresignInput {
 }
 
 export interface SigV4SignRequestInput {
-  readonly method: 'GET' | 'PUT' | 'HEAD' | 'DELETE';
+  readonly method: 'GET' | 'PUT' | 'POST' | 'HEAD' | 'DELETE';
   readonly target: SigV4EndpointTarget;
   readonly queryParams?: Record<string, string>;
   readonly headers?: Record<string, string>;
   readonly payload?: Buffer | string;
+  /** Optional precomputed SHA-256 hex digest or 'UNSIGNED-PAYLOAD' for streaming uploads */
+  readonly payloadHash?: string;
   readonly credentials: SigV4Credentials;
   readonly now?: Date;
 }
@@ -155,13 +157,18 @@ export class SigV4Signer {
     const service = input.credentials.service || 's3';
     const credentialScope = `${dateStamp}/${input.credentials.region}/${service}/aws4_request`;
 
-    const payloadBuf =
-      input.payload === undefined
-        ? Buffer.alloc(0)
-        : Buffer.isBuffer(input.payload)
-          ? input.payload
-          : Buffer.from(input.payload, 'utf8');
-    const payloadHash = crypto.createHash('sha256').update(payloadBuf).digest('hex');
+    let payloadHash: string;
+    if (input.payloadHash && input.payloadHash.trim()) {
+      payloadHash = input.payloadHash.trim();
+    } else {
+      const payloadBuf =
+        input.payload === undefined
+          ? Buffer.alloc(0)
+          : Buffer.isBuffer(input.payload)
+            ? input.payload
+            : Buffer.from(input.payload, 'utf8');
+      payloadHash = crypto.createHash('sha256').update(payloadBuf).digest('hex');
+    }
 
     const normalizedHeaders: Record<string, string> = {
       host: input.target.host,

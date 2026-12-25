@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { IDatabaseDriver, IPreparedStatement, RunResult } from './IDatabaseDriver';
+import { IDatabaseDriver, IPreparedStatement, RunResult, TransactionOptions } from './IDatabaseDriver';
 import { ISqlDialect } from '../dialects/ISqlDialect';
 import { MssqlDialect } from '../dialects/MssqlDialect';
 import { loadDriverPackage } from './DriverPackageLoader';
@@ -332,7 +332,46 @@ export class MssqlDriver implements IDatabaseDriver {
     };
   }
 
-  public async transaction<T>(fn: (txDriver: IDatabaseDriver) => Promise<T> | T): Promise<T> {
+  private resolveMssqlIsolationLevel(
+    mssqlModule: any,
+    isolationLevel?: TransactionOptions['isolationLevel']
+  ): number | undefined {
+    if (!isolationLevel) return undefined;
+    const levels = mssqlModule?.ISOLATION_LEVEL || mssqlModule?.default?.ISOLATION_LEVEL || {
+      READ_COMMITTED: 2,
+      REPEATABLE_READ: 3,
+      SERIALIZABLE: 4,
+      SNAPSHOT: 5,
+    };
+    switch (isolationLevel) {
+      case 'read_committed':
+        return levels.READ_COMMITTED ?? 2;
+      case 'repeatable_read':
+        return levels.REPEATABLE_READ ?? 3;
+      case 'serializable':
+        return levels.SERIALIZABLE ?? 4;
+      case 'snapshot':
+        return levels.SNAPSHOT ?? 5;
+      default:
+        return undefined;
+    }
+  }
+
+  private isSnapshotDisabledError(err: any): boolean {
+    if (!err) return false;
+    const number = Number(err.number || err.originalError?.info?.number || 0);
+    const msg = String(err.message || '').toLowerCase();
+    return (
+      number === 3952 ||
+      msg.includes('allow_snapshot_isolation') ||
+      msg.includes('snapshot isolation transaction failed')
+    );
+  }
+
+  public async transaction<T>(
+    fn: (txDriver: IDatabaseDriver) => Promise<T> | T,
+    options?: TransactionOptions
+  ): Promise<T> {
     this.checkOpen();
     await this.ensureConnected();
 
@@ -355,22 +394,40 @@ export class MssqlDriver implements IDatabaseDriver {
       return await fn(this);
     }
 
-    let tx: any;
-    try {
-      const mssqlModule = loadDriverPackage('mssql');
-      const Transaction = mssqlModule.Transaction || mssqlModule.default?.Transaction;
-      tx = new Transaction(this.pool);
-    } catch {
-      if (typeof this.pool?.transaction === 'function') {
-        tx = this.pool.transaction();
-      } else {
+    let mssqlModule: any = null;
+    const createTx = () => {
+      try {
+        mssqlModule = loadDriverPackage('mssql');
+        const Transaction = mssqlModule.Transaction || mssqlModule.default?.Transaction;
+        return new Transaction(this.pool);
+      } catch {
+        if (typeof this.pool?.transaction === 'function') {
+          return this.pool.transaction();
+        }
         throw new Error(
           "SQL Server driver requires the 'mssql' package. Install it via 'npm install mssql' in your project root or globally via 'npm install -g mssql'."
         );
       }
+    };
+
+    let tx: any = createTx();
+    const targetLevel = this.resolveMssqlIsolationLevel(mssqlModule, options?.isolationLevel);
+    if (targetLevel !== undefined) {
+      try {
+        await tx.begin(targetLevel);
+      } catch (err) {
+        if (options?.isolationLevel === 'snapshot' && this.isSnapshotDisabledError(err)) {
+          tx = createTx();
+          const fallbackLevel = this.resolveMssqlIsolationLevel(mssqlModule, 'repeatable_read');
+          await tx.begin(fallbackLevel);
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      await tx.begin();
     }
 
-    await tx.begin();
     const txDriver = new MssqlDriver({
       transaction: tx,
       connectionPool: this.pool,

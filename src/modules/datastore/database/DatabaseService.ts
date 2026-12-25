@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { IDatabaseDriver, IPreparedStatement, RunResult } from './drivers/IDatabaseDriver';
+import { IDatabaseDriver, IPreparedStatement, RunResult, TransactionOptions } from './drivers/IDatabaseDriver';
 import { NodeSqliteDriver } from './drivers/NodeSqliteDriver';
 import { SystemMigrations } from './migrations/SystemMigrations';
 import type { MigrationRunner } from './migrations/MigrationRunner';
@@ -147,13 +147,16 @@ export class DatabaseService {
     return await this.prepare(sql).run(...params);
   }
 
-  public async transaction<T>(fn: (txDriver: IDatabaseDriver) => Promise<T> | T): Promise<T> {
+  public async transaction<T>(
+    fn: (txDriver: IDatabaseDriver) => Promise<T> | T,
+    options?: TransactionOptions
+  ): Promise<T> {
     this.checkLocked();
     const runWithTx = (txDriver: IDatabaseDriver) => {
       return this.txStorage.run(txDriver, () => fn(txDriver));
     };
 
-    return await this.getDriver().transaction(runWithTx as any);
+    return await this.getDriver().transaction(runWithTx as any, options);
   }
 
   public async withPrimary<T>(fn: () => Promise<T> | T): Promise<T> {

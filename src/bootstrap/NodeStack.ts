@@ -58,6 +58,7 @@ import { CronService } from '../modules/scheduler/cron/CronService';
 import { CronController } from '../gateway/http/controllers/CronController';
 import { DatabaseConfigService } from '../modules/datastore/database/config/DatabaseConfigService';
 import { DatabaseController } from '../gateway/http/controllers/DatabaseController';
+import { BackupService } from '../modules/backups/BackupService';
 import { DriverRegistry } from '../modules/datastore/database/drivers/DriverRegistry';
 import { AppRegistry } from '../control-plane/tenants/AppRegistry';
 import { AppManager, DatabaseDriverFactory } from '../control-plane/tenants/AppManager';
@@ -170,6 +171,7 @@ export class NodeStack {
   public readonly driverRegistry: DriverRegistry;
   public readonly databaseConfig: DatabaseConfigService;
   public readonly databaseController: DatabaseController;
+  public readonly backups: BackupService;
   private readonly tenantConfigurators: TenantConfigurator[] = [];
   private initStarted = false;
   private initPromise?: Promise<void>;
@@ -234,6 +236,7 @@ export class NodeStack {
       demoProvisioner
     );
     this.container.bindInstance(TOKENS.AppManager, this.apps);
+    this.backups = this.container.get<BackupService>(TOKENS.BackupService);
 
     // 1.3 Prepare Default App Scope in memory via TenantContainerBuilder (zero DB I/O until init()/start())
     this.defaultApp = this.apps.prepareDefaultScope();

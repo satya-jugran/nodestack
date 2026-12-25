@@ -371,13 +371,13 @@ export class UserService {
             system: true,
             rlsEnabled: false,
             schema: [
-              { id: 'f_usr_email', name: 'email', type: 'email', required: false, unique: false, options: { authEmail: true } },
-              { id: 'f_usr_display_name', name: 'displayName', type: 'text', required: false, unique: false },
-              { id: 'f_usr_avatar', name: 'avatar', type: 'text', required: false, unique: false },
+              { id: 'f_usr_email', name: 'email', type: 'email', required: false, unique: false, isPII: true, options: { authEmail: true } },
+              { id: 'f_usr_display_name', name: 'displayName', type: 'text', required: false, unique: false, isPII: true },
+              { id: 'f_usr_avatar', name: 'avatar', type: 'text', required: false, unique: false, isPII: true },
               { id: 'f_usr_verified', name: 'verified', type: 'bool', required: false, unique: false },
               { id: 'f_usr_disabled', name: 'disabled', type: 'bool', required: false, unique: false },
               { id: 'f_usr_auth_source', name: 'authSource', type: 'text', required: false, unique: false },
-              { id: 'f_usr_metadata', name: 'metadata', type: 'json', required: false, unique: false },
+              { id: 'f_usr_metadata', name: 'metadata', type: 'json', required: false, unique: false, isPII: true },
               { id: 'f_usr_last_login', name: 'lastLoginAt', type: 'date', required: false, unique: false },
             ],
           })
