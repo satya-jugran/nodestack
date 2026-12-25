@@ -5,7 +5,7 @@
 const backupUiState = {
   subTab: 'tenant', // App-scoped Backups view: 'tenant' | 'erasures'
   configSection: 'host-backups', // Global Config top-level section
-  hostSubTab: 'host', // Global Config -> Host Backups & Storage: 'host' | 'schedules' | 'config'
+  hostSubTab: 'host', // Global Config -> Host Backups & Storage: 'host' | 'topology' | 'schedules' | 'config'
   loading: false,
   hostLoading: false,
   tenantBackups: [],
@@ -13,6 +13,11 @@ const backupUiState = {
   config: null,
   schedules: [],
   erasures: [],
+  topology: null,
+  topologyDays: 30, // 7 | 30 | 90 | 0 (All)
+  topologyLaneFilter: 'all',
+  topologyShowSlices: true,
+  topologySelectedId: null,
   activeJob: null,
   testResult: null,
 };
@@ -113,23 +118,98 @@ async function loadBackupsTabData() {
 async function loadHostConfigTabData() {
   backupUiState.hostLoading = true;
   renderHostConfigView();
+  const topoQuery = backupUiState.topologyDays > 0 ? `?days=${backupUiState.topologyDays}` : '';
   try {
-    const [hostRes, configRes, schedRes] = await Promise.allSettled([
+    const [hostRes, configRes, schedRes, topoRes] = await Promise.allSettled([
       api('/api/v1/control/backups'),
       api('/api/v1/control/backups/config'),
       api('/api/v1/control/backups/schedules'),
+      api(`/api/v1/control/backups/topology${topoQuery}`),
     ]);
     backupUiState.hostBackups = hostRes.status === 'fulfilled' && Array.isArray(hostRes.value?.items) ? hostRes.value.items : [];
     backupUiState.config = configRes.status === 'fulfilled' ? configRes.value : null;
     backupUiState.schedules = schedRes.status === 'fulfilled' && Array.isArray(schedRes.value?.items) ? schedRes.value.items : [];
+    if (topoRes.status === 'fulfilled' && topoRes.value && Array.isArray(topoRes.value.nodes)) {
+      backupUiState.topology = topoRes.value;
+      syncTopologySelection();
+    }
   } finally {
     backupUiState.hostLoading = false;
     renderHostConfigView();
+    if (backupUiState.hostSubTab === 'topology') {
+      scrollBackupTopologyToLatest();
+    }
   }
 }
 
+async function loadBackupTopology() {
+  const topoQuery = backupUiState.topologyDays > 0 ? `?days=${backupUiState.topologyDays}` : '';
+  try {
+    const topo = await api(`/api/v1/control/backups/topology${topoQuery}`);
+    if (topo && Array.isArray(topo.nodes)) {
+      backupUiState.topology = topo;
+      syncTopologySelection();
+    }
+  } catch (err) {
+    toast(`Failed to load backup topology: ${err.message || err}`, 'error');
+  }
+  renderHostConfigView();
+  scrollBackupTopologyToLatest();
+}
+
+function syncTopologySelection() {
+  const nodes = backupUiState.topology?.nodes || [];
+  if (nodes.length === 0) {
+    backupUiState.topologySelectedId = null;
+    return;
+  }
+  if (backupUiState.topologySelectedId && nodes.some((n) => n.id === backupUiState.topologySelectedId)) {
+    return;
+  }
+  // Prefer the newest Host Backup or standalone Tenant Backup as default selection
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (nodes[i].scope === 'host' || (nodes[i].scope === 'tenant' && !nodes[i].hostBackupId)) {
+      backupUiState.topologySelectedId = nodes[i].id;
+      return;
+    }
+  }
+  backupUiState.topologySelectedId = nodes[nodes.length - 1].id;
+}
+
+function scrollBackupTopologyToLatest() {
+  setTimeout(() => {
+    const el = document.getElementById('backup-topology-scroll');
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, 0);
+}
+
+function setBackupTopologyDays(days) {
+  backupUiState.topologyDays = Number(days) || 0;
+  void loadBackupTopology();
+}
+
+function setBackupTopologyLaneFilter(lane) {
+  backupUiState.topologyLaneFilter = lane || 'all';
+  renderHostConfigView();
+}
+
+function toggleBackupTopologySlices(checked) {
+  backupUiState.topologyShowSlices = Boolean(checked);
+  const nodes = backupUiState.topology?.nodes || [];
+  const current = nodes.find((n) => n.id === backupUiState.topologySelectedId);
+  if (!backupUiState.topologyShowSlices && current && current.hostBackupId) {
+    backupUiState.topologySelectedId = current.hostBackupId;
+  }
+  renderHostConfigView();
+}
+
+function selectBackupTopologyNode(nodeId) {
+  backupUiState.topologySelectedId = nodeId;
+  renderHostConfigView();
+}
+
 function switchBackupsSubTab(tab) {
-  if (tab === 'host' || tab === 'config' || tab === 'schedules') {
+  if (tab === 'host' || tab === 'topology' || tab === 'config' || tab === 'schedules') {
     openGlobalHostBackupsConfig(tab);
     return;
   }
@@ -139,14 +219,33 @@ function switchBackupsSubTab(tab) {
 
 function switchHostConfigSubTab(tab) {
   backupUiState.hostSubTab =
-    tab === 'schedules' ? 'schedules' : (tab === 'config' ? 'config' : 'host');
+    tab === 'topology'
+      ? 'topology'
+      : tab === 'schedules'
+        ? 'schedules'
+        : tab === 'config'
+          ? 'config'
+          : 'host';
   renderHostConfigView();
+  if (backupUiState.hostSubTab === 'topology') {
+    if (!backupUiState.topology) {
+      void loadBackupTopology();
+    } else {
+      scrollBackupTopologyToLatest();
+    }
+  }
 }
 
 function openGlobalHostBackupsConfig(subTab = 'host') {
   backupUiState.configSection = 'host-backups';
   backupUiState.hostSubTab =
-    subTab === 'schedules' ? 'schedules' : (subTab === 'config' ? 'config' : 'host');
+    subTab === 'topology'
+      ? 'topology'
+      : subTab === 'schedules'
+        ? 'schedules'
+        : subTab === 'config'
+          ? 'config'
+          : 'host';
   if (typeof selectNav === 'function') {
     selectNav('config');
   } else {
@@ -624,6 +723,421 @@ function renderBackupsView() {
   `;
 }
 
+function formatTopologyShortDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return { date: '—', time: '' };
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const date = `${months[d.getMonth()]} ${d.getDate()}`;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return { date, time: `${hh}:${mm}` };
+}
+
+function formatTopologyGapLabel(prevIso, currIso) {
+  const prev = new Date(prevIso);
+  const curr = new Date(currIso);
+  if (Number.isNaN(prev.getTime()) || Number.isNaN(curr.getTime())) return null;
+  const prevDay = `${prev.getFullYear()}-${prev.getMonth()}-${prev.getDate()}`;
+  const currDay = `${curr.getFullYear()}-${curr.getMonth()}-${curr.getDate()}`;
+  if (prevDay === currDay) return null;
+  const diffDays = Math.round((curr.getTime() - prev.getTime()) / 86_400_000);
+  if (diffDays >= 60) return `${Math.round(diffDays / 30)}mo gap`;
+  if (diffDays >= 2) return `${diffDays}d gap`;
+  return 'next day';
+}
+
+function renderBackupTopologySection() {
+  const topo = backupUiState.topology;
+  const nodes = Array.isArray(topo?.nodes) ? topo.nodes : [];
+  const tenants = Array.isArray(topo?.tenants) ? topo.tenants : [];
+  const showSlices = backupUiState.topologyShowSlices;
+  const laneFilter = backupUiState.topologyLaneFilter || 'all';
+  const days = backupUiState.topologyDays;
+
+  const controlsHtml = `
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap;">
+      <div style="flex:1 1 320px; min-width:0;">
+        <h3 style="margin:0; font-size:15px;">Backup Topology &amp; Incremental Chains</h3>
+        <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
+          Chronological view of all Host and Tenant backups (oldest → newest). Columns are event-spaced with time-gap markers across days or months. Click any node to trace its exact Base + Delta restore chain.
+        </p>
+      </div>
+      <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center; flex-shrink:0;">
+        <div style="display:inline-flex; gap:2px; padding:2px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-card);">
+          ${[
+            { v: 7, l: '7d' },
+            { v: 30, l: '30d' },
+            { v: 90, l: '90d' },
+            { v: 0, l: 'All' },
+          ].map((opt) => `<button type="button" class="btn ${days === opt.v ? 'btn-primary' : 'btn-secondary'} btn-sm" style="padding:3px 8px; font-size:11px;" onclick="setBackupTopologyDays(${opt.v})">${opt.l}</button>`).join('')}
+        </div>
+        <select class="form-select" style="width:auto; min-width:130px; padding:4px 8px; font-size:12px;" onchange="setBackupTopologyLaneFilter(this.value)">
+          <option value="all" ${laneFilter === 'all' ? 'selected' : ''}>All Lanes</option>
+          <option value="host" ${laneFilter === 'host' ? 'selected' : ''}>Host &amp; System</option>
+          ${tenants.map((t) => `<option value="${escapeHtml(t)}" ${laneFilter === t ? 'selected' : ''}>Tenant: ${escapeHtml(t)}</option>`).join('')}
+        </select>
+        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--text-muted); cursor:pointer; user-select:none;">
+          <input type="checkbox" ${showSlices ? 'checked' : ''} onchange="toggleBackupTopologySlices(this.checked)">
+          <span>Host slices</span>
+        </label>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="scrollBackupTopologyToLatest()" title="Scroll timeline to the newest backup">Latest →</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="loadBackupTopology()">Refresh</button>
+      </div>
+    </div>
+  `;
+
+  if (!topo && backupUiState.hostLoading) {
+    return `${controlsHtml}<div style="padding:2rem; text-align:center; color:var(--text-muted); border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-card);">Loading backup topology...</div>`;
+  }
+
+  if (nodes.length === 0) {
+    return `
+      ${controlsHtml}
+      <div style="padding:2rem; text-align:center; color:var(--text-muted); border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-card);">
+        No backups found${days > 0 ? ` in the last ${days} days` : ''}.${topo?.hasOlderHistory ? ' Switch range to <strong>All</strong> to view older backups.' : ' Create a Host or Tenant backup to see the incremental chain graph.'}
+      </div>
+    `;
+  }
+
+  // Build lanes: HOST -> system (when slices shown) -> tenants
+  const lanes = [{ id: 'host', label: 'HOST (Global)', kind: 'host' }];
+  const hasSystemNodes = nodes.some((n) => n.scope === 'system');
+  if (showSlices && hasSystemNodes) {
+    lanes.push({ id: 'system', label: 'system DB', kind: 'system' });
+  }
+  for (const slug of tenants) {
+    lanes.push({ id: `tenant:${slug}`, label: slug, kind: 'tenant', slug });
+  }
+
+  const nodeById = {};
+  for (const n of nodes) nodeById[n.id] = n;
+
+  // Assign chronological columns: each Host Backup + its child slices share 1 column;
+  // each standalone Tenant Backup gets its own column.
+  const columns = [];
+  const colByHostId = {};
+  const nodeColIndex = {};
+  const shortLabelById = {};
+
+  let hostSeq = 0;
+  const tenantSeqBySlug = {};
+
+  for (const n of nodes) {
+    if (n.scope === 'host') {
+      hostSeq++;
+      shortLabelById[n.id] = `H${hostSeq}`;
+      const colIdx = columns.length;
+      columns.push({ createdAt: n.createdAt, hostId: n.id, primaryId: n.id });
+      colByHostId[n.id] = colIdx;
+      nodeColIndex[n.id] = colIdx;
+    } else if (n.scope === 'tenant' && !n.hostBackupId) {
+      const slug = n.tenant || 'default';
+      tenantSeqBySlug[slug] = (tenantSeqBySlug[slug] || 0) + 1;
+      const prefix = slug === 'default' ? 'D' : slug.slice(0, 1).toUpperCase();
+      shortLabelById[n.id] = `${prefix}${tenantSeqBySlug[slug]}`;
+      const colIdx = columns.length;
+      columns.push({ createdAt: n.createdAt, hostId: null, primaryId: n.id });
+      nodeColIndex[n.id] = colIdx;
+    }
+  }
+  // Place host child slices onto their parent host column (or fallback column if orphaned)
+  for (const n of nodes) {
+    if (nodeColIndex[n.id] !== undefined) continue;
+    if (n.hostBackupId && colByHostId[n.hostBackupId] !== undefined) {
+      nodeColIndex[n.id] = colByHostId[n.hostBackupId];
+      const hShort = shortLabelById[n.hostBackupId] || 'H';
+      shortLabelById[n.id] = n.scope === 'system' ? `${hShort}_sys` : `${hShort}_${n.tenant || 't'}`;
+    } else {
+      const colIdx = columns.length;
+      columns.push({ createdAt: n.createdAt, hostId: null, primaryId: n.id });
+      nodeColIndex[n.id] = colIdx;
+      shortLabelById[n.id] = n.kind === 'base' ? 'BASE' : `Δ${n.deltaCount || ''}`;
+    }
+  }
+
+  // Re-sort columns strictly chronologically and remap indices
+  const oldToNew = {};
+  const indexedCols = columns.map((c, idx) => ({ ...c, oldIdx: idx }));
+  indexedCols.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  indexedCols.forEach((c, newIdx) => {
+    oldToNew[c.oldIdx] = newIdx;
+  });
+  for (const id of Object.keys(nodeColIndex)) {
+    nodeColIndex[id] = oldToNew[nodeColIndex[id]];
+  }
+  const orderedCols = indexedCols;
+
+  // Layout geometry
+  const rowHeight = 60;
+  const topHeaderHeight = 46;
+  const colSpacing = 104;
+  const padX = 56;
+  const svgWidth = Math.max(580, padX * 2 + Math.max(0, orderedCols.length - 1) * colSpacing + 40);
+  const svgHeight = topHeaderHeight + lanes.length * rowHeight + 16;
+
+  const laneY = {};
+  lanes.forEach((l, idx) => {
+    laneY[l.id] = topHeaderHeight + idx * rowHeight + Math.floor(rowHeight / 2);
+  });
+  const colX = (colIdx) => padX + colIdx * colSpacing;
+
+  const getLaneId = (n) => (n.scope === 'host' ? 'host' : n.scope === 'system' ? 'system' : `tenant:${n.tenant || 'default'}`);
+  const isLaneActive = (laneId) => {
+    if (laneFilter === 'all') return true;
+    if (laneFilter === 'host') return laneId === 'host' || laneId === 'system';
+    return laneId === `tenant:${laneFilter}`;
+  };
+
+  const selected = nodeById[backupUiState.topologySelectedId] || nodes[nodes.length - 1];
+  const replaySet = new Set(selected?.replayIds || (selected ? [selected.id] : []));
+
+  // Track timeline changes per lane to render tl2/tl3 fork badges
+  const prevTimelineByLane = {};
+  const forkedNodeIds = new Set();
+  for (const n of nodes) {
+    if (n.scope === 'host' || n.timeline === undefined) continue;
+    const lid = getLaneId(n);
+    if (prevTimelineByLane[lid] !== undefined && prevTimelineByLane[lid] !== n.timeline) {
+      forkedNodeIds.add(n.id);
+    }
+    prevTimelineByLane[lid] = n.timeline;
+  }
+
+  let svgParts = [];
+
+  // 1. Column grid lines, timestamps & date-gap pills
+  orderedCols.forEach((col, idx) => {
+    const x = colX(idx);
+    const fmt = formatTopologyShortDate(col.createdAt);
+    svgParts.push(
+      `<line x1="${x}" y1="${topHeaderHeight - 6}" x2="${x}" y2="${svgHeight - 8}" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="2 4" opacity="0.55" />`
+    );
+    svgParts.push(
+      `<g><title>${escapeHtml(new Date(col.createdAt).toLocaleString())}</title>` +
+        `<text x="${x}" y="15" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-weight="600">${escapeHtml(fmt.date)}</text>` +
+        `<text x="${x}" y="29" text-anchor="middle" fill="var(--text-muted)" font-size="10" opacity="0.8">${escapeHtml(fmt.time)}</text>` +
+      `</g>`
+    );
+
+    if (idx > 0) {
+      const gapLabel = formatTopologyGapLabel(orderedCols[idx - 1].createdAt, col.createdAt);
+      if (gapLabel) {
+        const midX = x - colSpacing / 2;
+        svgParts.push(
+          `<line x1="${midX}" y1="${topHeaderHeight - 4}" x2="${midX}" y2="${svgHeight - 8}" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="4 3" opacity="0.7" />`
+        );
+        if (gapLabel !== 'next day') {
+          const pillW = Math.max(46, gapLabel.length * 6.5 + 10);
+          svgParts.push(
+            `<rect x="${midX - pillW / 2}" y="8" width="${pillW}" height="16" rx="8" fill="var(--bg-subtle, rgba(148,163,184,0.16))" stroke="var(--border-subtle)" stroke-width="1" />` +
+            `<text x="${midX}" y="19" text-anchor="middle" fill="var(--text-muted)" font-size="9.5" font-weight="600">${escapeHtml(gapLabel)}</text>`
+          );
+        }
+      }
+    }
+  });
+
+  // 2. Horizontal swimlane baseline tracks
+  lanes.forEach((lane) => {
+    const y = laneY[lane.id];
+    const op = isLaneActive(lane.id) ? 1 : 0.22;
+    svgParts.push(
+      `<line x1="0" y1="${y}" x2="${svgWidth}" y2="${y}" stroke="var(--border-subtle)" stroke-width="1.5" opacity="${op}" />`
+    );
+  });
+
+  // 3. Vertical Host -> Slice ownership connectors
+  if (showSlices) {
+    const lowestY = lanes.length > 1 ? laneY[lanes[lanes.length - 1].id] : laneY.host;
+    for (const n of nodes) {
+      if (n.scope !== 'host') continue;
+      const x = colX(nodeColIndex[n.id]);
+      const isLit = selected && (selected.id === n.id || selected.hostBackupId === n.id);
+      const vis = laneFilter === 'all' || laneFilter === 'host';
+      svgParts.push(
+        `<line x1="${x}" y1="${laneY.host + 15}" x2="${x}" y2="${lowestY - 15}" stroke="${isLit ? '#3b82f6' : 'var(--text-muted)'}" stroke-width="${isLit ? 2 : 1.25}" stroke-dasharray="4 3" opacity="${vis ? (isLit ? 0.9 : 0.35) : 0.12}" />`
+      );
+    }
+  }
+
+  // 4. Horizontal incremental chain edges (parentId -> node)
+  for (const n of nodes) {
+    if (n.scope === 'host' || !n.parentId) continue;
+    if (!showSlices && n.hostBackupId) continue;
+    let p = nodeById[n.parentId];
+    while (p && !showSlices && p.hostBackupId) {
+      p = p.parentId ? nodeById[p.parentId] : null;
+    }
+    if (!p) continue;
+    const lid = getLaneId(n);
+    if (laneY[lid] === undefined || nodeColIndex[p.id] === undefined || nodeColIndex[n.id] === undefined) continue;
+    const x1 = colX(nodeColIndex[p.id]) + 18;
+    const x2 = colX(nodeColIndex[n.id]) - 18;
+    const y = laneY[lid];
+    const isLit = replaySet.has(n.id) && replaySet.has(p.id);
+    const laneOk = isLaneActive(lid);
+    svgParts.push(
+      `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${isLit ? '#3b82f6' : 'var(--text-muted)'}" stroke-width="${isLit ? 2.5 : 1.5}" opacity="${laneOk ? (isLit ? 1 : 0.45) : 0.12}" />`
+    );
+  }
+
+  // 5. Nodes
+  for (const n of nodes) {
+    if (!showSlices && (n.scope === 'system' || Boolean(n.hostBackupId))) continue;
+    const lid = getLaneId(n);
+    if (laneY[lid] === undefined || nodeColIndex[n.id] === undefined) continue;
+    const x = colX(nodeColIndex[n.id]);
+    const y = laneY[lid];
+    const isSelected = selected && selected.id === n.id;
+    const isInReplay = replaySet.has(n.id);
+    const laneOk = isLaneActive(lid);
+    const op = laneOk ? (isInReplay ? 1 : 0.48) : 0.14;
+    const safeId = escapeHtml(n.id);
+    const sLabel = shortLabelById[n.id] || n.kind.toUpperCase();
+    const totalBytes = formatBackupBytes((n.dbCompressedBytes || 0) + (n.filesTotalBytes || 0));
+    const tooltip = `${n.id} (${n.kind.toUpperCase()}${n.timeline ? ` · tl${n.timeline}` : ''}) — ${totalBytes}`;
+
+    let shape = '';
+    if (n.scope === 'host') {
+      shape =
+        `<rect x="${x - 24}" y="${y - 14}" width="48" height="28" rx="6" fill="#2563eb" stroke="${isSelected ? 'var(--text-heading, #fff)' : 'transparent'}" stroke-width="${isSelected ? 2.2 : 0}" />` +
+        `<text x="${x}" y="${y + 4}" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">${escapeHtml(sLabel)}</text>`;
+    } else if (n.hostBackupId) {
+      const sliceText = n.kind === 'base' ? 'BASE' : `Δ${n.deltaCount || ''}`;
+      shape =
+        `<circle cx="${x}" cy="${y}" r="15" fill="var(--bg-card)" stroke="${isInReplay ? '#3b82f6' : 'var(--text-muted)'}" stroke-width="${isSelected ? 2.5 : 1.5}" stroke-dasharray="3 2" />` +
+        `<text x="${x}" y="${y + 3.5}" text-anchor="middle" fill="var(--text-heading, var(--text-main))" font-size="10" font-weight="600">${escapeHtml(sliceText)}</text>`;
+    } else {
+      const fill = n.kind === 'base' ? '#10b981' : '#8b5cf6';
+      const subText = n.kind === 'base' ? 'BASE' : `Δ${n.deltaCount || ''}`;
+      shape =
+        `<circle cx="${x}" cy="${y}" r="17" fill="${fill}" stroke="${isSelected ? 'var(--text-heading, #fff)' : 'var(--bg-card)'}" stroke-width="${isSelected ? 2.5 : 2}" />` +
+        `<text x="${x}" y="${y + 4}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700">${escapeHtml(sLabel)}</text>` +
+        `<text x="${x}" y="${y + 28}" text-anchor="middle" fill="var(--text-muted)" font-size="10">${escapeHtml(subText)}</text>`;
+    }
+
+    const pinDot = n.pinned
+      ? `<circle cx="${x + 15}" cy="${y - 13}" r="4.5" fill="#f59e0b" stroke="var(--bg-card)" stroke-width="1.5"><title>Pinned</title></circle>`
+      : '';
+    const forkPill = forkedNodeIds.has(n.id)
+      ? `<rect x="${x - 14}" y="${y - 29}" width="28" height="13" rx="6" fill="rgba(245,158,11,0.18)" stroke="#f59e0b" stroke-width="1" />` +
+        `<text x="${x}" y="${y - 19.5}" text-anchor="middle" fill="#f59e0b" font-size="9" font-weight="700">tl${n.timeline}</text>`
+      : '';
+
+    svgParts.push(
+      `<g style="cursor:pointer;" opacity="${op}" onclick="selectBackupTopologyNode('${safeId}')">` +
+        `<title>${escapeHtml(tooltip)}</title>` +
+        shape +
+        pinDot +
+        forkPill +
+      `</g>`
+    );
+  }
+
+  // 6. Sticky left lane labels aligned with SVG rows
+  const leftRailHtml = `
+    <div style="width:154px; flex-shrink:0; border-right:1px solid var(--border-subtle); background:var(--bg-card);">
+      <div style="height:${topHeaderHeight}px; display:flex; align-items:center; padding:0 12px; font-size:11px; font-weight:600; color:var(--text-muted); border-bottom:1px solid var(--border-subtle);">
+        LANES (${lanes.length})
+      </div>
+      ${lanes.map((lane) => {
+        const active = isLaneActive(lane.id);
+        const badge =
+          lane.kind === 'host'
+            ? '<span class="badge badge-primary" style="font-size:9px; padding:1px 5px;">GLOBAL</span>'
+            : lane.kind === 'system'
+              ? '<span class="badge badge-secondary" style="font-size:9px; padding:1px 5px;">SYS</span>'
+              : '';
+        return `
+          <div style="height:${rowHeight}px; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:0 10px; opacity:${active ? 1 : 0.35}; border-bottom:1px solid transparent;">
+            <span style="font-size:12px; font-weight:${lane.kind === 'host' ? '700' : '600'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(lane.label)}">${escapeHtml(lane.label)}</span>
+            ${badge}
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  // 7. Interactive Inspector card for the selected node
+  let inspectorHtml = '';
+  if (selected) {
+    const selBytes = formatBackupBytes((selected.dbCompressedBytes || 0) + (selected.filesTotalBytes || 0));
+    const selScopeLabel =
+      selected.scope === 'host'
+        ? `Host Backup (${selected.tenantCount ?? 0} tenants)`
+        : selected.hostBackupId
+          ? `Internal Host Slice (owned by ${selected.hostBackupId})`
+          : `Tenant Backup (${selected.tenant || 'default'})`;
+    const replayNames = (selected.replayIds || [selected.id]).map((rid) => {
+      const rn = nodeById[rid];
+      const lbl = shortLabelById[rid] || rid;
+      const tag = rn ? (rn.scope === 'host' ? 'HOST' : rn.kind === 'base' ? 'BASE' : `Δ${rn.deltaCount || ''}`) : '';
+      return tag ? `${lbl} (${tag})` : lbl;
+    });
+    const deleteNote = selected.hostBackupId
+      ? `Managed automatically by Host Backup <code>${escapeHtml(selected.hostBackupId)}</code> (direct deletion blocked with 409).`
+      : selected.dependentCount > 0
+        ? `Deleting will auto-compact <strong>${selected.dependentCount}</strong> dependent snapshot${selected.dependentCount === 1 ? '' : 's'} first — 0 broken backups.`
+        : 'Leaf snapshot — deleting requires no compaction.';
+
+    const primarySource = (selected.sources && selected.sources[0]) || 'local';
+    let actionsHtml = '';
+    if (selected.scope === 'host') {
+      actionsHtml = `<button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteBackupAction('host', '${escapeHtml(selected.id)}', '${escapeHtml(primarySource)}', ${Boolean(selected.pinned)})">Delete Host Backup</button>`;
+    } else if (!selected.hostBackupId && selected.scope === 'tenant') {
+      actionsHtml = `
+        <button type="button" class="btn btn-secondary btn-sm" onclick="if(typeof selectApp==='function'){ selectApp('${escapeHtml(selected.tenant || 'default')}').then(()=>selectNav('backups')); }">Open App Backups →</button>
+      `;
+    } else if (selected.hostBackupId) {
+      actionsHtml = `<button type="button" class="btn btn-secondary btn-sm" onclick="selectBackupTopologyNode('${escapeHtml(selected.hostBackupId)}')">Select Parent Host Backup</button>`;
+    }
+
+    inspectorHtml = `
+      <div style="border:1px solid var(--border-subtle); border-radius:8px; padding:0.85rem 1rem; background:var(--bg-card); display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; font-size:12px;">
+        <div style="display:flex; flex-direction:column; gap:5px; flex:1 1 360px; min-width:0;">
+          <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+            <code style="font-size:12px; font-weight:700;">${escapeHtml(selected.id)}</code>
+            <span class="badge badge-secondary">${escapeHtml(selScopeLabel)}</span>
+            ${selected.timeline ? `<span class="badge badge-secondary">tl${selected.timeline}</span>` : ''}
+            ${selected.pinned ? '<span class="badge badge-primary">PINNED</span>' : ''}
+            <span style="color:var(--text-muted);">${escapeHtml(selBytes)} · ${Number(selected.totalRecords || 0)} records · ${escapeHtml((selected.sources || ['local']).join(', '))} · ${escapeHtml(new Date(selected.createdAt).toLocaleString())}</span>
+          </div>
+          <div style="color:var(--text-muted);">
+            <strong style="color:var(--text-heading);">Restore replays:</strong> ${escapeHtml(replayNames.join(' → '))}
+          </div>
+          <div style="color:var(--text-muted);">
+            <strong style="color:var(--text-heading);">If deleted:</strong> ${deleteNote}
+          </div>
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-shrink:0; align-items:center;">${actionsHtml}</div>
+      </div>
+    `;
+  }
+
+  return `
+    <div style="display:flex; flex-direction:column; gap:0.85rem;">
+      ${controlsHtml}
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.9rem; font-size:11.5px; color:var(--text-muted);">
+        <span style="display:inline-flex; align-items:center; gap:5px;"><span style="width:12px; height:12px; border-radius:3px; background:#2563eb; display:inline-block;"></span> Host Backup</span>
+        <span style="display:inline-flex; align-items:center; gap:5px;"><span style="width:12px; height:12px; border-radius:50%; background:#10b981; display:inline-block;"></span> Base (L0)</span>
+        <span style="display:inline-flex; align-items:center; gap:5px;"><span style="width:12px; height:12px; border-radius:50%; background:#8b5cf6; display:inline-block;"></span> Delta (Δ)</span>
+        <span style="display:inline-flex; align-items:center; gap:5px;"><span style="width:12px; height:12px; border-radius:50%; border:1.5px dashed var(--text-muted); display:inline-block;"></span> Internal Host Slice</span>
+        <span style="display:inline-flex; align-items:center; gap:5px;"><span style="width:9px; height:9px; border-radius:50%; background:#f59e0b; display:inline-block;"></span> Pinned</span>
+        ${topo?.hasOlderHistory ? `<span style="margin-left:auto; color:var(--text-muted);">Showing last ${days}d (${nodes.length} of ${topo.totalNodesUnfiltered} nodes) — click <strong>All</strong> for full history</span>` : `<span style="margin-left:auto;">${orderedCols.length} backup event${orderedCols.length === 1 ? '' : 's'} shown</span>`}
+      </div>
+      <div style="display:flex; border:1px solid var(--border-subtle); border-radius:8px; overflow:hidden; background:var(--bg-card);">
+        ${leftRailHtml}
+        <div id="backup-topology-scroll" style="flex:1; overflow-x:auto; overflow-y:hidden;">
+          <svg width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}" style="display:block;" role="img" aria-label="Chronological backup topology graph">
+            ${svgParts.join('')}
+          </svg>
+        </div>
+      </div>
+      ${inspectorHtml}
+    </div>
+  `;
+}
+
 function renderHostConfigView() {
   const container = document.getElementById('page-view-config');
   if (!container) return;
@@ -636,7 +1150,9 @@ function renderHostConfigView() {
   const retentionCfg = cfg.tier3?.retention || {};
 
   let sectionBodyHtml = '';
-  if (subTab === 'host') {
+  if (subTab === 'topology') {
+    sectionBodyHtml = renderBackupTopologySection();
+  } else if (subTab === 'host') {
     sectionBodyHtml = `
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:1rem;">
         <div style="flex:1 1 320px; min-width:0;">
@@ -827,6 +1343,7 @@ function renderHostConfigView() {
 
       <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
         <button class="btn ${subTab === 'host' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchHostConfigSubTab('host')">Host Backups</button>
+        <button class="btn ${subTab === 'topology' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchHostConfigSubTab('topology')">Topology</button>
         <button class="btn ${subTab === 'schedules' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchHostConfigSubTab('schedules')">Host Schedules</button>
         <button class="btn ${subTab === 'config' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchHostConfigSubTab('config')">Storage &amp; S3 Config</button>
       </div>
@@ -846,6 +1363,12 @@ if (typeof window !== 'undefined') {
   window.switchBackupsSubTab = switchBackupsSubTab;
   window.switchHostConfigSubTab = switchHostConfigSubTab;
   window.openGlobalHostBackupsConfig = openGlobalHostBackupsConfig;
+  window.loadBackupTopology = loadBackupTopology;
+  window.setBackupTopologyDays = setBackupTopologyDays;
+  window.setBackupTopologyLaneFilter = setBackupTopologyLaneFilter;
+  window.toggleBackupTopologySlices = toggleBackupTopologySlices;
+  window.selectBackupTopologyNode = selectBackupTopologyNode;
+  window.scrollBackupTopologyToLatest = scrollBackupTopologyToLatest;
   window.handleCreateBackupAction = handleCreateBackupAction;
   window.handleCompactBackupsAction = handleCompactBackupsAction;
   window.handleGcBackupsAction = handleGcBackupsAction;

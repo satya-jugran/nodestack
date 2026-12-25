@@ -77,6 +77,14 @@ export class BackupOpenApiContributor implements IOpenApiContributor {
         responses: { '202': { description: 'Backup job enqueued' } },
       },
     };
+    spec.paths[`${controlPrefix}/topology`] = {
+      get: {
+        tags: ['Backups & Compliance'],
+        summary: 'Get chronological cross-tenant and host backup topology graph',
+        security: [{ BearerAuth: [] }],
+        responses: { '200': { description: 'Backup topology graph' } },
+      },
+    };
     spec.paths[`${controlPrefix}/jobs/{jobId}`] = {
       get: {
         tags: ['Backups & Compliance'],

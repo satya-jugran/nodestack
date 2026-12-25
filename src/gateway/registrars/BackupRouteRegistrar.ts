@@ -29,6 +29,9 @@ export class ControlPlaneBackupRouteRegistrar implements IRouteRegistrar {
     app.get(`${prefix}`, { preHandler: requireSuperAdmin }, (req, reply) =>
       ctrl.listHostBackups(req, reply)
     );
+    app.get(`${prefix}/topology`, { preHandler: requireSuperAdmin }, (req, reply) =>
+      ctrl.getHostTopology(req, reply)
+    );
     app.post(`${prefix}`, { preHandler: requireSuperAdmin }, (req, reply) =>
       ctrl.createHostBackup(req, reply)
     );

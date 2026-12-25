@@ -35,6 +35,8 @@ import {
   type BackupStorageTestResult,
   type BackupTargetName,
   type BackupTargetOutcome,
+  type BackupTopologyNode,
+  type BackupTopologyView,
   type BackupWireFrame,
   type CompactionResult,
   type CreateBackupOptions,
@@ -1025,6 +1027,282 @@ export class BackupService {
     }
 
     return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  /**
+   * Builds a chronological cross-tenant + host backup topology graph (`oldest -> newest`)
+   * with exact incremental parent links, replay paths, host-to-slice ownership, and dependent counts.
+   */
+  public async getBackupTopology(options?: {
+    readonly source?: BackupTargetName | 'all';
+    readonly days?: number;
+  }): Promise<BackupTopologyView> {
+    const sourceOpt = options?.source || 'all';
+    const storages: IBackupStorage[] =
+      sourceOpt === 'all'
+        ? Array.from(this.storages.values())
+        : this.storages.has(sourceOpt)
+          ? [this.storages.get(sourceOpt)!]
+          : [];
+
+    const hostMap = new Map<
+      string,
+      { manifest: HostBackupManifest; sources: Set<BackupTargetName> }
+    >();
+    const scopedMap = new Map<
+      string,
+      { manifest: TenantOrSystemSnapshotManifest; sources: Set<BackupTargetName> }
+    >();
+
+    for (const storage of storages) {
+      for (const prefix of ['host/', 'system/snapshots/', 'tenants/']) {
+        const objects = await storage.list(prefix);
+        for (const obj of objects) {
+          if (!obj.key.endsWith('/manifest.json')) continue;
+          try {
+            const buf = await storage.getBuffer(obj.key);
+            if (!buf) continue;
+            const parsed = JSON.parse(buf.toString('utf8')) as
+              | HostBackupManifest
+              | TenantOrSystemSnapshotManifest;
+            if (parsed.scope === 'host') {
+              const existing = hostMap.get(parsed.id);
+              if (existing) {
+                existing.sources.add(storage.name);
+              } else {
+                hostMap.set(parsed.id, { manifest: parsed, sources: new Set([storage.name]) });
+              }
+            } else {
+              const key = `${parsed.scope}:${parsed.tenant || ''}:${parsed.id}`;
+              const existing = scopedMap.get(key);
+              if (existing) {
+                existing.sources.add(storage.name);
+              } else {
+                scopedMap.set(key, { manifest: parsed, sources: new Set([storage.name]) });
+              }
+            }
+          } catch {
+            // Skip unreadable/partial manifests
+          }
+        }
+      }
+    }
+
+    // Map child snapshot IDs to their parent host backup ID (covers both tagged and legacy host children)
+    const childToHostId = new Map<string, string>();
+    for (const { manifest: host } of hostMap.values()) {
+      if (host.systemSnapshot?.id) {
+        childToHostId.set(host.systemSnapshot.id, host.id);
+      }
+      for (const ptr of Object.values(host.tenantSnapshots || {})) {
+        if (!ptr.purged && ptr.id) {
+          childToHostId.set(ptr.id, host.id);
+        }
+      }
+    }
+
+    // Index base snapshots by (scope, tenant, timeline, baseRef) to resolve delta chain roots
+    const baseOwnerByKey = new Map<string, string>();
+    const scopedById = new Map<string, TenantOrSystemSnapshotManifest>();
+    for (const { manifest } of scopedMap.values()) {
+      scopedById.set(manifest.id, manifest);
+      if (!manifest.deltaRefs || manifest.deltaRefs.length === 0) {
+        const bKey = `${manifest.scope}:${manifest.tenant || ''}:${manifest.timeline}:${manifest.baseRef}`;
+        if (!baseOwnerByKey.has(bKey)) {
+          baseOwnerByKey.set(bKey, manifest.id);
+        }
+      }
+    }
+
+    // Compute exact replay path and immediate parentId for each scoped snapshot
+    const scopedReplayById = new Map<string, string[]>();
+    const scopedParentById = new Map<string, string | undefined>();
+    for (const { manifest } of scopedMap.values()) {
+      const replay: string[] = [];
+      const addUnique = (id: string | undefined) => {
+        if (id && !replay.includes(id)) replay.push(id);
+      };
+      const bKey = `${manifest.scope}:${manifest.tenant || ''}:${manifest.timeline}:${manifest.baseRef}`;
+      const baseId = baseOwnerByKey.get(bKey);
+      if (baseId && baseId !== manifest.id) {
+        addUnique(baseId);
+      }
+      for (const d of manifest.deltaRefs || []) {
+        const match = /\/snapshots\/([^/]+)\//.exec(d.ref);
+        if (match && match[1] && scopedById.has(match[1])) {
+          addUnique(match[1]);
+        }
+      }
+      addUnique(manifest.id);
+      scopedReplayById.set(manifest.id, replay);
+      scopedParentById.set(manifest.id, replay.length > 1 ? replay[replay.length - 2] : undefined);
+    }
+
+    // Compute dependent counts across all surviving snapshots
+    const dependentCountById = new Map<string, number>();
+    for (const [snapId, replay] of scopedReplayById.entries()) {
+      for (const ancestorId of replay) {
+        if (ancestorId === snapId) continue;
+        dependentCountById.set(ancestorId, (dependentCountById.get(ancestorId) || 0) + 1);
+      }
+    }
+
+    const allNodes: BackupTopologyNode[] = [];
+    const tenantSet = new Set<string>();
+
+    for (const { manifest, sources } of scopedMap.values()) {
+      if (manifest.scope === 'tenant' && manifest.tenant) {
+        tenantSet.add(manifest.tenant);
+      }
+      const deltaCount = Array.isArray(manifest.deltaRefs) ? manifest.deltaRefs.length : 0;
+      const resolvedHostId = manifest.hostBackupId || childToHostId.get(manifest.id);
+      allNodes.push({
+        id: manifest.id,
+        scope: manifest.scope,
+        ...(manifest.tenant ? { tenant: manifest.tenant } : {}),
+        sources: Array.from(sources).sort(),
+        kind: deltaCount > 0 ? 'delta' : 'base',
+        deltaCount,
+        timeline: manifest.timeline,
+        highSeq: manifest.highSeq,
+        ...(resolvedHostId ? { hostBackupId: resolvedHostId } : {}),
+        ...(scopedParentById.get(manifest.id) ? { parentId: scopedParentById.get(manifest.id) } : {}),
+        replayIds: scopedReplayById.get(manifest.id) || [manifest.id],
+        dependentCount: dependentCountById.get(manifest.id) || 0,
+        pinned: Boolean(manifest.pinned),
+        ...(manifest.label ? { label: manifest.label } : {}),
+        createdAt: manifest.createdAt,
+        dbCompressedBytes: manifest.stats?.dbCompressedBytes ?? 0,
+        filesTotalBytes: manifest.stats?.filesTotalBytes ?? 0,
+        totalRecords: manifest.stats?.totalRecords ?? 0,
+        totalFiles: manifest.stats?.totalFiles ?? 0,
+      });
+    }
+
+    for (const { manifest: host, sources } of hostMap.values()) {
+      const childIds: string[] = [];
+      const replaySet = new Set<string>([host.id]);
+      let dbCompressedBytes = host.stats?.dbCompressedBytes;
+      let filesTotalBytes = host.stats?.filesTotalBytes;
+      let totalRecords = host.stats?.totalRecords;
+      let totalFiles = host.stats?.totalFiles;
+      const needsSum = dbCompressedBytes === undefined;
+      if (needsSum) {
+        dbCompressedBytes = 0;
+        filesTotalBytes = 0;
+        totalRecords = 0;
+        totalFiles = 0;
+      }
+
+      const activeTenantPtrs = Object.entries(host.tenantSnapshots || {}).filter(
+        ([, ptr]) => !ptr.purged
+      );
+      if (host.systemSnapshot?.id) {
+        childIds.push(host.systemSnapshot.id);
+        for (const r of scopedReplayById.get(host.systemSnapshot.id) || [host.systemSnapshot.id]) {
+          replaySet.add(r);
+        }
+        if (needsSum) {
+          const sysM = scopedById.get(host.systemSnapshot.id);
+          if (sysM) {
+            dbCompressedBytes! += sysM.stats?.dbCompressedBytes ?? 0;
+            totalRecords! += sysM.stats?.totalRecords ?? 0;
+          }
+        }
+      }
+      for (const [slug, ptr] of activeTenantPtrs) {
+        tenantSet.add(slug);
+        childIds.push(ptr.id);
+        for (const r of scopedReplayById.get(ptr.id) || [ptr.id]) {
+          replaySet.add(r);
+        }
+        if (needsSum) {
+          const tM = scopedById.get(ptr.id);
+          if (tM) {
+            dbCompressedBytes! += tM.stats?.dbCompressedBytes ?? 0;
+            filesTotalBytes! += tM.stats?.filesTotalBytes ?? 0;
+            totalRecords! += tM.stats?.totalRecords ?? 0;
+            totalFiles! += tM.stats?.totalFiles ?? 0;
+          }
+        }
+      }
+
+      let hostDeps = 0;
+      const childSet = new Set(childIds);
+      for (const cid of childIds) {
+        for (const [otherId, replay] of scopedReplayById.entries()) {
+          if (childSet.has(otherId)) continue;
+          if (replay.includes(cid)) hostDeps++;
+        }
+      }
+
+      allNodes.push({
+        id: host.id,
+        scope: 'host',
+        sources: Array.from(sources).sort(),
+        kind: 'host',
+        deltaCount: 0,
+        childIds,
+        replayIds: Array.from(replaySet),
+        dependentCount: hostDeps,
+        pinned: Boolean(host.pinned),
+        ...(host.label ? { label: host.label } : {}),
+        createdAt: host.createdAt,
+        dbCompressedBytes: dbCompressedBytes ?? 0,
+        filesTotalBytes: filesTotalBytes ?? 0,
+        totalRecords: totalRecords ?? 0,
+        totalFiles: totalFiles ?? 0,
+        tenantCount: host.stats?.tenantCount ?? activeTenantPtrs.length,
+      });
+    }
+
+    // Sort oldest -> newest chronologically
+    allNodes.sort((a, b) => {
+      const cmp = a.createdAt.localeCompare(b.createdAt);
+      if (cmp !== 0) return cmp;
+      const scopeOrder = { host: 0, system: 1, tenant: 2 };
+      return scopeOrder[a.scope] - scopeOrder[b.scope];
+    });
+
+    const days =
+      typeof options?.days === 'number' && Number.isFinite(options.days) && options.days > 0
+        ? Math.floor(options.days)
+        : null;
+
+    let filteredNodes = allNodes;
+    if (days !== null) {
+      const cutoffMs = Date.now() - days * 86_400_000;
+      const keptHostIds = new Set<string>();
+      for (const n of allNodes) {
+        const ts = Date.parse(n.createdAt);
+        if (n.scope === 'host' && (!Number.isFinite(ts) || ts >= cutoffMs)) {
+          keptHostIds.add(n.id);
+        }
+      }
+      filteredNodes = allNodes.filter((n) => {
+        if (n.hostBackupId && keptHostIds.has(n.hostBackupId)) return true;
+        const ts = Date.parse(n.createdAt);
+        return !Number.isFinite(ts) || ts >= cutoffMs;
+      });
+    }
+
+    const activeTenants = Array.from(
+      new Set(
+        filteredNodes
+          .filter((n) => n.scope === 'tenant' && n.tenant)
+          .map((n) => n.tenant!)
+      )
+    ).sort((a, b) => (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b)));
+
+    return {
+      generatedAt: new Date().toISOString(),
+      source: sourceOpt,
+      days,
+      totalNodesUnfiltered: allNodes.length,
+      hasOlderHistory: filteredNodes.length < allNodes.length,
+      tenants: activeTenants.length > 0 ? activeTenants : Array.from(tenantSet).sort(),
+      nodes: filteredNodes,
+    };
   }
 
   public async inspectBackup(

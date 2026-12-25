@@ -243,11 +243,13 @@ async function parseUrlAndNavigate(initial = false) {
   } else if (root === 'config') {
     if (typeof backupUiState !== 'undefined') {
       backupUiState.hostSubTab =
-        parts[1] === 'schedules'
-          ? 'schedules'
-          : parts[1] === 'storage' || parts[1] === 's3'
-            ? 'config'
-            : 'host';
+        parts[1] === 'topology'
+          ? 'topology'
+          : parts[1] === 'schedules'
+            ? 'schedules'
+            : parts[1] === 'storage' || parts[1] === 's3'
+              ? 'config'
+              : 'host';
     }
     await selectNav('config', false);
   } else if (root === "database") {

@@ -516,6 +516,26 @@ describe('Milestone 4: _system:backup Worker Queue, 3-Tier Config, Dual-Plane RE
       expect(postHostTenantRes.statusCode).toBe(200);
       const postHostTenantId = postHostTenantRes.json().result.id;
 
+      // Verify GET /api/v1/control/backups/topology returns chronological nodes with exact replay chains & host-slice links
+      const topoRes = await app.server.inject({
+        method: 'GET',
+        url: '/api/v1/control/backups/topology?days=30',
+        headers: { authorization: `Bearer ${superToken}` },
+      });
+      expect(topoRes.statusCode).toBe(200);
+      const topo = topoRes.json();
+      expect(topo.tenants).toContain('default');
+      const topoHostNode = topo.nodes.find((n: any) => n.id === hostId);
+      const topoChildNode = topo.nodes.find((n: any) => n.id === hostLinkedTenantSnap!.id);
+      const topoPostTenantNode = topo.nodes.find((n: any) => n.id === postHostTenantId);
+      expect(topoHostNode?.scope).toBe('host');
+      expect(topoHostNode?.childIds).toContain(hostLinkedTenantSnap!.id);
+      expect(topoChildNode?.hostBackupId).toBe(hostId);
+      expect(topoPostTenantNode?.parentId).toBe(hostLinkedTenantSnap!.id);
+      expect(topoPostTenantNode?.replayIds).toContain(hostLinkedTenantSnap!.id);
+      expect(topoPostTenantNode?.replayIds).toContain(postHostTenantId);
+      expect(topoChildNode?.dependentCount).toBeGreaterThanOrEqual(1);
+
       // Deleting the Host Backup cascade-deletes its internal child snapshots across system & tenants
       const delHostRes = await app.server.inject({
         method: 'DELETE',

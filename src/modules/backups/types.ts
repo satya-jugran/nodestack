@@ -284,6 +284,40 @@ export interface BackupListItem {
   readonly manifestRef: string;
 }
 
+export interface BackupTopologyNode {
+  readonly id: string;
+  readonly scope: 'host' | 'system' | 'tenant';
+  readonly tenant?: string;
+  readonly sources: readonly BackupTargetName[];
+  readonly kind: 'host' | 'base' | 'delta';
+  readonly deltaCount: number;
+  readonly timeline?: number;
+  readonly highSeq?: number;
+  readonly hostBackupId?: string;
+  readonly childIds?: readonly string[];
+  readonly parentId?: string;
+  readonly replayIds: readonly string[];
+  readonly dependentCount: number;
+  readonly pinned: boolean;
+  readonly label?: string;
+  readonly createdAt: string;
+  readonly dbCompressedBytes: number;
+  readonly filesTotalBytes: number;
+  readonly totalRecords: number;
+  readonly totalFiles: number;
+  readonly tenantCount?: number;
+}
+
+export interface BackupTopologyView {
+  readonly generatedAt: string;
+  readonly source: BackupTargetName | 'all';
+  readonly days: number | null;
+  readonly totalNodesUnfiltered: number;
+  readonly hasOlderHistory: boolean;
+  readonly tenants: readonly string[];
+  readonly nodes: readonly BackupTopologyNode[];
+}
+
 export interface BackupInspectResult {
   readonly backupId: string;
   readonly scope: 'tenant' | 'host' | 'system';

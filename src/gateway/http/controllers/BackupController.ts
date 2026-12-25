@@ -81,6 +81,22 @@ export class BackupController extends BaseController {
     }
   }
 
+  public async getHostTopology(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    try {
+      const query = (req.query || {}) as any;
+      const source = this.parseSourceFilter(query.source);
+      const parsedDays =
+        query.days !== undefined && String(query.days).trim() !== ''
+          ? Number.parseInt(String(query.days), 10)
+          : undefined;
+      const days = parsedDays && Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : undefined;
+      const topology = await this.backupService.getBackupTopology({ source, days });
+      this.ok(reply, topology);
+    } catch (err: any) {
+      this.sendError(reply, err);
+    }
+  }
+
   public async createHostBackup(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     try {
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as any;
