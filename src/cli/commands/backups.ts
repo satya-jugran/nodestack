@@ -7,6 +7,7 @@ import {
   BackupService,
   type BackupTargetName,
   type BackupTenantRuntimeAdapter,
+  type ErasureRule,
 } from '../../modules/backups';
 import { ConfigService } from '../../kernel/config/ConfigService';
 import { AppRegistry } from '../../control-plane/tenants/AppRegistry';
@@ -289,6 +290,264 @@ export class BackupsCliCommand {
             await d.close().catch(() => {});
           }
           await systemDriver.close().catch(() => {});
+        }
+      });
+
+    backups
+      .command('compact [backupId]')
+      .description('Compact an incremental snapshot chain into a standalone base archive off-DB')
+      .option('--scope <scope>', 'Compaction scope: tenant | host | system', 'tenant')
+      .option('--tenant <slug>', 'Target tenant slug (for tenant scope)')
+      .option('-a, --app <slug>', 'Alias for --tenant')
+      .option('--targets <targets>', 'Comma-separated targets: local,s3')
+      .action(async (backupId: string | undefined, options, cmd: Command) => {
+        const ctx = resolveCliContext(cmd);
+        const config = new ConfigService({ dataDir: ctx.dataDir });
+        const service = new BackupService({ config });
+        try {
+          const scope =
+            options.scope === 'host'
+              ? 'host'
+              : options.scope === 'system'
+                ? 'system'
+                : 'tenant';
+          const tenant =
+            scope === 'tenant'
+              ? (options.tenant || options.app || ctx.app || 'default').trim()
+              : undefined;
+          const results = await service.compactBackup({
+            scope,
+            tenant,
+            backupId,
+            targets: BackupsCliCommand.parseTargets(options.targets),
+          });
+          console.log(chalk.green(`\n✓ Compaction finished (${results.length} target result(s))\n`));
+          for (const r of results) {
+            console.log(
+              chalk.cyan(
+                `  • ${r.backupId} (${r.target}): compacted=${r.compacted}, mergedDeltas=${r.previousDeltaCount}, newBase=${r.newBaseRef}`
+              )
+            );
+          }
+          console.log('');
+        } catch (err: any) {
+          console.error(chalk.red(`\n✗ Backup compact failed: ${err?.message || err}\n`));
+          process.exit(1);
+        }
+      });
+
+    backups
+      .command('gc')
+      .description('Apply retention policy (compact-before-prune) and sweep unreferenced archives/blobs')
+      .option('--scope <scope>', 'GC scope: tenant | host | system', 'host')
+      .option('--tenant <slug>', 'Target tenant slug (for tenant scope)')
+      .option('-a, --app <slug>', 'Alias for --tenant')
+      .option('--targets <targets>', 'Comma-separated targets: local,s3')
+      .option('--keep-last <count>', 'Minimum most-recent snapshots to keep')
+      .option('--max-age-days <days>', 'Maximum snapshot age in days')
+      .option('--keep-daily <count>', 'GFS daily buckets to keep')
+      .option('--keep-weekly <count>', 'GFS weekly buckets to keep')
+      .option('--keep-monthly <count>', 'GFS monthly buckets to keep')
+      .option('--include-pinned', 'Allow pruning pinned snapshots')
+      .action(async (options, cmd: Command) => {
+        const ctx = resolveCliContext(cmd);
+        const config = new ConfigService({ dataDir: ctx.dataDir });
+        const service = new BackupService({ config });
+        try {
+          const scope =
+            options.scope === 'tenant'
+              ? 'tenant'
+              : options.scope === 'system'
+                ? 'system'
+                : 'host';
+          const tenant =
+            scope === 'tenant'
+              ? (options.tenant || options.app || ctx.app || 'default').trim()
+              : undefined;
+          const results = await service.runRetentionGc({
+            scope,
+            tenant,
+            targets: BackupsCliCommand.parseTargets(options.targets),
+            policy: {
+              ...(options.keepLast !== undefined ? { keepLast: Number.parseInt(options.keepLast, 10) } : {}),
+              ...(options.maxAgeDays !== undefined ? { maxAgeDays: Number.parseInt(options.maxAgeDays, 10) } : {}),
+              ...(options.keepDaily !== undefined ? { keepDaily: Number.parseInt(options.keepDaily, 10) } : {}),
+              ...(options.keepWeekly !== undefined ? { keepWeekly: Number.parseInt(options.keepWeekly, 10) } : {}),
+              ...(options.keepMonthly !== undefined ? { keepMonthly: Number.parseInt(options.keepMonthly, 10) } : {}),
+              includePinned: Boolean(options.includePinned),
+            },
+          });
+          console.log(chalk.green(`\n✓ Retention & GC completed (${results.length} target(s))\n`));
+          for (const r of results) {
+            console.log(
+              chalk.cyan(
+                `  • ${r.target}: kept=${r.keptSnapshots.length}, expired=${r.expiredSnapshots.length}, compacted=${r.compactedSnapshots.length}, deletedArchives=${r.deletedArchives}, deletedBlobs=${r.deletedBlobs}`
+              )
+            );
+          }
+          console.log('');
+        } catch (err: any) {
+          console.error(chalk.red(`\n✗ Backup GC failed: ${err?.message || err}\n`));
+          process.exit(1);
+        }
+      });
+
+    backups
+      .command('purge-tenant <tenantSlug>')
+      .description('Permanently purge all backups, blobs, and erasure records for a tenant (GDPR/offboarding)')
+      .option('--reason <reason>', 'Audit reason for tenant purge', 'Compliance tenant purge')
+      .option('--requested-by <actor>', 'Operator identifier', 'cli')
+      .option('--targets <targets>', 'Comma-separated targets: local,s3')
+      .option('-y, --yes', 'Confirm permanent tenant backup purge')
+      .action(async (tenantSlug: string, options, cmd: Command) => {
+        if (!options.yes) {
+          console.error(chalk.red('\n✗ Purge permanently deletes all tenant backups. Re-run with --yes.\n'));
+          process.exit(1);
+        }
+        const ctx = resolveCliContext(cmd);
+        const config = new ConfigService({ dataDir: ctx.dataDir });
+        const service = new BackupService({ config });
+        try {
+          const res = await service.purgeTenant({
+            tenantSlug,
+            requestedBy: options.requestedBy || 'cli',
+            reason: options.reason || 'Compliance tenant purge',
+            targets: BackupsCliCommand.parseTargets(options.targets),
+          });
+          console.log(chalk.green(`\n✓ Purged tenant '${res.tenantSlug}' (certificate: ${res.erasureId})\n`));
+          for (const t of res.targets) {
+            console.log(
+              chalk.cyan(
+                `  • ${t.target}: deletedObjects=${t.deletedObjects}, updatedHostManifests=${t.updatedHostManifests.length}`
+              )
+            );
+          }
+          console.log('');
+        } catch (err: any) {
+          console.error(chalk.red(`\n✗ Tenant purge failed: ${err?.message || err}\n`));
+          process.exit(1);
+        }
+      });
+
+    backups
+      .command('scrub')
+      .description(
+        'Erase a subject from live DB and deeply scrub historical backup archives (or scrub pending Tier 1 certificates when --collection/--record-id are omitted)'
+      )
+      .requiredOption('--tenant <slug>', 'Target tenant slug')
+      .option('--collection <name>', 'Subject collection (e.g. _users)')
+      .option('--record-id <id>', 'Subject record ID')
+      .option('--mode <mode>', 'Primary erasure mode: delete | anonymize', 'delete')
+      .option(
+        '--anonymize-related <pairs...>',
+        'Related collections to anonymize as <collection>:<matchField> (e.g. orders:userId)'
+      )
+      .option(
+        '--delete-related <pairs...>',
+        'Related collections to delete as <collection>:<matchField> (e.g. profiles:userId)'
+      )
+      .option('--reason <reason>', 'Audit reason for erasure', 'GDPR Art. 17 erasure')
+      .option('--requested-by <actor>', 'Operator identifier', 'cli')
+      .option('--targets <targets>', 'Comma-separated targets: local,s3')
+      .option('--no-scrub-archives', 'Only apply Tier 1 live erasure + certificate without rewriting archives')
+      .option('-y, --yes', 'Confirm destructive compliance scrub')
+      .action(async (options, cmd: Command) => {
+        if (!options.yes) {
+          console.error(chalk.red('\n✗ Scrub permanently modifies live data and backup archives. Re-run with --yes.\n'));
+          process.exit(1);
+        }
+        const ctx = resolveCliContext(cmd);
+        const hasCollection = Boolean(options.collection);
+        const hasRecordId = Boolean(options.recordId);
+
+        if (hasCollection !== hasRecordId) {
+          console.error(
+            chalk.red('\n✗ Both --collection and --record-id must be provided together (or omit both to scrub pending certificates).\n')
+          );
+          process.exit(1);
+        }
+
+        // Standalone Tier 2 scrub for previously recorded Tier 1 certificates
+        if (!hasCollection && !hasRecordId) {
+          const config = new ConfigService({ dataDir: ctx.dataDir });
+          const service = new BackupService({ config });
+          try {
+            const results = await service.scrubBackups({
+              tenantSlug: options.tenant,
+              targets: BackupsCliCommand.parseTargets(options.targets),
+            });
+            console.log(chalk.green(`\n✓ Deep archive scrub completed for tenant '${options.tenant}'\n`));
+            for (const sr of results) {
+              console.log(
+                chalk.cyan(
+                  `  • Target ${sr.target}: snapshots=${sr.scrubbedSnapshots.length}, removedArchives=${sr.deletedUnscrubbedArchives}, deletedBlobs=${sr.deletedOrphanBlobs}, preservedSharedBlobs=${sr.preservedSharedBlobs}`
+                )
+              );
+            }
+            console.log('');
+          } catch (err: any) {
+            console.error(chalk.red(`\n✗ Compliance scrub failed: ${err?.message || err}\n`));
+            process.exit(1);
+          }
+          return;
+        }
+
+        const app = await NodeStack.create({ dataDir: ctx.dataDir });
+        try {
+          const service = app.container.get<BackupService>(TOKENS.BackupService);
+          const rules: ErasureRule[] = [
+            {
+              collection: options.collection,
+              matchField: 'id',
+              mode: options.mode === 'anonymize' ? 'anonymize' : 'delete',
+            },
+          ];
+          for (const pair of (options.anonymizeRelated || []) as string[]) {
+            const [col, field] = pair.split(':');
+            if (col && field) {
+              rules.push({ collection: col.trim(), matchField: field.trim(), mode: 'anonymize' });
+            }
+          }
+          for (const pair of (options.deleteRelated || []) as string[]) {
+            const [col, field] = pair.split(':');
+            if (col && field) {
+              rules.push({ collection: col.trim(), matchField: field.trim(), mode: 'delete' });
+            }
+          }
+
+          const res = await service.eraseSubject({
+            tenantSlug: options.tenant,
+            subjectCollection: options.collection,
+            subjectId: options.recordId,
+            rules,
+            requestedBy: options.requestedBy || 'cli',
+            reason: options.reason || 'GDPR Art. 17 erasure',
+            targets: BackupsCliCommand.parseTargets(options.targets),
+            scrubArchives: options.scrubArchives !== false,
+          });
+          console.log(
+            chalk.green(
+              `\n✓ Compliance erasure '${res.certificate.erasureId}' completed for ${options.collection}/${options.recordId}\n`
+            )
+          );
+          console.log(
+            chalk.cyan(
+              `  • Deleted: ${res.deletedRecords} | Anonymized: ${res.anonymizedRecords} | IAM Cascade: ${res.cascadedIamRows} | Audit Logs Redacted: ${res.redactedAuditRows} | Live Files Removed: ${res.deletedLiveFiles}`
+            )
+          );
+          for (const sr of res.scrubResults || (res.scrubResult ? [res.scrubResult] : [])) {
+            console.log(
+              chalk.cyan(
+                `  • Deep Archive Scrub (${sr.target}): snapshots=${sr.scrubbedSnapshots.length}, removedArchives=${sr.deletedUnscrubbedArchives}, deletedBlobs=${sr.deletedOrphanBlobs}, preservedSharedBlobs=${sr.preservedSharedBlobs}`
+              )
+            );
+          }
+          console.log('');
+        } catch (err: any) {
+          console.error(chalk.red(`\n✗ Compliance scrub failed: ${err?.message || err}\n`));
+          process.exit(1);
+        } finally {
+          await app.close();
         }
       });
 

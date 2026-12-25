@@ -280,3 +280,121 @@ export interface BackupInspectResult {
   readonly totalFramesInspected?: number;
   readonly truncated?: boolean;
 }
+
+export interface BackupRetentionPolicy {
+  /** Minimum most-recent snapshots to keep (default: 14) */
+  readonly keepLast?: number;
+  /** Maximum snapshot age in days — also enforces compliance expiry window (default: 30) */
+  readonly maxAgeDays?: number;
+  /** Optional GFS tiered retention: daily buckets */
+  readonly keepDaily?: number;
+  /** Optional GFS tiered retention: ISO weekly buckets */
+  readonly keepWeekly?: number;
+  /** Optional GFS tiered retention: monthly buckets */
+  readonly keepMonthly?: number;
+  /** Automatic Synthetic Full compaction threshold in deltas (default: 7) */
+  readonly compactEveryDeltas?: number;
+  /** Override to allow pruning pinned snapshots (default: false) */
+  readonly includePinned?: boolean;
+  /** Grace window in ms for Mark-and-Sweep GC (default: 15 minutes = 900_000 ms) */
+  readonly graceWindowMs?: number;
+}
+
+export interface CompactionResult {
+  readonly backupId: string;
+  readonly scope: 'tenant' | 'system';
+  readonly tenant?: string;
+  readonly target: BackupTargetName;
+  readonly compacted: boolean;
+  readonly previousDeltaCount: number;
+  readonly newBaseRef: string;
+  readonly newBaseSha256: string;
+  readonly compressedBytes: number;
+  readonly totalCollections: number;
+  readonly totalRecords: number;
+  readonly tableCounts: Record<string, number>;
+  readonly rebasedSnapshots: string[];
+  readonly durationMs: number;
+}
+
+export interface RetentionGcResult {
+  readonly scope: 'tenant' | 'host' | 'system';
+  readonly tenant?: string;
+  readonly target: BackupTargetName;
+  readonly keptSnapshots: string[];
+  readonly expiredSnapshots: string[];
+  readonly compactedSnapshots: string[];
+  readonly deletedManifests: number;
+  readonly deletedArchives: number;
+  readonly deletedBlobs: number;
+  readonly skippedGraceWindow: number;
+  readonly durationMs: number;
+}
+
+export type ErasureMode = 'delete' | 'anonymize';
+
+export interface ErasureRule {
+  readonly collection: string;
+  readonly matchField: string;
+  readonly mode: ErasureMode;
+}
+
+export interface ErasureCertificate {
+  readonly erasureId: string;
+  readonly tenantSlug: string;
+  readonly subjectCollection: string;
+  readonly subjectId: string;
+  readonly subjectProofHash: string;
+  readonly rules: ErasureRule[];
+  readonly requestedBy: string;
+  readonly reason: string;
+  readonly erasedAt: string;
+  readonly scrubbedSnapshots: string[];
+}
+
+export interface SubjectErasureOptions {
+  readonly tenantSlug: string;
+  readonly subjectCollection: string;
+  readonly subjectId: string;
+  readonly rules?: readonly ErasureRule[];
+  readonly requestedBy: string;
+  readonly reason: string;
+  readonly targets?: readonly BackupTargetName[];
+  readonly scrubArchives?: boolean;
+}
+
+export interface SubjectErasureResult {
+  readonly certificate: ErasureCertificate;
+  readonly deletedRecords: number;
+  readonly anonymizedRecords: number;
+  readonly cascadedIamRows: number;
+  readonly scrubbedLogRows: number;
+  readonly redactedAuditRows: number;
+  readonly deletedLiveFiles: number;
+  readonly writtenTargets: BackupTargetName[];
+  readonly scrubResult?: ScrubArchivesResult;
+  readonly scrubResults?: ScrubArchivesResult[];
+}
+
+export interface ScrubArchivesResult {
+  readonly tenantSlug: string;
+  readonly target: BackupTargetName;
+  readonly scrubbedSnapshots: string[];
+  readonly deletedUnscrubbedArchives: number;
+  readonly deletedOrphanBlobs: number;
+  readonly preservedSharedBlobs: number;
+  readonly durationMs: number;
+}
+
+export interface TenantPurgeResult {
+  readonly erasureId: string;
+  readonly tenantSlug: string;
+  readonly requestedBy: string;
+  readonly reason: string;
+  readonly purgedAt: string;
+  readonly targets: Array<{
+    readonly target: BackupTargetName;
+    readonly deletedObjects: number;
+    readonly updatedHostManifests: string[];
+  }>;
+}

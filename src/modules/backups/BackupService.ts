@@ -18,7 +18,10 @@ import type { FtsService } from '../datastore/records/FtsService';
 import { BackupJournalManager } from './BackupJournalManager';
 import { BaseEngine } from './BaseEngine';
 import { BlobPoolManager } from './BlobPoolManager';
+import { ComplianceErasureService } from './ComplianceErasureService';
 import { DeltaEngine, type DeltaChainSource } from './DeltaEngine';
+import { RetentionEngine } from './RetentionEngine';
+import { SyntheticCompactor } from './SyntheticCompactor';
 import { LocalBackupStorage } from './storage/LocalBackupStorage';
 import { S3BackupStorage, type S3BackupStorageOptions } from './storage/S3BackupStorage';
 import { TupleZstdCodec } from './TupleZstdCodec';
@@ -27,19 +30,27 @@ import {
   NODESTACK_BACKUP_SERVER_VERSION,
   type BackupInspectResult,
   type BackupListItem,
+  type BackupRetentionPolicy,
   type BackupS3Config,
   type BackupStorageTestResult,
   type BackupTargetName,
   type BackupTargetOutcome,
   type BackupWireFrame,
+  type CompactionResult,
   type CreateBackupOptions,
   type CreateBackupResult,
+  type ErasureCertificate,
   type FilesManifest,
   type HostBackupManifest,
   type IBackupStorage,
   type RestoreBackupOptions,
   type RestoreBackupResult,
+  type RetentionGcResult,
+  type ScrubArchivesResult,
+  type SubjectErasureOptions,
+  type SubjectErasureResult,
   type TenantOrSystemSnapshotManifest,
+  type TenantPurgeResult,
 } from './types';
 
 const BACKUP_VAULT_CANARY_PLAINTEXT = 'nodestack-backup-vault-canary-v1';
@@ -66,6 +77,8 @@ export interface BackupServiceOptions {
   readonly s3Storage?: IBackupStorage;
   readonly defaultTargets?: readonly BackupTargetName[];
   readonly scratchDir?: string;
+  /** Automatic Synthetic Full compaction threshold in deltas (default: 7; 0 disables auto-compaction) */
+  readonly compactEveryDeltas?: number;
   /** Optional direct tenant resolver for Cold DR CLI or custom drivers */
   readonly resolveTenantAdapter?: (slug: string) => Promise<BackupTenantRuntimeAdapter>;
   /** Optional list of tenant slugs for Cold DR CLI */
@@ -174,9 +187,13 @@ export class BackupService {
   private readonly baseEngine = new BaseEngine();
   private readonly deltaEngine = new DeltaEngine(this.baseEngine);
   private readonly blobPool = new BlobPoolManager();
+  private readonly compactor = new SyntheticCompactor();
+  private readonly retentionEngine = new RetentionEngine(this.compactor);
+  private readonly complianceErasure = new ComplianceErasureService(this.retentionEngine);
   private readonly storages = new Map<BackupTargetName, IBackupStorage>();
   private readonly defaultTargets: readonly BackupTargetName[];
   private readonly scratchDir: string;
+  private readonly compactEveryDeltas: number;
   private readonly resolveTenantAdapterOverride?: (slug: string) => Promise<BackupTenantRuntimeAdapter>;
   private readonly listTenantSlugsOverride?: () => Promise<string[]>;
 
@@ -188,6 +205,10 @@ export class BackupService {
     this.leaseManager = options.leaseManager;
     this.secretVault = options.secretVault || options.config.getSecretVault();
     this.scratchDir = options.scratchDir || path.join(options.config.backupsDir, '.tmp');
+    this.compactEveryDeltas =
+      options.compactEveryDeltas !== undefined
+        ? Math.max(0, Math.floor(options.compactEveryDeltas))
+        : RetentionEngine.DEFAULT_COMPACT_EVERY_DELTAS;
     this.resolveTenantAdapterOverride = options.resolveTenantAdapter;
     this.listTenantSlugsOverride = options.listTenantSlugs;
 
@@ -235,6 +256,172 @@ export class BackupService {
       };
     }
     return await storage.testConnection();
+  }
+
+  /**
+   * Manually compacts an incremental snapshot chain (`base + delta_1..N`) into a fresh
+   * standalone base archive (`base_tl<tl>_<seq>_<hash8>.nsb.zst`) off-DB using `node:sqlite`.
+   */
+  public async compactBackup(options: {
+    readonly scope: 'tenant' | 'host' | 'system';
+    readonly tenant?: string;
+    readonly backupId?: string;
+    readonly targets?: readonly BackupTargetName[];
+  }): Promise<CompactionResult[]> {
+    const targetNames =
+      options.targets && options.targets.length > 0 ? options.targets : this.defaultTargets;
+    const storages = this.resolveTargetStorages(targetNames);
+    const results: CompactionResult[] = [];
+
+    for (const storage of storages) {
+      if (options.scope === 'host') {
+        // Compact system latest + all tenant latest snapshots
+        const sysList = await this.listBackups({ source: storage.name, scope: 'system' });
+        if (sysList.length > 0) {
+          const sysRes = await this.compactScopedTarget(storage, 'system', undefined, sysList[0].id);
+          if (sysRes) results.push(sysRes);
+        }
+        const slugs = await this.discoverTenantSlugsOnStorage(storage);
+        for (const slug of slugs) {
+          const tList = await this.listBackups({ source: storage.name, scope: 'tenant', tenant: slug });
+          if (tList.length > 0) {
+            const tRes = await this.compactScopedTarget(storage, 'tenant', slug, tList[0].id);
+            if (tRes) results.push(tRes);
+          }
+        }
+      } else {
+        const slug = options.scope === 'tenant' ? (options.tenant || 'default').trim() : undefined;
+        let targetBackupId = options.backupId;
+        if (!targetBackupId) {
+          const list = await this.listBackups({
+            source: storage.name,
+            scope: options.scope,
+            tenant: slug,
+          });
+          if (list.length === 0) continue;
+          targetBackupId = list[0].id;
+        }
+        const res = await this.compactScopedTarget(storage, options.scope, slug, targetBackupId);
+        if (res) results.push(res);
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Executes policy-driven retention pruning, compact-before-prune, and lease-fenced
+   * Mark-and-Sweep GC across the requested target storages.
+   */
+  public async runRetentionGc(options: {
+    readonly scope: 'tenant' | 'host' | 'system';
+    readonly tenant?: string;
+    readonly targets?: readonly BackupTargetName[];
+    readonly policy?: BackupRetentionPolicy;
+    readonly nowMs?: number;
+  }): Promise<RetentionGcResult[]> {
+    const targetNames =
+      options.targets && options.targets.length > 0 ? options.targets : this.defaultTargets;
+    const storages = this.resolveTargetStorages(targetNames);
+    const results: RetentionGcResult[] = [];
+
+    for (const storage of storages) {
+      results.push(
+        await this.retentionEngine.runRetentionGc({
+          storage,
+          scope: options.scope,
+          tenantSlug: options.scope === 'tenant' ? (options.tenant || 'default').trim() : undefined,
+          policy: options.policy,
+          leaseManager: this.leaseManager,
+          scratchDir: this.scratchDir,
+          nowMs: options.nowMs,
+        })
+      );
+    }
+    return results;
+  }
+
+  /**
+   * Whole-tenant compliance purge (`backups purge-tenant`): deletes all tenant backup
+   * objects (`bases/`, `snapshots/`, `blobs/`, `erasures/`) and marks host manifests `purged: true`.
+   */
+  public async purgeTenant(options: {
+    readonly tenantSlug: string;
+    readonly requestedBy: string;
+    readonly reason: string;
+    readonly targets?: readonly BackupTargetName[];
+  }): Promise<TenantPurgeResult> {
+    const targetNames =
+      options.targets && options.targets.length > 0 ? options.targets : this.defaultTargets;
+    const storages = this.resolveTargetStorages(targetNames);
+
+    return await this.complianceErasure.purgeTenant({
+      tenantSlug: options.tenantSlug,
+      storages,
+      requestedBy: options.requestedBy,
+      reason: options.reason,
+      leaseManager: this.leaseManager,
+    });
+  }
+
+  /**
+   * Tier 1 synchronous end-user erasure (+ optional Tier 2 deep archive scrub).
+   */
+  public async eraseSubject(options: SubjectErasureOptions): Promise<SubjectErasureResult> {
+    const targetNames =
+      options.targets && options.targets.length > 0 ? options.targets : this.defaultTargets;
+    const storages = this.resolveTargetStorages(targetNames);
+    const adapter = await this.resolveTenantAdapter(options.tenantSlug);
+
+    return await this.complianceErasure.eraseSubject({
+      tenantSlug: options.tenantSlug,
+      driver: adapter.driver,
+      objectStorage: adapter.objectStorage,
+      ftsService: adapter.ftsService,
+      storages,
+      jwtSecret: this.config.jwtSecret,
+      subjectCollection: options.subjectCollection,
+      subjectId: options.subjectId,
+      rules: options.rules,
+      requestedBy: options.requestedBy,
+      reason: options.reason,
+      scrubArchives: options.scrubArchives,
+      scratchDir: this.scratchDir,
+      leaseManager: this.leaseManager,
+    });
+  }
+
+  /**
+   * Tier 2 deep archive scrubbing across all pending `erasures/ers_*.json` certificates for a tenant.
+   */
+  public async scrubBackups(options: {
+    readonly tenantSlug: string;
+    readonly targets?: readonly BackupTargetName[];
+  }): Promise<ScrubArchivesResult[]> {
+    const targetNames =
+      options.targets && options.targets.length > 0 ? options.targets : this.defaultTargets;
+    const storages = this.resolveTargetStorages(targetNames);
+    const results: ScrubArchivesResult[] = [];
+
+    for (const storage of storages) {
+      results.push(
+        await this.complianceErasure.scrubArchives({
+          storage,
+          tenantSlug: options.tenantSlug,
+          scratchDir: this.scratchDir,
+          leaseManager: this.leaseManager,
+        })
+      );
+    }
+    return results;
+  }
+
+  public async listErasures(
+    tenantSlug: string,
+    source: BackupTargetName = 'local'
+  ): Promise<ErasureCertificate[]> {
+    const storage = this.requireStorage(source);
+    return await this.complianceErasure.listErasures(storage, tenantSlug);
   }
 
   public async createBackup(options: CreateBackupOptions): Promise<CreateBackupResult> {
@@ -1075,6 +1262,34 @@ export class BackupService {
         await BackupJournalManager.trimJournal(adapter.driver, highSeq, pendingGapSeqs).catch(
           () => {}
         );
+
+        // Automatic Synthetic Full Compaction when delta chain reaches compactEveryDeltas.
+        // Compacts once deterministically and uploads identical base + manifest across all targets;
+        // any transient compaction failure is isolated so all targets retain their valid delta manifest.
+        if (this.compactEveryDeltas > 0 && manifest.deltaRefs.length >= this.compactEveryDeltas) {
+          try {
+            await this.compactor.compactSnapshot({
+              storage: params.storages[0],
+              additionalTargets: params.storages.slice(1),
+              manifestRef,
+              manifest,
+              scratchDir: this.scratchDir,
+            });
+            const primaryUpdated = await params.storages[0].getBuffer(manifestRef);
+            if (primaryUpdated) {
+              const finalManifest = JSON.parse(
+                primaryUpdated.toString('utf8')
+              ) as TenantOrSystemSnapshotManifest;
+              const finalManifestSha = crypto
+                .createHash('sha256')
+                .update(primaryUpdated)
+                .digest('hex');
+              return { manifest: finalManifest, manifestSha256: finalManifestSha, outcomes };
+            }
+          } catch {
+            // Isolate auto-compaction failure: all targets retain consistent committed delta manifest
+          }
+        }
       }
 
       return { manifest, manifestSha256, outcomes };
@@ -1245,6 +1460,31 @@ export class BackupService {
         await BackupJournalManager.trimJournal(params.driver, highSeq, pendingGapSeqs).catch(
           () => {}
         );
+
+        if (this.compactEveryDeltas > 0 && manifest.deltaRefs.length >= this.compactEveryDeltas) {
+          try {
+            await this.compactor.compactSnapshot({
+              storage: params.storages[0],
+              additionalTargets: params.storages.slice(1),
+              manifestRef,
+              manifest,
+              scratchDir: this.scratchDir,
+            });
+            const primaryUpdated = await params.storages[0].getBuffer(manifestRef);
+            if (primaryUpdated) {
+              const finalManifest = JSON.parse(
+                primaryUpdated.toString('utf8')
+              ) as TenantOrSystemSnapshotManifest;
+              const finalManifestSha = crypto
+                .createHash('sha256')
+                .update(primaryUpdated)
+                .digest('hex');
+              return { manifest: finalManifest, manifestSha256: finalManifestSha, outcomes };
+            }
+          } catch {
+            // Isolate auto-compaction failure: all targets retain consistent committed delta manifest
+          }
+        }
       }
 
       return { manifest, manifestSha256, outcomes };
@@ -1314,6 +1554,15 @@ export class BackupService {
         });
       }
 
+      // Anti-resurrection compliance replay: apply all tenants/<slug>/erasures/ers_*.json BEFORE
+      // restoring tenant files or bringing the tenant online (CRD §7.3 Tier 1)
+      const erasureReplay = await this.complianceErasure.replayErasuresOnRestore({
+        storage: params.storage,
+        tenantSlug: params.tenantSlug,
+        driver: adapter.driver,
+        ftsService: adapter.ftsService,
+      });
+
       // Advance timeline so post-restore backups never collide with pre-restore history
       const nextTimeline = (params.manifest.timeline || 1) + 1;
       await this.writeTimelineParam(adapter.driver, nextTimeline);
@@ -1340,7 +1589,15 @@ export class BackupService {
             );
           }
         }
-        const filesManifest = JSON.parse(fmBuf.toString('utf8')) as FilesManifest;
+        const rawFilesManifest = JSON.parse(fmBuf.toString('utf8')) as FilesManifest;
+        const filesManifest =
+          erasureReplay.replayedCertificates > 0
+            ? ComplianceErasureService.filterFilesManifest(
+                rawFilesManifest,
+                erasureReplay.deletedRecordPrefixes,
+                erasureReplay.deletedSpecificFileKeys
+              ).filtered
+            : rawFilesManifest;
         const blobRes = await this.blobPool.restoreTenantFiles({
           tenantSlug: params.tenantSlug,
           filesManifest,
@@ -1662,6 +1919,64 @@ export class BackupService {
     };
   }
 
+  private async compactScopedTarget(
+    storage: IBackupStorage,
+    scope: 'tenant' | 'system',
+    tenantSlug: string | undefined,
+    backupId: string
+  ): Promise<CompactionResult | null> {
+    const leaseKey =
+      scope === 'tenant'
+        ? `backup:lock:tenant:${tenantSlug || 'default'}`
+        : 'backup:lock:system';
+
+    return await this.withRenewedLease(leaseKey, async (verifyLease) => {
+      const located = await this.locateManifest(storage, backupId, scope, tenantSlug);
+      if (located.manifest.scope === 'host') return null;
+      const manifest = located.manifest;
+
+      // Load sibling snapshots on the same scope so newer deltas rebase cleanly onto the compacted base
+      const prefix =
+        scope === 'tenant'
+          ? `tenants/${tenantSlug || 'default'}/snapshots/`
+          : 'system/snapshots/';
+      const objs = await storage.list(prefix);
+      const siblings: Array<{ manifestRef: string; manifest: TenantOrSystemSnapshotManifest }> = [];
+      for (const obj of objs) {
+        if (!obj.key.endsWith('/manifest.json') || obj.key === located.key) continue;
+        try {
+          const buf = await storage.getBuffer(obj.key);
+          if (!buf) continue;
+          siblings.push({
+            manifestRef: obj.key,
+            manifest: JSON.parse(buf.toString('utf8')),
+          });
+        } catch {
+          // Ignore corrupt sibling
+        }
+      }
+
+      return await this.compactor.compactSnapshot({
+        storage,
+        manifestRef: located.key,
+        manifest,
+        scratchDir: this.scratchDir,
+        verifyLease,
+        siblingSnapshots: siblings,
+      });
+    });
+  }
+
+  private async discoverTenantSlugsOnStorage(storage: IBackupStorage): Promise<string[]> {
+    const slugs = new Set<string>();
+    const objs = await storage.list('tenants/');
+    for (const obj of objs) {
+      const m = /^tenants\/([^/]+)\//.exec(obj.key);
+      if (m) slugs.add(m[1]);
+    }
+    return Array.from(slugs).sort();
+  }
+
   private resolveTargetStorages(targetNames: readonly BackupTargetName[]): IBackupStorage[] {
     const resolved: IBackupStorage[] = [];
     for (const name of targetNames) {
@@ -1691,9 +2006,12 @@ export class BackupService {
     return 'failed';
   }
 
-  private async withRenewedLease<T>(leaseKey: string, fn: () => Promise<T>): Promise<T> {
+  private async withRenewedLease<T>(
+    leaseKey: string,
+    fn: (verifyLease: () => Promise<void>) => Promise<T>
+  ): Promise<T> {
     if (!this.leaseManager) {
-      return await fn();
+      return await fn(async () => {});
     }
     const ttlMs = 60_000;
     const lease = await this.leaseManager.acquire(leaseKey, ttlMs);
@@ -1707,21 +2025,53 @@ export class BackupService {
     }
 
     let currentLease = lease;
+    let leaseLost = false;
+    const verifyLease = async (): Promise<void> => {
+      if (leaseLost) {
+        throw new AppError(
+          `Backup lease '${leaseKey}' was lost mid-operation; aborting commit/delete`,
+          409,
+          undefined,
+          ErrorCode.BACKUP_LEASE_CONFLICT
+        );
+      }
+      const renewed = await this.leaseManager?.renew(currentLease, ttlMs).catch(() => null);
+      if (!renewed) {
+        leaseLost = true;
+        throw new AppError(
+          `Backup lease '${leaseKey}' renewal failed mid-operation; aborting commit/delete`,
+          409,
+          undefined,
+          ErrorCode.BACKUP_LEASE_CONFLICT
+        );
+      }
+      currentLease = renewed;
+    };
+
     const timer = setInterval(() => {
+      if (leaseLost) return;
       void this.leaseManager
         ?.renew(currentLease, ttlMs)
         .then((renewed) => {
-          if (renewed) currentLease = renewed;
+          if (renewed) {
+            currentLease = renewed;
+          } else {
+            leaseLost = true;
+          }
         })
-        .catch(() => {});
+        .catch(() => {
+          leaseLost = true;
+        });
     }, Math.floor(ttlMs / 3));
     timer.unref?.();
 
     try {
-      return await fn();
+      return await fn(verifyLease);
     } finally {
       clearInterval(timer);
-      await this.leaseManager.release(currentLease).catch(() => {});
+      if (!leaseLost) {
+        await this.leaseManager.release(currentLease).catch(() => {});
+      }
     }
   }
 }

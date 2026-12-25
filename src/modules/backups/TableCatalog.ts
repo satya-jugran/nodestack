@@ -206,7 +206,13 @@ export class TableCatalog {
     }
 
     if (typeof value === 'bigint') {
-      return targetDialect === 'sqlite' ? value : value.toString();
+      if (targetDialect === 'sqlite') {
+        if (value >= -9223372036854775808n && value <= 9223372036854775807n) {
+          return value;
+        }
+        return value.toString();
+      }
+      return value.toString();
     }
 
     if (value instanceof Date) {
