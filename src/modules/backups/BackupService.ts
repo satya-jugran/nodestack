@@ -15,8 +15,10 @@ import { DatabaseConfigService } from '../datastore/database/config/DatabaseConf
 import type { IDatabaseDriver } from '../datastore/database/drivers/IDatabaseDriver';
 import { MigrationRunner } from '../datastore/database/migrations/MigrationRunner';
 import type { FtsService } from '../datastore/records/FtsService';
+import { BackupJournalManager } from './BackupJournalManager';
 import { BaseEngine } from './BaseEngine';
 import { BlobPoolManager } from './BlobPoolManager';
+import { DeltaEngine, type DeltaChainSource } from './DeltaEngine';
 import { LocalBackupStorage } from './storage/LocalBackupStorage';
 import { S3BackupStorage, type S3BackupStorageOptions } from './storage/S3BackupStorage';
 import { TupleZstdCodec } from './TupleZstdCodec';
@@ -40,7 +42,6 @@ import {
   type TenantOrSystemSnapshotManifest,
 } from './types';
 
-const BACKUP_TIMELINE_PARAM_KEY = '_backup_timeline';
 const BACKUP_VAULT_CANARY_PLAINTEXT = 'nodestack-backup-vault-canary-v1';
 const BACKUP_VAULT_CANARY_CONTEXT = 'nodestack-backup-canary-v1';
 
@@ -171,6 +172,7 @@ export class BackupService {
   private readonly leaseManager?: ILeaseManager;
   private readonly secretVault: ISecretVault;
   private readonly baseEngine = new BaseEngine();
+  private readonly deltaEngine = new DeltaEngine(this.baseEngine);
   private readonly blobPool = new BlobPoolManager();
   private readonly storages = new Map<BackupTargetName, IBackupStorage>();
   private readonly defaultTargets: readonly BackupTargetName[];
@@ -260,6 +262,7 @@ export class BackupService {
           pin: Boolean(options.pin),
           label: options.label,
           timelineOverride: options.timeline,
+          forceFull: Boolean(options.forceFull),
         });
         return {
           id: backupId,
@@ -282,6 +285,7 @@ export class BackupService {
         storages: resolvedTargets,
         pin: Boolean(options.pin),
         label: options.label,
+        forceFull: Boolean(options.forceFull),
       });
 
       const tenantSlugs = await this.listAllTenantSlugs();
@@ -310,6 +314,7 @@ export class BackupService {
           preferReplica: Boolean(options.preferReplica),
           pin: Boolean(options.pin),
           label: options.label,
+          forceFull: Boolean(options.forceFull),
         });
         recordOutcomes(tRes.outcomes);
         tenantSnapshots[slug] = {
@@ -487,14 +492,17 @@ export class BackupService {
       };
     }
 
-    const baseStream = await storage.getStream(located.manifest.baseRef);
-    if (!baseStream) {
-      throw new NotFoundError(`Backup archive '${located.manifest.baseRef}' not found`);
+    const deltaRefs = located.manifest.deltaRefs || [];
+    const inspectRef =
+      deltaRefs.length > 0 ? deltaRefs[deltaRefs.length - 1].ref : located.manifest.baseRef;
+    const archiveStream = await storage.getStream(inspectRef);
+    if (!archiveStream) {
+      throw new NotFoundError(`Backup archive '${inspectRef}' not found`);
     }
 
     const limit = Math.max(1, options?.limit ?? 50);
     const frames: BackupWireFrame[] = [];
-    for await (const frame of TupleZstdCodec.readFrames(baseStream.stream, { limit })) {
+    for await (const frame of TupleZstdCodec.readFrames(archiveStream.stream, { limit })) {
       frames.push(frame);
     }
 
@@ -633,6 +641,16 @@ export class BackupService {
           ErrorCode.BACKUP_CHAIN_BROKEN
         );
       }
+      for (const deltaRef of sysManifest.deltaRefs || []) {
+        if (!(await storage.head(deltaRef.ref))) {
+          throw new AppError(
+            `Missing system delta archive '${deltaRef.ref}'`,
+            404,
+            undefined,
+            ErrorCode.BACKUP_CHAIN_BROKEN
+          );
+        }
+      }
 
       const preflightTenants: Array<{ slug: string; manifest: TenantOrSystemSnapshotManifest }> = [];
       for (const [slug, ptr] of Object.entries(hostManifest.tenantSnapshots)) {
@@ -679,6 +697,16 @@ export class BackupService {
             ErrorCode.BACKUP_CHAIN_BROKEN
           );
         }
+        for (const deltaRef of tManifest.deltaRefs || []) {
+          if (!(await storage.head(deltaRef.ref))) {
+            throw new AppError(
+              `Missing delta archive '${deltaRef.ref}' for tenant '${slug}'`,
+              404,
+              undefined,
+              ErrorCode.BACKUP_CHAIN_BROKEN
+            );
+          }
+        }
         if (
           options.includeFiles !== false &&
           tManifest.includeFiles &&
@@ -695,7 +723,7 @@ export class BackupService {
         preflightTenants.push({ slug, manifest: tManifest });
       }
 
-      // 1. Restore system control-plane DB
+      // 1. Restore system control-plane DB (Base or Base + Deltas)
       const sysArchive = await storage.getStream(sysManifest.baseRef);
       if (!sysArchive) {
         throw new AppError(
@@ -707,28 +735,52 @@ export class BackupService {
       }
 
       const systemDriver = this.getSystemDriver();
-      const sysRestore = await this.baseEngine.restoreBase({
-        driver: systemDriver,
-        scope: 'system',
-        archiveStream: sysArchive.stream,
-        expectedSha256: sysManifest.baseSha256,
-        preserveDbConfigs: options.preserveDbConfigs,
-        targetDataDir: this.config.dataDir,
-        scratchDir: this.scratchDir,
-        onPreSystemRestore: async (drv) => {
-          const reg = this.registry || new AppRegistry(this.config, drv);
-          await reg.init(true);
-          const dbCfg = new DatabaseConfigService(this.config, drv);
-          await dbCfg.init();
-        },
-        onPostSystemRestore: async (drv) => {
-          const reg = this.registry || new AppRegistry(this.config, drv);
-          await reg.init(true);
-          const dbCfg = new DatabaseConfigService(this.config, drv);
-          await dbCfg.init();
-        },
-      });
-      warnings.push(...sysRestore.warnings);
+      const onPreSystemRestore = async (drv: IDatabaseDriver) => {
+        const reg = this.registry || new AppRegistry(this.config, drv);
+        await reg.init(true);
+        const dbCfg = new DatabaseConfigService(this.config, drv);
+        await dbCfg.init();
+      };
+      const onPostSystemRestore = async (drv: IDatabaseDriver) => {
+        const reg = this.registry || new AppRegistry(this.config, drv);
+        await reg.init(true);
+        const dbCfg = new DatabaseConfigService(this.config, drv);
+        await dbCfg.init();
+      };
+
+      let sysTotalRecords = 0;
+      if (sysManifest.deltaRefs && sysManifest.deltaRefs.length > 0) {
+        const deltaSources = await this.openDeltaStreams(storage, sysManifest.deltaRefs);
+        const sysChain = await this.deltaEngine.restoreChain({
+          driver: systemDriver,
+          scope: 'system',
+          expectedTimeline: sysManifest.timeline || 1,
+          baseStream: sysArchive.stream,
+          expectedBaseSha256: sysManifest.baseSha256,
+          deltas: deltaSources,
+          preserveDbConfigs: options.preserveDbConfigs,
+          targetDataDir: this.config.dataDir,
+          scratchDir: this.scratchDir,
+          onPreSystemRestore,
+          onPostSystemRestore,
+        });
+        sysTotalRecords = sysChain.totalRecords;
+        warnings.push(...sysChain.warnings);
+      } else {
+        const sysRestore = await this.baseEngine.restoreBase({
+          driver: systemDriver,
+          scope: 'system',
+          archiveStream: sysArchive.stream,
+          expectedSha256: sysManifest.baseSha256,
+          preserveDbConfigs: options.preserveDbConfigs,
+          targetDataDir: this.config.dataDir,
+          scratchDir: this.scratchDir,
+          onPreSystemRestore,
+          onPostSystemRestore,
+        });
+        sysTotalRecords = sysRestore.totalRecords;
+        warnings.push(...sysRestore.warnings);
+      }
 
       // Advance system timeline in _params
       const nextSystemTimeline = (sysManifest.timeline || 1) + 1;
@@ -736,7 +788,7 @@ export class BackupService {
 
       // 2. Restore every verified non-purged tenant snapshot
       let totalCollections = 0;
-      let totalRecords = sysRestore.totalRecords;
+      let totalRecords = sysTotalRecords;
       let restoredFiles = 0;
       let maxNextTimeline = nextSystemTimeline;
       const restoredTenants: string[] = [];
@@ -781,6 +833,7 @@ export class BackupService {
     readonly pin: boolean;
     readonly label?: string;
     readonly timelineOverride?: number;
+    readonly forceFull?: boolean;
   }): Promise<{
     manifest: TenantOrSystemSnapshotManifest;
     manifestSha256: string;
@@ -791,21 +844,109 @@ export class BackupService {
       params.timelineOverride ?? (await this.readTimelineParam(adapter.driver));
 
     await fs.promises.mkdir(this.scratchDir, { recursive: true });
-    const tmpBasePath = path.join(
+    const tmpArchivePath = path.join(
       this.scratchDir,
-      `nsbak_base_${params.tenantSlug}_${crypto.randomBytes(6).toString('hex')}.nsb.zst`
+      `nsbak_tenant_${params.tenantSlug}_${crypto.randomBytes(6).toString('hex')}.nsb.zst`
     );
 
     try {
-      const captured = await this.baseEngine.captureBase({
-        driver: adapter.driver,
-        scope: 'tenant',
-        tenantSlug: params.tenantSlug,
-        outputFilePath: tmpBasePath,
-        timeline,
-        includeEphemeralTables: params.includeEphemeralTables,
-        preferReplica: params.preferReplica,
-      });
+      // Ephemeral tables (_queue_messages, _flow_executions, etc.) are unjournaled; force a full
+      // Base snapshot whenever includeEphemeralTables is true or differs from the parent snapshot.
+      const candidateParent =
+        params.forceFull || params.includeEphemeralTables
+          ? null
+          : await this.loadCommonIncrementalParent(
+              params.storages,
+              'tenant',
+              timeline,
+              adapter.driver,
+              params.tenantSlug
+            );
+      const parentManifest =
+        candidateParent &&
+        Boolean(candidateParent.includeEphemeralTables) === Boolean(params.includeEphemeralTables)
+          ? candidateParent
+          : null;
+
+      const snapshotPrefix = `tenants/${params.tenantSlug}/snapshots/${params.backupId}`;
+      const filesManifestRef = `${snapshotPrefix}/files.manifest.json`;
+      const manifestRef = `${snapshotPrefix}/manifest.json`;
+
+      let archiveRef: string;
+      let archiveSha256: string;
+      let archiveCompressedBytes: number;
+      let baseRef: string;
+      let baseSha256: string;
+      let deltaRefs: TenantOrSystemSnapshotManifest['deltaRefs'];
+      let highSeq: number;
+      let pendingGapSeqs: number[];
+      let pendingGapObservedAt: Record<string, string> | undefined;
+      let createdAt: string;
+      let dialect = adapter.driver.dialect.name;
+      let totalCollections = 0;
+      let totalRecords = 0;
+      let tableCounts: Record<string, number> = {};
+
+      if (parentManifest) {
+        const delta = await this.deltaEngine.captureDelta({
+          driver: adapter.driver,
+          scope: 'tenant',
+          tenantSlug: params.tenantSlug,
+          outputFilePath: tmpArchivePath,
+          timeline,
+          prevHighSeq: parentManifest.highSeq,
+          prevPendingGapSeqs: parentManifest.pendingGapSeqs,
+          prevPendingGapObservedAt: parentManifest.pendingGapObservedAt,
+          includeEphemeralTables: params.includeEphemeralTables,
+          preferReplica: params.preferReplica,
+        });
+        archiveRef = `${snapshotPrefix}/delta_tl${timeline}_${delta.fromSeq}_${delta.toSeq}_${delta.sha256.slice(0, 8)}.nsb.zst`;
+        archiveSha256 = delta.sha256;
+        archiveCompressedBytes = delta.compressedBytes;
+        baseRef = parentManifest.baseRef;
+        baseSha256 = parentManifest.baseSha256;
+        deltaRefs = [
+          ...(parentManifest.deltaRefs || []),
+          {
+            ref: archiveRef,
+            sha256: delta.sha256,
+            fromSeq: delta.fromSeq,
+            toSeq: delta.toSeq,
+          },
+        ];
+        highSeq = delta.toSeq;
+        pendingGapSeqs = delta.pendingGapSeqs;
+        pendingGapObservedAt = delta.pendingGapObservedAt;
+        createdAt = delta.header.createdAt;
+        dialect = delta.header.dialect;
+        totalCollections = parentManifest.stats.totalCollections;
+        totalRecords = delta.coalescedMutations;
+        tableCounts = delta.tableCounts;
+      } else {
+        const captured = await this.baseEngine.captureBase({
+          driver: adapter.driver,
+          scope: 'tenant',
+          tenantSlug: params.tenantSlug,
+          outputFilePath: tmpArchivePath,
+          timeline,
+          includeEphemeralTables: params.includeEphemeralTables,
+          preferReplica: params.preferReplica,
+        });
+        archiveRef = `tenants/${params.tenantSlug}/bases/base_tl${timeline}_${captured.highSeq}_${captured.sha256.slice(0, 8)}.nsb.zst`;
+        archiveSha256 = captured.sha256;
+        archiveCompressedBytes = captured.compressedBytes;
+        baseRef = archiveRef;
+        baseSha256 = captured.sha256;
+        deltaRefs = [];
+        highSeq = captured.highSeq;
+        pendingGapSeqs = captured.pendingGapSeqs;
+        pendingGapObservedAt = captured.pendingGapObservedAt;
+        createdAt = captured.header.createdAt;
+        dialect = captured.header.dialect;
+        totalCollections = captured.totalCollections;
+        totalRecords = captured.totalRecords;
+        tableCounts = captured.tableCounts;
+      }
 
       // Hydrate stateless blob hash cache from latest snapshot's files.manifest.json
       const prevFilesManifest = await this.loadLatestFilesManifest(
@@ -813,12 +954,7 @@ export class BackupService {
         params.tenantSlug
       );
 
-      const baseRef = `tenants/${params.tenantSlug}/bases/base_tl${timeline}_${captured.highSeq}_${captured.sha256.slice(0, 8)}.nsb.zst`;
-      const snapshotPrefix = `tenants/${params.tenantSlug}/snapshots/${params.backupId}`;
-      const filesManifestRef = `${snapshotPrefix}/files.manifest.json`;
-      const manifestRef = `${snapshotPrefix}/manifest.json`;
-
-      // Upload DB base + tenant blobs per target so partial failures are isolated cleanly
+      // Upload DB archive + tenant blobs per target so partial failures are isolated cleanly
       const outcomes: BackupTargetOutcome[] = [];
       let filesManifest: FilesManifest = {};
       let totalFiles = 0;
@@ -827,19 +963,18 @@ export class BackupService {
       let filesTotalBytes = 0;
       let filesManifestSha256: string | undefined;
 
-      // First run BlobPoolManager against healthy targets
       const blobHealthyStorages: IBackupStorage[] = [];
       const failedTargets = new Map<BackupTargetName, string>();
 
       for (const storage of params.storages) {
         try {
           await storage.putStream(
-            baseRef,
-            fs.createReadStream(tmpBasePath),
-            captured.compressedBytes,
+            archiveRef,
+            fs.createReadStream(tmpArchivePath),
+            archiveCompressedBytes,
             {
               contentType: 'application/zstd',
-              sha256: captured.sha256,
+              sha256: archiveSha256,
             }
           );
           blobHealthyStorages.push(storage);
@@ -876,13 +1011,14 @@ export class BackupService {
         id: params.backupId,
         scope: 'tenant',
         tenant: params.tenantSlug,
-        dialect: captured.header.dialect,
+        dialect,
         timeline,
-        highSeq: captured.highSeq,
-        pendingGapSeqs: captured.pendingGapSeqs,
+        highSeq,
+        pendingGapSeqs,
+        ...(pendingGapObservedAt ? { pendingGapObservedAt } : {}),
         baseRef,
-        baseSha256: captured.sha256,
-        deltaRefs: [],
+        baseSha256,
+        deltaRefs,
         filesManifestRef: params.includeFiles ? filesManifestRef : undefined,
         filesManifestSha256: params.includeFiles ? filesManifestSha256 : undefined,
         includeFiles: params.includeFiles,
@@ -890,16 +1026,16 @@ export class BackupService {
         pinned: params.pin,
         encryption: { mode: 'none' },
         ...(params.label ? { label: params.label } : {}),
-        createdAt: captured.header.createdAt,
+        createdAt,
         stats: {
-          totalCollections: captured.totalCollections,
-          totalRecords: captured.totalRecords,
+          totalCollections,
+          totalRecords,
           totalFiles,
           uploadedBlobs,
           skippedBlobs,
-          dbCompressedBytes: captured.compressedBytes,
+          dbCompressedBytes: archiveCompressedBytes,
           filesTotalBytes,
-          tableCounts: captured.tableCounts,
+          tableCounts,
         },
       };
 
@@ -934,9 +1070,16 @@ export class BackupService {
         }
       }
 
+      // Safely trim _backup_journal strictly below MIN(pendingGapSeqs) only once ALL targets succeeded
+      if (outcomes.length > 0 && outcomes.every((o) => o.ok)) {
+        await BackupJournalManager.trimJournal(adapter.driver, highSeq, pendingGapSeqs).catch(
+          () => {}
+        );
+      }
+
       return { manifest, manifestSha256, outcomes };
     } finally {
-      await fs.promises.unlink(tmpBasePath).catch(() => {});
+      await fs.promises.unlink(tmpArchivePath).catch(() => {});
     }
   }
 
@@ -946,6 +1089,7 @@ export class BackupService {
     readonly storages: readonly IBackupStorage[];
     readonly pin: boolean;
     readonly label?: string;
+    readonly forceFull?: boolean;
   }): Promise<{
     manifest: TenantOrSystemSnapshotManifest;
     manifestSha256: string;
@@ -953,49 +1097,119 @@ export class BackupService {
   }> {
     const timeline = await this.readTimelineParam(params.driver);
     await fs.promises.mkdir(this.scratchDir, { recursive: true });
-    const tmpBasePath = path.join(
+    const tmpArchivePath = path.join(
       this.scratchDir,
-      `nsbak_base_system_${crypto.randomBytes(6).toString('hex')}.nsb.zst`
+      `nsbak_system_${crypto.randomBytes(6).toString('hex')}.nsb.zst`
     );
 
     try {
-      const captured = await this.baseEngine.captureBase({
-        driver: params.driver,
-        scope: 'system',
-        outputFilePath: tmpBasePath,
-        timeline,
-      });
+      const parentManifest = params.forceFull
+        ? null
+        : await this.loadCommonIncrementalParent(
+            params.storages,
+            'system',
+            timeline,
+            params.driver
+          );
 
-      const baseRef = `system/bases/base_tl${timeline}_${captured.highSeq}_${captured.sha256.slice(0, 8)}.nsb.zst`;
-      const manifestRef = `system/snapshots/${params.backupId}/manifest.json`;
+      const snapshotPrefix = `system/snapshots/${params.backupId}`;
+      const manifestRef = `${snapshotPrefix}/manifest.json`;
+
+      let archiveRef: string;
+      let archiveSha256: string;
+      let archiveCompressedBytes: number;
+      let baseRef: string;
+      let baseSha256: string;
+      let deltaRefs: TenantOrSystemSnapshotManifest['deltaRefs'];
+      let highSeq: number;
+      let pendingGapSeqs: number[];
+      let pendingGapObservedAt: Record<string, string> | undefined;
+      let createdAt: string;
+      let dialect = params.driver.dialect.name;
+      let totalRecords = 0;
+      let tableCounts: Record<string, number> = {};
+
+      if (parentManifest) {
+        const delta = await this.deltaEngine.captureDelta({
+          driver: params.driver,
+          scope: 'system',
+          outputFilePath: tmpArchivePath,
+          timeline,
+          prevHighSeq: parentManifest.highSeq,
+          prevPendingGapSeqs: parentManifest.pendingGapSeqs,
+          prevPendingGapObservedAt: parentManifest.pendingGapObservedAt,
+        });
+        archiveRef = `${snapshotPrefix}/delta_tl${timeline}_${delta.fromSeq}_${delta.toSeq}_${delta.sha256.slice(0, 8)}.nsb.zst`;
+        archiveSha256 = delta.sha256;
+        archiveCompressedBytes = delta.compressedBytes;
+        baseRef = parentManifest.baseRef;
+        baseSha256 = parentManifest.baseSha256;
+        deltaRefs = [
+          ...(parentManifest.deltaRefs || []),
+          {
+            ref: archiveRef,
+            sha256: delta.sha256,
+            fromSeq: delta.fromSeq,
+            toSeq: delta.toSeq,
+          },
+        ];
+        highSeq = delta.toSeq;
+        pendingGapSeqs = delta.pendingGapSeqs;
+        pendingGapObservedAt = delta.pendingGapObservedAt;
+        createdAt = delta.header.createdAt;
+        dialect = delta.header.dialect;
+        totalRecords = delta.coalescedMutations;
+        tableCounts = delta.tableCounts;
+      } else {
+        const captured = await this.baseEngine.captureBase({
+          driver: params.driver,
+          scope: 'system',
+          outputFilePath: tmpArchivePath,
+          timeline,
+        });
+        archiveRef = `system/bases/base_tl${timeline}_${captured.highSeq}_${captured.sha256.slice(0, 8)}.nsb.zst`;
+        archiveSha256 = captured.sha256;
+        archiveCompressedBytes = captured.compressedBytes;
+        baseRef = archiveRef;
+        baseSha256 = captured.sha256;
+        deltaRefs = [];
+        highSeq = captured.highSeq;
+        pendingGapSeqs = captured.pendingGapSeqs;
+        pendingGapObservedAt = captured.pendingGapObservedAt;
+        createdAt = captured.header.createdAt;
+        dialect = captured.header.dialect;
+        totalRecords = captured.totalRecords;
+        tableCounts = captured.tableCounts;
+      }
 
       const manifest: TenantOrSystemSnapshotManifest = {
         formatVersion: BACKUP_FORMAT_VERSION,
         serverVersion: NODESTACK_BACKUP_SERVER_VERSION,
         id: params.backupId,
         scope: 'system',
-        dialect: captured.header.dialect,
+        dialect,
         timeline,
-        highSeq: captured.highSeq,
-        pendingGapSeqs: captured.pendingGapSeqs,
+        highSeq,
+        pendingGapSeqs,
+        ...(pendingGapObservedAt ? { pendingGapObservedAt } : {}),
         baseRef,
-        baseSha256: captured.sha256,
-        deltaRefs: [],
+        baseSha256,
+        deltaRefs,
         includeFiles: false,
         includeEphemeralTables: false,
         pinned: params.pin,
         encryption: { mode: 'none' },
         ...(params.label ? { label: params.label } : {}),
-        createdAt: captured.header.createdAt,
+        createdAt,
         stats: {
           totalCollections: 0,
-          totalRecords: captured.totalRecords,
+          totalRecords,
           totalFiles: 0,
           uploadedBlobs: 0,
           skippedBlobs: 0,
-          dbCompressedBytes: captured.compressedBytes,
+          dbCompressedBytes: archiveCompressedBytes,
           filesTotalBytes: 0,
-          tableCounts: captured.tableCounts,
+          tableCounts,
         },
       };
 
@@ -1006,12 +1220,12 @@ export class BackupService {
       for (const storage of params.storages) {
         try {
           await storage.putStream(
-            baseRef,
-            fs.createReadStream(tmpBasePath),
-            captured.compressedBytes,
+            archiveRef,
+            fs.createReadStream(tmpArchivePath),
+            archiveCompressedBytes,
             {
               contentType: 'application/zstd',
-              sha256: captured.sha256,
+              sha256: archiveSha256,
             }
           );
           await storage.putBuffer(manifestRef, manifestBuf, {
@@ -1027,9 +1241,15 @@ export class BackupService {
         }
       }
 
+      if (outcomes.length > 0 && outcomes.every((o) => o.ok)) {
+        await BackupJournalManager.trimJournal(params.driver, highSeq, pendingGapSeqs).catch(
+          () => {}
+        );
+      }
+
       return { manifest, manifestSha256, outcomes };
     } finally {
-      await fs.promises.unlink(tmpBasePath).catch(() => {});
+      await fs.promises.unlink(tmpArchivePath).catch(() => {});
     }
   }
 
@@ -1066,16 +1286,33 @@ export class BackupService {
         );
       }
 
-      const dbRes = await this.baseEngine.restoreBase({
-        driver: adapter.driver,
-        scope: 'tenant',
-        tenantSlug: params.tenantSlug,
-        archiveStream: baseStream.stream,
-        expectedSha256: params.manifest.baseSha256,
-        migrationRunner: adapter.migrationRunner,
-        ftsService: adapter.ftsService,
-        scratchDir: this.scratchDir,
-      });
+      let dbRes: { totalCollections: number; totalRecords: number; warnings: string[] };
+      if (params.manifest.deltaRefs && params.manifest.deltaRefs.length > 0) {
+        const deltaSources = await this.openDeltaStreams(params.storage, params.manifest.deltaRefs);
+        dbRes = await this.deltaEngine.restoreChain({
+          driver: adapter.driver,
+          scope: 'tenant',
+          tenantSlug: params.tenantSlug,
+          expectedTimeline: params.manifest.timeline || 1,
+          baseStream: baseStream.stream,
+          expectedBaseSha256: params.manifest.baseSha256,
+          deltas: deltaSources,
+          migrationRunner: adapter.migrationRunner,
+          ftsService: adapter.ftsService,
+          scratchDir: this.scratchDir,
+        });
+      } else {
+        dbRes = await this.baseEngine.restoreBase({
+          driver: adapter.driver,
+          scope: 'tenant',
+          tenantSlug: params.tenantSlug,
+          archiveStream: baseStream.stream,
+          expectedSha256: params.manifest.baseSha256,
+          migrationRunner: adapter.migrationRunner,
+          ftsService: adapter.ftsService,
+          scratchDir: this.scratchDir,
+        });
+      }
 
       // Advance timeline so post-restore backups never collide with pre-restore history
       const nextTimeline = (params.manifest.timeline || 1) + 1;
@@ -1176,6 +1413,105 @@ export class BackupService {
     return issues;
   }
 
+  private async openDeltaStreams(
+    storage: IBackupStorage,
+    deltaRefs: TenantOrSystemSnapshotManifest['deltaRefs']
+  ): Promise<DeltaChainSource[]> {
+    const sources: DeltaChainSource[] = [];
+    for (const ref of deltaRefs) {
+      const s = await storage.getStream(ref.ref);
+      if (!s) {
+        throw new AppError(
+          `Missing delta archive '${ref.ref}'`,
+          404,
+          undefined,
+          ErrorCode.BACKUP_CHAIN_BROKEN
+        );
+      }
+      sources.push({
+        stream: s.stream,
+        expectedSha256: ref.sha256,
+        expectedFromSeq: ref.fromSeq,
+        expectedToSeq: ref.toSeq,
+      });
+    }
+    return sources;
+  }
+
+  /**
+   * Finds the most recent snapshot manifest on the same `timeline` whose entire
+   * `baseRef + deltaRefs` chain is durably present across ALL requested target storages,
+   * so incremental deltas never orphan on a freshly added target.
+   */
+  private async loadCommonIncrementalParent(
+    storages: readonly IBackupStorage[],
+    scope: 'tenant' | 'system',
+    timeline: number,
+    driver: IDatabaseDriver,
+    tenantSlug?: string
+  ): Promise<TenantOrSystemSnapshotManifest | null> {
+    if (storages.length === 0) return null;
+
+    const hasJournal = await driver
+      .prepare(driver.dialect.tableExistsSql())
+      .get(BackupJournalManager.JOURNAL_TABLE)
+      .catch(() => null);
+    if (!hasJournal) return null;
+
+    const currentMaxSeq = await BackupJournalManager.getMaxSeq(driver);
+    const trimmedSeq = await BackupJournalManager.readTrimmedSeq(driver);
+
+    const primary = storages[0];
+    let candidates: BackupListItem[];
+    try {
+      candidates = await this.listBackups({
+        source: primary.name,
+        scope,
+        tenant: scope === 'tenant' ? tenantSlug : undefined,
+      });
+    } catch {
+      return null;
+    }
+
+    for (const item of candidates) {
+      if (item.timeline !== timeline) continue;
+      let parsed: TenantOrSystemSnapshotManifest;
+      try {
+        const buf = await primary.getBuffer(item.manifestRef);
+        if (!buf) continue;
+        parsed = JSON.parse(buf.toString('utf8')) as TenantOrSystemSnapshotManifest;
+      } catch {
+        continue;
+      }
+      if (parsed.scope !== scope || parsed.timeline !== timeline) continue;
+      if (parsed.highSeq > currentMaxSeq) continue;
+      if (parsed.highSeq < trimmedSeq) continue;
+
+      const requiredKeys = [parsed.baseRef, ...(parsed.deltaRefs || []).map((d) => d.ref)];
+      let presentOnAll = true;
+      for (const s of storages) {
+        for (const key of requiredKeys) {
+          try {
+            if (!(await s.head(key))) {
+              presentOnAll = false;
+              break;
+            }
+          } catch {
+            presentOnAll = false;
+            break;
+          }
+        }
+        if (!presentOnAll) break;
+      }
+
+      if (presentOnAll) {
+        return parsed;
+      }
+    }
+
+    return null;
+  }
+
   private async loadLatestFilesManifest(
     storages: readonly IBackupStorage[],
     tenantSlug: string
@@ -1268,29 +1604,14 @@ export class BackupService {
   }
 
   private async readTimelineParam(driver: IDatabaseDriver): Promise<number> {
-    try {
-      const row = await driver
-        .prepare('SELECT value FROM _params WHERE key = ?')
-        .get<{ value: string }>(BACKUP_TIMELINE_PARAM_KEY);
-      const parsed = Number.parseInt(String(row?.value ?? '1'), 10);
-      return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
-    } catch {
-      return 1;
-    }
+    return await BackupJournalManager.readTimelineParam(driver);
   }
 
   private async writeTimelineParam(driver: IDatabaseDriver, timeline: number): Promise<void> {
     try {
-      const dialect = driver.dialect;
-      const pk = dialect.mapFieldType('text', { isPrimaryKey: true });
-      const txt = dialect.mapFieldType('text');
-      await driver.exec(
-        dialect.createTableIfNotExists('_params', `key ${pk} PRIMARY KEY, value ${txt} NOT NULL`)
-      );
-      const sql = dialect.upsertSql('_params', ['key', 'value'], 'key', ['value']);
-      await driver.prepare(sql).run(BACKUP_TIMELINE_PARAM_KEY, String(timeline));
+      await BackupJournalManager.writeTimelineParam(driver, timeline);
     } catch {
-      // Non-fatal if system DB has no _params yet
+      // Non-fatal if driver cannot persist _params
     }
   }
 

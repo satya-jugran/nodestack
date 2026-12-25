@@ -6,6 +6,7 @@ import { AppManager } from '../../../control-plane/tenants/AppManager';
 import { DatabaseMigrationService, MigrationProgress } from '../../../modules/datastore/database/migration/DatabaseMigrationService';
 import { DriverRegistry, DatabaseConfig } from '../../../modules/datastore/database/drivers/DriverRegistry';
 import { DatabaseService } from '../../../modules/datastore/database/DatabaseService';
+import { BackupJournalManager } from '../../../modules/backups/BackupJournalManager';
 import { MaintenanceGate } from '../../../kernel/maintenance/MaintenanceGate';
 
 export class DatabaseController extends BaseController {
@@ -171,6 +172,9 @@ export class DatabaseController extends BaseController {
       }
 
       const oldDriver = scope?.db ? scope.db.getRootDriver() : this.rootDb.getRootDriver();
+      const prevTimeline = !migrateData
+        ? await BackupJournalManager.readTimelineParam(oldDriver)
+        : 1;
       const newDriver = await this.driverRegistry.createDriver(config);
 
       let migrationSummary = null;
@@ -207,6 +211,21 @@ export class DatabaseController extends BaseController {
           await this.appManager.switchAppDriver(appName, newDriver);
         } else if (typeof this.appManager.switchDriver === 'function') {
           await this.appManager.switchDriver(newDriver, appName);
+        }
+
+        // Unmigrated cutover forks backup timeline (tl + 1) so new DB deltas never collide with discarded DB's chain
+        if (!migrateData) {
+          const switchedScope =
+            typeof this.appManager.get === 'function' ? await this.appManager.get(appName) : null;
+          const activeTargetDriver = switchedScope?.db
+            ? switchedScope.db.getRootDriver()
+            : newDriver;
+          if (activeTargetDriver?.dialect && typeof activeTargetDriver.transaction === 'function') {
+            const existingTargetTimeline =
+              await BackupJournalManager.readTimelineParam(activeTargetDriver);
+            const nextTimeline = Math.max(prevTimeline, existingTargetTimeline) + 1;
+            await BackupJournalManager.writeTimelineParam(activeTargetDriver, nextTimeline);
+          }
         }
 
         this.activeMigrationProgress = {

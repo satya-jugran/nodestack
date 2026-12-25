@@ -103,6 +103,7 @@ export class BackupsCliCommand {
       .option('--label <label>', 'Optional human-readable label')
       .option('--no-files', 'Exclude uploaded tenant files from this backup')
       .option('--include-ephemeral', 'Include ephemeral telemetry/queue/flow tables')
+      .option('--full', 'Force a full base snapshot instead of an incremental delta')
       .action(async (options, cmd: Command) => {
         const ctx = resolveCliContext(cmd);
         const app = await NodeStack.create({ dataDir: ctx.dataDir });
@@ -118,6 +119,7 @@ export class BackupsCliCommand {
             label: options.label,
             includeFiles: options.files !== false,
             includeEphemeralTables: Boolean(options.includeEphemeral),
+            forceFull: Boolean(options.full),
           });
           console.log(
             chalk.green(

@@ -1,5 +1,6 @@
 import * as path from 'path';
 import { IDatabaseDriver } from '../drivers/IDatabaseDriver';
+import { BackupJournalManager } from '../../../backups/BackupJournalManager';
 import { SystemMigrations } from '../migrations/SystemMigrations';
 import { ViewQueryValidator } from '../../schema/ViewQueryValidator';
 import { ViewSchemaInferrer } from '../../schema/ViewSchemaInferrer';
@@ -382,8 +383,9 @@ export class DatabaseMigrationService {
       message: `Running system migrations on target schema (${scopeContext?.appName || 'default'})...`,
     });
 
-    // 1. Ensure system tables exist on target
+    // 1. Ensure system tables exist on target, then drop journal triggers during bulk copy
     await SystemMigrations.run(targetDriver);
+    await BackupJournalManager.dropAllJournalTriggers(targetDriver).catch(() => {});
 
     let collectionsCount = 0;
     let recordsCount = 0;
@@ -861,6 +863,15 @@ export class DatabaseMigrationService {
           });
         }
       );
+    }
+
+    // 4. Handoff untrimmed _backup_journal rows & sequence from source to target and install fresh triggers
+    try {
+      await BackupJournalManager.handoffSequence(sourceDriver, targetDriver);
+    } catch (err: any) {
+      if (!BackupJournalManager.isEmulatedSqliteDialectSyntaxError(targetDriver, err)) {
+        throw err;
+      }
     }
 
     return { collectionsCount, recordsCount };

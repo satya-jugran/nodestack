@@ -131,6 +131,7 @@ export class TupleZstdWriter {
  */
 export class TupleZstdCodec {
   private static readonly TYPED_BUFFER_TAG = 'b';
+  private static readonly TYPED_BUFFER_HEX_TAG = 'bh';
   private static readonly TYPED_BIGINT_TAG = 'i';
 
   public static createWriter(filePath: string): TupleZstdWriter {
@@ -186,6 +187,9 @@ export class TupleZstdCodec {
       if (keys.length === 2 && typeof rec.$t === 'string' && typeof rec.v === 'string') {
         if (rec.$t === TupleZstdCodec.TYPED_BUFFER_TAG) {
           return Buffer.from(rec.v, 'base64');
+        }
+        if (rec.$t === TupleZstdCodec.TYPED_BUFFER_HEX_TAG) {
+          return Buffer.from(rec.v, 'hex');
         }
         if (rec.$t === TupleZstdCodec.TYPED_BIGINT_TAG) {
           return BigInt(rec.v);

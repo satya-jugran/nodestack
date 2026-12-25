@@ -12,6 +12,7 @@ import type { IQuotaEnforcer } from '../../contracts/quotas';
 import type { IEventRouter } from '../../contracts/distributed';
 import { LocalFsStorageDriver } from '../../modules/storage/drivers/LocalFsStorageDriver';
 import { DatastoreMigrationContributor } from '../../modules/datastore/database/migrations/contributors/DatastoreMigrationContributor';
+import { BackupMigrationContributor } from '../../modules/datastore/database/migrations/contributors/BackupMigrationContributor';
 import { DatastoreOpenApiContributor } from '../../gateway/openapi/contributors/DatastoreOpenApiContributor';
 import type { TenantRuntimeContext } from '../../control-plane/tenants/TenantContext';
 import type { ConfigService } from '../../kernel/config/ConfigService';
@@ -66,6 +67,7 @@ export class DatastoreModule implements IServiceModule {
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, DATASTORE_PERMISSIONS);
     tenant.bindMultiInstance(MULTI_TOKENS.PermissionContributor, STORAGE_PERMISSIONS);
     tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new DatastoreMigrationContributor());
+    tenant.bindMultiInstance(MULTI_TOKENS.MigrationContributor, new BackupMigrationContributor());
     tenant.bindMultiInstance(MULTI_TOKENS.OpenApiContributor, new DatastoreOpenApiContributor());
 
     tenant.bindFactory(TOKENS.FtsService, (c) => {

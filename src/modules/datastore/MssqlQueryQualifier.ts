@@ -14,7 +14,7 @@ import {
 } from './schema/view/ViewQueryLexer';
 import { extractCteNames } from './schema/view/ViewQueryReferenceExtractor';
 
-const SKIP_TABLE_KEYWORDS = new Set(['VALUES', 'SELECT', 'SET']);
+const SKIP_TABLE_KEYWORDS = new Set(['VALUES', 'SELECT', 'SET', 'INSERTED', 'DELETED', 'AS']);
 
 interface QualifierContext {
   readonly schema: string;
@@ -124,8 +124,20 @@ export class MssqlQueryQualifier {
       this.qualifySchemaNameCall(ctx, n, tokIdx);
       return;
     }
-    if (upper === 'OBJECT_ID') {
+    if (upper === 'OBJECT_ID' || upper === 'IDENT_CURRENT') {
       this.qualifyObjectIdCall(ctx, n);
+      return;
+    }
+    if (upper === 'CHECKIDENT' && prevUpper === 'DBCC') {
+      this.qualifyObjectIdCall(ctx, n);
+      return;
+    }
+    if (upper === 'IDENTITY_INSERT' && prevUpper === 'SET') {
+      this.qualifyNextIfBareTable(ctx, n + 1);
+      return;
+    }
+    if (upper === 'TRIGGER') {
+      this.qualifyTriggerKeyword(ctx, n, prevUpper);
       return;
     }
     const isApply = upper === 'APPLY' && (prevUpper === 'CROSS' || prevUpper === 'OUTER');
@@ -133,7 +145,14 @@ export class MssqlQueryQualifier {
       this.qualifyFromJoinApply(ctx, n, upper, prevUpper);
       return;
     }
-    if (upper === 'INTO' || (upper === 'UPDATE' && prevUpper !== 'ON')) {
+    if (
+      upper === 'INTO' ||
+      (upper === 'UPDATE' &&
+        prevUpper !== 'ON' &&
+        prevUpper !== 'AFTER' &&
+        prevUpper !== 'FOR' &&
+        prevUpper !== 'INSTEAD')
+    ) {
       this.qualifyNextIfBareTable(ctx, n + 1);
       return;
     }
@@ -302,6 +321,48 @@ export class MssqlQueryQualifier {
     next = skipSqlTokenModifiers(ctx.tokens, ctx.activeIndices, next);
     next = skipSqlTokenAlias(ctx.tokens, ctx.activeIndices, next);
     return skipSqlTokenModifiers(ctx.tokens, ctx.activeIndices, next);
+  }
+
+  private static qualifyTriggerKeyword(
+    ctx: QualifierContext,
+    n: number,
+    prevUpper: string
+  ): void {
+    let targetPos = n + 1;
+    if (prevUpper === 'DROP') {
+      if (
+        targetPos + 1 < ctx.activeIndices.length &&
+        isUnquotedSqlIdent(ctx.tokens, ctx.activeIndices, targetPos) &&
+        ctx.tokens[ctx.activeIndices[targetPos]].text.toUpperCase() === 'IF' &&
+        isUnquotedSqlIdent(ctx.tokens, ctx.activeIndices, targetPos + 1) &&
+        ctx.tokens[ctx.activeIndices[targetPos + 1]].text.toUpperCase() === 'EXISTS'
+      ) {
+        targetPos += 2;
+      }
+      this.qualifyNextIfBareTable(ctx, targetPos);
+      return;
+    }
+
+    if (prevUpper === 'CREATE' || prevUpper === 'ALTER') {
+      this.qualifyNextIfBareTable(ctx, targetPos);
+      // Advance past trigger identifier (whether bare or schema.trigger) to qualify `ON <table>`
+      let p = targetPos;
+      while (
+        p + 2 < ctx.activeIndices.length &&
+        ctx.tokens[ctx.activeIndices[p + 1]].text === '.' &&
+        ctx.tokens[ctx.activeIndices[p + 2]].kind === 'ident'
+      ) {
+        p += 2;
+      }
+      const onPos = p + 1;
+      if (
+        onPos < ctx.activeIndices.length &&
+        isUnquotedSqlIdent(ctx.tokens, ctx.activeIndices, onPos) &&
+        ctx.tokens[ctx.activeIndices[onPos]].text.toUpperCase() === 'ON'
+      ) {
+        this.qualifyNextIfBareTable(ctx, onPos + 1);
+      }
+    }
   }
 
   private static qualifyTableOrViewKeyword(ctx: QualifierContext, n: number): void {

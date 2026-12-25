@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import { ResourceName } from '@nodestackapp/contracts';
 import { IDatabaseDriver } from '../../modules/datastore/database/drivers/IDatabaseDriver';
+import { BackupJournalManager } from '../../modules/backups/BackupJournalManager';
 import { NodeSqliteDriver } from '../../modules/datastore/database/drivers/NodeSqliteDriver';
 import { ConfigService } from '../../kernel/config/ConfigService';
 import { generateId } from '../../kernel/id';
@@ -274,6 +275,8 @@ export class AppRegistry {
         now
       );
     }
+
+    await BackupJournalManager.ensureSystemJournal(this.driver);
   }
 
   public getDefaultAppModel(): AppModel {

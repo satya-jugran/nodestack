@@ -108,6 +108,22 @@ export class TableCatalog {
     _api_keys: new Set(['totalRequests']),
   };
 
+  /** Telemetry/lease columns ignored by AFTER UPDATE triggers to eliminate write amplification. */
+  public static readonly TELEMETRY_IGNORED_UPDATE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+    _api_keys: ['lastUsedAt', 'lastUsedIp', 'totalRequests', 'updated'],
+    _cron_schedules: [
+      'leaseOwner',
+      'leaseExpiresAt',
+      'claimToken',
+      'lastRunAt',
+      'nextRunAt',
+      'lastStatus',
+      'lastError',
+      'consecutiveFailures',
+      'updated',
+    ],
+  };
+
   /** Returns the canonical primary key column(s) for any system or collection table. */
   public static getPrimaryKeys(tableName: string): readonly string[] {
     return TableCatalog.SYSTEM_TABLE_PRIMARY_KEYS[tableName] ?? ['id'];
@@ -121,6 +137,7 @@ export class TableCatalog {
     const lower = tableName.toLowerCase();
     return (
       lower === '_backup_journal' ||
+      lower === '_backup_replay_state' ||
       lower.startsWith('_fts_') ||
       lower.startsWith('sqlite_') ||
       lower.startsWith('_nodestack_preview_')

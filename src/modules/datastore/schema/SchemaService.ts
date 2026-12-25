@@ -11,6 +11,8 @@ import { AppError, ConflictError, ForbiddenError } from '../../../kernel/errors/
 import { generateId } from '../../../kernel/id';
 import { validateCollectionName as validateCanonicalCollectionName } from '../../../kernel/resourceId';
 import type { FtsService } from '../records/FtsService';
+import { BackupJournalManager } from '../../backups/BackupJournalManager';
+import { TableCatalog } from '../../backups/TableCatalog';
 import { ViewSchemaInferrer } from './ViewSchemaInferrer';
 import { CollectionRepository } from '../CollectionRepository';
 import { SchemaDdlExecutor } from '../SchemaDdlExecutor';
@@ -109,7 +111,8 @@ export class SchemaService {
         throw new ConflictError(`Collection with name '${params.cleanName}' already exists`);
       }
 
-      return this.db.transaction(async () => {
+      return this.db.transaction(async (tx) => {
+        const activeDriver = tx || this.db.getDriver();
         let finalSchema = params.schema;
         if (params.type === 'view') {
           const existingCols = await this.getAllCollections();
@@ -146,6 +149,41 @@ export class SchemaService {
           options: params.options,
           now: params.now,
         });
+
+        if (params.type === 'view') {
+          await BackupJournalManager.recordDdl(
+            activeDriver,
+            created.name,
+            'create_view',
+            {
+              id: created.id,
+              displayName: created.displayName,
+              rlsEnabled: created.rlsEnabled,
+              schema: created.schema,
+              options: created.options,
+            },
+            true
+          );
+        } else {
+          await BackupJournalManager.installTriggersForTable(activeDriver, created.name, false, true);
+          await BackupJournalManager.recordDdl(
+            activeDriver,
+            created.name,
+            'create_collection',
+            {
+              id: created.id,
+              displayName: created.displayName,
+              type: 'base',
+              system: created.system,
+              pk: TableCatalog.getPrimaryKeys(created.name),
+              rlsEnabled: created.rlsEnabled,
+              schema: created.schema,
+              indexes: created.indexes,
+              options: created.options,
+            },
+            true
+          );
+        }
 
         if (this.ftsService && params.type !== 'view') {
           await this.ftsService.syncCollection(created);
@@ -268,7 +306,8 @@ export class SchemaService {
         throw new AppError('View collections cannot define physical indexes', 400);
       }
 
-      return this.db.transaction(async () => {
+      return this.db.transaction(async (tx) => {
+        const activeDriver = tx || this.db.getDriver();
         if (plan.shouldRefreshDependents && plan.refreshableDependents.length > 0) {
           for (const dep of [...plan.refreshableDependents].reverse()) {
             await this.ddl.dropView(dep.name);
@@ -308,11 +347,15 @@ export class SchemaService {
         } else {
           if (cleanNewName && cleanNewName !== current.name) {
             if (this.ftsService) await this.ftsService.dropCollectionFts(current.name);
+            await BackupJournalManager.dropTriggersForTable(activeDriver, current.name, true);
             await this.ddl.renameTable(current.name, cleanNewName);
             targetName = cleanNewName;
           }
           if (dto.schema) {
             await this.ddl.syncTableColumns(targetName, current.schema, newSchema);
+          }
+          if ((cleanNewName && cleanNewName !== current.name) || dto.schema) {
+            await BackupJournalManager.installTriggersForTable(activeDriver, targetName, false, true);
           }
         }
 
@@ -333,6 +376,45 @@ export class SchemaService {
           options: optionsVal,
           now,
         });
+
+        if (updated.type === 'view') {
+          await BackupJournalManager.recordDdl(
+            activeDriver,
+            updated.name,
+            'update_view',
+            {
+              oldName: current.name,
+              newName: updated.name,
+              id: updated.id,
+              displayName: updated.displayName,
+              rlsEnabled: updated.rlsEnabled,
+              schema: updated.schema,
+              options: updated.options,
+            },
+            true
+          );
+        } else {
+          const ddlAction = targetName !== current.name ? 'rename_collection' : 'update_collection';
+          await BackupJournalManager.recordDdl(
+            activeDriver,
+            updated.name,
+            ddlAction,
+            {
+              oldName: current.name,
+              newName: targetName,
+              id: updated.id,
+              displayName: updated.displayName,
+              type: 'base',
+              system: updated.system,
+              pk: TableCatalog.getPrimaryKeys(targetName),
+              rlsEnabled: updated.rlsEnabled,
+              schema: updated.schema,
+              indexes: updated.indexes,
+              options: updated.options,
+            },
+            true
+          );
+        }
 
         if (targetName !== current.name) {
           await this.policyHooks?.onCollectionRenamed?.(current.name, targetName);
@@ -403,16 +485,30 @@ export class SchemaService {
         await options.beforeDrop(current, dependents);
       }
 
-      await this.db.transaction(async () => {
+      await this.db.transaction(async (tx) => {
+        const activeDriver = tx || this.db.getDriver();
         if (dependents.length > 0 && force && cascade) {
           for (const dep of [...dependents].reverse()) {
             await this.ddl.dropView(dep.name);
             await this.repo.deleteRow(dep.id);
+            await BackupJournalManager.recordDdl(
+              activeDriver,
+              dep.name,
+              'delete_view',
+              {
+                name: dep.name,
+                cascade: true,
+              },
+              true
+            );
             await this.policyHooks?.onCollectionDeleted?.(dep.name);
           }
         }
         if (this.ftsService && current.type !== 'view') {
           await this.ftsService.dropCollectionFts(current.name);
+        }
+        if (current.type !== 'view') {
+          await BackupJournalManager.dropTriggersForTable(activeDriver, current.name, true);
         }
         try {
           if (current.type === 'view') {
@@ -431,6 +527,13 @@ export class SchemaService {
           throw err;
         }
         await this.repo.deleteRow(current.id);
+        await BackupJournalManager.recordDdl(
+          activeDriver,
+          current.name,
+          current.type === 'view' ? 'delete_view' : 'delete_collection',
+          { name: current.name, cascade },
+          true
+        );
         await this.policyHooks?.onCollectionDeleted?.(current.name);
       });
     });

@@ -489,8 +489,9 @@ describe('Milestone 1 — Backup Base Engine, Streaming S3, Tenant Blob Pool, Ti
       expect(bak2Manifest.stats.skippedBlobs).toBe(1);
       expect(bak2Manifest.timeline).toBe(1);
 
-      // Inspect backup frames (verify isPII embedded in ["S", "orders", ...])
-      const inspected = await freshNodeBackupSvc.inspectBackup(bak2.id, {
+      // Inspect base backup frames (verify isPII embedded in ["S", "orders", ...])
+      const bak1ShopId = (bak1.manifest as HostBackupManifest).tenantSnapshots['shop'].id;
+      const inspected = await freshNodeBackupSvc.inspectBackup(bak1ShopId, {
         source: 's3',
         scope: 'tenant',
         tenant: 'shop',

@@ -9,6 +9,7 @@ import {
 } from '../../../../kernel/crypto/AesGcmCryptoService';
 import { generateId } from '../../../../kernel/id';
 import { NodeSqliteDriver } from '../drivers/NodeSqliteDriver';
+import { BackupJournalManager } from '../../../backups/BackupJournalManager';
 
 export interface ReplicaTestResult {
   url: string;
@@ -111,6 +112,10 @@ export class DatabaseConfigService {
     } catch {
       // ignore
     }
+
+    await BackupJournalManager.installTriggersForTable(this.systemDriver, '_db_configs').catch(
+      () => {}
+    );
   }
 
   public encryptConfig(plainConfig: DatabaseConfig): { encryptedConfig: string; iv: string; authTag: string } {

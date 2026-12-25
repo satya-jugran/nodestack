@@ -7,6 +7,7 @@ import { ComputeMigrationContributor } from './ComputeMigrationContributor';
 import { WorkflowsMigrationContributor } from './WorkflowsMigrationContributor';
 import { SchedulerMigrationContributor } from './SchedulerMigrationContributor';
 import { PluginsMigrationContributor } from './PluginsMigrationContributor';
+import { BackupMigrationContributor } from './BackupMigrationContributor';
 
 export {
   DatastoreMigrationContributor,
@@ -17,6 +18,7 @@ export {
   WorkflowsMigrationContributor,
   SchedulerMigrationContributor,
   PluginsMigrationContributor,
+  BackupMigrationContributor,
 };
 
 export function createBuiltInMigrationContributors(): IMigrationContributor[] {
@@ -29,5 +31,6 @@ export function createBuiltInMigrationContributors(): IMigrationContributor[] {
     new WorkflowsMigrationContributor(),
     new SchedulerMigrationContributor(),
     new PluginsMigrationContributor(),
+    new BackupMigrationContributor(),
   ];
 }

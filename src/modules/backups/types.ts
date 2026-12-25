@@ -92,6 +92,7 @@ export interface TenantOrSystemSnapshotManifest {
   readonly timeline: number;
   readonly highSeq: number;
   readonly pendingGapSeqs: number[];
+  readonly pendingGapObservedAt?: Record<string, string>;
   readonly baseRef: string;
   readonly baseSha256: string;
   readonly deltaRefs: Array<{
@@ -208,6 +209,7 @@ export interface CreateBackupOptions {
   readonly pin?: boolean;
   readonly label?: string;
   readonly timeline?: number;
+  readonly forceFull?: boolean;
 }
 
 export interface BackupTargetOutcome {

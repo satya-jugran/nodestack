@@ -13,6 +13,7 @@ import { SchemaService } from '../datastore/schema/SchemaService';
 import { ViewQueryValidator } from '../datastore/schema/ViewQueryValidator';
 import { FieldPiiClassifier, type SchemaField } from '../datastore/schema/models/Field';
 import { AppError } from '../../kernel/errors/AppError';
+import { BackupJournalManager } from './BackupJournalManager';
 import { TableCatalog } from './TableCatalog';
 import { TupleZstdCodec, TupleZstdWriter } from './TupleZstdCodec';
 import {
@@ -38,6 +39,7 @@ export interface CaptureBaseResult {
   readonly header: BackupWireHeader;
   readonly highSeq: number;
   readonly pendingGapSeqs: number[];
+  readonly pendingGapObservedAt?: Record<string, string>;
   readonly sha256: string;
   readonly compressedBytes: number;
   readonly frameCount: number;
@@ -57,6 +59,7 @@ export interface RestoreBaseParams {
   readonly preserveDbConfigs?: boolean;
   readonly targetDataDir?: string;
   readonly scratchDir?: string;
+  readonly skipPostRestoreHooks?: boolean;
   readonly onPreSystemRestore?: (driver: IDatabaseDriver) => Promise<void>;
   readonly onPostSystemRestore?: (driver: IDatabaseDriver) => Promise<void>;
 }
@@ -66,6 +69,7 @@ export interface RestoreBaseResult {
   readonly totalCollections: number;
   readonly totalRecords: number;
   readonly tableCounts: Record<string, number>;
+  readonly droppedDynamicCollections: string[];
   readonly warnings: string[];
 }
 
@@ -85,7 +89,8 @@ export class BaseEngine {
 
     let header!: BackupWireHeader;
     let highSeq = 0;
-    const pendingGapSeqs: number[] = [];
+    let pendingGapSeqs: number[] = [];
+    let pendingGapObservedAt: Record<string, string> | undefined;
     let totalCollections = 0;
     let totalRecords = 0;
     let tableCounts: Record<string, number> = {};
@@ -106,18 +111,44 @@ export class BaseEngine {
         // duplicate frames into the same .nsb.zst file.
         const writer = TupleZstdWriter.toFile(params.outputFilePath);
         let attemptHighSeq = 0;
+        let attemptPendingGapSeqs: number[] = [];
+        let attemptGapObservedAt: Record<string, string> | undefined;
         let attemptTotalCollections = 0;
         let attemptTotalRecords = 0;
         const attemptTableCounts: Record<string, number> = {};
         let attemptHeader!: BackupWireHeader;
 
         try {
-          // Capture current _backup_journal high watermark if journal table already exists (M2+)
+          // Capture current _backup_journal high watermark and any visible sequence holes
+          // (in-flight PG BIGSERIAL / MSSQL IDENTITY transactions not yet visible in this snapshot)
           if (await this.tableExists(tx, '_backup_journal')) {
-            const maxRow = await tx
-              .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM _backup_journal')
-              .get<{ max_seq: number | string }>();
-            attemptHighSeq = Number(maxRow?.max_seq || 0);
+            const trimmedSeq = await BackupJournalManager.readTrimmedSeq(tx);
+            const seqRows = await tx
+              .prepare('SELECT seq FROM _backup_journal ORDER BY seq ASC')
+              .all<{ seq: number | string }>();
+            if (seqRows && seqRows.length > 0) {
+              const seqNums = seqRows.map((r) => Number(r.seq)).filter((n) => Number.isFinite(n));
+              if (seqNums.length > 0) {
+                attemptHighSeq = Math.max(trimmedSeq, seqNums[seqNums.length - 1]);
+                const visibleSet = new Set(seqNums);
+                const scanStart = Math.max(1, trimmedSeq + 1);
+                if (attemptHighSeq >= scanStart && attemptHighSeq - scanStart <= 50_000) {
+                  for (let s = scanStart; s < attemptHighSeq; s++) {
+                    if (!visibleSet.has(s)) {
+                      attemptPendingGapSeqs.push(s);
+                    }
+                  }
+                }
+                if (attemptPendingGapSeqs.length > 0) {
+                  attemptGapObservedAt = {};
+                  for (const g of attemptPendingGapSeqs) {
+                    attemptGapObservedAt[String(g)] = createdAt;
+                  }
+                }
+              }
+            } else if (trimmedSeq > 0) {
+              attemptHighSeq = trimmedSeq;
+            }
           }
 
           attemptHeader = {
@@ -245,6 +276,8 @@ export class BaseEngine {
           finished = await writer.finish();
           header = attemptHeader;
           highSeq = attemptHighSeq;
+          pendingGapSeqs = attemptPendingGapSeqs;
+          pendingGapObservedAt = attemptGapObservedAt;
           totalCollections = attemptTotalCollections;
           totalRecords = attemptTotalRecords;
           tableCounts = attemptTableCounts;
@@ -261,6 +294,7 @@ export class BaseEngine {
         header,
         highSeq,
         pendingGapSeqs,
+        ...(pendingGapObservedAt ? { pendingGapObservedAt } : {}),
         sha256: finished.sha256,
         compressedBytes: finished.compressedBytes,
         frameCount: finished.frameCount,
@@ -360,7 +394,12 @@ export class BaseEngine {
         await params.driver.transaction(async (tx) => {
           const dialect = tx.dialect;
 
-          if (params.scope === 'tenant') {
+          await BackupJournalManager.withReplaySuppressed(tx, async () => {
+            if (await this.tableExists(tx, '_backup_journal')) {
+              await tx.exec(`DELETE FROM ${dialect.quoteIdentifier('_backup_journal')}`);
+            }
+
+            if (params.scope === 'tenant') {
             // Drop any pre-existing views and dynamic (user + plugin) tables so restore is an exact point-in-time state
             if (await this.tableExists(tx, '_collections')) {
               const existingCols = await tx
@@ -505,8 +544,8 @@ export class BaseEngine {
             }
           }
 
-          // Recreate SQL views topologically for target dialect
-          if (params.scope === 'tenant' && viewFrames.length > 0) {
+          // Recreate SQL views topologically for target dialect (deferred to DeltaEngine when skipPostRestoreHooks is set)
+          if (params.scope === 'tenant' && !params.skipPostRestoreHooks && viewFrames.length > 0) {
             const viewModels = viewFrames.map((v) => ({
               name: v.name,
               options: v.payload.options,
@@ -586,6 +625,7 @@ export class BaseEngine {
               );
             }
           }
+          });
         });
       } finally {
         if (isSqlite) {
@@ -593,31 +633,43 @@ export class BaseEngine {
         }
       }
 
-      // 4. Forward Schema Upgrade: automatically run migrations so older backups upgrade cleanly
-      if (params.scope === 'tenant') {
-        if (params.migrationRunner) {
-          await params.migrationRunner.run(params.driver, params.tenantSlug || 'default');
-        } else {
-          await SystemMigrations.run(params.driver);
-        }
-
-        // 5. Drop orphan _fts_* tables for post-backup collections removed by restore, then rebuild FTS
-        const orphanCollections = droppedDynamicCollections.filter((name) => !schemaFrames.has(name));
-        for (const orphanName of orphanCollections) {
-          if (params.ftsService) {
-            await params.ftsService.dropCollectionFts(orphanName).catch(() => {});
-          } else if (isSqlite) {
-            await params.driver
-              .exec(`DROP TABLE IF EXISTS ${params.driver.dialect.quoteIdentifier(`_fts_${orphanName}`)}`)
-              .catch(() => {});
+      // 4. Forward Schema Upgrade, FTS rebuild & Journal Sequence Seeding (unless deferred to DeltaEngine)
+      if (!params.skipPostRestoreHooks) {
+        if (params.scope === 'tenant') {
+          if (params.migrationRunner) {
+            await params.migrationRunner.run(params.driver, params.tenantSlug || 'default');
+          } else {
+            await SystemMigrations.run(params.driver);
           }
+
+          // 5. Drop orphan _fts_* tables for post-backup collections removed by restore, then rebuild FTS
+          const orphanCollections = droppedDynamicCollections.filter((name) => !schemaFrames.has(name));
+          for (const orphanName of orphanCollections) {
+            if (params.ftsService) {
+              await params.ftsService.dropCollectionFts(orphanName).catch(() => {});
+            } else if (isSqlite) {
+              await params.driver
+                .exec(`DROP TABLE IF EXISTS ${params.driver.dialect.quoteIdentifier(`_fts_${orphanName}`)}`)
+                .catch(() => {});
+            }
+          }
+          if (params.ftsService) {
+            const restoredCols = await this.loadRestoredCollections(params.driver);
+            await params.ftsService.syncAll(restoredCols);
+          }
+
+          // 6. Seed _backup_journal sequence & trim watermark to restored point & ensure fresh triggers
+          await BackupJournalManager.seedSequence(params.driver, header.seq || 0);
+          await BackupJournalManager.writeTrimmedSeq(params.driver, header.seq || 0, true);
+          await BackupJournalManager.ensureTenantJournal(params.driver);
+        } else {
+          if (params.onPostSystemRestore) {
+            await params.onPostSystemRestore(params.driver);
+          }
+          await BackupJournalManager.seedSequence(params.driver, header.seq || 0);
+          await BackupJournalManager.writeTrimmedSeq(params.driver, header.seq || 0, true);
+          await BackupJournalManager.ensureSystemJournal(params.driver);
         }
-        if (params.ftsService) {
-          const restoredCols = await this.loadRestoredCollections(params.driver);
-          await params.ftsService.syncAll(restoredCols);
-        }
-      } else if (params.onPostSystemRestore) {
-        await params.onPostSystemRestore(params.driver);
       }
 
       return {
@@ -625,6 +677,7 @@ export class BaseEngine {
         totalCollections: schemaFrames.size + viewFrames.length,
         totalRecords,
         tableCounts,
+        droppedDynamicCollections,
         warnings,
       };
     } finally {
