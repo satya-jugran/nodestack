@@ -22,7 +22,6 @@ export interface HostBackupSchedule {
   readonly includeEphemeralTables?: boolean;
   readonly pin?: boolean;
   readonly label?: string;
-  readonly retention?: BackupRetentionPolicy;
   readonly nextRunAt: string | null;
   readonly lastRunAt: string | null;
   readonly lastStatus: 'succeeded' | 'failed' | null;
@@ -42,7 +41,6 @@ export interface CreateHostBackupScheduleDto {
   readonly includeEphemeralTables?: boolean;
   readonly pin?: boolean;
   readonly label?: string;
-  readonly retention?: BackupRetentionPolicy;
 }
 
 export type UpdateHostBackupScheduleDto = Partial<CreateHostBackupScheduleDto>;
@@ -455,7 +453,6 @@ export class BackupConfigService {
       includeEphemeralTables: Boolean(dto.includeEphemeralTables),
       pin: Boolean(dto.pin),
       ...(dto.label ? { label: dto.label } : {}),
-      ...(dto.retention ? { retention: { ...dto.retention } } : {}),
       nextRunAt: enabled ? nextRun.date.toISOString() : null,
       lastRunAt: null,
       lastStatus: null,
@@ -506,7 +503,6 @@ export class BackupConfigService {
           : prev.includeEphemeralTables,
       pin: dto.pin !== undefined ? dto.pin : prev.pin,
       label: dto.label !== undefined ? dto.label : prev.label,
-      retention: dto.retention !== undefined ? { ...dto.retention } : prev.retention,
       nextRunAt: nextRun ? nextRun.date.toISOString() : null,
       updatedAt: new Date().toISOString(),
     };

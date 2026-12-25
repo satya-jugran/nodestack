@@ -580,6 +580,12 @@ function renderBackupsView() {
   } else if (tab === 'schedules') {
     bodyHtml = `
       <div style="display:flex; flex-direction:column; gap:1rem; max-width:760px;">
+        <div>
+          <h3 style="margin:0; font-size:15px;">Host Backup Schedules</h3>
+          <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
+            Automatically runs full <strong>Host Backups</strong> on a recurring UTC cron schedule — backing up both the control-plane <code>system</code> database (apps, admins, DB configs, settings) and <strong>every tenant</strong> (databases + deduplicated files), then automatically runs Retention GC using your global <strong>Tier 3 Retention Policy</strong> (configured under <strong>Storage &amp; S3 Config</strong>). Each run appears as a single entry under <strong>Host Backups</strong>. For single-app schedules, create a <code>backup</code> job in that tenant's <strong>Cron</strong> tab.
+          </p>
+        </div>
         <form onsubmit="handleCreateHostSchedule(event)" style="display:flex; gap:0.5rem; align-items:flex-end; flex-wrap:wrap; border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">
           <div class="form-group" style="margin:0; flex:1; min-width:180px;">
             <label class="form-label">Schedule Name</label>

@@ -123,14 +123,13 @@ export class BackupScheduler implements ILifecycleParticipant {
         label: sched.label || `schedule:${sched.name}`,
       },
     });
-    if (sched.retention) {
-      await this.worker.enqueueHostJob(hostQueue, {
-        action: 'gc',
-        scope: 'host',
-        targets: sched.targets,
-        policy: sched.retention,
-      });
-    }
+    // Always enforce the global Tier 3 retention policy right after each scheduled host backup
+    await this.worker.enqueueHostJob(hostQueue, {
+      action: 'gc',
+      scope: 'host',
+      targets: sched.targets,
+      policy: cfg.tier3.retention,
+    });
     return { jobId: job.jobId };
   }
 }
