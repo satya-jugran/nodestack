@@ -464,7 +464,7 @@ describe('Milestone 4: _system:backup Worker Queue, 3-Tier Config, Dual-Plane RE
       );
       expect(schedRoleScheduler.shouldRun()).toBe(true);
 
-      // Control Plane host backup (?wait=true) + compact + gc
+      // Control Plane host backup (?wait=true) + guard against deleting a host-referenced tenant snapshot
       const hostCreate = await app.server.inject({
         method: 'POST',
         url: '/api/v1/control/backups?wait=true',
@@ -472,7 +472,42 @@ describe('Milestone 4: _system:backup Worker Queue, 3-Tier Config, Dual-Plane RE
         payload: { label: 'host-m4' },
       });
       expect(hostCreate.statusCode).toBe(200);
+      const hostId = hostCreate.json().result.id;
       expect(hostCreate.json().result.scope).toBe('host');
+
+      // Locate the tenant snapshot referenced by this host backup
+      const tenantSnapsAfterHost = await app.backups.listBackups({
+        scope: 'tenant',
+        tenant: 'default',
+        source: 'local',
+      });
+      const hostLinkedTenantSnap = tenantSnapsAfterHost.find((s) => s.id.startsWith(hostId));
+      expect(hostLinkedTenantSnap).toBeDefined();
+
+      // Deleting that tenant snapshot MUST be rejected with 409 Conflict (even with force=true)
+      const denyHostRef = await app.server.inject({
+        method: 'DELETE',
+        url: `/api/v1/tenants/default/datastore/backups/${encodeURIComponent(hostLinkedTenantSnap!.id)}?force=true`,
+        headers: { authorization: `Bearer ${superToken}` },
+      });
+      expect(denyHostRef.statusCode).toBe(409);
+      const denyBody = denyHostRef.json();
+      expect(String(denyBody.error?.message || denyBody.message || '')).toContain(hostId);
+
+      // Once the referencing host backup is deleted, deleting the tenant snapshot succeeds cleanly
+      const delHostRes = await app.server.inject({
+        method: 'DELETE',
+        url: `/api/v1/control/backups/${encodeURIComponent(hostId)}`,
+        headers: { authorization: `Bearer ${superToken}` },
+      });
+      expect(delHostRes.statusCode).toBe(200);
+
+      const allowAfterHostDel = await app.server.inject({
+        method: 'DELETE',
+        url: `/api/v1/tenants/default/datastore/backups/${encodeURIComponent(hostLinkedTenantSnap!.id)}`,
+        headers: { authorization: `Bearer ${superToken}` },
+      });
+      expect(allowAfterHostDel.statusCode).toBe(200);
     } finally {
       await app.stop();
     }

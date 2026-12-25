@@ -277,6 +277,11 @@ export class BackupService {
     const storages = this.resolveTargetStorages(targetNames);
     const deletedTargets: BackupTargetName[] = [];
 
+    // Preflight across all requested targets so pinned or host-referenced snapshots fail atomically
+    const locatedEntries: Array<{
+      storage: IBackupStorage;
+      located: { key: string; manifest: HostBackupManifest | TenantOrSystemSnapshotManifest };
+    }> = [];
     for (const storage of storages) {
       let located: { key: string; manifest: HostBackupManifest | TenantOrSystemSnapshotManifest };
       try {
@@ -294,6 +299,26 @@ export class BackupService {
         );
       }
 
+      if (located.manifest.scope !== 'host') {
+        const referencingHosts = await this.findReferencingHostBackups(
+          storage,
+          located.manifest,
+          located.key
+        );
+        if (referencingHosts.length > 0) {
+          throw new AppError(
+            `Cannot delete ${located.manifest.scope} backup '${backupId}' because it is referenced by host backup(s): ${referencingHosts.join(', ')}. Delete the referencing host backup(s) first.`,
+            409,
+            undefined,
+            ErrorCode.CONFLICT
+          );
+        }
+      }
+
+      locatedEntries.push({ storage, located });
+    }
+
+    for (const { storage, located } of locatedEntries) {
       const leaseKey =
         located.manifest.scope === 'host'
           ? 'backup:lock:host'
@@ -304,6 +329,21 @@ export class BackupService {
       await this.withRenewedLease(leaseKey, async (verifyLease) => {
         if (located.manifest.scope !== 'host') {
           const manifest = located.manifest;
+          // Re-check under lease to prevent TOCTOU races with concurrent host backups
+          const referencingHosts = await this.findReferencingHostBackups(
+            storage,
+            manifest,
+            located.key
+          );
+          if (referencingHosts.length > 0) {
+            throw new AppError(
+              `Cannot delete ${manifest.scope} backup '${backupId}' because it is referenced by host backup(s): ${referencingHosts.join(', ')}. Delete the referencing host backup(s) first.`,
+              409,
+              undefined,
+              ErrorCode.CONFLICT
+            );
+          }
+
           const prefix =
             manifest.scope === 'tenant'
               ? `tenants/${manifest.tenant || 'default'}/snapshots/`
@@ -357,6 +397,45 @@ export class BackupService {
       throw new NotFoundError(`Backup '${backupId}' not found on requested targets`);
     }
     return { backupId, deletedTargets };
+  }
+
+  private async findReferencingHostBackups(
+    storage: IBackupStorage,
+    manifest: TenantOrSystemSnapshotManifest,
+    manifestKey: string
+  ): Promise<string[]> {
+    const referencing: string[] = [];
+    const objs = await storage.list('host/');
+    for (const obj of objs) {
+      if (!obj.key.endsWith('/manifest.json')) continue;
+      try {
+        const buf = await storage.getBuffer(obj.key);
+        if (!buf) continue;
+        const parsed = JSON.parse(buf.toString('utf8')) as HostBackupManifest;
+        if (parsed.scope !== 'host') continue;
+        if (manifest.scope === 'system') {
+          if (
+            parsed.systemSnapshot?.id === manifest.id ||
+            parsed.systemSnapshot?.manifestRef === manifestKey
+          ) {
+            referencing.push(parsed.id);
+          }
+        } else {
+          const slug = manifest.tenant || 'default';
+          const ptr = parsed.tenantSnapshots?.[slug];
+          if (
+            ptr &&
+            !ptr.purged &&
+            (ptr.id === manifest.id || ptr.manifestRef === manifestKey)
+          ) {
+            referencing.push(parsed.id);
+          }
+        }
+      } catch {
+        // Ignore unreadable host manifest
+      }
+    }
+    return referencing;
   }
 
   public async testStorage(target: BackupTargetName): Promise<BackupStorageTestResult> {

@@ -61,12 +61,17 @@ function renderDemoResetBar() {
 }
 
 async function handleResetDemoApp() {
-  const confirmed = typeof showConfirmModal === 'function'
-    ? await showConfirmModal({
-        title: 'Reset E-Commerce Demo?',
-        message: 'Re-seeds all demo collections, products, variants, reviews, roles, and demo user accounts.',
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'Reset E-Commerce Demo',
+        message: 'Are you sure you want to reset the <strong>ecommerce-demo</strong> storefront back to its clean seeded baseline?',
+        messageText: 'Reset ecommerce-demo back to clean seeded state?',
+        warning: 'All custom edits to demo collections, products, variants, reviews, roles, and demo user accounts will be overwritten.',
+        warningType: 'warning',
         confirmText: 'Reset Demo',
         cancelText: 'Cancel',
+        variant: 'warning',
+        icon: '⚠️',
       })
     : confirm('Reset ecommerce-demo back to clean seeded state?');
   if (!confirmed) return;
@@ -192,8 +197,23 @@ async function handleGcBackupsAction(scope) {
 async function handleRestoreTenantBackup(backupId, source = 'local') {
   const tenant = getBackupActiveTenant();
   const normalizedSource = source === 's3' ? 's3' : 'local';
-  const ok = confirm(`Restore tenant '${tenant}' from ${normalizedSource.toUpperCase()} backup '${backupId}'? Live writes will pause under MaintenanceGate.`);
-  if (!ok) return;
+  const safeTenant = escapeHtml(tenant);
+  const safeId = escapeHtml(backupId);
+  const sourceLabel = normalizedSource.toUpperCase();
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'Restore Tenant Backup',
+        message: `Are you sure you want to restore tenant <strong>${safeTenant}</strong> from ${sourceLabel} backup <code>${safeId}</code>?`,
+        messageText: `Restore tenant '${tenant}' from ${sourceLabel} backup '${backupId}'? Live writes will pause under MaintenanceGate.`,
+        warning: 'Live writes will pause under MaintenanceGate while the database and files are replaced. Any changes made after this backup will be overwritten.',
+        warningType: 'warning',
+        confirmText: 'Restore Backup',
+        cancelText: 'Cancel',
+        variant: 'warning',
+        icon: '⚠️',
+      })
+    : confirm(`Restore tenant '${tenant}' from ${sourceLabel} backup '${backupId}'? Live writes will pause under MaintenanceGate.`);
+  if (!confirmed) return;
   try {
     await api(`/api/v1/tenants/${encodeURIComponent(tenant)}/datastore/backups/${encodeURIComponent(backupId)}/restore`, {
       method: 'POST',
@@ -210,10 +230,29 @@ async function handleRestoreTenantBackup(backupId, source = 'local') {
 async function handleDeleteBackupAction(scope, backupId, source = 'local', isPinned = false) {
   const tenant = getBackupActiveTenant();
   const normalizedSource = source === 's3' ? 's3' : 'local';
-  const promptMsg = isPinned
-    ? `Backup '${backupId}' on ${normalizedSource.toUpperCase()} is PINNED. Force delete it permanently?`
-    : `Delete backup '${backupId}' from ${normalizedSource.toUpperCase()}?`;
-  if (!confirm(promptMsg)) return;
+  const safeId = escapeHtml(backupId);
+  const sourceLabel = normalizedSource.toUpperCase();
+  const fallbackMsg = isPinned
+    ? `Backup '${backupId}' on ${sourceLabel} is PINNED. Force delete it permanently?`
+    : `Delete backup '${backupId}' from ${sourceLabel}?`;
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: isPinned ? 'Force Delete Pinned Backup' : 'Delete Backup',
+        message: isPinned
+          ? `Backup <code>${safeId}</code> on <strong>${sourceLabel}</strong> is <strong>PINNED</strong>. Are you sure you want to force delete it?`
+          : `Are you sure you want to delete backup <code>${safeId}</code> from <strong>${sourceLabel}</strong>?`,
+        messageText: fallbackMsg,
+        warning: isPinned
+          ? 'This backup is pinned to protect it from automated retention pruning. Force deleting it is permanent and cannot be undone.'
+          : 'This will permanently remove the backup snapshot manifest and any unreferenced archive data. This action cannot be undone.',
+        warningType: 'danger',
+        confirmText: isPinned ? 'Force Delete' : 'Delete Backup',
+        cancelText: 'Cancel',
+        variant: 'danger',
+        icon: '⚠️',
+      })
+    : confirm(fallbackMsg);
+  if (!confirmed) return;
   try {
     const qs = new URLSearchParams({ targets: normalizedSource });
     if (isPinned) qs.set('force', 'true');
@@ -303,6 +342,23 @@ async function handleCreateHostSchedule(event) {
 }
 
 async function handleDeleteHostSchedule(id) {
+  const sched = (backupUiState.schedules || []).find((s) => s.id === id);
+  const label = sched?.name || id;
+  const safeLabel = escapeHtml(label);
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'Delete Host Backup Schedule',
+        message: `Are you sure you want to delete host backup schedule <strong>${safeLabel}</strong>?`,
+        messageText: `Delete host backup schedule '${label}'?`,
+        warning: 'Scheduled host backups configured by this rule will stop running automatically.',
+        warningType: 'danger',
+        confirmText: 'Delete Schedule',
+        cancelText: 'Cancel',
+        variant: 'danger',
+        icon: '⚠️',
+      })
+    : confirm(`Delete host backup schedule '${label}'?`);
+  if (!confirmed) return;
   try {
     await api(`/api/v1/control/backups/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
     toast('Host backup schedule deleted', 'info');
@@ -393,17 +449,31 @@ function renderBackupsView() {
   if (tab === 'tenant' || tab === 'host') {
     const list = tab === 'host' ? backupUiState.hostBackups : backupUiState.tenantBackups;
     bodyHtml = `
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:1rem;">
-        <div>
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:1rem;">
+        <div style="flex:1 1 320px; min-width:0;">
           <h3 style="margin:0; font-size:15px;">${tab === 'host' ? 'Control-Plane Host Backups' : `Tenant Backups (${escapeHtml(tenant)})`}</h3>
-          <p style="margin:2px 0 0 0; font-size:12px; color:var(--text-muted);">
-            ${tab === 'host' ? 'Atomic host snapshots (system DB + all tenants + blobs). Cold Host DR runs via CLI.' : 'Incremental-forever Zstd backups + content-addressed file blobs queued on _system:backup.'}
+          <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
+            ${tab === 'host'
+              ? 'Captures the entire NodeStack instance — the control-plane system database (apps, admins, DB configs, backup settings &amp; schedules) plus an atomic snapshot of every tenant and their files (reusing tenant chains without duplicating data). Use for full disaster recovery or server migration; restore via CLI (<code>backups restore --scope host --yes</code>).'
+              : 'Captures only this tenant\'s database (collections, records, users, roles, API keys, functions, flows, cron) and uploaded files using incremental-forever Zstd snapshots. Use for rolling back a single app; restores live from this tab under MaintenanceGate while other tenants stay online.'}
           </p>
         </div>
-        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-          <button class="btn btn-secondary btn-sm" onclick="handleCompactBackupsAction('${tab}')">Compact Chain</button>
-          <button class="btn btn-secondary btn-sm" onclick="handleGcBackupsAction('${tab}')">Run Retention GC</button>
-          <button class="btn btn-primary btn-sm" onclick="handleCreateBackupAction('${tab}')">+ Create Backup</button>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; flex-shrink:0; align-items:center;">
+          <button
+            class="btn btn-secondary btn-sm"
+            title="Merge the latest Base snapshot and all subsequent incremental Deltas off-DB into a single standalone Base archive for faster restores and shorter chains."
+            onclick="handleCompactBackupsAction('${tab}')"
+          >Compact Chain</button>
+          <button
+            class="btn btn-secondary btn-sm"
+            title="Apply retention policy (keepLast / maxAgeDays) to prune expired unpinned backups and sweep unreferenced archives and file blobs safely."
+            onclick="handleGcBackupsAction('${tab}')"
+          >Run Retention GC</button>
+          <button
+            class="btn btn-primary btn-sm"
+            title="Queue a new backup on the background _system:backup worker (creates a full Base on first run, then fast incremental Deltas thereafter)."
+            onclick="handleCreateBackupAction('${tab}')"
+          >+ Create Backup</button>
         </div>
       </div>
       <div style="border:1px solid var(--border-subtle); border-radius:8px; overflow:auto; background:var(--bg-card);">
