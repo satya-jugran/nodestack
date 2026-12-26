@@ -19,8 +19,117 @@ const backupUiState = {
   topologyShowSlices: true,
   topologySelectedId: null,
   activeJob: null,
+  restoreStatus: null, // { state: 'running'|'completed'|'failed', tenant, backupId, source, result?, error? }
+  busyAction: null, // { type: 'restore'|'delete', id }
   testResult: null,
 };
+
+function ensureBackupProgressStyles() {
+  if (typeof document === 'undefined' || document.getElementById('ns-backup-progress-css')) return;
+  const style = document.createElement('style');
+  style.id = 'ns-backup-progress-css';
+  style.textContent = `
+    @keyframes nsBackupProgressSweep {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(300%); }
+    }
+    .ns-backup-progress-track {
+      position: relative;
+      height: 5px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(59, 130, 246, 0.18);
+      margin-top: 8px;
+    }
+    .ns-backup-progress-bar {
+      position: absolute;
+      inset: 0;
+      width: 35%;
+      border-radius: 999px;
+      background: #3b82f6;
+      animation: nsBackupProgressSweep 1.25s ease-in-out infinite;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function dismissRestoreStatusBanner() {
+  backupUiState.restoreStatus = null;
+  renderBackupsView();
+}
+
+function renderActiveJobBanner(job, labelPrefix = 'Background backup job') {
+  if (!job) return '';
+  ensureBackupProgressStyles();
+  const isRunning = job.status !== 'completed' && job.status !== 'failed' && job.status !== 'dead_letter';
+  return `
+    <div style="padding:0.75rem 0.95rem; border-radius:8px; background:rgba(59,130,246,0.10); border:1px solid rgba(59,130,246,0.35); font-size:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+        <span>${escapeHtml(labelPrefix)} <code>${escapeHtml(job.jobId)}</code>: <strong>${escapeHtml(job.status)}</strong></span>
+        ${isRunning ? '<span style="color:var(--text-muted); font-size:11px;">Processing on worker queue…</span>' : ''}
+      </div>
+      ${isRunning ? '<div class="ns-backup-progress-track" role="progressbar" aria-busy="true"><div class="ns-backup-progress-bar"></div></div>' : ''}
+    </div>
+  `;
+}
+
+function renderRestoreStatusBanner(tenant) {
+  const st = backupUiState.restoreStatus;
+  if (!st || st.tenant !== tenant) return '';
+  ensureBackupProgressStyles();
+
+  if (st.state === 'running') {
+    return `
+      <div style="padding:0.85rem 1rem; border-radius:8px; background:rgba(59,130,246,0.10); border:1px solid rgba(59,130,246,0.40); font-size:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+          <strong style="color:var(--text-heading);">Restoring tenant '${escapeHtml(st.tenant)}' from <code>${escapeHtml(st.backupId)}</code> (${escapeHtml(st.source.toUpperCase())})…</strong>
+          <span class="badge badge-primary">IN PROGRESS</span>
+        </div>
+        <div style="margin-top:4px; color:var(--text-muted);">
+          Pausing live writes under MaintenanceGate, verifying archive checksums, replaying Base + Deltas, restoring files, and rebuilding FTS indexes. Please wait…
+        </div>
+        <div class="ns-backup-progress-track" role="progressbar" aria-busy="true" aria-label="Restoring tenant backup">
+          <div class="ns-backup-progress-bar"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (st.state === 'completed') {
+    const r = st.result || {};
+    const statsParts = [];
+    if (r.totalCollections !== undefined) statsParts.push(`${r.totalCollections} collections`);
+    if (r.totalRecords !== undefined) statsParts.push(`${r.totalRecords} records`);
+    if (r.restoredFiles !== undefined) statsParts.push(`${r.restoredFiles} files`);
+    if (r.durationMs !== undefined) statsParts.push(`${r.durationMs}ms`);
+    const tlNote = r.nextTimeline !== undefined ? ` · Live timeline advanced to <code>tl${r.nextTimeline}</code>` : '';
+    const warningsHtml = Array.isArray(r.warnings) && r.warnings.length > 0
+      ? `<div style="margin-top:6px; color:#f59e0b; font-size:11.5px;">Warnings: ${r.warnings.map((w) => escapeHtml(w)).join(' · ')}</div>`
+      : '';
+    return `
+      <div style="padding:0.85rem 1rem; border-radius:8px; background:rgba(16,185,129,0.10); border:1px solid rgba(16,185,129,0.40); font-size:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+          <strong style="color:#10b981;">✓ Restore completed from <code>${escapeHtml(st.backupId)}</code></strong>
+          <button type="button" class="btn btn-secondary btn-sm" style="padding:1px 7px; font-size:11px;" onclick="dismissRestoreStatusBanner()">Dismiss</button>
+        </div>
+        <div style="margin-top:4px; color:var(--text-muted);">
+          Restored tenant <strong>${escapeHtml(st.tenant)}</strong>${statsParts.length > 0 ? ` (${escapeHtml(statsParts.join(' · '))})` : ''}${tlNote}.
+        </div>
+        ${warningsHtml}
+      </div>
+    `;
+  }
+
+  return `
+    <div style="padding:0.85rem 1rem; border-radius:8px; background:rgba(239,68,68,0.10); border:1px solid rgba(239,68,68,0.40); font-size:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+        <strong style="color:#ef4444;">✗ Restore failed for <code>${escapeHtml(st.backupId)}</code></strong>
+        <button type="button" class="btn btn-secondary btn-sm" style="padding:1px 7px; font-size:11px;" onclick="dismissRestoreStatusBanner()">Dismiss</button>
+      </div>
+      <div style="margin-top:4px; color:var(--text-muted);">${escapeHtml(st.error || 'Unknown restore error')}</div>
+    </div>
+  `;
+}
 
 function getBackupActiveTenant() {
   return typeof getActiveTenantSlug === 'function' ? getActiveTenantSlug() : 'default';
@@ -359,16 +468,43 @@ async function handleRestoreTenantBackup(backupId, source = 'local') {
       })
     : confirm(`Restore tenant '${tenant}' from ${sourceLabel} backup '${backupId}'? Live writes will pause under MaintenanceGate.`);
   if (!confirmed) return;
+  backupUiState.busyAction = { type: 'restore', id: backupId };
+  backupUiState.restoreStatus = {
+    state: 'running',
+    tenant,
+    backupId,
+    source: normalizedSource,
+    startedAt: Date.now(),
+  };
+  renderBackupsView();
   try {
-    await api(`/api/v1/tenants/${encodeURIComponent(tenant)}/datastore/backups/${encodeURIComponent(backupId)}/restore`, {
+    const result = await api(`/api/v1/tenants/${encodeURIComponent(tenant)}/datastore/backups/${encodeURIComponent(backupId)}/restore`, {
       method: 'POST',
       body: JSON.stringify({ source: normalizedSource, confirm: true }),
     });
-    toast(`Restored tenant '${tenant}' from ${backupId}`, 'success');
+    backupUiState.restoreStatus = {
+      state: 'completed',
+      tenant,
+      backupId,
+      source: normalizedSource,
+      result,
+    };
+    const tlSuffix = result?.nextTimeline ? ` (timeline tl${result.nextTimeline})` : '';
+    toast(`Restored tenant '${tenant}' from ${backupId}${tlSuffix}`, 'success');
     await loadBackupsTabData();
     if (typeof loadCollections === 'function') await loadCollections();
   } catch (err) {
+    backupUiState.restoreStatus = {
+      state: 'failed',
+      tenant,
+      backupId,
+      source: normalizedSource,
+      error: err?.message || String(err),
+    };
     toast(`Restore failed: ${err.message || err}`, 'error');
+  } finally {
+    backupUiState.busyAction = null;
+    renderBackupsView();
   }
 }
 
@@ -398,6 +534,8 @@ async function handleDeleteBackupAction(scope, backupId, source = 'local', isPin
       })
     : confirm(fallbackMsg);
   if (!confirmed) return;
+  backupUiState.busyAction = { type: 'delete', id: backupId };
+  renderAllBackupViews();
   try {
     const qs = new URLSearchParams({ targets: normalizedSource });
     if (isPinned) qs.set('force', 'true');
@@ -410,6 +548,9 @@ async function handleDeleteBackupAction(scope, backupId, source = 'local', isPin
     else await loadBackupsTabData();
   } catch (err) {
     toast(`Delete failed: ${err.message || err}`, 'error');
+  } finally {
+    backupUiState.busyAction = null;
+    renderAllBackupViews();
   }
 }
 
@@ -572,6 +713,9 @@ function renderBackupTableRows(items, scope) {
     const sizeBytes = dbBytes + fileBytes;
     const size = formatBackupBytes(sizeBytes);
     const pinnedFlag = Boolean(item.pinned);
+    const isBusy = Boolean(backupUiState.busyAction);
+    const isRestoringThis = backupUiState.busyAction?.type === 'restore' && backupUiState.busyAction?.id === (item.backupId || item.id);
+    const isDeletingThis = backupUiState.busyAction?.type === 'delete' && backupUiState.busyAction?.id === (item.backupId || item.id);
     return `
       <tr>
         <td style="font-family: var(--font-mono); font-size: 12px;">${id}${pinnedFlag ? ' <span class="badge badge-primary">PINNED</span>' : ''}</td>
@@ -580,8 +724,8 @@ function renderBackupTableRows(items, scope) {
         <td>${size}</td>
         <td style="font-size: 12px; color: var(--text-muted);">${created}</td>
         <td style="text-align: right; white-space: nowrap;">
-          ${scope === 'tenant' ? `<button class="btn btn-secondary btn-sm" onclick="handleRestoreTenantBackup('${id}', '${rawSource}')">Restore</button>` : ''}
-          <button class="btn btn-danger btn-sm" onclick="handleDeleteBackupAction('${scope}', '${id}', '${rawSource}', ${pinnedFlag})">Delete</button>
+          ${scope === 'tenant' ? `<button class="btn btn-secondary btn-sm" ${isBusy ? 'disabled' : ''} onclick="handleRestoreTenantBackup('${id}', '${rawSource}')">${isRestoringThis ? 'Restoring…' : 'Restore'}</button>` : ''}
+          <button class="btn btn-danger btn-sm" ${isBusy ? 'disabled' : ''} onclick="handleDeleteBackupAction('${scope}', '${id}', '${rawSource}', ${pinnedFlag})">${isDeletingThis ? 'Deleting…' : 'Delete'}</button>
         </td>
       </tr>
     `;
@@ -717,7 +861,8 @@ function renderBackupsView() {
           <span aria-hidden="true">→</span>
         </button>
       </div>
-      ${tenantActiveJob ? `<div style="padding:0.65rem 0.9rem; border-radius:6px; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); font-size:12px;">Background backup job <code>${escapeHtml(tenantActiveJob.jobId)}</code>: <strong>${escapeHtml(tenantActiveJob.status)}</strong></div>` : ''}
+      ${renderRestoreStatusBanner(tenant)}
+      ${renderActiveJobBanner(tenantActiveJob, 'Background backup job')}
       ${bodyHtml}
     </div>
   `;
@@ -1348,7 +1493,7 @@ function renderHostConfigView() {
         <button class="btn ${subTab === 'config' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchHostConfigSubTab('config')">Storage &amp; S3 Config</button>
       </div>
 
-      ${hostActiveJob ? `<div style="padding:0.65rem 0.9rem; border-radius:6px; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); font-size:12px;">Background host backup job <code>${escapeHtml(hostActiveJob.jobId)}</code>: <strong>${escapeHtml(hostActiveJob.status)}</strong></div>` : ''}
+      ${renderActiveJobBanner(hostActiveJob, 'Background host backup job')}
       ${sectionBodyHtml}
     </div>
   `;
@@ -1380,4 +1525,5 @@ if (typeof window !== 'undefined') {
   window.handleDeleteHostSchedule = handleDeleteHostSchedule;
   window.handleCreateErasureAction = handleCreateErasureAction;
   window.handleResetDemoApp = handleResetDemoApp;
+  window.dismissRestoreStatusBanner = dismissRestoreStatusBanner;
 }
