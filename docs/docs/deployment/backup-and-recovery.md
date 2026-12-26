@@ -2,60 +2,80 @@
 sidebar_position: 3
 id: backup-and-recovery
 title: Backup & Recovery
-description: Safe SQLite backups and disaster recovery
+description: Automated incremental-forever backups, S3 offload, retention policies, and Cold Host disaster recovery
 ---
 
-Backup & Recovery
+# Backup & Recovery
 
-Because NodeStack stores all application state inside a single `dataDir` directory (`~/.nodestack/data` globally or `./.nodestack/data` per project), disaster recovery and backups are straightforward.
-
----
-
-## Online SQLite Backups
-
-SQLite WAL mode allows backing up the database file safely while the server is actively handling reads and writes:
-
-### Using SQLite CLI (`.backup`)
-```bash
-sqlite3 ./.nodestack/data/data.db ".backup './backups/backup-$(date +%Y%m%d%H%M).db'"
-```
+Starting in **v3.1.0**, NodeStack ships with a built-in **Incremental-Forever Backup & Smart Restore Engine** that works across **SQLite**, **PostgreSQL**, and **Microsoft SQL Server (MSSQL)** with optional S3/R2/MinIO offload. See the [Backups & Smart Restore Guide](../core-concepts/backups.md) for the complete architecture, API, and SDK reference.
 
 ---
 
-## Scheduled Automated Backup Script
+## 1. Automated Backups with S3 Offload (Recommended)
 
-A sample cron script (`backup.sh`):
+Configure backup storage targets in your environment (`.env`) or via the Admin UI (**Config → Host Backups**):
 
 ```bash
-#!/bin/bash
-BACKUP_DIR="/backups/nodestack"
-TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-mkdir -p "$BACKUP_DIR"
+# Tier 1: Host infrastructure (.env only)
+NODESTACK_BACKUP_DIR=/var/backups/nodestack
 
-# 1. Vacuum into safe snapshot
-sqlite3 /var/data/nodestack/data.db "VACUUM INTO '$BACKUP_DIR/data_$TIMESTAMP.db';"
-
-# 2. Archive storage files
-tar -czf "$BACKUP_DIR/storage_$TIMESTAMP.tar.gz" -C /var/data/nodestack/storage .
-
-# 3. Keep only last 14 days
-find "$BACKUP_DIR" -type f -mtime +14 -delete
+# Tier 2: Targets & S3-compatible offload (AWS S3, Cloudflare R2, MinIO)
+NODESTACK_BACKUP_TARGETS=local,s3
+NODESTACK_BACKUP_S3_BUCKET=my-nodestack-backups
+NODESTACK_BACKUP_S3_REGION=us-east-1
+NODESTACK_BACKUP_S3_ENDPOINT=https://s3.amazonaws.com
+NODESTACK_BACKUP_S3_ACCESS_KEY_ID=AKIA...
+NODESTACK_BACKUP_S3_SECRET_ACCESS_KEY=...
+NODESTACK_BACKUP_S3_PREFIX=backups
 ```
+
+Verify S3 connectivity and run an initial full-host backup:
+
+```bash
+npx @nodestackapp/server backups test-s3
+npx @nodestackapp/server backups create --scope host --targets local,s3 --label "Baseline"
+```
+
+### Scheduling & Retention
+
+* **Host Backup Schedules**: Configure recurring full-host schedules in the Admin UI under **Config → Host Backups** (or via `POST /api/v1/control/backups/schedules`). Host schedules automatically enforce your global Tier 3 retention policy (`keepLast`, `maxAgeDays`, GFS `keepDaily` / `keepWeekly` / `keepMonthly`) and compact delta chains off-DB before pruning.
+* **Tenant Backup Schedules**: Create per-tenant recurring schedules with `targetType: 'backup'` in the **Schedules** view or via `client.cron.createSchedule(...)`.
 
 ---
 
-## Restoring from Backup
+## 2. Cold Host Disaster Recovery (DR)
 
-1. Stop the NodeStack process:
+To restore an entire NodeStack host onto a fresh machine from local disk or S3 before starting the server:
+
+1. Stop any running NodeStack process:
    ```bash
    sudo systemctl stop nodestack
    ```
-2. Replace `data.db` and restore files in `storage/`:
+2. Ensure your environment variables (`NODESTACK_DATA_DIR`, `NODESTACK_JWT_SECRET`, and `NODESTACK_BACKUP_S3_*` if restoring from S3) are set.
+3. Run Cold Host DR restore via CLI:
    ```bash
-   cp /backups/nodestack/data_20261020.db /var/data/nodestack/data.db
-   rm -f /var/data/nodestack/data.db-wal /var/data/nodestack/data.db-shm
+   # Restore the latest full-host backup from S3
+   npx @nodestackapp/server backups restore --scope host --source s3 --latest --yes
+
+   # Or restore a specific backup ID from local storage
+   npx @nodestackapp/server backups restore <backup-id> --scope host --source local --yes
    ```
-3. Restart the service:
+   > [!NOTE]
+   > If you are restoring onto a new environment with a rotated JWT or API-key secret, pass `--allow-secret-mismatch`. To keep source `_db_configs` connection pointers verbatim during host restore, pass `--preserve-db-configs`.
+4. Start the NodeStack service:
    ```bash
    sudo systemctl start nodestack
    ```
+
+---
+
+## 3. Manual SQLite File-Level Backup (Fallback)
+
+If you run single-node embedded SQLite and want an additional OS-level file copy outside NodeStack's backup engine, SQLite WAL mode supports safe online backups via `sqlite3`:
+
+```bash
+sqlite3 ./.nodestack/data/data.db "VACUUM INTO './backups/data-$(date +%Y%m%d%H%M).db';"
+tar -czf "./backups/storage-$(date +%Y%m%d%H%M).tar.gz" -C ./.nodestack/data/storage .
+```
+
+To restore a raw SQLite copy manually, stop NodeStack, replace `data.db`, remove stale `data.db-wal` and `data.db-shm` files, restore `storage/`, and restart the service.

@@ -8,6 +8,7 @@ import type {
   BackupListResponse,
   BackupRestoreResult,
   BackupRetentionPolicy,
+  BackupTopologyView,
   SendOptions,
 } from '../types';
 
@@ -149,6 +150,32 @@ export class BackupService extends BaseService {
 
   public async listHost(query?: { source?: 'local' | 's3' | 'all' }): Promise<BackupListResponse> {
     return this.send<BackupListResponse>(this.controlBackupsPrefix, { method: 'GET', query });
+  }
+
+  public async getHostTopology(
+    query?: { source?: 'local' | 's3' | 'all'; days?: number },
+    options: SendOptions = {}
+  ): Promise<BackupTopologyView> {
+    return this.send<BackupTopologyView>(`${this.controlBackupsPrefix}/topology`, {
+      method: 'GET',
+      query,
+      ...options,
+    });
+  }
+
+  public async purgeTenant(
+    tenantId: string,
+    dto: { reason?: string; targets?: Array<'local' | 's3'>; wait?: boolean } = {}
+  ): Promise<BackupJobResponse> {
+    const { wait, ...body } = dto;
+    return this.send<BackupJobResponse>(
+      `${this.controlBackupsPrefix}/tenants/${encodeURIComponent(tenantId)}/purge`,
+      {
+        method: 'POST',
+        body,
+        query: wait ? { wait: 'true' } : undefined,
+      }
+    );
   }
 
   public async createHost(

@@ -18,7 +18,7 @@ The `nodestack-client` is a zero-dependency, isomorphic TypeScript & JavaScript 
 **Multi-Application Scoping**: Fluent `client.app(slug)` scoping, automatic `x-nodestack-app` header injection, and `client.apps` management service.
 **Reactive Auth**: `LocalAuthStore` (browser `localStorage`), `MemoryAuthStore` (Node/SSR/testing), with `onChange` subscriptions.
 **Fluent CRUD Operations**: `getList`, `getFullList`, `getFirstListItem`, `create`, `update`, `delete`.
-**Application Snapshots**: Programmatic checkpoint management with `client.snapshots` (create, restore, drift checks, FIFO eviction).
+**Incremental-Forever Backups & Smart Restore (v3.1.0)**: Programmatic tenant and host backup management with `client.backups` (`client.datastore.backups` / `client.controlPlane.backups`) — incremental Zstd backups, S3 offload, compaction, GFS GC, GDPR erasure, and smart restore.
 **FTS5 Full-Text Search**: Built-in support for BM25 ranking, prefix queries, and highlighted snippet excerpts.
 **Observability Logs (v2.9.0)**: Query structured logs, inspect category/stream groups and histograms, manage retention policies, ingest client log batches, and tail live logs via SSE (`client.logs`).
 **SQL View Collections (v2.8.0)**: Query read-only SQL view collections with standard record endpoints and manage view dependencies via `client.collections.update(..., { force, cascade })` and `delete(..., { force, cascade })`.
@@ -136,28 +136,36 @@ For more details on managing applications and architecture, see the [Multi-Appli
 
 ---
 
-## Application Snapshots
+## Backups & Smart Restore (v3.1.0)
 
-Manage time-travel checkpoints programmatically using `client.snapshots`:
+Manage incremental-forever backups, S3 offload, compaction, retention GC, GDPR erasures, and smart restore via `client.backups` (or `client.datastore.backups` / `client.controlPlane.backups`):
 
 ```typescript
-// 1. Create a snapshot checkpoint
-const snapshot = await client.snapshots.create({
+// 1. Create a tenant backup (incremental by default; pass wait: true to await job completion)
+const job = await client.backups.create({
   label: 'Before Product Migration',
-  description: 'Schema backup prior to v2 product catalog update',
-  evictOldest: true, // Auto-evict oldest checkpoint if at 10-snapshot limit
+  targets: ['local', 's3'],
+  pin: true,
+  wait: true,
 });
 
-// 2. List all snapshots and drift status
-const list = await client.snapshots.list();
-console.log('Active snapshots:', list.snapshots);
-console.log('Database drift detected:', list.driftDetected);
+// 2. List available backups across Local & S3 targets
+const list = await client.backups.list({ source: 'all' });
+console.log('Available backups:', list.items);
 
-// 3. Restore to checkpoint non-destructively
-await client.snapshots.restore(snapshot.id);
+// 3. Compact delta chains or enforce GFS retention GC
+await client.backups.compact({ wait: true });
+await client.backups.gc({ policy: { keepLast: 7, maxAgeDays: 30 }, wait: true });
+
+// 4. Smart restore a tenant backup (Super-Admin)
+await client.backups.restore(list.items[0].id, {
+  source: 'local',
+  includeFiles: true,
+  confirm: true,
+});
 ```
 
-For more details, see the [Application Snapshots Guide](../core-concepts/snapshots.md).
+For full details—including host-level Control Plane backups, 3-tier config, and CLI Cold Host DR—see the [Backups & Smart Restore Guide](../core-concepts/backups.md).
 
 ---
 

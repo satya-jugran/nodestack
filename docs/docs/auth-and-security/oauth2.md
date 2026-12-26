@@ -168,6 +168,12 @@ On success, `nodestack-client` automatically persists the token and user record 
 
 ---
 
+## Distributed PKCE Session Caching (v3.1.0)
+
+In multi-node or split-role deployments where the OAuth2 redirect callback may land on a different `api-gateway` instance than the one that initiated the flow, `OAuthProviderRegistry` automatically backs PKCE state sessions with the tenant/host `ICacheStore` (10-minute TTL under `oauth:pkce:<appId>:<state>`). Provide a shared `ICacheStore` implementation (e.g., Redis) via `configureHost` / `TOKENS.CacheStore` to share PKCE state seamlessly across gateway replicas.
+
+---
+
 ## REST API Reference
 
 | Method | Endpoint | Description |

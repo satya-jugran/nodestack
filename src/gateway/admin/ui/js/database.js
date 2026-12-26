@@ -860,17 +860,13 @@ function renderConfirmSwitchStep(activeProvider, targetProvider) {
         </div>
       </div>
 
-      <!-- Consequence Alert Banner -->
-      <div style="background: var(--accent-danger-subtle); border: 1.5px solid var(--accent-danger); border-radius: 8px; padding: 12px 16px; font-size: 12.5px; line-height: 1.5;">
+      <!-- Backup Recommendation Banner -->
+      <div style="background: var(--accent-info-subtle, rgba(59, 130, 246, 0.08)); border: 1.5px solid var(--accent-primary); border-radius: 8px; padding: 12px 16px; font-size: 12.5px; line-height: 1.5;">
         <div style="display: flex; align-items: flex-start; gap: 8px;">
-          <span style="font-size: 16px;">⚠️</span>
+          <span style="font-size: 16px;">💾</span>
           <div style="color: var(--text-main);">
-            <strong style="font-size: 13px; display: block; margin-bottom: 2px; color: var(--accent-danger); font-weight: 700;">Snapshot Lifecycle Consequence</strong>
-            All existing snapshots for <strong style="color: var(--text-heading);">${escapeDbHtml(activeAppName)}</strong> will be deleted post-migration.
-            ${isTargetSqlite 
-              ? 'A fresh baseline snapshot will be automatically created immediately after cutover.'
-              : 'In-app snapshots are disabled on PostgreSQL / SQL Server (cloud backups recommended for production).'
-            }
+            <strong style="font-size: 13px; display: block; margin-bottom: 2px; color: var(--accent-primary); font-weight: 700;">Backup &amp; Recovery Note</strong>
+            Create a fresh backup of <strong style="color: var(--text-heading);">${escapeDbHtml(activeAppName)}</strong> before switching engines if you want a pre-cutover rollback point. Incremental-forever backups and smart restore remain supported across SQLite, PostgreSQL, and SQL Server.
           </div>
         </div>
       </div>

@@ -582,6 +582,40 @@ export interface BackupHostSchedule {
   updatedAt?: string;
 }
 
+export interface BackupTopologyNode {
+  id: string;
+  scope: 'host' | 'system' | 'tenant';
+  tenant?: string;
+  sources: Array<'local' | 's3'>;
+  kind: 'host' | 'base' | 'delta';
+  deltaCount: number;
+  timeline?: number;
+  highSeq?: number;
+  hostBackupId?: string;
+  childIds?: string[];
+  parentId?: string;
+  replayIds: string[];
+  dependentCount: number;
+  pinned: boolean;
+  label?: string;
+  createdAt: string;
+  dbCompressedBytes: number;
+  filesTotalBytes: number;
+  totalRecords: number;
+  totalFiles: number;
+  tenantCount?: number;
+}
+
+export interface BackupTopologyView {
+  generatedAt: string;
+  source: 'local' | 's3' | 'all';
+  days: number | null;
+  totalNodesUnfiltered: number;
+  hasOlderHistory: boolean;
+  tenants: string[];
+  nodes: BackupTopologyNode[];
+}
+
 // ==========================================
 // Webhook Types & Models
 // ==========================================

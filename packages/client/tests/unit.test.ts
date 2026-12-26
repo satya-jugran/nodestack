@@ -942,6 +942,14 @@ describe('Multi-Application & MVP SDK Support', () => {
 
       await client.apiKeys.create({ name: 'ci', role: 'admin' }, { idempotencyKey: 'idem-key-1' });
       expect(captured[8].headers['Idempotency-Key']).toBe('idem-key-1');
+
+      await client.controlPlane.backups.getHostTopology({ source: 'all', days: 30 });
+      expect(captured[9].url).toBe('http://127.0.0.1:8090/api/v1/control/backups/topology?source=all&days=30');
+      expect(captured[9].method).toBe('GET');
+
+      await client.controlPlane.backups.purgeTenant('legacy-app', { reason: 'Offboarding', wait: true });
+      expect(captured[10].url).toBe('http://127.0.0.1:8090/api/v1/control/backups/tenants/legacy-app/purge?wait=true');
+      expect(captured[10].method).toBe('POST');
     });
   });
 

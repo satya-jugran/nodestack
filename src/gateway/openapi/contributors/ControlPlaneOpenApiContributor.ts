@@ -17,7 +17,7 @@ export class ControlPlaneOpenApiContributor implements IOpenApiContributor {
       type: 'object',
       properties: {
         status: { type: 'string', example: 'ok' },
-        version: { type: 'string', example: '3.0.0' },
+        version: { type: 'string', example: '3.1.0' },
         role: { type: 'string', example: 'all-in-one' },
         appName: { type: 'string', example: 'NodeStack' },
         uptime: { type: 'number', example: 1234.5 },

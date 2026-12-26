@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.1.0] - 2026-12-26
+
+Release v3.1.0 introduces the **Incremental-Forever Backup & Smart Restore Engine** across SQLite, PostgreSQL, and Microsoft SQL Server—replacing the legacy SQLite-only Snapshots subsystem—with streaming Zstd archives, transaction-safe incremental deltas, S3 offload, off-DB synthetic compaction, GFS/count/age retention, GDPR Art. 17 compliance erasure, a background worker queue, a chronological topology visualizer in the Admin UI, and full CLI/SDK/OpenAPI support. It also exports all SQL database drivers from the server SDK, adds distributed `ICacheStore` backing for OAuth2 PKCE sessions, and introduces Turborepo build caching.
+
+### Added
+
+#### 1. Incremental-Forever Backup & Smart Restore Engine (`2bfce8a`, `350713a`, `d5725de`, `9174880`)
+* **Streaming Base Engine & Storage Backends (`src/modules/backups/`)**:
+  * Added `BackupService`, `BaseEngine`, `TupleZstdCodec` (`.nsb.zst` streaming wire format), `TableCatalog`, `BlobPoolManager` (content-addressed file deduplication), `LocalBackupStorage`, and zero-SDK SigV4 `S3BackupStorage` (with `NODESTACK_S3_ALLOWED_INTERNAL_HOSTS` SSRF guard support for MinIO/VPC endpoints).
+  * Added streaming request support to `SsrfGuard` (`GuardedStreamRequestOptions`, `GuardedStreamResponse`) and transaction/streaming enhancements across `NodeSqliteDriver`, `PostgresDriver`, and `MssqlDriver`.
+  * Added `BackupModule` (`src/bootstrap/modules/BackupModule.ts`) and `BackupMigrationContributor` for system/tenant backup metadata and journals.
+* **Transaction-Safe Incremental Deltas (`350713a`)**:
+  * Added `BackupJournalManager` and `DeltaEngine` to capture row-level incremental changes atomically across SQLite, PostgreSQL, and MSSQL without locking or full database dumps.
+* **Synthetic Compaction, Tiered Retention & GDPR Compliance Erasure (`d5725de`)**:
+  * Added `SyntheticCompactor` to fold incremental delta chains into standalone base archives off-DB.
+  * Added `RetentionEngine` supporting count (`keepLast`), age (`maxAgeDays`), and GFS (`keepDaily`, `keepWeekly`, `keepMonthly`) retention policies with compact-before-prune safety and snapshot pinning.
+  * Added `ComplianceErasureService` implementing Tier 1 live erasure + cryptographic erasure certificates and Tier 2 deep archive scrubbing (`scrub`) and full tenant offboarding (`purge-tenant`).
+* **Worker Queue, 3-Tier Config, Cron Schedules, HTTP APIs, SDK & CLI (`9174880`, `f28ec7c`, `9cfce19`, `b0df1f6`, `7f86885`)**:
+  * Added `BackupQueueWorker`, `BackupScheduler`, `BackupConfigService` (3-tier `.env` / encrypted vault / DB config), and `BackupCronTargetExecutor` (migrating legacy `snapshot` cron schedules to `backup`).
+  * Added Control Plane (`/api/v1/control/backups/*`) and Data Plane (`/api/v1/tenants/:tenantId/datastore/backups/*`) routes via `BackupController`, `ControlPlaneBackupRouteRegistrar`, `DataPlaneBackupRouteRegistrar`, and `BackupOpenApiContributor`, including the chronological `/topology` endpoint (`f28ec7c`).
+  * Added `nodestack-client` `BackupService` (`client.backups`, `client.datastore.backups`, `client.controlPlane.backups`).
+  * Added full `nodestack backups` CLI suite (`create`, `list`, `inspect`, `restore`, `compact`, `gc`, `scrub`, `purge-tenant`, `test-s3`) with Cold Host DR restore support.
+  * Added the Admin UI **Backups** workbench (`src/gateway/admin/ui/js/backups.js`) with global Config host backups, chronological chain topology visualizer, live backup progress indicators, and 1-click "Copy CLI restore command".
+
+#### 2. Public SQL Driver Exports & Distributed OAuth2 PKCE Caching (`17a876a`)
+* Exported `PostgresDriver`, `PostgresDialect`, `MssqlDriver`, `MssqlDialect`, `DriverRegistry`, and `TransactionOptions` from `@nodestackapp/server` (`src/index.ts`).
+* Added `ICacheStore`-backed PKCE session persistence to `OAuthProviderRegistry` and `BaseOAuthProvider` for multi-node / split-role OAuth2 flows, with test coverage in `tests/oauth-cache-store.test.ts`.
+
+#### 3. Build Pipeline & Developer Tooling (`db7ac0c`)
+* Added Turborepo (`turbo.json`) task caching to `npm run build`, added `build:ui` and `build:fast` scripts, optimized `scripts/build-plugins.js`, and upgraded `@types/node` to `^24.0.0`.
+
+### Changed
+
+* **Replaced Legacy Snapshots with Incremental-Forever Backups (`9174880`)**:
+  * Removed the legacy SQLite-only Snapshots subsystem (`SnapshotService`, `ISnapshotDriver`, `LogicalSnapshotDriver`, `SqliteSnapshotDriver`, `SqliteToRemoteSnapshotDriver`, `SnapshotController`, `SnapshotCronTargetExecutor`, `nodestack snapshots` CLI, `client.snapshots`, and Admin UI `snapshots.js`).
+  * Existing `snapshot` cron schedules are automatically migrated to `backup` targets via `SchedulerMigrationContributor`.
+* **Host Backups Navigation & Global Retention (`9cfce19`, `f0e2da8`)**:
+  * Moved host-level backup management into the global **Config** navigation section and Command Palette, and enforced global Tier 3 retention policies on host backup schedules.
+
+### Fixed
+
+* **Host-Linked Backup Safety & Size Accounting (`415445f`, `741f98b`, `9cfce19`, `7f86885`)**:
+  * Guarded deletion of host-linked tenant backups, hid internal host child snapshots from tenant lists, implemented cascade deletion for host backups, fixed reported backup sizes, and added a quick-copy CLI restore command button.
+* **Documentation & Assets (`14dab26`, `8266446`)**:
+  * Updated ecosystem infographic assets and v3 documentation references.
+
+---
+
 ## [3.0.0] - 2026-12-23
 
 Release v3.0.0 is a major architectural milestone that consolidates NodeStack into a **modular cloud runtime**, introduces a **plane-separated v3 HTTP Gateway (`/api/v1/*`)**, unifies **IAM Users (`_users`) and Central Principle-of-Least-Privilege (PoLP) Policy Evaluation**, adds **pluggable Storage, Messaging, and Secret Adapters**, transitions persistence and service lifecycles to **pure async**, and upgrades **`nodestack-client`** and the **Admin UI** to v3 APIs.

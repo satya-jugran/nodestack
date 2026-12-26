@@ -526,7 +526,7 @@ async function openApiKeyDrawer(keyId = null) {
           </fieldset>
 
           <div id="apikey-admin-warning" style="display: ${isAdminTier ? 'block' : 'none'}; padding: 0.85rem 1rem; border-radius: 8px; border: 1px solid rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); font-size: 12px; color: #ef4444;">
-            <strong>Caution:</strong> A Full Admin Key grants total administrative authority over schemas, queues, snapshots, and all records in this application.
+            <strong>Caution:</strong> A Full Admin Key grants total administrative authority over schemas, queues, backups, and all records in this application.
           </div>
 
           <!-- Dropdown-Driven Canonical Scope Picker (matches User Access pattern) -->

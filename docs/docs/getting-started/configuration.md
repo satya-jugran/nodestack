@@ -26,6 +26,11 @@ NodeStack can be configured via environment variables, CLI flags, or programmati
 | `NODESTACK_ROLE` | `all-in-one` | Runtime deployment role: `all-in-one`, `control-plane`, `api-gateway`, `worker`, or `scheduler` *(v3.0.0)*. |
 | `NODESTACK_OIDC_ALLOWED_INTERNAL_HOSTS` | *(empty)* | Comma-separated allowlist of private/internal hostnames permitted for External OIDC discovery, JWKS, and introspection requests (cloud metadata and link-local IPs remain blocked). |
 | `NODESTACK_TRUST_PROXY` | `false` | Trust reverse-proxy `X-Forwarded-*` headers in Fastify (recommended when enforcing DPoP behind a load balancer or reverse proxy). |
+| `NODESTACK_BACKUP_DIR` | `<dataDir>/backups` | Tier 1 (`.env`-only) directory for local incremental backup archives and deduplicated blob pools *(v3.1.0)*. |
+| `NODESTACK_BACKUP_PREFER_REPLICA` | `false` | Tier 1 (`.env`-only) flag preferring read replicas for backup reads when available *(v3.1.0)*. |
+| `NODESTACK_BACKUP_TARGETS` | `local` | Tier 2 comma-separated backup targets (`local`, `s3`, or `local,s3`). Locks Admin UI target settings when set in `.env` *(v3.1.0)*. |
+| `NODESTACK_BACKUP_S3_*` | *(unset)* | Tier 2 S3 backup credentials (`BUCKET`, `REGION`, `ENDPOINT`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `FORCE_PATH_STYLE`, `PREFIX`, falling back to `NODESTACK_S3_*`) *(v3.1.0)*. |
+| `NODESTACK_S3_ALLOWED_INTERNAL_HOSTS` | *(empty)* | Tier 1 comma-separated allowlist of private/internal S3 hostnames (e.g., self-hosted MinIO or VPC endpoints) permitted past `SsrfGuard` *(v3.1.0)*. |
 
 ---
 

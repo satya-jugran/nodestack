@@ -5,7 +5,7 @@ import { CloudErrorSerializer } from '../CloudErrorSerializer';
 
 /**
  * Coordinates incoming HTTP requests with the resolved tenant's `MaintenanceGate`
- * so exclusive operations (snapshot restore, database switches) drain in-flight requests cleanly.
+ * so exclusive operations (backup restore, database switches) drain in-flight requests cleanly.
  */
 export class MaintenanceMiddleware {
   constructor(private readonly fallbackGate?: MaintenanceGate) {}

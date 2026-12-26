@@ -74,6 +74,25 @@ console.log('Total registered IAM users:', row?.count ?? 0);
 
 ---
 
+## Direct SQL Driver & Dialect Exports (v3.1.0)
+
+`@nodestackapp/server` directly exports its async database drivers, SQL dialects, and driver registry for custom tooling, plugins, or embedded database workflows:
+
+```typescript
+import {
+  NodeSqliteDriver,
+  PostgresDriver,
+  PostgresDialect,
+  MssqlDriver,
+  MssqlDialect,
+  DriverRegistry,
+  type IDatabaseDriver,
+  type TransactionOptions,
+} from '@nodestackapp/server';
+```
+
+---
+
 ## Graceful Shutdown
 
 NodeStack handles termination signals (`SIGINT`, `SIGTERM`) automatically, flushing SQLite WAL logs and closing open SSE connections cleanly:

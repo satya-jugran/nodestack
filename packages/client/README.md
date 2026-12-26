@@ -16,6 +16,7 @@ A zero-dependency, isomorphic JavaScript and TypeScript client for NodeStack wit
 - 🔒 **Pluggable & Reactive Auth**: `LocalAuthStore` (localStorage), `MemoryAuthStore` (Node/SSR/testing), and reactive `onChange` state subscriptions.
 - 📦 **Fluent Record CRUD & Batch Pagination**: `getList`, `getFullList`, `getFirstListItem`, `create`, `update`, `delete`, `export`, and `import`.
 - 🔍 **SQLite FTS5 Full-Text Search**: Embedded BM25 relevance ranking, keyword prefix matching, and contextual snippet highlighting.
+- 💾 **Incremental-Forever Backups & Smart Restore (`client.backups`)**: Streaming Zstd base & incremental delta backups across SQLite, PostgreSQL, and MSSQL with S3 offload, synthetic compaction, GFS retention, topology inspection, GDPR erasure, and smart restore.
 - 🔔 **Outbound Webhooks Service**: Programmatic webhook registration, test dispatch, delivery inspection, and HMAC-SHA256 signature verification (`client.webhooks`).
 - 📁 **File Uploads & Protected File URLs**: Seamless `FormData` file uploads and URL generation with automatic token appending.
 - 📡 **Multiplexed Realtime SSE**: Single persistent connection with auto-handshake (`NS_CONNECT`), dynamic subscription sync, and automatic reconnection.
@@ -463,6 +464,44 @@ const isValid = client.webhooks.verifySignature(
   requestHeaders['x-nodestack-signature'],
   'whsec_9948a8cf38b1e42c'
 );
+```
+
+---
+
+## 💾 Backups & Smart Restore (`client.backups`)
+
+Manage incremental-forever backups across SQLite, PostgreSQL, and MSSQL via `client.backups` (`client.datastore.backups` for tenant Data Plane operations, `client.controlPlane.backups` for host-level Control Plane operations):
+
+```typescript
+// 1. Create a tenant backup (incremental by default; pass wait: true to await completion)
+const job = await client.backups.create({
+  label: 'Pre-Deployment Checkpoint',
+  targets: ['local', 's3'],
+  pin: true,
+  wait: true,
+});
+
+// 2. List tenant backups across local and S3 targets
+const list = await client.backups.list({ source: 'all' });
+
+// 3. Compact delta chains or run GFS retention GC
+await client.backups.compact({ wait: true });
+await client.backups.gc({
+  policy: { keepLast: 7, maxAgeDays: 30, keepDaily: 7, keepWeekly: 4 },
+  wait: true,
+});
+
+// 4. Smart restore a tenant backup (Super-Admin)
+await client.backups.restore(list.items[0].id, {
+  source: 'local',
+  includeFiles: true,
+  confirm: true,
+});
+
+// 5. Control Plane: topology graph, host backups, schedules, and tenant purge (Super-Admin)
+const topology = await client.controlPlane.backups.getHostTopology({ source: 'all', days: 30 });
+await client.controlPlane.backups.createHost({ label: 'Nightly Host', wait: true });
+await client.controlPlane.backups.purgeTenant('old-tenant', { reason: 'Tenant offboarding', wait: true });
 ```
 
 ---

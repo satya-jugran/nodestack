@@ -13,11 +13,11 @@ NodeStack runs on embedded **SQLite** by default (powered natively by Node.js `n
 
 ## Supported Database Engines
 
-| Provider | Engine Type | Use Cases | Snapshots Supported |
+| Provider | Engine Type | Use Cases | Backups & Smart Restore |
 | :--- | :--- | :--- | :--- |
-| `sqlite` (Default) | Embedded (`node:sqlite`) | Local development, edge deployments, single-VPS hosting | ✅ Atomic Checkpoints |
-| `postgres` | Remote client (`pg`) | High-concurrency production, distributed services, cloud RDS | Managed cloud backups |
-| `mssql` | Remote client (`mssql`) | Enterprise Microsoft infrastructure, Azure SQL | Managed cloud backups |
+| `sqlite` (Default) | Embedded (`node:sqlite`) | Local development, edge deployments, single-VPS hosting | ✅ Incremental-Forever Backups & Smart Restore |
+| `postgres` | Remote client (`pg`) | High-concurrency production, distributed services, cloud RDS | ✅ Incremental-Forever Backups & Smart Restore |
+| `mssql` | Remote client (`mssql`) | Enterprise Microsoft infrastructure, Azure SQL | ✅ Incremental-Forever Backups & Smart Restore |
 
 ---
 

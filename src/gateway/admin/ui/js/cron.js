@@ -107,10 +107,6 @@ function renderSchedulesView() {
   const container = document.getElementById('page-view-schedules') || document.getElementById('main-body');
   if (!container) return;
 
-  if (!isSqliteDatabase() && cronState.targetFilter === 'snapshot') {
-    cronState.targetFilter = 'all';
-  }
-
   container.innerHTML = `
     <div class="webhooks-container" id="schedules-manager-root">
       <!-- Header -->
@@ -231,9 +227,6 @@ function switchCronTab(tab, updateUrl = true) {
 }
 
 function handleCronTargetFilter(target) {
-  if (!isSqliteDatabase() && target === 'snapshot') {
-    target = 'all';
-  }
   cronState.targetFilter = target;
   refreshSchedulesListDom();
 }
@@ -512,8 +505,6 @@ function handleResetScheduleFilters() {
 
 function renderScheduleCardHtml(s) {
   const isEnabled = Boolean(s.enabled);
-  const isUnsupportedSnapshot = false;
-  const dbProviderName = (typeof databaseState !== 'undefined' && databaseState.status?.provider ? databaseState.status.provider : 'remote').toUpperCase();
   const targetBadgeColor = s.targetType === 'function' ? 'var(--accent-primary)' : (s.targetType === 'flow' ? '#8b5cf6' : '#10b981');
   const lastStatusColor = s.lastStatus === 'succeeded' ? 'var(--accent-success)' : (s.lastStatus === 'failed' ? 'var(--accent-danger)' : (s.lastStatus === 'skipped' ? 'var(--accent-warning)' : 'var(--text-muted)'));
 
@@ -534,21 +525,20 @@ function renderScheduleCardHtml(s) {
   const lastRunStr = s.lastRunAt ? formatRelativeTime(s.lastRunAt) : 'Never executed';
 
   return `
-    <div style="background: var(--bg-card); border: 1px solid ${isUnsupportedSnapshot ? 'rgba(245,158,11,0.4)' : (isTargetMissing ? 'rgba(239,68,68,0.3)' : 'var(--border-subtle)')}; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; position: relative; transition: border-color 0.15s ease;">
+    <div style="background: var(--bg-card); border: 1px solid ${isTargetMissing ? 'rgba(239,68,68,0.3)' : 'var(--border-subtle)'}; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; position: relative; transition: border-color 0.15s ease;">
       <div>
         <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
           <div>
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               <span style="font-size: 14px; font-weight: 600; color: var(--text-heading);">${escapeHtml(s.name)}</span>
               ${s.isSystemBound ? `<span class="badge" style="font-size: 10px; background: rgba(59,130,246,0.12); color: var(--accent-primary);">1:1 Bound</span>` : ''}
-              ${isUnsupportedSnapshot ? `<span class="badge" style="font-size: 10px; background: rgba(245,158,11,0.15); color: var(--accent-warning);">${cronIcons.alert(10, 10)} Unsupported on ${dbProviderName}</span>` : ''}
               ${isTargetDisabled ? `<span class="badge" style="font-size: 10px; background: rgba(245,158,11,0.15); color: var(--accent-warning);" title="Target is currently disabled">${cronIcons.alert(10, 10)} Target Disabled</span>` : ''}
               ${isTargetMissing ? `<span class="badge" style="font-size: 10px; background: rgba(239,68,68,0.15); color: var(--accent-danger);" title="Target ID not found in system">${cronIcons.alert(10, 10)} Target Missing</span>` : ''}
             </div>
             ${s.description ? `<p style="font-size: 12px; color: var(--text-muted); margin: 3px 0 0 0;">${escapeHtml(s.description)}</p>` : ''}
           </div>
           <label class="switch" style="transform: scale(0.8); transform-origin: right center;">
-            <input type="checkbox" ${isEnabled ? 'checked' : ''} ${isUnsupportedSnapshot ? 'disabled title="Snapshots cannot be enabled on ' + dbProviderName + '"' : 'onchange="handleToggleScheduleEnabled(\'' + s.id + '\', this.checked)" title="Enable / Disable Schedule"'}>
+            <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="handleToggleScheduleEnabled('${s.id}', this.checked)" title="Enable / Disable Schedule">
             <span class="slider round"></span>
           </label>
         </div>
@@ -587,17 +577,10 @@ function renderScheduleCardHtml(s) {
           </div>
         ` : ''}
 
-        ${isUnsupportedSnapshot ? `
-          <div style="background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.25); border-radius: 6px; padding: 7px 10px; font-size: 11px; color: var(--accent-warning); margin-bottom: 10px; display: flex; align-items: center; gap: 6px;">
-            ${cronIcons.alert(14, 14)}
-            <span>In-app snapshots are exclusive to embedded SQLite applications and are paused on <strong>${dbProviderName}</strong>.</span>
-          </div>
-        ` : ''}
-
         <div style="background: var(--bg-page); border-radius: 6px; padding: 8px 10px; font-size: 11px; margin-bottom: 12px; border: 1px solid var(--border-subtle);">
           <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
             <span style="color: var(--text-muted);">Next Run:</span>
-            <span style="font-weight: 500; color: ${isEnabled && !isUnsupportedSnapshot ? 'var(--text-heading)' : 'var(--text-muted)'};">${isUnsupportedSnapshot ? 'Paused (Requires SQLite)' : nextRunStr}</span>
+            <span style="font-weight: 500; color: ${isEnabled ? 'var(--text-heading)' : 'var(--text-muted)'};">${nextRunStr}</span>
           </div>
           <div style="display: flex; justify-content: space-between;">
             <span style="color: var(--text-muted);">Last Run:</span>
@@ -621,9 +604,8 @@ function renderScheduleCardHtml(s) {
           <button class="btn btn-secondary btn-sm" onclick="viewScheduleHistory('${s.id}')" title="View execution history logs for this schedule" style="font-size: 11px; padding: 2px 8px;">
             History
           </button>
-          <button class="btn btn-secondary btn-sm" ${isUnsupportedSnapshot ? 'disabled' : ''} onclick="handleTriggerSchedule('${s.id}')" title="${isUnsupportedSnapshot ? 'Snapshots are unsupported on ' + dbProviderName : 'Trigger immediately on-demand'}" style="font-size: 11px; padding: 2px 8px; display: inline-flex; align-items: center; gap: 4px;">
+          <button class="btn btn-secondary btn-sm" onclick="handleTriggerSchedule('${s.id}')" title="Trigger immediately on-demand" style="font-size: 11px; padding: 2px 8px; display: inline-flex; align-items: center; gap: 4px;">
             ${cronIcons.play(9, 9)} Run Now
-          </button>
           </button>
           <button class="btn btn-secondary btn-sm" onclick="openEditScheduleDrawer('${s.id}')" title="Edit Schedule Configuration" style="font-size: 11px; padding: 2px 8px;">
             Edit
@@ -1107,10 +1089,6 @@ function copyRunOutputToClipboard() {
 // ==========================================
 
 function openCreateScheduleDrawer(targetType = 'function', targetId = '') {
-  if (!isSqliteDatabase() && targetType === 'snapshot') {
-    targetType = 'function';
-    targetId = '';
-  }
   cronState.activeScheduleForEdit = null;
   cronState.createTargetType = targetType;
   cronState.createTargetId = targetId;
@@ -1305,7 +1283,7 @@ function renderScheduleDrawer() {
               <label style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer;">
                 <input type="radio" name="missedRunPolicy" value="catch_up_once" ${s.missedRunPolicy === 'catch_up_once' ? 'checked' : ''} style="margin-top: 2px;">
                 <div>
-                  <strong>catch_up_once:</strong> Coalesce all missed slots into 1 immediate execution (default for Snapshots)
+                  <strong>catch_up_once:</strong> Coalesce all missed slots into 1 immediate execution (default for Backups)
                 </div>
               </label>
               <label style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer;">

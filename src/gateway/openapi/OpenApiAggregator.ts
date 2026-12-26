@@ -36,7 +36,7 @@ export class OpenApiAggregator {
 
   public build(options: OpenApiBuildContext = {}): Record<string, any> {
     const title = options.title || 'NodeStack API';
-    const version = options.version || '3.0.0';
+    const version = options.version || '3.1.0';
     const description =
       options.description ||
       'Interactive OpenAPI 3.0.3 specification for NodeStack v3 Control & Data Plane APIs.';

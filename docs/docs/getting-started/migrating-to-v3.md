@@ -41,8 +41,8 @@ node -v # v24.0.0 or higher
 Update packages across your server and client workspaces:
 
 ```bash
-npm install @nodestackapp/server@^3.0.0
-npm install nodestack-client@^3.0.0
+npm install @nodestackapp/server@^3.1.0
+npm install nodestack-client@^3.1.0
 ```
 
 ### 2. Switch Embedded Server Boot to Pure Async
@@ -132,3 +132,15 @@ If you deploy NodeStack across multiple processes using `--role` / `NODESTACK_RO
 * Replace any `HttpServer` import with `HttpGateway`.
 * For direct Fastify plugin registration, use `app.router.raw` (or `app.server.app`) instead of passing `app.server` directly as a Fastify instance.
 * Update official plugins (`@nodestackapp/plugin-*`) to `^3.0.0`.
+
+---
+
+## Upgrading from v3.0.0 to v3.1.0
+
+Release **v3.1.0** replaces the legacy SQLite-only **Snapshots** subsystem with the multi-engine **Incremental-Forever Backup & Smart Restore Engine**:
+
+* **Client SDK**: Replace `client.snapshots` calls with `client.backups` (`client.datastore.backups` for tenants and `client.controlPlane.backups` for full-host operations).
+* **CLI**: Replace `nodestack snapshots ...` commands with `nodestack backups <create|list|inspect|restore|compact|gc|scrub|purge-tenant|test-s3>`.
+* **REST API**: Migrate `/api/v1/tenants/:tenantId/datastore/snapshots/*` callers to `/api/v1/tenants/:tenantId/datastore/backups/*` (and `/api/v1/control/backups/*` for host-level operations).
+* **Scheduled Jobs**: Existing `targetType: 'snapshot'` cron schedules are automatically migrated to `targetType: 'backup'` on startup by `SchedulerMigrationContributor`.
+* **Server Exports**: `SnapshotService` and `SnapshotController` exports have been removed in favor of `BackupService`, `BackupController`, and `BackupModule`. See the [Backups & Smart Restore Guide](../core-concepts/backups.md).

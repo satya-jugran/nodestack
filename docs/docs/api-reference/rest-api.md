@@ -55,8 +55,8 @@ Starting in **v3.0.0**, NodeStack's `HttpGateway` serves versioned, plane-separa
 | Plane | Prefix | Purpose |
 | :--- | :--- | :--- |
 | **Liveness Probe** | `/api/v1/health` | Role-neutral health endpoint available on `all-in-one`, `control-plane`, and `api-gateway` nodes. |
-| **Control Plane** | `/api/v1/control/*` | Host-scoped administration: `/health`, `/settings`, `/admins/*`, `/tenants[/:tenantId]`, `/tenants/:tenantId/extensions/*` (Admin UI nav items, plugin catalog, enable/disable, and config), and `/database/*`. |
-| **Data Plane** | `/api/v1/tenants/:tenantId/<service>/*` | Fail-closed tenant-scoped APIs across `iam`, `datastore` (`collections`, `records`, `snapshots`), `storage` (`files`), `compute` (`functions`), `workflows` (`flows`), `messaging` (`realtime`, `webhooks`, `queues`), `scheduler` (`cron`), and `observability` (`logs`, `audit-logs`, `metrics`). |
+| **Control Plane** | `/api/v1/control/*` | Host-scoped administration: `/health`, `/settings`, `/admins/*`, `/tenants[/:tenantId]`, `/tenants/:tenantId/extensions/*` (Admin UI nav items, plugin catalog, enable/disable, and config), `/database/*`, and `/backups/*` (host backups, 3-tier config, topology, schedules, tenant purge). |
+| **Data Plane** | `/api/v1/tenants/:tenantId/<service>/*` | Fail-closed tenant-scoped APIs across `iam`, `datastore` (`collections`, `records`, `backups`), `storage` (`files`), `compute` (`functions`), `workflows` (`flows`), `messaging` (`realtime`, `webhooks`, `queues`), `scheduler` (`cron`), and `observability` (`logs`, `audit-logs`, `metrics`). |
 
 ### v3 Gateway Capabilities
 * **`Idempotency-Key` Header**: Supply `Idempotency-Key` on mutating `/api/v1/*` requests to safely deduplicate retried writes.
@@ -213,17 +213,34 @@ All auth and IAM endpoints are also mounted under `/api/apps/:appId/auth/*` for 
 > [!TIP]
 > Clients can also route requests to any application without changing URLs by passing the `x-nodestack-app: <appId-or-slug>` HTTP header. See the [Multi-Application Platform Guide](../core-concepts/multi-application.md).
 
-### Application Snapshots
+### Backups & Smart Restore (v3.1.0)
+
+#### Data Plane — Tenant Backups (`/api/v1/tenants/:tenantId/datastore/backups/*`)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/snapshots` | List all snapshots, capacity status, and schema drift (Superuser). |
-| `POST` | `/api/snapshots` | Create an atomic state snapshot checkpoint (`{ label, description, evictOldest }`) (Superuser). |
-| `GET` | `/api/snapshots/:id` | Get details and metadata for a specific snapshot (Superuser). |
-| `POST` | `/api/snapshots/:id/restore` | Non-destructively restore application state to this checkpoint (Superuser). |
-| `DELETE` | `/api/snapshots/:id` | Delete a snapshot checkpoint (Superuser). |
-| `POST` | `/api/snapshots/clear` | Delete all snapshots for the active application (Superuser). |
-| `GET` | `/api/snapshots/status` | Retrieve snapshot count, 10-snapshot limit, and capacity warnings (Superuser). |
-| Any | `/api/apps/:appId/snapshots/*` | Route any snapshot operation to a specific application tenant. |
+| `GET` | `/api/v1/tenants/:tenantId/datastore/backups` | List tenant backups across `local`, `s3`, or `all` targets (Admin). |
+| `POST` | `/api/v1/tenants/:tenantId/datastore/backups` | Enqueue an incremental or full tenant backup job; supports `?wait=true` (Admin). |
+| `GET` | `/api/v1/tenants/:tenantId/datastore/backups/jobs/:jobId` | Poll async backup/compaction/GC job status and progress (Admin). |
+| `GET` | `/api/v1/tenants/:tenantId/datastore/backups/:id` | Inspect manifest metadata and decoded `.nsb.zst` archive frames (Admin). |
+| `POST` | `/api/v1/tenants/:tenantId/datastore/backups/:id/restore` | Smart restore tenant database and files from a backup (Super-Admin). |
+| `DELETE` | `/api/v1/tenants/:tenantId/datastore/backups/:id` | Delete a tenant backup (guards host-linked child snapshots) (Admin). |
+| `POST` | `/api/v1/tenants/:tenantId/datastore/backups/compact` | Compact an incremental delta chain into a standalone base archive off-DB (Admin). |
+| `POST` | `/api/v1/tenants/:tenantId/datastore/backups/gc` | Apply retention policy (`keepLast`, `maxAgeDays`, GFS) and sweep unreferenced archives/blobs (Admin). |
+| `GET` / `POST` | `/api/v1/tenants/:tenantId/datastore/backups/erasures` | List GDPR compliance erasure certificates or initiate subject erasure + archive scrub (Admin). |
+
+#### Control Plane — Host Backups, 3-Tier Config & Schedules (`/api/v1/control/backups/*`, Super-Admin)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` / `PUT` | `/api/v1/control/backups/config` | Read or update Tier 2/Tier 3 backup settings (`409 Conflict` if locked by `.env`). |
+| `POST` | `/api/v1/control/backups/config/test` | Test S3 backup storage connectivity and SigV4 credentials. |
+| `GET` / `POST` | `/api/v1/control/backups` | List full-host backups or enqueue a full-host backup job (`?wait=true`). |
+| `GET` | `/api/v1/control/backups/topology` | Retrieve chronological backup chain topology across host and tenant timelines. |
+| `GET` | `/api/v1/control/backups/jobs/:jobId` | Poll host backup/compaction/GC job status. |
+| `POST` | `/api/v1/control/backups/compact` | Trigger host-level synthetic compaction. |
+| `POST` | `/api/v1/control/backups/gc` | Trigger host-level retention policy enforcement and garbage collection. |
+| `POST` | `/api/v1/control/backups/tenants/:tenantId/purge` | Permanently purge all backups, blobs, and erasure records for an offboarded tenant. |
+| `DELETE` | `/api/v1/control/backups/:id` | Cascade-delete a host backup and its linked child snapshots. |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/control/backups/schedules[/:id]` | Manage recurring host backup cron schedules (automatically applying global Tier 3 retention). |
 
 ### Database Engine & Management (v2.5.0)
 | Method | Endpoint | Description |
@@ -252,7 +269,7 @@ All auth and IAM endpoints are also mounted under `/api/apps/:appId/auth/*` for 
 | `POST` | `/api/cron/preview` | Preview upcoming run slots and validate a cron expression (`cron:read`). |
 | `GET` | `/api/cron/stats` | Retrieve aggregate scheduler metrics and counts (`cron:read`). |
 | `GET` | `/api/cron/schedules` | List recurring schedules with status and target filters (`cron:read`). |
-| `POST` | `/api/cron/schedules` | Create a recurring schedule bound to Function, Flow, or Snapshot (`cron:write`). |
+| `POST` | `/api/cron/schedules` | Create a recurring schedule bound to Function, Flow, or Backup (`cron:write`). |
 | `GET` | `/api/cron/schedules/:id` | Retrieve schedule details and next execution timestamp (`cron:read`). |
 | `PATCH` | `/api/cron/schedules/:id` | Update schedule properties, timing, or toggle enabled state (`cron:write`). |
 | `DELETE` | `/api/cron/schedules/:id` | Delete a schedule and its execution history (`cron:write`). |

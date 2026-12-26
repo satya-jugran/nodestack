@@ -17,7 +17,7 @@ export interface CronTargetExecutionResult {
 }
 
 /**
- * Multi-bound Strategy interface for Cron target execution (`function`, `flow`, `snapshot`, `http`, or custom targets).
+ * Multi-bound Strategy interface for Cron target execution (`function`, `flow`, `backup`, `http`, or custom targets).
  */
 export interface ICronTargetExecutor {
   readonly targetType: string;

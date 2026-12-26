@@ -5,7 +5,7 @@
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-blue.svg)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24.0-green.svg)](https://nodejs.org/)
-[![Version](https://img.shields.io/badge/version-3.0.0-blue.svg)](https://github.com/satya-jugran/nodestack/releases)
+[![Version](https://img.shields.io/badge/version-3.1.0-blue.svg)](https://github.com/satya-jugran/nodestack/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Documentation](https://img.shields.io/badge/docs-online-blue.svg)](https://satya-jugran.github.io/nodestack/)
 
@@ -55,7 +55,7 @@ NodeStack unifies the entire cloud backend into a **single TypeScript runtime** 
   * **Instant REST CRUD & SQL Views**: Automatic REST APIs for collections alongside AST-validated read-only SQL Views with schema inference, auth leak protection, dry-run previews, and cascade dependency resolution.
   * **Full-Text Search**: Embedded SQLite FTS5 BM25 ranking and snippet highlighting, plus native PostgreSQL and MSSQL full-text search support.
   * **Pluggable Object Storage**: Interchangeable `LocalFs`, `Memory`, and zero-SDK SigV4 `S3` (AWS S3, Cloudflare R2, MinIO) drivers with multipart upload and MIME validation.
-  * **Atomic Snapshots**: Point-in-time state checkpoints, live schema drift tracking, and non-destructive rollbacks.
+  * **Incremental-Forever Backups & Smart Restore**: Streaming Zstd base & transaction-safe incremental delta backups across SQLite, PostgreSQL, and MSSQL with S3 offload, off-DB synthetic compaction, GFS retention, GDPR compliance erasure, topology visualization, and Cold Host DR restore.
 
 * **IAM**
   * **Control-Plane Super-Admins (`_admins` in `system.db`)**: Host-wide operators stored exclusively in `system.db` (isolated from tenant DBs) with full lifecycle management across `/api/v1/control/admins/*`, CLI (`superuser list|create|disable|enable|revoke-sessions|delete`), SDK (`client.admins`), and the Admin UI Account menu, guarded by atomic last-active-admin and self-lockout invariants.
@@ -69,7 +69,7 @@ NodeStack unifies the entire cloud backend into a **single TypeScript runtime** 
   * **Serverless Functions**: Sandboxed QuickJS-Wasm JavaScript/TypeScript lambdas with sub-millisecond cold starts, Anti-SSRF firewalls, HTTP routes, and database lifecycle hooks.
   * **State Machine Flows**: Visual 9-state workflow orchestration (`Task`, `Choice`, `Map`, `Parallel`, `Loop`, `Pass`, `Wait`, `Succeed`, `Fail`) with declarative DSL, event triggers, and retries.
   * **Durable Background Queues**: Transactional message queuing with pluggable async drivers, atomic claiming, leases, strict partition FIFO ordering, exponential backoff, and dead-letter queues.
-  * **Native Cron Scheduler**: 5-field cron syntax, macros, catchup policies, and direct triggers for Functions, Flows, and Snapshots.
+  * **Native Cron Scheduler**: 5-field cron syntax, macros, catchup policies, and direct triggers for Functions, Flows, and Backups.
   * **Realtime SSE & Outbound Webhooks**: Pluggable pub/sub realtime change streams with per-client row-level filtering, plus HMAC-SHA256 signed webhook delivery with retries.
 
 * **Observability**

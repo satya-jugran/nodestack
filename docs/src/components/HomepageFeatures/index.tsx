@@ -35,7 +35,7 @@ const FeatureList: FeatureItem[] = [
       </svg>
     ),
     description:
-      'Dynamic collections, read-only SQL views, full-text search, live realtime streams, and native support for SQLite, PostgreSQL, or SQL Server.',
+      'Dynamic collections, SQL views, full-text search, realtime streams, and incremental backups with smart restore across SQLite, PostgreSQL, or SQL Server.',
   },
   {
     title: 'IAM',
@@ -82,7 +82,7 @@ const FeatureList: FeatureItem[] = [
       </svg>
     ),
     description:
-      'Searchable structured logs with live tailing, immutable field-level audit trails, and point-in-time snapshots with safe rollbacks.',
+      'Searchable structured logs with live SSE tailing, trace propagation, configurable retention policies, and immutable field-level audit trails.',
   },
   {
     title: 'Developer Tools',

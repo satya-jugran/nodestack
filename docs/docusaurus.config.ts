@@ -89,7 +89,7 @@ const config: Config = {
         {
           type: 'html',
           position: 'right',
-          value: '<span class="badge badge--info" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; border-radius: 9999px;">v3.0.0</span>',
+          value: '<span class="badge badge--info" style="font-size: 0.8rem; padding: 0.25rem 0.6rem; border-radius: 9999px;">v3.1.0</span>',
         },
         {
           href: 'https://github.com/satya-jugran/nodestack',
@@ -125,8 +125,8 @@ const config: Config = {
               to: '/core-concepts/multi-application',
             },
             {
-              label: 'Application Snapshots',
-              to: '/core-concepts/snapshots',
+              label: 'Backups & Smart Restore',
+              to: '/core-concepts/backups',
             },
             {
               label: 'SQLite FTS5 Search',

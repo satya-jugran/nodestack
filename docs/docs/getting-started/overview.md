@@ -28,7 +28,7 @@ NodeStack unifies a complete cloud backend into a single TypeScript runtime with
   * **Collections & SQL Views**: Instant REST CRUD alongside AST-validated read-only SQL views with schema inference, auth privacy enforcement, dry-run previews, and cascade dependency handling.
   * **Full-Text Search**: Multi-engine BM25 relevance ranking and snippet highlights across SQLite FTS5, PostgreSQL `to_tsvector`, and MSSQL `CONTAINSTABLE`.
   * **Pluggable Object Storage**: Interchangeable `LocalFs`, `Memory`, and zero-SDK SigV4 `S3` (AWS S3, Cloudflare R2, MinIO) storage drivers with multipart upload and MIME validation.
-  * **Atomic Snapshots**: Point-in-time state checkpoints, live schema drift detection, and non-destructive rollbacks.
+  * **Incremental-Forever Backups & Smart Restore**: Streaming Zstd base & transaction-safe incremental delta backups across SQLite, PostgreSQL, and MSSQL with S3 offload, off-DB synthetic compaction, GFS retention, GDPR compliance erasure, topology visualization, and Cold Host DR restore.
 
 * **IAM**
   * **Unified IAM Users (`_users`)**: Built-in principal directory (`usr_<ULID>` IDs) unifying local email/password, OAuth2 PKCE, and `_identities` with safe relational expansions.
@@ -40,7 +40,7 @@ NodeStack unifies a complete cloud backend into a single TypeScript runtime with
   * **Serverless Functions**: Sandboxed QuickJS-Wasm lambdas with sub-millisecond cold starts, Anti-SSRF network firewalls, HTTP routes, and database lifecycle hooks.
   * **State Machine Flows**: Visual 9-state workflow orchestration with declarative DSL, lifecycle triggers, concurrency throttling, and retries.
   * **Durable Message Queues**: Transactional queues with pluggable async drivers, atomic claiming, worker leases, strict FIFO partitions, retries, and dead-letter queues.
-  * **Native Cron Scheduler**: 5-field cron syntax, macros, missed-run catchup policies, and direct triggers for Functions, Flows, and Snapshots.
+  * **Native Cron Scheduler**: 5-field cron syntax, macros, missed-run catchup policies, and direct triggers for Functions, Flows, and Backups.
   * **Realtime SSE & Outbound Webhooks**: Pluggable `PubSubRealtimeBroker` SSE change streams with row-level filtering, plus HMAC-SHA256 signed webhook delivery.
 
 * **Observability**
@@ -70,7 +70,7 @@ graph TD
         ControlPlane["Control Plane (Tenants · Plugins · Quotas · Templates)"]
 
         subgraph DomainModules["Domain Modules (Per-Tenant Hierarchical DI)"]
-            Datastore["Datastore (Collections · SQL Views · Records · FTS · Snapshots)"]
+            Datastore["Datastore (Collections · SQL Views · Records · FTS · Backups)"]
             IAM["IAM (Users · Identities · PoLP Policy Engine · OIDC · API Keys)"]
             Storage["Storage (ObjectStorageService: LocalFs / Memory / S3 SigV4)"]
             Compute["Compute & Workflows (QuickJS-Wasm Functions · State Machine Flows)"]
@@ -110,4 +110,4 @@ NodeStack stores all state inside a single `dataDir` (`~/.nodestack/data` global
     └── storage/         # Uploaded multipart binary files
 ```
 
-Moving, snapshotting, or backing up your backend is as simple as copying this folder.
+For production backups across SQLite, PostgreSQL, and MSSQL, use the built-in [Backups & Smart Restore](../core-concepts/backups.md) engine (`nodestack backups`).

@@ -2,7 +2,7 @@
 sidebar_position: 1
 id: overview
 title: Scheduler & Cron Overview
-description: Built-in recurring job scheduler with 5-field cron parsing, priority wake-up wheel, missed-run policies, and multi-target dispatching to Functions, Flows, and Snapshots
+description: Built-in recurring job scheduler with 5-field cron parsing, priority wake-up wheel, missed-run policies, and multi-target dispatching to Functions, Flows, and Backups
 ---
 
 # Scheduler & Cron Engine
@@ -17,7 +17,7 @@ Modern applications rely on recurring tasks for background maintenance, synchron
 * **Periodic Cleanup & Archival**: Purging expired sessions, cleaning audit logs, and running database vacuum routines.
 * **Recurring Workflow Triggers**: Triggering visual **Function Flows** daily at midnight for billing reconciliation or nightly analytics aggregation.
 * **Serverless Task Invocation**: Executing scheduled **Serverless Functions** with custom payloads on a cron cadence.
-* **Automated Point-in-Time Checkpoints**: Automatically generating periodic **Snapshots** for disaster recovery and rollback baselines.
+* **Automated Incremental Backups**: Automatically running periodic **Backups** (Local and/or S3) for disaster recovery and retention compliance.
 * **Outbound Webhook Dispatches**: Pinging external endpoints or health checks on recurring intervals.
 
 NodeStack Scheduler provides:
@@ -25,7 +25,7 @@ NodeStack Scheduler provides:
 * **Universal 5-Field Cron Parser**: Standard syntax with support for intervals, ranges, lists, step values (`*/n`), and convenient macro shortcuts (`@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`).
 * **Priority Wake-Up Wheel**: Next execution timestamps are evaluated and scheduled with efficient timer sleep, avoiding CPU polling loops.
 * **Missed-Run Policies**: Choose how the scheduler behaves after a server reboot or downtime (`skip`, `catch_up_once`, or `catch_up_all`).
-* **Multi-Target Dispatch**: Schedule serverless Functions (or inline JavaScript lambdas), visual Flows, or atomic Snapshots.
+* **Multi-Target Dispatch**: Schedule serverless Functions (or inline JavaScript lambdas), visual Flows, or incremental Backups.
 * **Execution History & Metrics**: Full run logging with status tracking (`running`, `succeeded`, `failed`, `skipped`), latency metrics, error stack traces, and manual execution triggers.
 * **Multi-Tenant Isolation**: Schedules and run histories are isolated per tenant application (`/api/apps/:slug/cron`).
 
@@ -45,11 +45,11 @@ graph TD
         
         Dispatcher -->|"targetType: 'function'"| FunctionRunner["QuickJS Serverless Function"]
         Dispatcher -->|"targetType: 'flow'"| FlowEngine["Flows State Machine Engine"]
-        Dispatcher -->|"targetType: 'snapshot'"| SnapshotService["Snapshot Engine (Baseline)"]
+        Dispatcher -->|"targetType: 'backup'"| BackupService["Backup Engine (Incremental / Base)"]
         
         FunctionRunner --> LogRun["Log Execution (_cron_runs)"]
         FlowEngine --> LogRun
-        SnapshotService --> LogRun
+        BackupService --> LogRun
     end
 ```
 
@@ -98,7 +98,7 @@ When your server is stopped, rebooted, or network partitions occur, scheduled ru
 | Policy | Behavior | Best Used For |
 | :--- | :--- | :--- |
 | `skip` | Silently ignores missed execution slots. Only the next future execution will run. | Non-critical tasks, telemetry pings, cache refreshes. |
-| `catch_up_once` | Executes exactly one catch-up run immediately upon startup, then resumes standard cadence. | Daily digest emails, summary rollups, snapshot baselines. |
+| `catch_up_once` | Executes exactly one catch-up run immediately upon startup, then resumes standard cadence. | Daily digest emails, summary rollups, scheduled backups. |
 | `catch_up_all` | Sequentially executes every missed slot that occurred during downtime. | Financial ledgers, batch syncs where every discrete window matters. |
 
 ---
@@ -127,16 +127,17 @@ Dispatches a visual state machine workflow in the **Function Flows** engine. Ide
 }
 ```
 
-### 3. Application Snapshots (`snapshot`)
-Automatically creates an atomic, point-in-time state checkpoint of your SQLite database schema and records:
+### 3. Incremental Backups (`backup`)
+Automatically enqueues a tenant incremental-forever backup job (or full base backup) across configured Local/S3 targets:
 ```json
 {
-  "targetType": "snapshot",
-  "name": "Hourly Snapshot Baselines",
+  "targetType": "backup",
+  "name": "Hourly Tenant Backups",
   "cronExpression": "0 * * * *",
-  "keepLast": 24
+  "payload": { "targets": ["local", "s3"], "includeFiles": true }
 }
 ```
+*(In v3.1.0, any legacy `snapshot` cron schedules are automatically migrated to `backup` targets.)*
 
 ---
 
