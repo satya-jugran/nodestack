@@ -58,6 +58,19 @@ function dismissRestoreStatusBanner() {
   renderBackupsView();
 }
 
+function handleCopyHostRestoreCli(backupId, source = 'local') {
+  const normalizedSource = source === 's3' ? 's3' : 'local';
+  const cmd = `nodestack backups restore ${backupId} --scope host --source ${normalizedSource} --yes`;
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(cmd).then(
+      () => toast(`Copied CLI command: ${cmd} (stop the server before running it)`, 'success'),
+      () => toast(`Run in terminal (stop server first): ${cmd}`, 'info')
+    );
+  } else {
+    toast(`Run in terminal (stop server first): ${cmd}`, 'info');
+  }
+}
+
 function renderActiveJobBanner(job, labelPrefix = 'Background backup job') {
   if (!job) return '';
   ensureBackupProgressStyles();
@@ -724,7 +737,9 @@ function renderBackupTableRows(items, scope) {
         <td>${size}</td>
         <td style="font-size: 12px; color: var(--text-muted);">${created}</td>
         <td style="text-align: right; white-space: nowrap;">
-          ${scope === 'tenant' ? `<button class="btn btn-secondary btn-sm" ${isBusy ? 'disabled' : ''} onclick="handleRestoreTenantBackup('${id}', '${rawSource}')">${isRestoringThis ? 'Restoring…' : 'Restore'}</button>` : ''}
+          ${scope === 'tenant'
+            ? `<button class="btn btn-secondary btn-sm" ${isBusy ? 'disabled' : ''} onclick="handleRestoreTenantBackup('${id}', '${rawSource}')">${isRestoringThis ? 'Restoring…' : 'Restore'}</button>`
+            : `<button class="btn btn-secondary btn-sm" title="Copy CLI restore command (stop the server first before running)" onclick="handleCopyHostRestoreCli('${id}', '${rawSource}')">Copy CLI Restore Command</button>`}
           <button class="btn btn-danger btn-sm" ${isBusy ? 'disabled' : ''} onclick="handleDeleteBackupAction('${scope}', '${id}', '${rawSource}', ${pinnedFlag})">${isDeletingThis ? 'Deleting…' : 'Delete'}</button>
         </td>
       </tr>
@@ -1228,7 +1243,10 @@ function renderBackupTopologySection() {
     const primarySource = (selected.sources && selected.sources[0]) || 'local';
     let actionsHtml = '';
     if (selected.scope === 'host') {
-      actionsHtml = `<button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteBackupAction('host', '${escapeHtml(selected.id)}', '${escapeHtml(primarySource)}', ${Boolean(selected.pinned)})">Delete Host Backup</button>`;
+      actionsHtml = `
+        <button type="button" class="btn btn-secondary btn-sm" title="Copy CLI restore command (stop the server first before running)" onclick="handleCopyHostRestoreCli('${escapeHtml(selected.id)}', '${escapeHtml(primarySource)}')">Copy CLI Restore Command</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteBackupAction('host', '${escapeHtml(selected.id)}', '${escapeHtml(primarySource)}', ${Boolean(selected.pinned)})">Delete Host Backup</button>
+      `;
     } else if (!selected.hostBackupId && selected.scope === 'tenant') {
       actionsHtml = `
         <button type="button" class="btn btn-secondary btn-sm" onclick="if(typeof selectApp==='function'){ selectApp('${escapeHtml(selected.tenant || 'default')}').then(()=>selectNav('backups')); }">Open App Backups →</button>
@@ -1526,4 +1544,5 @@ if (typeof window !== 'undefined') {
   window.handleCreateErasureAction = handleCreateErasureAction;
   window.handleResetDemoApp = handleResetDemoApp;
   window.dismissRestoreStatusBanner = dismissRestoreStatusBanner;
+  window.handleCopyHostRestoreCli = handleCopyHostRestoreCli;
 }
