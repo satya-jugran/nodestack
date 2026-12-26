@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.turbo/
 nb_data/
 demo_data/
 nodestack_data/

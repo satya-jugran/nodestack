@@ -1,0 +1,67 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "tasks": {
+    "//#build:contracts": {
+      "inputs": [
+        "packages/contracts/**",
+        "!packages/contracts/dist/**"
+      ],
+      "outputs": [
+        "packages/contracts/dist/**"
+      ]
+    },
+    "//#build:server": {
+      "dependsOn": [
+        "//#build:contracts"
+      ],
+      "inputs": [
+        "src/**",
+        "tsconfig.json",
+        "package.json",
+        "packages/contracts/dist/**"
+      ],
+      "outputs": [
+        "dist/**"
+      ]
+    },
+    "//#build:client": {
+      "dependsOn": [
+        "//#build:contracts"
+      ],
+      "inputs": [
+        "packages/client/**",
+        "!packages/client/dist/**",
+        "packages/contracts/dist/**"
+      ],
+      "outputs": [
+        "packages/client/dist/**"
+      ]
+    },
+    "//#build:plugins": {
+      "dependsOn": [
+        "//#build:server"
+      ],
+      "inputs": [
+        "packages/plugins/**",
+        "!packages/plugins/*/dist/**",
+        "scripts/build-plugins.js",
+        "src/control-plane/plugins/**",
+        "dist/control-plane/plugins/official/*.d.ts"
+      ],
+      "outputs": [
+        "packages/plugins/*/dist/**"
+      ]
+    },
+    "//#docs:build": {
+      "inputs": [
+        "docs/**",
+        "!docs/node_modules/**",
+        "!docs/build/**",
+        "!docs/.docusaurus/**"
+      ],
+      "outputs": [
+        "docs/build/**"
+      ]
+    }
+  }
+}

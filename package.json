@@ -34,10 +34,13 @@
   "engines": {
     "node": ">=24.0.0"
   },
+  "packageManager": "npm@11.2.0",
   "scripts": {
-    "build": "npm run build:contracts && npm run build:server && npm run build:client && npm run build:plugins && npm run docs:build",
+    "build": "turbo run //#build:contracts //#build:server //#build:client //#build:plugins //#docs:build",
     "build:contracts": "npm --workspace=packages/contracts run build",
-    "build:server": "npm run build:contracts && tsc && node -e \"const fs = require('fs'); fs.mkdirSync('dist/gateway/admin/ui', { recursive: true }); fs.cpSync('src/gateway/admin/ui', 'dist/gateway/admin/ui', { recursive: true }); const { AdminUIBundler } = require('./dist/gateway/admin/AdminUIBundler'); fs.writeFileSync('dist/gateway/admin/ui/index.html', AdminUIBundler.bundle('dist/gateway/admin/ui'));\"",
+    "build:ui": "node -e \"const fs = require('fs'); fs.mkdirSync('dist/gateway/admin/ui', { recursive: true }); fs.cpSync('src/gateway/admin/ui', 'dist/gateway/admin/ui', { recursive: true }); const { AdminUIBundler } = require('./dist/gateway/admin/AdminUIBundler'); fs.writeFileSync('dist/gateway/admin/ui/index.html', AdminUIBundler.bundle('dist/gateway/admin/ui'));\"",
+    "build:fast": "tsc && npm run build:ui",
+    "build:server": "tsc && npm run build:ui",
     "build:client": "npm --workspace=packages/client run build",
     "build:plugins": "node scripts/build-plugins.js",
     "build:sea": "node scripts/build-sea.js",
@@ -108,6 +111,7 @@
     "postject": "^1.0.0-alpha.6",
     "rcedit": "^5.0.2",
     "tsx": "^4.19.3",
+    "turbo": "^2.11.17",
     "typescript": "^7.0.2",
     "vitest": "^3.0.8"
   },

@@ -41,12 +41,17 @@ console.log('====================================================');
 console.log(' Building Official @nodestackapp Plugin Packages   ');
 console.log('====================================================');
 
-// 1. Emit authoritative TypeScript declarations via tsc
-console.log('\n📝 Generating compiler-verified .d.ts declarations via tsc...');
-execSync('npm run build:contracts && npx tsc --emitDeclarationOnly', {
-  stdio: 'inherit',
-  cwd: rootDir,
-});
+// 1. Emit authoritative TypeScript declarations via tsc only if not already emitted by build:server
+const missingDts = PLUGINS.some((p) => !fs.existsSync(path.resolve(rootDir, p.dtsSource)));
+if (missingDts || process.argv.includes('--fresh')) {
+  console.log('\n📝 Generating compiler-verified .d.ts declarations via tsc...');
+  execSync('npm run build:contracts && npx tsc --emitDeclarationOnly', {
+    stdio: 'inherit',
+    cwd: rootDir,
+  });
+} else {
+  console.log('\n📝 Reusing compiler-verified .d.ts declarations from dist/...');
+}
 
 for (const plugin of PLUGINS) {
   const pkgPath = path.resolve(rootDir, plugin.pkgDir);
