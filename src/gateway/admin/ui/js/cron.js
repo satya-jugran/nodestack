@@ -1433,9 +1433,9 @@ function renderModalTargetPickerHtml(targetType, selectedId) {
   if (targetType === 'backup') {
     const activeSlug = typeof getActiveTenantSlug === 'function' ? getActiveTenantSlug() : 'default';
     return `
-      <input type="text" id="sched-input-target-id" class="input" readonly value="${escapeHtml(activeSlug)}" style="width: 100%; opacity: 0.85; cursor: not-allowed;" title="Pinned to the active tenant slug">
+      <input type="text" id="sched-input-target-id" class="input" readonly value="${escapeHtml(activeSlug)}" style="width: 100%; opacity: 0.85; cursor: not-allowed;" title="Pinned to the active app">
       <span style="font-size: 10px; color: var(--text-muted); margin-top: 2px; display: block;">
-        Pinned to active tenant <code>${escapeHtml(activeSlug)}</code>; enqueues an incremental-forever backup onto the hidden _system:backup worker queue.
+        Pinned to active app <code>${escapeHtml(activeSlug)}</code>; enqueues an incremental-forever backup onto the hidden _system:backup worker queue.
       </span>
     `;
   }

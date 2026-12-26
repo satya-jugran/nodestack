@@ -95,13 +95,13 @@ function renderRestoreStatusBanner(tenant) {
     return `
       <div style="padding:0.85rem 1rem; border-radius:8px; background:rgba(59,130,246,0.10); border:1px solid rgba(59,130,246,0.40); font-size:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
-          <strong style="color:var(--text-heading);">Restoring tenant '${escapeHtml(st.tenant)}' from <code>${escapeHtml(st.backupId)}</code> (${escapeHtml(st.source.toUpperCase())})…</strong>
+          <strong style="color:var(--text-heading);">Restoring app '${escapeHtml(st.tenant)}' from <code>${escapeHtml(st.backupId)}</code> (${escapeHtml(st.source.toUpperCase())})…</strong>
           <span class="badge badge-primary">IN PROGRESS</span>
         </div>
         <div style="margin-top:4px; color:var(--text-muted);">
           Pausing live writes under MaintenanceGate, verifying archive checksums, replaying Base + Deltas, restoring files, and rebuilding FTS indexes. Please wait…
         </div>
-        <div class="ns-backup-progress-track" role="progressbar" aria-busy="true" aria-label="Restoring tenant backup">
+        <div class="ns-backup-progress-track" role="progressbar" aria-busy="true" aria-label="Restoring app backup">
           <div class="ns-backup-progress-bar"></div>
         </div>
       </div>
@@ -126,7 +126,7 @@ function renderRestoreStatusBanner(tenant) {
           <button type="button" class="btn btn-secondary btn-sm" style="padding:1px 7px; font-size:11px;" onclick="dismissRestoreStatusBanner()">Dismiss</button>
         </div>
         <div style="margin-top:4px; color:var(--text-muted);">
-          Restored tenant <strong>${escapeHtml(st.tenant)}</strong>${statsParts.length > 0 ? ` (${escapeHtml(statsParts.join(' · '))})` : ''}${tlNote}.
+          Restored app <strong>${escapeHtml(st.tenant)}</strong>${statsParts.length > 0 ? ` (${escapeHtml(statsParts.join(' · '))})` : ''}${tlNote}.
         </div>
         ${warningsHtml}
       </div>
@@ -469,9 +469,9 @@ async function handleRestoreTenantBackup(backupId, source = 'local') {
   const sourceLabel = normalizedSource.toUpperCase();
   const confirmed = typeof showConfirmDialog === 'function'
     ? await showConfirmDialog({
-        title: 'Restore Tenant Backup',
-        message: `Are you sure you want to restore tenant <strong>${safeTenant}</strong> from ${sourceLabel} backup <code>${safeId}</code>?`,
-        messageText: `Restore tenant '${tenant}' from ${sourceLabel} backup '${backupId}'? Live writes will pause under MaintenanceGate.`,
+        title: 'Restore App Backup',
+        message: `Are you sure you want to restore app <strong>${safeTenant}</strong> from ${sourceLabel} backup <code>${safeId}</code>?`,
+        messageText: `Restore app '${tenant}' from ${sourceLabel} backup '${backupId}'? Live writes will pause under MaintenanceGate.`,
         warning: 'Live writes will pause under MaintenanceGate while the database and files are replaced. Any changes made after this backup will be overwritten.',
         warningType: 'warning',
         confirmText: 'Restore Backup',
@@ -479,7 +479,7 @@ async function handleRestoreTenantBackup(backupId, source = 'local') {
         variant: 'warning',
         icon: '⚠️',
       })
-    : confirm(`Restore tenant '${tenant}' from ${sourceLabel} backup '${backupId}'? Live writes will pause under MaintenanceGate.`);
+    : confirm(`Restore app '${tenant}' from ${sourceLabel} backup '${backupId}'? Live writes will pause under MaintenanceGate.`);
   if (!confirmed) return;
   backupUiState.busyAction = { type: 'restore', id: backupId };
   backupUiState.restoreStatus = {
@@ -503,7 +503,7 @@ async function handleRestoreTenantBackup(backupId, source = 'local') {
       result,
     };
     const tlSuffix = result?.nextTimeline ? ` (timeline tl${result.nextTimeline})` : '';
-    toast(`Restored tenant '${tenant}' from ${backupId}${tlSuffix}`, 'success');
+    toast(`Restored app '${tenant}' from ${backupId}${tlSuffix}`, 'success');
     await loadBackupsTabData();
     if (typeof loadCollections === 'function') await loadCollections();
   } catch (err) {
@@ -705,7 +705,8 @@ async function handleCreateErasureAction(event) {
 
 function renderBackupTableRows(items, scope) {
   if (!items || items.length === 0) {
-    return `<tr><td colspan="6" style="padding: 1.5rem; text-align: center; color: var(--text-muted);">No ${scope} backups recorded yet.</td></tr>`;
+    const scopeLabel = scope === 'host' ? 'host' : 'app';
+    return `<tr><td colspan="6" style="padding: 1.5rem; text-align: center; color: var(--text-muted);">No ${scopeLabel} backups recorded yet.</td></tr>`;
   }
   return items.map((item) => {
     const id = escapeHtml(item.backupId || item.id || '');
@@ -716,7 +717,7 @@ function renderBackupTableRows(items, scope) {
         : rawKind.toUpperCase();
     const metaTag =
       scope === 'host'
-        ? (item.tenantCount !== undefined ? `${item.tenantCount} tenant${item.tenantCount === 1 ? '' : 's'}` : 'all tenants')
+        ? (item.tenantCount !== undefined ? `${item.tenantCount} app${item.tenantCount === 1 ? '' : 's'}` : 'all apps')
         : (item.timeline !== undefined ? `tl${item.timeline}` : 'tl1');
     const rawSource = item.source === 's3' ? 's3' : 'local';
     const target = escapeHtml(rawSource);
@@ -759,9 +760,9 @@ function renderBackupsView() {
     bodyHtml = `
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:1rem;">
         <div style="flex:1 1 320px; min-width:0;">
-          <h3 style="margin:0; font-size:15px;">Tenant Backups (${escapeHtml(tenant)})</h3>
+          <h3 style="margin:0; font-size:15px;">App Backups (${escapeHtml(tenant)})</h3>
           <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
-            Captures only this tenant's database (collections, records, users, roles, API keys, functions, flows, cron) and uploaded files using incremental-forever Zstd snapshots. Use for rolling back a single app; restores live from this tab under MaintenanceGate while other tenants stay online.
+            Captures only this app's database (collections, records, users, roles, API keys, functions, flows, cron) and uploaded files using incremental-forever Zstd snapshots. Use for rolling back a single app; restores live from this tab under MaintenanceGate while other apps stay online.
           </p>
         </div>
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap; flex-shrink:0; align-items:center;">
@@ -804,7 +805,7 @@ function renderBackupsView() {
         <div>
           <h3 style="margin:0; font-size:15px;">GDPR Compliance Erasures (${escapeHtml(tenant)})</h3>
           <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
-            Permanently delete or anonymize a subject's PII in this tenant and record an append-only erasure certificate (replayed automatically on restore to prevent resurrection). Optionally queue Tier 2 deep archive scrubbing.
+            Permanently delete or anonymize a subject's PII in this app and record an append-only erasure certificate (replayed automatically on restore to prevent resurrection). Optionally queue Tier 2 deep archive scrubbing.
           </p>
         </div>
         <form onsubmit="handleCreateErasureAction(event)" style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">
@@ -839,7 +840,7 @@ function renderBackupsView() {
           <table class="data-table" style="width:100%; border-collapse:collapse;">
             <thead><tr><th>Certificate ID</th><th>Subject</th><th>Reason</th><th>Erased At</th></tr></thead>
             <tbody>
-              ${backupUiState.erasures.length === 0 ? '<tr><td colspan="4" style="padding:1.25rem; text-align:center; color:var(--text-muted);">No erasure certificates recorded for this tenant.</td></tr>' : backupUiState.erasures.map((e) => `
+              ${backupUiState.erasures.length === 0 ? '<tr><td colspan="4" style="padding:1.25rem; text-align:center; color:var(--text-muted);">No erasure certificates recorded for this app.</td></tr>' : backupUiState.erasures.map((e) => `
                 <tr>
                   <td style="font-family:var(--font-mono); font-size:12px;">${escapeHtml(e.erasureId)}</td>
                   <td>${escapeHtml(e.subjectCollection)} / <code>${escapeHtml(e.subjectId)}</code></td>
@@ -862,7 +863,7 @@ function renderBackupsView() {
     <div style="display:flex; flex-direction:column; gap:1rem; padding:0.25rem 0;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; border-bottom:1px solid var(--border-subtle); padding-bottom:0.75rem; flex-wrap:wrap;">
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-          <button class="btn ${tab === 'tenant' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('tenant')">Tenant Backups</button>
+          <button class="btn ${tab === 'tenant' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('tenant')">App Backups</button>
           <button class="btn ${tab === 'erasures' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="switchBackupsSubTab('erasures')">GDPR Erasures</button>
         </div>
         <button
@@ -919,7 +920,7 @@ function renderBackupTopologySection() {
       <div style="flex:1 1 320px; min-width:0;">
         <h3 style="margin:0; font-size:15px;">Backup Topology &amp; Incremental Chains</h3>
         <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
-          Chronological view of all Host and Tenant backups (oldest → newest). Columns are event-spaced with time-gap markers across days or months. Click any node to trace its exact Base + Delta restore chain.
+          Chronological view of all Host and App backups (oldest → newest). Columns are event-spaced with time-gap markers across days or months. Click any node to trace its exact Base + Delta restore chain.
         </p>
       </div>
       <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center; flex-shrink:0;">
@@ -934,7 +935,7 @@ function renderBackupTopologySection() {
         <select class="form-select" style="width:auto; min-width:130px; padding:4px 8px; font-size:12px;" onchange="setBackupTopologyLaneFilter(this.value)">
           <option value="all" ${laneFilter === 'all' ? 'selected' : ''}>All Lanes</option>
           <option value="host" ${laneFilter === 'host' ? 'selected' : ''}>Host &amp; System</option>
-          ${tenants.map((t) => `<option value="${escapeHtml(t)}" ${laneFilter === t ? 'selected' : ''}>Tenant: ${escapeHtml(t)}</option>`).join('')}
+          ${tenants.map((t) => `<option value="${escapeHtml(t)}" ${laneFilter === t ? 'selected' : ''}>App: ${escapeHtml(t)}</option>`).join('')}
         </select>
         <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--text-muted); cursor:pointer; user-select:none;">
           <input type="checkbox" ${showSlices ? 'checked' : ''} onchange="toggleBackupTopologySlices(this.checked)">
@@ -954,7 +955,7 @@ function renderBackupTopologySection() {
     return `
       ${controlsHtml}
       <div style="padding:2rem; text-align:center; color:var(--text-muted); border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-card);">
-        No backups found${days > 0 ? ` in the last ${days} days` : ''}.${topo?.hasOlderHistory ? ' Switch range to <strong>All</strong> to view older backups.' : ' Create a Host or Tenant backup to see the incremental chain graph.'}
+        No backups found${days > 0 ? ` in the last ${days} days` : ''}.${topo?.hasOlderHistory ? ' Switch range to <strong>All</strong> to view older backups.' : ' Create a Host or App backup to see the incremental chain graph.'}
       </div>
     `;
   }
@@ -1224,10 +1225,10 @@ function renderBackupTopologySection() {
     const selBytes = formatBackupBytes((selected.dbCompressedBytes || 0) + (selected.filesTotalBytes || 0));
     const selScopeLabel =
       selected.scope === 'host'
-        ? `Host Backup (${selected.tenantCount ?? 0} tenants)`
+        ? `Host Backup (${selected.tenantCount ?? 0} apps)`
         : selected.hostBackupId
           ? `Internal Host Slice (owned by ${selected.hostBackupId})`
-          : `Tenant Backup (${selected.tenant || 'default'})`;
+          : `App Backup (${selected.tenant || 'default'})`;
     const replayNames = (selected.replayIds || [selected.id]).map((rid) => {
       const rn = nodeById[rid];
       const lbl = shortLabelById[rid] || rid;
@@ -1321,7 +1322,7 @@ function renderHostConfigView() {
         <div style="flex:1 1 320px; min-width:0;">
           <h3 style="margin:0; font-size:15px;">Control-Plane Host Backups</h3>
           <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
-            Captures the entire NodeStack instance — the control-plane system database (apps, admins, DB configs, backup settings &amp; schedules) plus an atomic snapshot of every tenant and their files (reusing tenant chains without duplicating data). Use for full disaster recovery or server migration; restore via CLI (<code>backups restore --scope host --yes</code>).
+            Captures the entire NodeStack instance — the control-plane system database (apps, admins, DB configs, backup settings &amp; schedules) plus an atomic snapshot of every app and its files (reusing app chains without duplicating data). Use for full disaster recovery or server migration; restore via CLI (<code>backups restore --scope host --yes</code>).
           </p>
         </div>
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap; flex-shrink:0; align-items:center;">
@@ -1364,7 +1365,7 @@ function renderHostConfigView() {
         <div>
           <h3 style="margin:0; font-size:15px;">Host Backup Schedules</h3>
           <p style="margin:4px 0 0 0; font-size:12px; line-height:1.45; color:var(--text-muted);">
-            Automatically runs full <strong>Host Backups</strong> on a recurring UTC cron schedule — backing up both the control-plane <code>system</code> database (apps, admins, DB configs, settings) and <strong>every tenant</strong> (databases + deduplicated files), then automatically runs Retention GC using your global <strong>Tier 3 Retention Policy</strong> (configured under <strong>Storage &amp; S3 Config</strong>). Each run appears as a single entry under <strong>Host Backups</strong>. For single-app schedules, create a <code>backup</code> job in that tenant's <strong>Cron</strong> tab.
+            Automatically runs full <strong>Host Backups</strong> on a recurring UTC cron schedule — backing up both the control-plane <code>system</code> database (apps, admins, DB configs, settings) and <strong>every app</strong> (databases + deduplicated files), then automatically runs Retention GC using your global <strong>Tier 3 Retention Policy</strong> (configured under <strong>Storage &amp; S3 Config</strong>). Each run appears as a single entry under <strong>Host Backups</strong>. For single-app schedules, create a <code>backup</code> job in that app's <strong>Cron</strong> tab.
           </p>
         </div>
         <form onsubmit="handleCreateHostSchedule(event)" style="display:flex; gap:0.5rem; align-items:flex-end; flex-wrap:wrap; border:1px solid var(--border-subtle); border-radius:8px; padding:1rem; background:var(--bg-card);">

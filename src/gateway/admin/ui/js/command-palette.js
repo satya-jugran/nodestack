@@ -172,11 +172,11 @@ function getAllCommandPaletteItems() {
   items.push({
     id: 'nav-backups',
     title: 'Backups',
-    description: 'Manage tenant backups, live point-in-time restore & GDPR erasures for the active app',
+    description: 'Manage app backups, live point-in-time restore & GDPR erasures for the active app',
     category: 'Navigation',
     badge: 'PAGE',
     icon: CP_ICONS.snapshots,
-    keywords: ['backups', 'backup', 'restore', 'gdpr', 'erasure', 'tenant', 'disaster', 'recovery'],
+    keywords: ['backups', 'backup', 'restore', 'gdpr', 'erasure', 'app', 'tenant', 'disaster', 'recovery'],
     action: () => selectNav('backups')
   });
 
