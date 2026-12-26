@@ -50,8 +50,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build server & UI bundle
-        run: npm run build:server
+      - name: Build contracts, server & UI bundle
+        run: npm run build:contracts && npm run build:server
 
       - name: Build SEA Standalone Binary
         run: node scripts/build-sea.js --out ${{ matrix.artifact_name }}

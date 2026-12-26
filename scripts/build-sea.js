@@ -50,7 +50,7 @@ async function main() {
   const adminHtmlPath = path.join(distDir, 'gateway', 'admin', 'ui', 'index.html');
   if (!fs.existsSync(contractsDistPath) || !fs.existsSync(adminHtmlPath)) {
     console.log('\n📦 [1/6] Building contracts, server, and admin assets...');
-    execSync('npm run build:server', { cwd: rootDir, stdio: 'inherit' });
+    execSync('npm run build:contracts && npm run build:server', { cwd: rootDir, stdio: 'inherit' });
   } else {
     console.log('\n📦 [1/6] Contracts and Admin UI assets verified.');
   }
