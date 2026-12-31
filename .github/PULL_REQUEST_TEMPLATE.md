@@ -26,5 +26,5 @@
 - [ ] My code follows the project's coding conventions and stays focused on the stated goal.
 - [ ] I have added or updated tests covering my changes.
 - [ ] I have updated documentation where relevant.
-- [ ] I have read the [Contributing Guidelines](https://github.com/satya-jugran/nodestack/blob/main/CONTRIBUTING.md).
-- [ ] I have read the [Contributor License Agreement (CLA)](https://github.com/satya-jugran/nodestack/blob/main/CLA.md) and will sign it via the CLA Assistant bot comment (required for first-time contributors).
+- [ ] I have read the [Contributing Guidelines](https://github.com/satya-jugran/nodestack/blob/master/CONTRIBUTING.md).
+- [ ] I have read the [Contributor License Agreement (CLA)](https://github.com/satya-jugran/nodestack/blob/master/CLA.md) and will sign it via the CLA Assistant bot comment (required for first-time contributors).

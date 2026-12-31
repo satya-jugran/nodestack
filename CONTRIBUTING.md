@@ -72,7 +72,7 @@ npm run build
 
 ## Pull Request Guidelines
 
-1. **Create a focused branch** from `main` (e.g., `fix/sqlite-fts-escaping` or `feat/webhook-retry-jitter`).
+1. **Create a focused branch** from `master` (e.g., `fix/sqlite-fts-escaping` or `feat/webhook-retry-jitter`).
 2. **Keep changes scoped:** Avoid mixing unrelated refactors or formatting churn into feature/bugfix PRs.
 3. **Write or update tests:** New behavior and bug fixes should include tests in `tests/`.
 4. **Verify locally before opening a PR:**
