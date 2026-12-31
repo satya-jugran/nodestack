@@ -174,7 +174,7 @@ export default async function(ctx) {
 ```javascript
 // Fetch exchange rates from an external API safely
 export default async function(ctx) {
-  const res = await ctx.fetch('https://api.exchangerate.host/latest?base=USD');
+  const res = await ctx.fetch('https://allratestoday.com/api/compat/exchangerate-host/latest?base=USD');
   const data = await res.json();
 
   return {
